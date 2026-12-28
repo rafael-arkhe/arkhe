@@ -320,7 +320,14 @@ class NeuromorphicMesh(nn.Module):
         expected_shape = (B, self.config.dim)
         mem = self.mem_states.get(key)
         syn = self.syn_states.get(key)
-        if mem is None or syn is None or mem.shape != expected_shape or syn.shape != expected_shape:
+        if (
+            mem is None
+            or syn is None
+            or mem.shape != expected_shape
+            or syn.shape != expected_shape
+            or mem.is_meta
+            or syn.is_meta
+        ):
             mem = torch.zeros(expected_shape, device=device, dtype=dtype)
             syn = torch.zeros(expected_shape, device=device, dtype=dtype)
         elif (

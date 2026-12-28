@@ -1751,6 +1751,101 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             self.assertFalse(changed)
             self.assertEqual(updated, unrelated)
 
+    def test_min_supported_dora_hub_sha_fails_closed_regardless_of_max_lag(self) -> None:
+        canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(
+            canonical.get("min_supported_dora_hub_sha"),
+            "aa95bcbe907f760b990cd5e2db96addb2f72449b",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(hub / ".github" / "workflows" / "reusable-dora-metrics.yml", "name: DORA v1\n")
+            _write(hub / "scripts" / "dora_metrics.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "dora v1")
+            older_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "scripts" / "dora_metrics.py", "# v2\n")
+            _git(hub, "add", "scripts/dora_metrics.py")
+            _git(hub, "commit", "-m", "dora v2")
+            min_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 50,
+                        "min_supported_dora_hub_sha": min_sha,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/dora-metrics.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml"
+                                ),
+                                "ref_input": "hub_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-dora-metrics.yml",
+                                    "scripts/dora_metrics.py",
+                                ],
+                            }
+                        ],
+                        "repositories": [{"repo": "rafael-arkhe/repo-sat", "branch": "main"}],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            _write(
+                ws / "repo-sat" / ".github" / "workflows" / "dora-metrics.yml",
+                (
+                    "name: DORA Metrics\n"
+                    "jobs:\n"
+                    "  dora-metrics:\n"
+                    "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                    f"reusable-dora-metrics.yml@{older_sha} # main\n"
+                    "    with:\n"
+                    f"      hub_ref: {older_sha}\n"
+                ),
+            )
+
+            report_out = ws / "report-min-sha.json"
+            rc = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--max-lag-commits",
+                    "50",
+                    "--report-out",
+                    str(report_out),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["min_supported_dora_hub_sha"], min_sha)
+            self.assertEqual(report["dora_pins_by_repo"], {"rafael-arkhe/repo-sat": older_sha})
+            self.assertEqual(
+                [f["category"] for f in report["findings"]],
+                ["dora-below-min-sha"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

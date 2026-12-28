@@ -12,8 +12,11 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 DEFAULT_LOCK_PATH = REPO_ROOT / "docs/humanoid/spec.lock.json"
 DEFAULT_POINTER_PATH = REPO_ROOT / "docs/humanoid/architecture-spec-v1.md"
+DEFAULT_USF_P7_CONTRACT_PATH = REPO_ROOT / "governance/usf-p7-contract.v1.json"
 EXPECTED_SCHEMA_VERSION = "humanoid-spec-lock/v1"
 EXPECTED_CANONICAL_REPO = "rafael-arkhe/arkhe-chain"
 EXPECTED_CANONICAL_DOC = "docs/humanoid/architecture-spec-v1.md"
@@ -206,20 +209,63 @@ def verify_spec_lock(
     return lock
 
 
+def verify_usf_p7_contract(contract_path: Path = DEFAULT_USF_P7_CONTRACT_PATH) -> None:
+    """Valida o contrato USF P7 (`governance/usf-p7-contract.v1.json`) via `agi_validators`."""
+    import agi_validators
+
+    res = agi_validators.validate_usf_p7_contract_file(contract_path)
+    if not res.ok:
+        raise RuntimeError(f"FAIL_CLOSED ({res.code}): " + "; ".join(res.errors))
+
+
+def verify_usf_p7_audit_bundle_file(audit_path: Path) -> None:
+    """Valida um pacote de auditoria USF P7 exportado pela UI em modo fail-closed (AACA/F0.1)."""
+    import agi_validators
+
+    if not audit_path.is_file():
+        raise RuntimeError(f"FAIL_CLOSED: pacote de auditoria USF P7 ausente: {audit_path}")
+    try:
+        payload = load_strict_json(audit_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"FAIL_CLOSED: JSON inválido no pacote USF P7: {exc}") from exc
+    res = agi_validators.validate_usf_p7_audit_bundle(payload)
+    if not res.ok:
+        raise RuntimeError(f"FAIL_CLOSED ({res.code}): " + "; ".join(res.errors))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Valida docs/humanoid/spec.lock.json em modo fail-closed."
+        description="Valida docs/humanoid/spec.lock.json e contratos USF P7 em modo fail-closed."
     )
     parser.add_argument("--spec-lock", type=Path, default=DEFAULT_LOCK_PATH)
     parser.add_argument("--pointer", type=Path, default=DEFAULT_POINTER_PATH)
     parser.add_argument("--manifest", type=Path, default=None)
+    parser.add_argument(
+        "--usf-p7-contract",
+        type=Path,
+        default=None,
+        help="Valida governance/usf-p7-contract.v1.json via agi_validators em modo fail-closed.",
+    )
+    parser.add_argument(
+        "--usf-p7-audit",
+        type=Path,
+        default=None,
+        help="Valida um pacote JSON de auditoria exportado pelo modo USF P7 Studio.",
+    )
     args = parser.parse_args(argv)
     try:
-        lock = verify_spec_lock(args.spec_lock, args.pointer, args.manifest)
-        print(
-            f"OK: spec.lock.json verificado ({lock['canonical_repository']}/"
-            f"{lock['canonical_document_path']} sha256={lock['document_sha256'][:12]})"
-        )
+        if args.usf_p7_contract is not None:
+            verify_usf_p7_contract(args.usf_p7_contract)
+            print(f"OK: contrato USF P7 verificado ({args.usf_p7_contract})")
+        if args.usf_p7_audit is not None:
+            verify_usf_p7_audit_bundle_file(args.usf_p7_audit)
+            print(f"OK: pacote de auditoria USF P7 verificado ({args.usf_p7_audit})")
+        if args.usf_p7_contract is None and args.usf_p7_audit is None:
+            lock = verify_spec_lock(args.spec_lock, args.pointer, args.manifest)
+            print(
+                f"OK: spec.lock.json verificado ({lock['canonical_repository']}/"
+                f"{lock['canonical_document_path']} sha256={lock['document_sha256'][:12]})"
+            )
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1

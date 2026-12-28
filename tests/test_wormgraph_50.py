@@ -376,16 +376,21 @@ def test_neuromorphic_mesh_handles_variable_batch_and_dtype():
 
     # Transição de dtype mantendo B=4 (float32 -> bfloat16) converte estados existentes
     mesh_bf16 = mesh.to(torch.bfloat16)
-    out_bf16_same_b = mesh_bf16(
-        torch.randn(4, cfg.dim, dtype=torch.bfloat16),
-        torch.randn(4, cfg.dim, dtype=torch.bfloat16),
-        src,
-        tgt,
-    )
+    src_bf16 = torch.randn(4, cfg.dim, dtype=torch.bfloat16)
+    tgt_bf16 = torch.randn(4, cfg.dim, dtype=torch.bfloat16)
+    out_bf16_same_b = mesh_bf16(src_bf16, tgt_bf16, src, tgt)
     assert out_bf16_same_b.shape == (4, cfg.dim)
     assert out_bf16_same_b.dtype == torch.bfloat16
     assert mesh_bf16.mem_states[key].dtype == torch.bfloat16
     assert mesh_bf16.syn_states[key].dtype == torch.bfloat16
+
+    # Mudança de device (incluindo tensor meta) realoca estados para o dispositivo da entrada
+    mesh_bf16.mem_states[key] = torch.empty(4, cfg.dim, device="meta", dtype=torch.bfloat16)
+    spike_cpu = mesh_bf16(src_bf16, tgt_bf16, src, tgt)
+    assert spike_cpu.device == torch.device("cpu")
+    assert spike_cpu.dtype == torch.bfloat16
+    assert mesh_bf16.mem_states[key].device == torch.device("cpu")
+    assert mesh_bf16.syn_states[key].device == torch.device("cpu")
 
     # reset_states() limpa estados acumulados
     mesh_bf16.reset_states()
