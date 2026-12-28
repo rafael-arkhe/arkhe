@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkHtmlApp } from "../../../arkhe-ui/scripts/check-seo-onpage.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(PROJECT_ROOT, "..", "..");
 
 const EXPECTED_REPOSITORIES = [
   {
@@ -181,34 +183,140 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
   );
 });
 
-test("index.html and public PWA assets provide complete SEO/PWA metadata in pt-BR", () => {
-  const html = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
-  assert.match(html, /<html\s+lang="pt-BR"/);
-  assert.match(html, /<meta\s+name="viewport"/);
-  assert.match(html, /<meta\s+name="description"/);
-  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"/);
-  assert.match(html, /property="og:title"/);
-  assert.match(html, /property="og:description"/);
-  assert.match(html, /property="og:type"/);
-  assert.match(html, /property="og:url"/);
-  assert.match(html, /property="og:site_name"/);
-  assert.match(html, /name="twitter:card"/);
-  assert.match(html, /name="twitter:title"/);
-  assert.match(html, /name="twitter:description"/);
-  assert.match(html, /<link\s+rel="manifest"\s+href="\/manifest\.webmanifest"/);
-  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"/);
-  assert.match(html, /<meta\s+name="theme-color"/);
-
+test("index.html and public assets satisfy fail-closed SEO on-page and PWA contract in pt-BR", () => {
+  const indexHtmlPath = path.join(PROJECT_ROOT, "index.html");
+  const robotsPath = path.join(PROJECT_ROOT, "public", "robots.txt");
+  const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
   const manifestPath = path.join(PROJECT_ROOT, "public", "manifest.webmanifest");
   const faviconPath = path.join(PROJECT_ROOT, "public", "favicon.svg");
-  assert.ok(fs.existsSync(manifestPath), "public/manifest.webmanifest must exist");
+
+  const seoReport = checkHtmlApp({
+    name: "arkhe-computer",
+    indexHtmlPath,
+    robotsPath,
+    sitemapPath,
+    manifestPath,
+    rootDir: PROJECT_ROOT,
+  });
+
+  assert.equal(
+    seoReport.ok,
+    true,
+    `Falhas de SEO on-page em projects/arkhe-computer: ${seoReport.violations
+      .map((v) => `[${v.code}] ${v.file}: ${v.message}`)
+      .join("; ")}`,
+  );
+
+  const html = fs.readFileSync(indexHtmlPath, "utf8");
+  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"/);
+  assert.match(html, /property="og:url"\s+content="https:\/\/arkhe\.computer\/"/);
+  assert.match(html, /property="og:site_name"/);
+  assert.match(html, /name="twitter:title"/);
+  assert.match(html, /name="twitter:description"/);
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"/);
+  assert.match(html, /<meta\s+name="theme-color"/);
   assert.ok(fs.existsSync(faviconPath), "public/favicon.svg must exist");
+
+  const robots = fs.readFileSync(robotsPath, "utf8");
+  assert.match(robots, /^Sitemap:\s*https:\/\/arkhe\.computer\/sitemap\.xml\s*$/m);
+
+  const sitemap = fs.readFileSync(sitemapPath, "utf8");
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/<\/loc>/);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.lang, "pt-BR");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.display, "standalone");
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0);
+});
+
+test("lighthouserc.json enforces strict CWV and SEO budgets over ./dist", () => {
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  assert.ok(fs.existsSync(lhciPath), "projects/arkhe-computer/lighthouserc.json must exist");
+
+  const config = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  assert.equal(config.ci?.collect?.staticDistDir, "./dist");
+  assert.ok(
+    typeof config.ci?.collect?.settings?.chromeFlags === "string" &&
+      config.ci.collect.settings.chromeFlags.includes("--no-sandbox"),
+    "lighthouserc.json must configure headless Chrome flags with --no-sandbox for CI",
+  );
+
+  const assertions = config.ci?.assert?.assertions;
+  assert.ok(assertions && typeof assertions === "object", "lighthouserc.json must define assertions");
+
+  const lcp = assertions["largest-contentful-paint"];
+  assert.ok(Array.isArray(lcp) && lcp[0] === "error", "LCP assertion must be fail-closed ('error')");
+  assert.ok(
+    typeof lcp[1]?.maxNumericValue === "number" && lcp[1].maxNumericValue <= 2500,
+    "LCP budget must be <= 2500ms",
+  );
+
+  const cls = assertions["cumulative-layout-shift"];
+  assert.ok(Array.isArray(cls) && cls[0] === "error", "CLS assertion must be fail-closed ('error')");
+  assert.ok(
+    typeof cls[1]?.maxNumericValue === "number" && cls[1].maxNumericValue <= 0.1,
+    "CLS budget must be <= 0.1",
+  );
+
+  const fid = assertions["max-potential-fid"];
+  assert.ok(
+    Array.isArray(fid) && fid[0] === "error",
+    "max-potential-fid assertion must be fail-closed ('error')",
+  );
+  assert.ok(
+    typeof fid[1]?.maxNumericValue === "number" && fid[1].maxNumericValue <= 200,
+    "max-potential-fid budget must be <= 200ms",
+  );
+
+  const seo = assertions["categories:seo"];
+  assert.ok(
+    Array.isArray(seo) && seo[0] === "error",
+    "categories:seo assertion must be fail-closed ('error')",
+  );
+  assert.ok(
+    typeof seo[1]?.minScore === "number" && seo[1].minScore >= 0.9,
+    "categories:seo budget must be >= 0.9",
+  );
+});
+
+test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to CI with least privilege and SHA-pinned actions", () => {
+  const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
+  assert.ok(
+    fs.existsSync(workflowPath),
+    ".github/workflows/arkhe-computer-ci.yml must exist",
+  );
+
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(
+    workflow,
+    /['"]?projects\/arkhe-computer\/\*\*['"]?/,
+    "Workflow must filter paths on projects/arkhe-computer/**",
+  );
+  assert.match(
+    workflow,
+    /permissions:\s*\n\s+contents:\s*read/,
+    "Workflow must declare permissions: contents: read",
+  );
+  assert.match(workflow, /^concurrency:/m, "Workflow must declare top-level concurrency");
+  assert.match(workflow, /working-directory:\s*projects\/arkhe-computer/);
+  assert.match(workflow, /\bnpm ci\b/);
+  assert.match(workflow, /\bnpm test\b/);
+  assert.match(workflow, /\bnpm run check:types\b/);
+  assert.match(workflow, /\bnpm run build\b/);
+  assert.match(workflow, /lhci.*autorun/);
+
+  const usesMatches = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
+  assert.ok(usesMatches.length >= 2, "Workflow must use actions/checkout and actions/setup-node");
+  for (const [, target] of usesMatches) {
+    if (!target.startsWith("./")) {
+      assert.match(
+        target,
+        /@[0-9a-f]{40}$/,
+        `External action "${target}" must be pinned to a 40-char commit SHA`,
+      );
+    }
+  }
 });
 
 test("GET /api/overview returns arkhe.overview.v2 with exact 5 connected repos and updated chain gates", async () => {
