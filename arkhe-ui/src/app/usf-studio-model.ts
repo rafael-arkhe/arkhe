@@ -8,9 +8,12 @@
  */
 
 import { createUsfStudioEpistemicRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
+import { sha256Hex } from './ovb-export';
 
 export const USF_STUDIO_CONTRACT_VERSION = 'usf-p7-contract/v1' as const;
 export const USF_AUDIT_BUNDLE_SCHEMA = 'USF-P7-AUDIT-BUNDLE-v1' as const;
+export const USF_ORIGINAL_RC4_SOURCE_STATUS = 'NOT_RECOVERED' as const;
+export const USF_JCS_SPEC_ID = 'RFC-8785-JCS' as const;
 export const USF_RPC_MAX_ENVELOPE_BYTES = 1_048_576 as const;
 export const USF_RPC_MAX_PAYLOAD_BYTES = 786_432 as const;
 export const USF_RPC_REQUIRED_ENVELOPE_FIELDS = Object.freeze([
@@ -321,13 +324,120 @@ export interface UsfStudioAuthorityBanner {
   readonly securityAuthorityLabel: 'Sem autoridade de segurança';
   readonly policyAuthorityId: 'USF-FND-003';
   readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly originalRc4SourceStatus: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
 }
 
 export const USF_AUTHORITY_BANNER: UsfStudioAuthorityBanner = Object.freeze({
   securityAuthorityLabel: 'Sem autoridade de segurança',
   policyAuthorityId: 'USF-FND-003',
   freezeGateStatus: 'NOT_AUTHORIZED',
+  originalRc4SourceStatus: USF_ORIGINAL_RC4_SOURCE_STATUS,
 });
+
+export type UsfNormativeGateId =
+  | 'FREEZE_GATE'
+  | 'USF_FND_003'
+  | 'NO_SECURITY_AUTHORITY'
+  | 'RC4_CANON_NOT_RECOVERED';
+
+export type UsfFilterCategory = UsfNegBucket | UsfXcfSeverity;
+
+export interface UsfNormativeGateMeta {
+  readonly id: UsfNormativeGateId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly invariantText: string;
+}
+
+export const USF_NORMATIVE_GATES: readonly UsfNormativeGateMeta[] = Object.freeze([
+  {
+    id: 'FREEZE_GATE',
+    label: 'Freeze Gate: NOT_AUTHORIZED',
+    shortLabel: 'Freeze Gate',
+    invariantText: 'Freeze Gate: NOT_AUTHORIZED',
+  },
+  {
+    id: 'USF_FND_003',
+    label: 'Autoridade de política: USF-FND-003',
+    shortLabel: 'USF-FND-003',
+    invariantText: 'USF-FND-003',
+  },
+  {
+    id: 'NO_SECURITY_AUTHORITY',
+    label: 'Sem autoridade de segurança',
+    shortLabel: 'Sem autoridade',
+    invariantText: 'Sem autoridade de segurança',
+  },
+  {
+    id: 'RC4_CANON_NOT_RECOVERED',
+    label: 'ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED',
+    shortLabel: 'RC4 NOT_RECOVERED',
+    invariantText: 'ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED',
+  },
+]);
+
+export interface UsfFilterCriteria<TCategory extends string = UsfFilterCategory> {
+  readonly category: 'ALL' | TCategory;
+  readonly normativeGate: 'ALL' | UsfNormativeGateId;
+  readonly search: string;
+}
+
+export interface UsfNegativeVectorDetail extends UsfNegativeVector {
+  readonly normativeGates: readonly UsfNormativeGateId[];
+  readonly policyAuthorityId: 'USF-FND-003';
+  readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly freezeGateImpact: 'BLOCKS_FREEZE' | 'CONFORMANCE_GATE';
+  readonly originalRc4SourceStatus: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
+  readonly relatedXcfIds: readonly string[];
+  readonly canonicalSpecRef: string;
+  readonly remediationGuidance: string;
+}
+
+export interface UsfXcfFindingDetail extends UsfXcfFinding {
+  readonly normativeGates: readonly UsfNormativeGateId[];
+  readonly policyAuthorityId: 'USF-FND-003';
+  readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly freezeGateImpact: 'BLOCKS_FREEZE' | 'REQUIRED_BEFORE_RELEASE';
+  readonly originalRc4SourceStatus: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
+  readonly relatedNegIds: readonly string[];
+  readonly reviewed: boolean;
+}
+
+export type UsfInspectionDetail =
+  | { readonly kind: 'NEG'; readonly detail: UsfNegativeVectorDetail }
+  | { readonly kind: 'XCF'; readonly detail: UsfXcfFindingDetail };
+
+export interface UsfJcsExportValidationIssue {
+  readonly code: string;
+  readonly field: string;
+  readonly message: string;
+}
+
+export interface UsfJcsExportSuccess {
+  readonly ok: true;
+  readonly blocked: false;
+  readonly rfc: typeof USF_JCS_SPEC_ID;
+  readonly canonicalJson: string;
+  readonly sha256Hex: string;
+  readonly byteLength: number;
+  readonly filename: string;
+}
+
+export interface UsfJcsExportBlocked {
+  readonly ok: false;
+  readonly blocked: true;
+  readonly rfc: typeof USF_JCS_SPEC_ID;
+  readonly reason: string;
+  readonly issues: readonly UsfJcsExportValidationIssue[];
+}
+
+export type UsfJcsExportResult = UsfJcsExportSuccess | UsfJcsExportBlocked;
+
+export interface UsfJcsExporter {
+  readonly rfc: typeof USF_JCS_SPEC_ID;
+  readonly validateContract: (bundle: unknown) => readonly UsfJcsExportValidationIssue[];
+  readonly exportCanonicalJson: (bundle: unknown, filename?: string) => UsfJcsExportResult;
+}
 
 export interface UsfViewMeta {
   readonly id: UsfViewId;
@@ -1889,30 +1999,27 @@ export const USF_XCF_FINDINGS: readonly UsfXcfFinding[] = [
 ];
 
 export function buildXcfExportJson(reviewedIds: ReadonlySet<string>): string {
-  return JSON.stringify(
-    {
-      schema: 'USF-XCF-REVIEW-v0.1',
-      freeze_gate: USF_AUTHORITY_BANNER.freezeGateStatus,
-      policy_authority: USF_AUTHORITY_BANNER.policyAuthorityId,
-      ui_security_authority: USF_AUTHORITY_BANNER.securityAuthorityLabel,
-      summary: {
-        total: USF_XCF_FINDINGS.length,
-        blockers: USF_XCF_FINDINGS.filter((f) => f.severity === 'BLOCKER').length,
-        majors: USF_XCF_FINDINGS.filter((f) => f.severity === 'MAJOR').length,
-        reviewed_count: reviewedIds.size,
-      },
-      findings: USF_XCF_FINDINGS.map((f) => ({
-        id: f.id,
-        severity: f.severity,
-        domains: f.domains,
-        title: f.title,
-        reviewed: reviewedIds.has(f.id),
-        derived_tests: f.tests,
-      })),
+  return canonicalizeRfc8785Jcs({
+    schema: 'USF-XCF-REVIEW-v0.1',
+    freeze_gate: USF_AUTHORITY_BANNER.freezeGateStatus,
+    policy_authority: USF_AUTHORITY_BANNER.policyAuthorityId,
+    ui_security_authority: USF_AUTHORITY_BANNER.securityAuthorityLabel,
+    original_rc4_source_127ed848: USF_AUTHORITY_BANNER.originalRc4SourceStatus,
+    summary: {
+      total: USF_XCF_FINDINGS.length,
+      blockers: USF_XCF_FINDINGS.filter((f) => f.severity === 'BLOCKER').length,
+      majors: USF_XCF_FINDINGS.filter((f) => f.severity === 'MAJOR').length,
+      reviewed_count: reviewedIds.size,
     },
-    null,
-    2,
-  );
+    findings: USF_XCF_FINDINGS.map((f) => ({
+      id: f.id,
+      severity: f.severity,
+      domains: f.domains,
+      title: f.title,
+      reviewed: reviewedIds.has(f.id),
+      derived_tests: f.tests,
+    })),
+  });
 }
 
 export const USF_PRINCIPALS_MATRIX: readonly UsfPrincipalMatrixRow[] = [
@@ -2471,6 +2578,7 @@ export interface UsfStudioAuditBundle {
     readonly security_authority_label: 'Sem autoridade de segurança';
     readonly policy_authority_id: 'USF-FND-003';
     readonly freeze_gate_status: 'NOT_AUTHORIZED';
+    readonly original_rc4_source_127ed848: typeof USF_ORIGINAL_RC4_SOURCE_STATUS;
   };
   readonly active_view: UsfViewId;
   readonly epistemic_tau: EpistemicTauRecord;
@@ -2572,6 +2680,7 @@ export function buildUsfStudioAuditBundle(params: {
       security_authority_label: USF_AUTHORITY_BANNER.securityAuthorityLabel,
       policy_authority_id: USF_AUTHORITY_BANNER.policyAuthorityId,
       freeze_gate_status: USF_AUTHORITY_BANNER.freezeGateStatus,
+      original_rc4_source_127ed848: USF_AUTHORITY_BANNER.originalRc4SourceStatus,
     },
     active_view: params.activeView,
     epistemic_tau: epistemicTau,
@@ -2591,3 +2700,506 @@ export function buildUsfStudioAuditBundle(params: {
     },
   };
 }
+
+const NEG_FREEZE_BLOCKER_IDS: ReadonlySet<string> = new Set([
+  'NEG-017',
+  'NEG-024',
+  'NEG-028',
+  'NEG-029',
+  'NEG-030',
+  'NEG-031',
+  'NEG-032',
+]);
+
+const NEG_TO_XCF_LINKS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'NEG-001': ['XCF-001'],
+  'NEG-002': ['XCF-001'],
+  'NEG-003': ['XCF-008'],
+  'NEG-005': ['XCF-007', 'XCF-008'],
+  'NEG-006': ['XCF-007'],
+  'NEG-007': ['XCF-008'],
+  'NEG-008': ['XCF-008'],
+  'NEG-009': ['XCF-008'],
+  'NEG-011': ['XCF-005'],
+  'NEG-012': ['XCF-003'],
+  'NEG-013': ['XCF-003'],
+  'NEG-016': ['XCF-002'],
+  'NEG-017': ['XCF-004', 'XCF-009'],
+  'NEG-018': ['XCF-009'],
+  'NEG-024': ['XCF-003'],
+  'NEG-028': ['XCF-002'],
+  'NEG-029': ['XCF-008'],
+  'NEG-030': ['XCF-002'],
+  'NEG-031': ['XCF-006'],
+  'NEG-032': ['XCF-009'],
+  'NEG-034': ['XCF-005'],
+});
+
+const XCF_TO_NEG_LINKS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'XCF-001': ['NEG-001', 'NEG-002', 'NEG-014', 'NEG-015'],
+  'XCF-002': ['NEG-016', 'NEG-028', 'NEG-030'],
+  'XCF-003': ['NEG-012', 'NEG-013', 'NEG-024'],
+  'XCF-004': ['NEG-017'],
+  'XCF-005': ['NEG-011', 'NEG-034'],
+  'XCF-006': ['NEG-031'],
+  'XCF-007': ['NEG-005', 'NEG-006'],
+  'XCF-008': ['NEG-003', 'NEG-007', 'NEG-008', 'NEG-009', 'NEG-029'],
+  'XCF-009': ['NEG-017', 'NEG-018', 'NEG-032'],
+});
+
+const NEG_BUCKET_SPEC_REF: Readonly<Record<UsfNegBucket, string>> = Object.freeze({
+  TRUST_POLICY: 'USF-UCC-TESTPLAN §4.4 · Trust & Policy (USF-FND-003)',
+  RPC_ID: 'USF-RPC/1 §3 · Identidade, Replay e Idempotência (RPC-001..016)',
+  EXEC_ISO: 'USF-EXEC-002 §2 · Confinamento e Isolamento (13 Dimensões)',
+  EVD_ART: 'FS-ADR-004/005 · Integridade SHA-256, Evidências WORM e RC4 Canon',
+  DEP_HOST: 'Invariante I5 · DAG Acíclico, Independência C5 e Fronteira UI',
+});
+
+const NEG_BUCKET_REMEDIATION: Readonly<Record<UsfNegBucket, string>> = Object.freeze({
+  TRUST_POLICY:
+    'Recusar autorização em modo fail-closed no motor USF-FND-003 e exigir assinatura híbrida válida sem delegação implícita.',
+  RPC_ID:
+    'Rejeitar envelope fora do contrato USF-RPC/1, registrar nonce/idempotency_key e reconciliar antes de qualquer nova tentativa.',
+  EXEC_ISO:
+    'Manter confinamento estrito em USF-EXEC-002, registrar violação em evidência WORM e bloquear promoção em estado UNKNOWN.',
+  EVD_ART:
+    'Bloquear promoção de artefato ou evidência divergente, preservar estado ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED e exigir prova verificável.',
+  DEP_HOST:
+    'Impedir ciclos sem perfil de bootstrap aprovado, separar executor de verificador independente e preservar Sem autoridade de segurança na UI.',
+});
+
+/**
+ * Mapeia os portões normativos associados a um vetor negativo (`NEG-001..035`).
+ */
+export function resolveNegativeVectorNormativeGates(
+  vector: UsfNegativeVector,
+): readonly UsfNormativeGateId[] {
+  const gates = new Set<UsfNormativeGateId>();
+  if (NEG_FREEZE_BLOCKER_IDS.has(vector.id)) {
+    gates.add('FREEZE_GATE');
+  }
+  if (vector.bucket === 'TRUST_POLICY' || vector.bucket === 'RPC_ID') {
+    gates.add('USF_FND_003');
+  }
+  if (
+    vector.bucket === 'DEP_HOST' ||
+    vector.id === 'NEG-003' ||
+    vector.id === 'NEG-029' ||
+    vector.id === 'NEG-031'
+  ) {
+    gates.add('NO_SECURITY_AUTHORITY');
+  }
+  if (
+    vector.bucket === 'EVD_ART' ||
+    vector.id === 'NEG-004' ||
+    vector.id === 'NEG-021' ||
+    vector.id === 'NEG-030'
+  ) {
+    gates.add('RC4_CANON_NOT_RECOVERED');
+  }
+  if (gates.size === 0) {
+    gates.add('USF_FND_003');
+  }
+  return [...gates];
+}
+
+/**
+ * Resolve o modelo completo de inspeção detalhada para um vetor negativo (`NEG`).
+ */
+export function resolveNegativeVectorDetail(vector: UsfNegativeVector): UsfNegativeVectorDetail {
+  const normativeGates = resolveNegativeVectorNormativeGates(vector);
+  return {
+    ...vector,
+    normativeGates,
+    policyAuthorityId: USF_AUTHORITY_BANNER.policyAuthorityId,
+    freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
+    freezeGateImpact: normativeGates.includes('FREEZE_GATE') ? 'BLOCKS_FREEZE' : 'CONFORMANCE_GATE',
+    originalRc4SourceStatus: USF_AUTHORITY_BANNER.originalRc4SourceStatus,
+    relatedXcfIds: NEG_TO_XCF_LINKS[vector.id] ?? [],
+    canonicalSpecRef: NEG_BUCKET_SPEC_REF[vector.bucket],
+    remediationGuidance: NEG_BUCKET_REMEDIATION[vector.bucket],
+  };
+}
+
+/**
+ * Mapeia os portões normativos associados a um achado de consistência cruzada (`XCF-001..009`).
+ */
+export function resolveXcfNormativeGates(finding: UsfXcfFinding): readonly UsfNormativeGateId[] {
+  const gates = new Set<UsfNormativeGateId>();
+  if (finding.severity === 'BLOCKER') {
+    gates.add('FREEZE_GATE');
+  }
+  if (
+    finding.id === 'XCF-001' ||
+    finding.id === 'XCF-005' ||
+    finding.id === 'XCF-007' ||
+    finding.id === 'XCF-008'
+  ) {
+    gates.add('USF_FND_003');
+  }
+  if (finding.id === 'XCF-006' || finding.id === 'XCF-008' || finding.id === 'XCF-009') {
+    gates.add('NO_SECURITY_AUTHORITY');
+  }
+  if (
+    finding.id === 'XCF-002' ||
+    finding.id === 'XCF-003' ||
+    finding.id === 'XCF-004' ||
+    finding.id === 'XCF-007'
+  ) {
+    gates.add('RC4_CANON_NOT_RECOVERED');
+  }
+  if (gates.size === 0) {
+    gates.add('USF_FND_003');
+  }
+  return [...gates];
+}
+
+/**
+ * Resolve o modelo completo de inspeção detalhada para um achado `XCF`.
+ */
+export function resolveXcfFindingDetail(
+  finding: UsfXcfFinding,
+  reviewedIds: ReadonlySet<string>,
+): UsfXcfFindingDetail {
+  return {
+    ...finding,
+    normativeGates: resolveXcfNormativeGates(finding),
+    policyAuthorityId: USF_AUTHORITY_BANNER.policyAuthorityId,
+    freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
+    freezeGateImpact: finding.severity === 'BLOCKER' ? 'BLOCKS_FREEZE' : 'REQUIRED_BEFORE_RELEASE',
+    originalRc4SourceStatus: USF_AUTHORITY_BANNER.originalRc4SourceStatus,
+    relatedNegIds: XCF_TO_NEG_LINKS[finding.id] ?? [],
+    reviewed: reviewedIds.has(finding.id),
+  };
+}
+
+/**
+ * Filtra vetores negativos (`NEG-001..035`) por categoria (`bucket`), portão normativo e busca textual.
+ */
+export function filterNegativeVectors(
+  vectors: readonly UsfNegativeVector[],
+  criteria: UsfFilterCriteria<UsfNegBucket>,
+): readonly UsfNegativeVector[] {
+  const query = criteria.search.trim().toLowerCase();
+  return vectors.filter((vec) => {
+    if (criteria.category !== 'ALL' && vec.bucket !== criteria.category) {
+      return false;
+    }
+    if (criteria.normativeGate !== 'ALL') {
+      const gates = resolveNegativeVectorNormativeGates(vec);
+      if (!gates.includes(criteria.normativeGate)) {
+        return false;
+      }
+    }
+    if (!query) return true;
+    return (
+      vec.id.toLowerCase().includes(query) ||
+      vec.group.toLowerCase().includes(query) ||
+      vec.description.toLowerCase().includes(query) ||
+      vec.expected.toLowerCase().includes(query)
+    );
+  });
+}
+
+/**
+ * Filtra achados `XCF-001..009` por categoria (`severity`), portão normativo e busca textual.
+ */
+export function filterXcfFindings(
+  findings: readonly UsfXcfFinding[],
+  criteria: UsfFilterCriteria<UsfXcfSeverity>,
+): readonly UsfXcfFinding[] {
+  const query = criteria.search.trim().toLowerCase();
+  return findings.filter((item) => {
+    if (criteria.category !== 'ALL' && item.severity !== criteria.category) {
+      return false;
+    }
+    if (criteria.normativeGate !== 'ALL') {
+      const gates = resolveXcfNormativeGates(item);
+      if (!gates.includes(criteria.normativeGate)) {
+        return false;
+      }
+    }
+    if (!query) return true;
+    return (
+      item.id.toLowerCase().includes(query) ||
+      item.title.toLowerCase().includes(query) ||
+      item.domains.toLowerCase().includes(query) ||
+      item.risk.toLowerCase().includes(query) ||
+      item.tests.join(' ').toLowerCase().includes(query)
+    );
+  });
+}
+
+function compareUtf16CodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function serializeJcsNode(value: unknown, seen: Set<object>): string {
+  if (value === null) return 'null';
+  const kind = typeof value;
+  if (kind === 'boolean') return value ? 'true' : 'false';
+  if (kind === 'string') return JSON.stringify(value);
+  if (kind === 'number') {
+    const num = value as number;
+    if (!Number.isFinite(num)) {
+      throw new Error(
+        `Número não finito rejeitado pela serialização RFC 8785 JCS (${String(num)}).`,
+      );
+    }
+    return Object.is(num, -0) ? '0' : JSON.stringify(num);
+  }
+  if (kind !== 'object') {
+    throw new Error(`Tipo não serializável em RFC 8785 JCS (${kind}).`);
+  }
+
+  const obj = value as object;
+  if (seen.has(obj)) {
+    throw new Error('Referência circular detectada durante serialização RFC 8785 JCS.');
+  }
+  seen.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      const items = obj.map((item) => (item === undefined ? 'null' : serializeJcsNode(item, seen)));
+      return `[${items.join(',')}]`;
+    }
+
+    const record = obj as Record<string, unknown>;
+    const sortedKeys = Object.keys(record).sort(compareUtf16CodeUnits);
+    const pairs: string[] = [];
+    for (const key of sortedKeys) {
+      const entry = record[key];
+      if (entry === undefined) continue;
+      pairs.push(`${JSON.stringify(key)}:${serializeJcsNode(entry, seen)}`);
+    }
+    return `{${pairs.join(',')}}`;
+  } finally {
+    seen.delete(obj);
+  }
+}
+
+/**
+ * Serializa um valor JSON conforme **RFC 8785 (JSON Canonicalization Scheme — JCS)** em modo fail-closed.
+ * Ordena chaves por unidades de código UTF-16, normaliza `-0` para `0`, remove espaços extras
+ * e rejeita números não finitos, tipos inválidos ou referências circulares.
+ */
+export function canonicalizeRfc8785Jcs(value: unknown): string {
+  return serializeJcsNode(value, new Set<object>());
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Valida em modo fail-closed o contrato do snapshot/pacote de auditoria USF P7 antes da exportação JCS.
+ */
+export function validateUsfAuditBundleContract(
+  bundle: unknown,
+): readonly UsfJcsExportValidationIssue[] {
+  const issues: UsfJcsExportValidationIssue[] = [];
+  if (!isPlainRecord(bundle)) {
+    return [
+      {
+        code: 'CONTRACT_INVALID_ROOT',
+        field: '$',
+        message: 'Snapshot/pacote de auditoria ausente ou não é um objeto JSON válido.',
+      },
+    ];
+  }
+
+  if (bundle.schema !== USF_AUDIT_BUNDLE_SCHEMA) {
+    issues.push({
+      code: 'CONTRACT_SCHEMA_MISMATCH',
+      field: 'schema',
+      message: `Schema esperado: ${USF_AUDIT_BUNDLE_SCHEMA}.`,
+    });
+  }
+
+  if (bundle.contract_version !== USF_STUDIO_CONTRACT_VERSION) {
+    issues.push({
+      code: 'CONTRACT_VERSION_MISMATCH',
+      field: 'contract_version',
+      message: `Versão de contrato esperada: ${USF_STUDIO_CONTRACT_VERSION}.`,
+    });
+  }
+
+  const banner = bundle.authority_banner;
+  if (!isPlainRecord(banner)) {
+    issues.push({
+      code: 'AUTHORITY_BANNER_MISSING',
+      field: 'authority_banner',
+      message: 'Bloco authority_banner obrigatório ausente no snapshot.',
+    });
+  } else {
+    if (banner.security_authority_label !== USF_AUTHORITY_BANNER.securityAuthorityLabel) {
+      issues.push({
+        code: 'NORMATIVE_GATE_NO_SECURITY_AUTHORITY',
+        field: 'authority_banner.security_authority_label',
+        message: 'Portão obrigatório violado: "Sem autoridade de segurança" ausente ou alterado.',
+      });
+    }
+    if (banner.policy_authority_id !== USF_AUTHORITY_BANNER.policyAuthorityId) {
+      issues.push({
+        code: 'NORMATIVE_GATE_POLICY_ENGINE',
+        field: 'authority_banner.policy_authority_id',
+        message: 'Portão obrigatório violado: autoridade de política deve ser USF-FND-003.',
+      });
+    }
+    if (banner.freeze_gate_status !== USF_AUTHORITY_BANNER.freezeGateStatus) {
+      issues.push({
+        code: 'NORMATIVE_GATE_FREEZE_GATE',
+        field: 'authority_banner.freeze_gate_status',
+        message: 'Portão obrigatório violado: Freeze Gate deve permanecer NOT_AUTHORIZED.',
+      });
+    }
+    if (banner.original_rc4_source_127ed848 !== USF_ORIGINAL_RC4_SOURCE_STATUS) {
+      issues.push({
+        code: 'NORMATIVE_GATE_RC4_SOURCE',
+        field: 'authority_banner.original_rc4_source_127ed848',
+        message:
+          'Portão obrigatório violado: ORIGINAL_RC4_SOURCE_127ED848 deve permanecer NOT_RECOVERED.',
+      });
+    }
+  }
+
+  const catalogSummary = bundle.catalog_summary;
+  if (!isPlainRecord(catalogSummary)) {
+    issues.push({
+      code: 'CATALOG_SUMMARY_MISSING',
+      field: 'catalog_summary',
+      message: 'Resumo do catálogo (catalog_summary) ausente no snapshot.',
+    });
+  } else {
+    if (catalogSummary.acyclic !== true) {
+      issues.push({
+        code: 'CATALOG_CYCLE_VIOLATION',
+        field: 'catalog_summary.acyclic',
+        message: 'Invariante I5 violada: o grafo de dependências deve ser acíclico.',
+      });
+    }
+    if (catalogSummary.lab_count !== USF_LABS_CATALOG.length) {
+      issues.push({
+        code: 'CATALOG_LAB_COUNT_MISMATCH',
+        field: 'catalog_summary.lab_count',
+        message: `Contagem de laboratórios inválida (esperado: ${USF_LABS_CATALOG.length}).`,
+      });
+    }
+  }
+
+  const conformance = bundle.conformance_report;
+  if (!isPlainRecord(conformance)) {
+    issues.push({
+      code: 'CONFORMANCE_REPORT_MISSING',
+      field: 'conformance_report',
+      message: 'Relatório de conformidade (conformance_report) ausente no snapshot.',
+    });
+  } else {
+    const notRunTests = Array.isArray(conformance.not_run_tests) ? conformance.not_run_tests : null;
+    if (!notRunTests) {
+      issues.push({
+        code: 'CONFORMANCE_NOT_RUN_INVALID',
+        field: 'conformance_report.not_run_tests',
+        message: 'Lista not_run_tests ausente ou inválida em conformance_report.',
+      });
+    } else if (notRunTests.length > 0 && conformance.verdict === 'CONFORMANT (PASS)') {
+      issues.push({
+        code: 'CONFORMANCE_FORGED_PASS',
+        field: 'conformance_report.verdict',
+        message:
+          'Violação NEG-030: veredicto CONFORMANT (PASS) proibido enquanto houver testes NOT_RUN.',
+      });
+    }
+  }
+
+  const epistemic = bundle.epistemic_tau;
+  if (!isPlainRecord(epistemic)) {
+    issues.push({
+      code: 'EPISTEMIC_TAU_MISSING',
+      field: 'epistemic_tau',
+      message: 'Registro epistêmico τ (epistemic_tau) ausente no snapshot.',
+    });
+  } else if (epistemic.state === 'VERIFICADO') {
+    issues.push({
+      code: 'EPISTEMIC_TAU_FORGED_VERIFIED',
+      field: 'epistemic_tau.state',
+      message: 'Estado epistêmico VERIFICADO proibido com Freeze Gate: NOT_AUTHORIZED.',
+    });
+  }
+
+  const xcfReview = bundle.xcf_review;
+  if (!isPlainRecord(xcfReview)) {
+    issues.push({
+      code: 'XCF_REVIEW_MISSING',
+      field: 'xcf_review',
+      message: 'Resumo de revisão XCF (xcf_review) ausente no snapshot.',
+    });
+  } else if (
+    xcfReview.total !== USF_XCF_FINDINGS.length ||
+    typeof xcfReview.blockers !== 'number' ||
+    xcfReview.blockers < 4
+  ) {
+    issues.push({
+      code: 'XCF_REVIEW_CONTRACT_INVALID',
+      field: 'xcf_review',
+      message: `Resumo XCF inválido (esperado total=${USF_XCF_FINDINGS.length} e blockers>=4).`,
+    });
+  }
+
+  return issues;
+}
+
+/**
+ * Exporta o snapshot/pacote USF P7 em JSON determinístico **RFC 8785 JCS** em modo *fail-closed*.
+ * Bloqueia a exportação sempre que o contrato normativo ou a serialização JCS falhar.
+ */
+export function exportUsfBundleRfc8785Jcs(
+  bundle: unknown,
+  filename = 'usf-p7-audit-bundle.jcs.json',
+): UsfJcsExportResult {
+  const issues = validateUsfAuditBundleContract(bundle);
+  if (issues.length > 0) {
+    return {
+      ok: false,
+      blocked: true,
+      rfc: USF_JCS_SPEC_ID,
+      reason: `Exportação RFC 8785 JCS bloqueada em modo fail-closed (${issues.length} violação(ões) de contrato).`,
+      issues,
+    };
+  }
+
+  try {
+    const canonicalJson = canonicalizeRfc8785Jcs(bundle);
+    const byteLength = new TextEncoder().encode(canonicalJson).byteLength;
+    return {
+      ok: true,
+      blocked: false,
+      rfc: USF_JCS_SPEC_ID,
+      canonicalJson,
+      sha256Hex: sha256Hex(canonicalJson),
+      byteLength,
+      filename,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      blocked: true,
+      rfc: USF_JCS_SPEC_ID,
+      reason: `Exportação RFC 8785 JCS bloqueada por falha de serialização: ${message}`,
+      issues: [
+        {
+          code: 'JCS_SERIALIZATION_ERROR',
+          field: '$',
+          message,
+        },
+      ],
+    };
+  }
+}
+
+export const USF_JCS_EXPORTER: UsfJcsExporter = Object.freeze({
+  rfc: USF_JCS_SPEC_ID,
+  validateContract: validateUsfAuditBundleContract,
+  exportCanonicalJson: exportUsfBundleRfc8785Jcs,
+});
