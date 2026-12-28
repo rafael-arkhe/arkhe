@@ -1096,4 +1096,122 @@ mod tests {
 
         sentinel.abort();
     }
+
+    #[tokio::test]
+    async fn browser_egress_ignores_env_proxy_and_blocks_private_targets() {
+        use std::ffi::OsString;
+        use std::io::Write as _;
+        use std::net::TcpListener as StdTcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        static PROXY_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            _lock: tokio::sync::MutexGuard<'static, ()>,
+            saved: Vec<(&'static str, Option<OsString>)>,
+        }
+
+        impl ProxyEnvGuard {
+            async fn set(proxy_url: &str) -> Self {
+                let lock = PROXY_ENV_LOCK.lock().await;
+                const KEYS: [&str; 8] = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var_os(k)))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                for k in ["NO_PROXY", "no_proxy"] {
+                    std::env::remove_var(k);
+                }
+                Self { _lock: lock, saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("configurar proxy sentinela nonblocking");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            let body = "<html><head><title>Proxy Hijack</title></head><body>leaked</body></html>";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}")).await;
+
+        let cfg = BrowserSandboxConfig::new(vec!["example.invalid".to_string()], 2, 2_000)
+            .expect("config válida");
+        let manager = BrowserSandboxManager::new(cfg).expect("gerenciador válido");
+
+        let outcome = manager
+            .navigate(BrowserNavigateArgs {
+                session_id: "sess-proxy-bypass".to_string(),
+                url: "http://example.invalid/secret".to_string(),
+            })
+            .await;
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            !outcome.ran(),
+            "BrowserSandboxManager deve falhar fechado em vez de contornar SafeEgressResolver via proxy: {}",
+            outcome.value()
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "BrowserSandboxManager não deve rotear requisições pelo proxy de ambiente (HTTP_PROXY/HTTPS_PROXY)"
+        );
+    }
 }
