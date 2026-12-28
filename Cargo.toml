@@ -181,7 +181,8 @@ nalgebra = { version = "0.33", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
 # Crates canônicos compartilhados consolidados em rafael-arkhe/arkhe-chain (fixados por SHA)
 arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8", default-features = false, features = ["ring"] }
-arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "230d672c33345c74e6629334532247ffc350f3b6" }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8" }
+arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8" }
 # Ponte Lean 4 ABI v2 (propriedade canônica consolidada em rafael-arkhe/arkhe)
 arkhe-agi-lean-bridge = { path = "safe-core-monorepo/crates/arkhe-agi-lean-bridge", version = "0.1.0" }
 
@@ -211,3 +212,8 @@ panic = "abort"
 # mantendo a versão 0.6.0 compatível.
 [patch.crates-io]
 hardy-bpv7 = { git = "https://github.com/ricktaylor/hardy.git", rev = "805a8e154489f19555123516748c951254c1d3ca" }
+
+# Redireciona referências Git transitivas de `arkhe-mmr` (via `arkhe-core` em `arkhe-chain`)
+# para o membro local do workspace, eliminando compilação duplicada de `arkhe-mmr`.
+[patch."https://github.com/rafael-arkhe/arkhe"]
+arkhe-mmr = { path = "safe-core-monorepo/crates/arkhe-mmr" }
