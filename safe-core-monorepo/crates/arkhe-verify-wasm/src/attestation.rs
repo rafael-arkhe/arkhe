@@ -78,6 +78,7 @@ pub const ATTESTATION_DOMAIN_V2_PQC: &[u8] = b"arkhe-attestation/v2-pqc";
 /// Prova de consistência opcional anexada a uma atestação, ligando uma raiz
 /// anterior ancorada (`previous_tree_size`, `previous_root_hex`) à raiz atual.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttestationConsistencyProof {
     /// Tamanho da árvore no checkpoint anterior.
     pub previous_tree_size: u64,
@@ -131,6 +132,7 @@ pub struct Attestation {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawAttestation {
     #[serde(default)]
     suite: CryptoSuite,
@@ -1471,5 +1473,75 @@ mod tests {
         let err = report.error.expect("causa de downgrade de suíte");
         assert!(err.starts_with("set:"));
         assert!(err.contains("v2-pqc"));
+    }
+
+    #[test]
+    fn attestation_rejects_unknown_fields_fail_closed() {
+        let fixture = valid_fixture();
+        let trust_root = trust_root_of(&fixture);
+
+        // 1. Campo desconhecido na raiz (`RawAttestation`).
+        let top_level_extra =
+            with_field(&fixture.json, "unexpected_field", serde_json::json!(true));
+        let report = verify_attestation_inner(&top_level_extra, &trust_root);
+        assert!(!report.ok);
+        assert!(report
+            .error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("unknown field")));
+        assert!(matches!(
+            attestation_subject_of(&top_level_extra),
+            Err(VerifyError::InvalidJson(_))
+        ));
+
+        // 2. Campo desconhecido em `WitnessJson`.
+        let mut witness_extra: serde_json::Value =
+            serde_json::from_str(&fixture.json).expect("parse");
+        witness_extra["witnesses"][0]["unexpected_field"] = serde_json::json!(true);
+        let report = verify_attestation_inner(&witness_extra.to_string(), &trust_root);
+        assert!(!report.ok);
+        assert!(report
+            .error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("unknown field")));
+
+        // 3. Campo desconhecido em `AttestationConsistencyProof`.
+        let consistency_extra = with_field(
+            &fixture.json,
+            "consistency_proof",
+            serde_json::json!({
+                "previous_tree_size": 1,
+                "previous_root_hex": "00".repeat(32),
+                "proof_hex": "",
+                "unexpected_field": true
+            }),
+        );
+        let report = verify_attestation_inner(&consistency_extra, &trust_root);
+        assert!(!report.ok);
+        assert!(report
+            .error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("unknown field")));
+
+        // 4. Campo desconhecido em `RekorSetInput`.
+        let rekor_set_extra = with_field(
+            &fixture.json,
+            "rekor_set",
+            serde_json::json!({
+                "body": "aGVsbG8=",
+                "integrated_time": 1_700_000_000u64,
+                "log_id": "abcd",
+                "log_index": 2,
+                "signed_entry_timestamp_b64": "AAAA",
+                "log_public_key_hex": public_hex(1),
+                "unexpected_field": true
+            }),
+        );
+        let report = verify_attestation_inner(&rekor_set_extra, &trust_root);
+        assert!(!report.ok);
+        assert!(report
+            .error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("unknown field")));
     }
 }
