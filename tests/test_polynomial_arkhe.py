@@ -2,7 +2,7 @@
 
 import sys
 
-sys.path.insert(0, "substrates/960-arkhe-stack")
+sys.path.insert(0, "lib")
 import numpy as np
 from polynomial_arkhe import PolynomialArkhe, build_canonical_polynomial
 
@@ -76,3 +76,38 @@ def test_canonical_build_large():
     pa = build_canonical_polynomial(max_substrate=960, cross_link_density=0.001)
     assert pa.N == 960
     assert len(pa.eigenvalues) == 960
+
+
+def test_canonical_960_no_inf_and_finite_equation():
+    pa = build_canonical_polynomial(max_substrate=960, cross_link_density=0.1, seed=42)
+    assert pa.N == 960
+    assert np.all(np.isfinite(pa.eigenvalues))
+    coeffs = pa.coefficients
+    assert coeffs is None or np.all(np.isfinite(coeffs))
+    eq = pa.polynomial_equation()
+    assert "=" in eq
+    assert "inf" not in eq.lower()
+    assert "nan" not in eq.lower()
+
+
+def test_arkhe_unsorted_substrate_ids():
+    A = np.diag([10.0, 2.0, 5.0])
+    pa = PolynomialArkhe(A, [10, 2, 5])
+    assert abs(pa.Arkhe(10) - 10.0) < 1e-9
+    assert abs(pa.Arkhe(2) - 2.0) < 1e-9
+    assert abs(pa.Arkhe(5) - 5.0) < 1e-9
+
+
+def test_build_canonical_polynomial_does_not_mutate_global_rng():
+    np.random.seed(12345)
+    expected = np.random.random()
+
+    np.random.seed(12345)
+    pa1 = build_canonical_polynomial(max_substrate=10, cross_link_density=0.2, seed=42)
+    actual = np.random.random()
+
+    assert actual == expected
+
+    pa2 = build_canonical_polynomial(max_substrate=10, cross_link_density=0.2, seed=42)
+    assert np.array_equal(pa1.A, pa2.A)
+    assert np.array_equal(pa1.eigenvalues, pa2.eigenvalues)
