@@ -142,13 +142,13 @@ class TestSymplecticIntegrator:
             is symplectic_verlet.stormer_verlet_step
         )
 
-        mass = np.array([0.5, 1.5, 2.0, 3.0, 0.25, 4.0, 2.5])
+        mass = np.array([1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0])
         integrator = SymplecticIntegrator(dt=0.005, damping=0.0)
-        state = AgentState(q=np.array([0.75, 0.8, 0.7, 0.85, 0.72, 0.78, 0.82]))
+        state = AgentState(q=np.array([0.25, 0.3, 0.35, 0.2, 0.4, 0.28, 0.32]))
         momentum = Momentum(p=np.array([0.05, -0.04, 0.06, -0.03, 0.02, -0.05, 0.04]), mass=mass)
 
         energies = [Hamiltonian(state, momentum).energy()]
-        for _ in range(400):
+        for _ in range(250):
             state, momentum = integrator.step(state, momentum)
             assert np.all(np.abs(state.q) < 1.0)
             energies.append(Hamiltonian(state, momentum).energy())
@@ -156,7 +156,7 @@ class TestSymplecticIntegrator:
         energies_arr = np.asarray(energies, dtype=float)
         assert np.all(np.isfinite(energies_arr))
         max_rel_err = float(np.max(np.abs(energies_arr - energies_arr[0])) / abs(energies_arr[0]))
-        assert max_rel_err < 1e-3
+        assert max_rel_err < 1e-4
 
 
 class TestTrainingTrajectory:

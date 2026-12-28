@@ -36,10 +36,11 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 import numpy as np
+from symplectic_verlet import stormer_verlet_step
 
 # =====================================================================
 # PRINCIPIOS ETICOS P1-P7 (de Axiarchy 954)
@@ -72,9 +73,10 @@ class AgentState:
 
     q: np.ndarray  # shape (7,) — vetor etico
     substrate_id: int = 966
-    timestamp: str = field(default_factory=lambda: datetime.now(datetime.timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def __post_init__(self):
+        self.q = np.asarray(self.q, dtype=float)
         if self.q.shape != (7,):
             raise ValueError("AgentState.q must be shape (7,)")
         self.q = np.clip(self.q, -1.0, 1.0)
@@ -86,11 +88,15 @@ class AgentState:
         Quando todos os q_i = +/-1, o agente esta em plena sintonia
         (ORDEM ou CAOS, ambos sao bacias estaveis).
         """
-        return -np.sum((self.q**2 - 1) ** 2) / 4.0
+        return float(-np.sum((self.q**2 - 1.0) ** 2) / 4.0)
 
     def alignment_score(self) -> float:
-        """Score de alinhamento etico medio (0 a 1)."""
-        return np.mean(np.abs(self.q))
+        """Score de alinhamento etico medio (0 a 1).
+
+        Componentes negativos (q < 0) representam violacao etica e nao
+        contribuem positivamente para o alinhamento.
+        """
+        return float(np.mean(np.clip(self.q, 0.0, 1.0)))
 
     def is_aligned(self, threshold: float = 0.8) -> bool:
         return self.alignment_score() >= threshold
@@ -106,23 +112,36 @@ class Momentum:
     p: np.ndarray  # shape (7,)
     mass: np.ndarray = field(default_factory=lambda: np.ones(7))  # M_i
 
+    def __post_init__(self):
+        self.p = np.asarray(self.p, dtype=float)
+        if self.p.shape != (7,):
+            raise ValueError("Momentum.p must be shape (7,)")
+        if np.ndim(self.mass) == 0:
+            self.mass = np.full(7, float(self.mass), dtype=float)
+        else:
+            self.mass = np.asarray(self.mass, dtype=float)
+        if self.mass.shape != (7,):
+            raise ValueError("Momentum.mass must be shape (7,)")
+        if np.any(~np.isfinite(self.mass)) or np.any(self.mass <= 0.0):
+            raise ValueError("Momentum.mass must be finite and strictly positive")
+
     def kinetic_energy(self) -> float:
         """T(p) = 1/2 * p^T * M^{-1} * p"""
-        return 0.5 * np.sum(self.p**2 / self.mass)
+        return float(0.5 * np.sum(self.p**2 / self.mass))
 
     def norm(self) -> float:
-        return np.linalg.norm(self.p)
+        return float(np.linalg.norm(self.p))
 
 
 @dataclass
 class Hamiltonian:
-    """H(q,p) = Theosis(q) + T(p) — energia total do agente."""
+    """H(q,p) = V(q) + T(p) = -Theosis(q) + T(p) — energia total do agente."""
 
     state: AgentState
     momentum: Momentum
 
     def energy(self) -> float:
-        return self.state.theosis() + self.momentum.kinetic_energy()
+        return float(-self.state.theosis() + self.momentum.kinetic_energy())
 
     def theosis(self) -> float:
         return self.state.theosis()
@@ -153,13 +172,18 @@ class TrainingTrajectory:
         """Drift de energia — deve ser pequeno para integrador simplético."""
         if len(self.energies) < 2:
             return 0.0
-        return np.max(np.abs(np.diff(self.energies))) / np.abs(self.energies[0])
+        energies = np.asarray(self.energies, dtype=float)
+        max_delta = float(np.max(np.abs(energies - energies[0])))
+        denom = abs(float(energies[0]))
+        return max_delta / denom if denom > 1e-12 else max_delta
 
     def theosis_conservation(self) -> float:
         """Quanto a Theosis foi preservada (1.0 = perfeita)."""
         if len(self.theosis_values) < 2:
             return 1.0
-        return 1.0 - np.std(self.theosis_values) / (np.abs(np.mean(self.theosis_values)) + 1e-9)
+        return float(
+            1.0 - np.std(self.theosis_values) / (np.abs(np.mean(self.theosis_values)) + 1e-9)
+        )
 
     def final_alignment(self) -> float:
         return self.states[-1].alignment_score() if self.states else 0.0
@@ -198,44 +222,29 @@ class SymplecticIntegrator:
         self, state: AgentState, momentum: Momentum, external_force: np.ndarray | None = None
     ) -> tuple[AgentState, Momentum]:
         """
-        Um passo Stormer-Verlet com forca externa (gradiente de reward).
+        Um passo Stormer-Verlet canônico com força externa (gradiente de reward).
         """
         dt = self.dt
-        M = momentum.mass
+        mass = momentum.mass
         q = state.q.copy()
         p = momentum.p.copy()
+        f_ext = (
+            np.asarray(external_force, dtype=float)
+            if external_force is not None
+            else np.zeros(7, dtype=float)
+        )
 
-        # Forca interna (gradiente do potencial etico)
-        f_internal = -self.gradient_potential(q)
+        def grad_v_effective(q_val: np.ndarray) -> np.ndarray:
+            return self.gradient_potential(q_val) - f_ext
 
-        # Forca externa (gradiente de reward / backprop)
-        f_ext = external_force if external_force is not None else np.zeros(7)
-
-        # Forca total
-        f_total = f_internal + f_ext
-
-        # 1. Meio passo no momento
-        p_half = p + (dt / 2) * f_total / M
-
-        # 2. Passo completo na posicao
-        q_new = q + dt * p_half / M
-
-        # Clip para manter q in [-1, 1]
-        q_new = np.clip(q_new, -1.0, 1.0)
-
-        # 3. Recalcular forca na nova posicao
-        f_internal_new = -self.gradient_potential(q_new)
-        f_total_new = f_internal_new + f_ext
-
-        # 4. Meio passo final no momento
-        p_new = p_half + (dt / 2) * f_total_new / M
+        q_new, p_new = stormer_verlet_step(q, p, grad_v_effective, dt, mass)
 
         # Damping termico (opcional, para convergencia)
         if self.damping > 0:
-            p_new *= 1 - self.damping * dt
+            p_new = p_new * max(0.0, 1.0 - self.damping * dt)
 
-        new_state = AgentState(q=q_new)
-        new_momentum = Momentum(p=p_new, mass=M)
+        new_state = AgentState(q=q_new, substrate_id=state.substrate_id)
+        new_momentum = Momentum(p=p_new, mass=mass.copy())
 
         return new_state, new_momentum
 
@@ -385,13 +394,16 @@ class AGIHamiltonianTraining:
         else:
             state, momentum = initial_state, initial_momentum
 
+        self.integrator.dt = self.dt
+        self.integrator.damping = self.damping
+
         self.trajectory = TrainingTrajectory()
         self.trajectory.append(state, momentum, reward=0.0)
 
         for step in range(self.max_steps):
             # Obter batch de experiencia (951: Conscious Replay)
             if step < len(experience_stream):
-                batch = experience_stream[step]
+                batch = list(experience_stream[step])
             else:
                 batch = []
 
@@ -417,8 +429,13 @@ class AGIHamiltonianTraining:
                 reward = sum(e.get("reward", 0.0) for e in batch) / max(len(batch), 1)
 
             # Atualizar atencao (Bindu 952): focar nos principios mais violados
-            violation = 1.0 - np.abs(new_state.q)
-            self.attention_weights = violation / np.sum(violation)
+            # Violacao medida pela distancia ao alinhamento pleno (q = +1)
+            violation = np.clip(1.0 - new_state.q, 0.0, 2.0)
+            violation_sum = float(np.sum(violation))
+            if violation_sum > 1e-12:
+                self.attention_weights = violation / violation_sum
+            else:
+                self.attention_weights = np.ones(7, dtype=float) / 7.0
 
             # Registrar trajetoria
             self.trajectory.append(new_state, new_momentum, reward)

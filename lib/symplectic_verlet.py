@@ -7,13 +7,14 @@ Fornece o protocolo tipado e o passo canônico compartilhado entre
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
-from typing import Protocol, TypeVar, overload
+from typing import Protocol, TypeAlias, TypeVar, overload
 
 import numpy as np
 
 StateT = TypeVar("StateT", float, np.ndarray)
-MassT = float | np.ndarray
+MassT: TypeAlias = float | np.ndarray
 
 
 class SymplecticStepProtocol(Protocol):
@@ -63,4 +64,34 @@ def stormer_verlet_step(
         2. q_{n+1}   = q_n + dt * p_{n+1/2} / mass
         3. p_{n+1}   = p_{n+1/2} - (dt / 2) * grad_V(q_{n+1})
     """
-    raise NotImplementedError("Implementação canônica será fornecida no commit de implementação.")
+    dt_f = float(dt)
+    if not math.isfinite(dt_f):
+        raise ValueError("dt deve ser finito")
+
+    if (
+        isinstance(q, (int, float))
+        and isinstance(p, (int, float))
+        and isinstance(mass, (int, float))
+    ):
+        mass_f = float(mass)
+        if not math.isfinite(mass_f) or mass_f <= 0.0:
+            raise ValueError("mass deve ser finito e estritamente positivo")
+        half_dt = 0.5 * dt_f
+        q_f = float(q)
+        p_f = float(p)
+        p_half = p_f - half_dt * float(grad_V(q_f))
+        q_new = q_f + dt_f * (p_half / mass_f)
+        p_new = p_half - half_dt * float(grad_V(q_new))
+        return q_new, p_new
+
+    q_arr = np.asarray(q, dtype=float)
+    p_arr = np.asarray(p, dtype=float)
+    mass_arr = np.asarray(mass, dtype=float)
+    if np.any(~np.isfinite(mass_arr)) or np.any(mass_arr <= 0.0):
+        raise ValueError("mass deve ser finito e estritamente positivo")
+
+    half_dt = 0.5 * dt_f
+    p_half = p_arr - half_dt * np.asarray(grad_V(q_arr), dtype=float)
+    q_new_arr = q_arr + dt_f * (p_half / mass_arr)
+    p_new_arr = p_half - half_dt * np.asarray(grad_V(q_new_arr), dtype=float)
+    return q_new_arr, p_new_arr
