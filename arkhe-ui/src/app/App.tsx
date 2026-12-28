@@ -305,7 +305,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         </TabPanel>
         <TabPanel value="usf-studio" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
-            <UsfStudioView />
+            <UsfStudioView onNavigateMode={handleModeChange} />
           </Suspense>
         </TabPanel>
       </VerifierShell>

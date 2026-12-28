@@ -8,12 +8,16 @@ para `arkhe-rsi-jax/validate_rsi_artifacts.py` e demais consumidores em Python.
 from __future__ import annotations
 
 import ctypes
+import dataclasses
+import json
 import math
 import os
 import pathlib
 import shutil
 import subprocess
 import sys
+import unicodedata
+from typing import Any, NoReturn
 
 from agi_validators_abi import (  # noqa: E402
     ABI_EXPORTS,
@@ -93,6 +97,20 @@ __all__ = [
     "validate_agi_meta_generalization_e6",
     "validate_agi_causal_intervention_e6",
     "validate_neural_cert_e6",
+    "USF_P7_CONTRACT_SCHEMA",
+    "USF_P7_AUDIT_BUNDLE_SCHEMA",
+    "USF_P7_EXPECTED_SECURITY_AUTHORITY",
+    "USF_P7_EXPECTED_POLICY_AUTHORITY",
+    "USF_P7_EXPECTED_FREEZE_GATE",
+    "USF_P7_MAX_ENVELOPE_BYTES",
+    "USF_P7_MAX_PAYLOAD_BYTES",
+    "USF_P7_REQUIRED_ENVELOPE_FIELDS",
+    "UsfP7ValidationResult",
+    "validate_usf_p7_authority_banner",
+    "validate_usf_p7_rpc_envelope",
+    "validate_usf_p7_conformance_report",
+    "validate_usf_p7_audit_bundle",
+    "validate_usf_p7_contract_file",
 ]
 
 _LIB: ctypes.CDLL | None = None
@@ -388,3 +406,368 @@ def validate_neural_cert_e6(
         return AGI_ERR_OVERFLOW
     lib = load_agi_kernel_library()
     return int(lib.arkhe_agi_validate_neural_cert(*vals))
+
+
+# ============================================================================
+# Validadores fail-closed do contrato USF P7 · Unified Studio (?mode=usf-studio)
+# ============================================================================
+
+USF_P7_CONTRACT_SCHEMA = "usf-p7-contract/v1"
+USF_P7_AUDIT_BUNDLE_SCHEMA = "USF-P7-AUDIT-BUNDLE-v1"
+USF_P7_EXPECTED_SECURITY_AUTHORITY = "Sem autoridade de segurança"
+USF_P7_EXPECTED_POLICY_AUTHORITY = "USF-FND-003"
+USF_P7_EXPECTED_FREEZE_GATE = "NOT_AUTHORIZED"
+USF_P7_MAX_ENVELOPE_BYTES = 1_048_576
+USF_P7_MAX_PAYLOAD_BYTES = 786_432
+USF_P7_EXPECTED_VIEWS: tuple[str, ...] = (
+    "workspace",
+    "dependency-graph",
+    "execution-debugger",
+    "policy-mount",
+    "artifacts-worm",
+    "conformance",
+    "xcf-review",
+    "trust-identity",
+    "ipc-rpc",
+)
+USF_P7_REQUIRED_ENVELOPE_FIELDS: tuple[str, ...] = (
+    "protocol",
+    "message_id",
+    "correlation_id",
+    "operation",
+    "sender_principal",
+    "target_service",
+    "policy_decision_id",
+    "timestamp",
+    "expires_at",
+    "nonce",
+    "idempotency_key",
+    "payload_digest",
+)
+_USF_P7_BANNER_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {"security_authority_label", "policy_authority_id", "freeze_gate_status"}
+)
+_USF_P7_AUDIT_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "schema",
+        "contract_version",
+        "authority_banner",
+        "active_view",
+        "epistemic_tau",
+        "catalog_summary",
+        "quarantine_active_count",
+        "conformance_report",
+        "xcf_review",
+    }
+)
+_USF_P7_CONTRACT_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "spec_id",
+        "spec_version",
+        "mode_query_param",
+        "authority_banner",
+        "fail_closed_policy",
+        "views",
+        "catalog_invariants",
+        "rpc_limits",
+        "signature_profile",
+        "audit_export",
+    }
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class UsfP7ValidationResult:
+    """Resultado determinístico e fail-closed da validação de artefatos USF P7."""
+
+    ok: bool
+    code: str
+    errors: tuple[str, ...] = ()
+
+
+def _reject_usf_non_finite(token: str) -> NoReturn:
+    raise ValueError(f"FAIL_CLOSED: constante JSON não-finita proibida em payload USF P7: {token}")
+
+
+def _reject_usf_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    seen_nfc: set[str] = set()
+    for key, value in pairs:
+        nfc_key = unicodedata.normalize("NFC", key)
+        if key in result or nfc_key in seen_nfc:
+            raise ValueError(f"FAIL_CLOSED: chave JSON duplicada proibida em USF P7: {key!r}")
+        seen_nfc.add(nfc_key)
+        result[key] = value
+    return result
+
+
+def _load_strict_usf_json(raw: str) -> Any:
+    return json.loads(
+        raw,
+        parse_constant=_reject_usf_non_finite,
+        object_pairs_hook=_reject_usf_duplicate_keys,
+    )
+
+
+def validate_usf_p7_authority_banner(banner: Any) -> UsfP7ValidationResult:
+    """Valida em modo fail-closed o banner normativo USF P7 (`USF-FND-003` / `NOT_AUTHORIZED`)."""
+    if not isinstance(banner, dict):
+        return UsfP7ValidationResult(
+            ok=False,
+            code="USF_AUTHORITY_INVALID",
+            errors=("authority_banner deve ser um objeto JSON.",),
+        )
+    errors: list[str] = []
+    unknown = sorted(set(banner.keys()) - _USF_P7_BANNER_ALLOWED_KEYS)
+    if unknown:
+        errors.append(f"authority_banner contém chave(s) desconhecida(s): {unknown}")
+    if banner.get("security_authority_label") != USF_P7_EXPECTED_SECURITY_AUTHORITY:
+        errors.append(
+            f"security_authority_label deve ser exatamente {USF_P7_EXPECTED_SECURITY_AUTHORITY!r}."
+        )
+    if banner.get("policy_authority_id") != USF_P7_EXPECTED_POLICY_AUTHORITY:
+        errors.append(
+            f"policy_authority_id deve ser exatamente {USF_P7_EXPECTED_POLICY_AUTHORITY!r}."
+        )
+    if banner.get("freeze_gate_status") != USF_P7_EXPECTED_FREEZE_GATE:
+        errors.append(
+            f"freeze_gate_status deve permanecer estritamente {USF_P7_EXPECTED_FREEZE_GATE!r}."
+        )
+    if errors:
+        return UsfP7ValidationResult(ok=False, code="USF_AUTHORITY_VIOLATION", errors=tuple(errors))
+    return UsfP7ValidationResult(ok=True, code="USF_OK")
+
+
+def validate_usf_p7_rpc_envelope(
+    envelope: Any,
+    *,
+    payload_bytes: int | None = None,
+) -> UsfP7ValidationResult:
+    """Valida envelope `USF-RPC/1` em modo fail-closed (campos obrigatórios e limites 1 MiB / 768 KiB)."""
+    if not isinstance(envelope, dict):
+        return UsfP7ValidationResult(
+            ok=False,
+            code="RPC_INVALID_MESSAGE",
+            errors=("Envelope RPC deve ser um objeto JSON.",),
+        )
+    errors: list[str] = []
+    for field in USF_P7_REQUIRED_ENVELOPE_FIELDS:
+        val = envelope.get(field)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"Campo obrigatório ausente ou vazio no envelope RPC: {field}")
+    if errors:
+        return UsfP7ValidationResult(ok=False, code="RPC_INVALID_MESSAGE", errors=tuple(errors))
+    if envelope.get("protocol") != "USF-RPC/1":
+        return UsfP7ValidationResult(
+            ok=False,
+            code="RPC_PROTOCOL_VERSION_UNSUPPORTED",
+            errors=(f"Protocolo RPC não suportado: {envelope.get('protocol')!r}.",),
+        )
+    encoded_size = len(json.dumps(envelope, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    if encoded_size > USF_P7_MAX_ENVELOPE_BYTES:
+        return UsfP7ValidationResult(
+            ok=False,
+            code="RPC_RESOURCE_LIMIT",
+            errors=(
+                f"Envelope RPC excede 1 MiB ({encoded_size} B > {USF_P7_MAX_ENVELOPE_BYTES} B).",
+            ),
+        )
+    if payload_bytes is not None:
+        if (
+            isinstance(payload_bytes, bool)
+            or not isinstance(payload_bytes, int)
+            or payload_bytes < 0
+        ):
+            return UsfP7ValidationResult(
+                ok=False,
+                code="RPC_RESOURCE_LIMIT",
+                errors=("payload_bytes deve ser inteiro não-negativo.",),
+            )
+        if payload_bytes > USF_P7_MAX_PAYLOAD_BYTES:
+            return UsfP7ValidationResult(
+                ok=False,
+                code="RPC_RESOURCE_LIMIT",
+                errors=(
+                    f"Payload RPC excede 768 KiB ({payload_bytes} B > {USF_P7_MAX_PAYLOAD_BYTES} B).",
+                ),
+            )
+    return UsfP7ValidationResult(ok=True, code="USF_OK")
+
+
+def validate_usf_p7_conformance_report(report: Any) -> UsfP7ValidationResult:
+    """Valida `ConformanceReport` (Seção 4.9/4.10) em modo fail-closed."""
+    if not isinstance(report, dict):
+        return UsfP7ValidationResult(
+            ok=False,
+            code="USF_CONFORMANCE_INVALID",
+            errors=("conformance_report deve ser um objeto JSON.",),
+        )
+    errors: list[str] = []
+    verdict = report.get("verdict")
+    if verdict not in ("CONFORMANT (PASS)", "NOT_CONFORMANT"):
+        errors.append(f"verdict inválido em conformance_report: {verdict!r}.")
+    failed_tests = report.get("failed_tests")
+    blocked_tests = report.get("blocked_tests")
+    not_run_tests = report.get("not_run_tests")
+    for field_name, field_val in (
+        ("failed_tests", failed_tests),
+        ("blocked_tests", blocked_tests),
+        ("not_run_tests", not_run_tests),
+    ):
+        if not isinstance(field_val, list):
+            errors.append(f"{field_name} deve ser lista.")
+    if (
+        verdict == "CONFORMANT (PASS)"
+        and isinstance(failed_tests, list)
+        and isinstance(blocked_tests, list)
+        and isinstance(not_run_tests, list)
+        and (failed_tests or blocked_tests or not_run_tests)
+    ):
+        errors.append(
+            "Regra 4.10 violada: CONFORMANT (PASS) proibido quando há testes failed/blocked/not_run."
+        )
+    sig = report.get("signature")
+    if not isinstance(sig, dict):
+        errors.append("signature ausente ou inválida em conformance_report.")
+    else:
+        if sig.get("profile") != "USF-HYBRID-SIG-01":
+            errors.append("signature.profile deve ser 'USF-HYBRID-SIG-01'.")
+        if sig.get("algorithms") != ["Ed25519", "ML-DSA-65"]:
+            errors.append("signature.algorithms deve ser ['Ed25519', 'ML-DSA-65'].")
+    if errors:
+        return UsfP7ValidationResult(
+            ok=False, code="USF_CONFORMANCE_VIOLATION", errors=tuple(errors)
+        )
+    return UsfP7ValidationResult(ok=True, code="USF_OK")
+
+
+def validate_usf_p7_audit_bundle(payload: Any) -> UsfP7ValidationResult:
+    """Valida em modo fail-closed o pacote de auditoria exportado pelo USF P7 Studio."""
+    if not isinstance(payload, dict):
+        return UsfP7ValidationResult(
+            ok=False,
+            code="USF_AUDIT_INVALID",
+            errors=("Pacote de auditoria USF P7 deve ser um objeto JSON.",),
+        )
+    errors: list[str] = []
+    unknown = sorted(set(payload.keys()) - _USF_P7_AUDIT_ALLOWED_KEYS)
+    if unknown:
+        errors.append(f"Pacote de auditoria USF P7 contém chave(s) desconhecida(s): {unknown}")
+    if payload.get("schema") != USF_P7_AUDIT_BUNDLE_SCHEMA:
+        errors.append(f"schema deve ser {USF_P7_AUDIT_BUNDLE_SCHEMA!r}.")
+    if payload.get("contract_version") != USF_P7_CONTRACT_SCHEMA:
+        errors.append(f"contract_version deve ser {USF_P7_CONTRACT_SCHEMA!r}.")
+    if payload.get("active_view") not in USF_P7_EXPECTED_VIEWS:
+        errors.append(f"active_view inválido: {payload.get('active_view')!r}.")
+
+    banner_res = validate_usf_p7_authority_banner(payload.get("authority_banner"))
+    if not banner_res.ok:
+        errors.extend(banner_res.errors)
+
+    tau = payload.get("epistemic_tau")
+    if not isinstance(tau, dict):
+        errors.append("epistemic_tau deve ser um objeto JSON.")
+    else:
+        if tau.get("state") == "VERIFICADO":
+            errors.append(
+                "epistemic_tau.state não pode ser VERIFICADO enquanto Freeze Gate for NOT_AUTHORIZED."
+            )
+        prov = tau.get("provenance")
+        if not isinstance(prov, dict) or prov.get("cryptographicallyVerified") is not False:
+            errors.append(
+                "epistemic_tau.provenance.cryptographicallyVerified deve ser false na UI."
+            )
+
+    summary = payload.get("catalog_summary")
+    if not isinstance(summary, dict):
+        errors.append("catalog_summary deve ser um objeto JSON.")
+    else:
+        if summary.get("lab_count") != 25:
+            errors.append("catalog_summary.lab_count deve ser 25.")
+        if summary.get("family_count") != 6:
+            errors.append("catalog_summary.family_count deve ser 6.")
+        if summary.get("acyclic") is not True:
+            errors.append("catalog_summary.acyclic deve ser true (Invariante I5).")
+        if summary.get("isolation_dimensions") != 13:
+            errors.append("catalog_summary.isolation_dimensions deve ser 13.")
+
+    conf_res = validate_usf_p7_conformance_report(payload.get("conformance_report"))
+    if not conf_res.ok:
+        errors.extend(conf_res.errors)
+
+    if errors:
+        return UsfP7ValidationResult(ok=False, code="USF_AUDIT_VIOLATION", errors=tuple(errors))
+    return UsfP7ValidationResult(ok=True, code="USF_OK")
+
+
+def validate_usf_p7_contract_file(contract_path: pathlib.Path) -> UsfP7ValidationResult:
+    """Valida `governance/usf-p7-contract.v1.json` com parser JSON estrito (AACA/F0.1)."""
+    if not contract_path.is_file():
+        return UsfP7ValidationResult(
+            ok=False,
+            code="USF_CONTRACT_MISSING",
+            errors=(f"Arquivo de contrato USF P7 ausente: {contract_path}",),
+        )
+    try:
+        data = _load_strict_usf_json(contract_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return UsfP7ValidationResult(
+            ok=False,
+            code="USF_CONTRACT_PARSE_ERROR",
+            errors=(f"Falha ao ler contrato USF P7: {exc}",),
+        )
+    if not isinstance(data, dict):
+        return UsfP7ValidationResult(
+            ok=False,
+            code="USF_CONTRACT_INVALID",
+            errors=("Raiz do contrato USF P7 deve ser um objeto JSON.",),
+        )
+    errors: list[str] = []
+    unknown = sorted(set(data.keys()) - _USF_P7_CONTRACT_ALLOWED_KEYS)
+    if unknown:
+        errors.append(f"Contrato USF P7 contém chave(s) desconhecida(s): {unknown}")
+    if data.get("schema_version") != USF_P7_CONTRACT_SCHEMA:
+        errors.append(f"schema_version deve ser {USF_P7_CONTRACT_SCHEMA!r}.")
+    if data.get("mode_query_param") != "usf-studio":
+        errors.append("mode_query_param deve ser 'usf-studio'.")
+
+    banner_res = validate_usf_p7_authority_banner(data.get("authority_banner"))
+    if not banner_res.ok:
+        errors.extend(banner_res.errors)
+
+    policy = data.get("fail_closed_policy")
+    if not isinstance(policy, dict):
+        errors.append("fail_closed_policy deve ser um objeto JSON.")
+    else:
+        if policy.get("ui_has_security_authority") is not False:
+            errors.append("fail_closed_policy.ui_has_security_authority deve ser false.")
+        if policy.get("allow_freeze_gate_override") is not False:
+            errors.append("fail_closed_policy.allow_freeze_gate_override deve ser false.")
+        if policy.get("require_independent_c5_verifier") is not True:
+            errors.append("fail_closed_policy.require_independent_c5_verifier deve ser true.")
+
+    if data.get("views") != list(USF_P7_EXPECTED_VIEWS):
+        errors.append("views deve declarar exatamente as 9 visões canônicas do USF P7.")
+
+    rpc_limits = data.get("rpc_limits")
+    if not isinstance(rpc_limits, dict):
+        errors.append("rpc_limits deve ser um objeto JSON.")
+    else:
+        if rpc_limits.get("max_envelope_bytes") != USF_P7_MAX_ENVELOPE_BYTES:
+            errors.append("rpc_limits.max_envelope_bytes deve ser 1048576.")
+        if rpc_limits.get("max_payload_bytes") != USF_P7_MAX_PAYLOAD_BYTES:
+            errors.append("rpc_limits.max_payload_bytes deve ser 786432.")
+        if rpc_limits.get("required_envelope_fields") != list(USF_P7_REQUIRED_ENVELOPE_FIELDS):
+            errors.append("rpc_limits.required_envelope_fields diverge do contrato canônico.")
+
+    sig_profile = data.get("signature_profile")
+    if not isinstance(sig_profile, dict) or sig_profile.get("algorithms") != [
+        "Ed25519",
+        "ML-DSA-65",
+    ]:
+        errors.append("signature_profile.algorithms deve ser ['Ed25519', 'ML-DSA-65'].")
+
+    if errors:
+        return UsfP7ValidationResult(ok=False, code="USF_CONTRACT_VIOLATION", errors=tuple(errors))
+    return UsfP7ValidationResult(ok=True, code="USF_OK")

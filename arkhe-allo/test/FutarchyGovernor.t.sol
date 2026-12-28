@@ -129,4 +129,36 @@ contract FutarchyGovernorTest {
         _req(BEN.balance == 0, "beneficiary must not be funded after rejected dust buys");
         _req(pool.availableBalance() == 50 ether, "pool must remain untouched");
     }
+
+    /// Guardrail #1 consumer test: propose reserves pool budget against sweepAvailable and
+    /// concurrent over-commitment, and NO verdict releases the reservation back to availableBalance.
+    function testProposeReservesBudgetAgainstSweepAndOvercommit() public {
+        address treasury = address(0x7EA5);
+        bytes32 m2 = keccak256("second-proposal");
+
+        // setUp already proposed M for 50 ether against a 50 ether pool.
+        _req(pool.totalReserved() == 50 ether, "proposal budget not reserved");
+        _req(pool.availableBalance() == 0, "reserved budget leaked into availableBalance");
+
+        // Pool admin cannot sweep reserved funds while proposal is pending.
+        vm.expectRevert(bytes("insufficient available"));
+        pool.sweepAvailable(treasury, 1 ether);
+
+        // A concurrent proposal cannot over-commit the pool beyond availableBalance.
+        vm.expectRevert(bytes("insufficient available"));
+        gov.propose(m2, BEN, 1 ether);
+
+        // Resolving NO releases the reservation back into availableBalance.
+        _buy(address(0x78), false, 10 ether);
+        vm.warp(block.timestamp + 2 days);
+        fut.resolve(M);
+        gov.execute(M);
+
+        _req(pool.totalReserved() == 0, "reservation not released on NO");
+        _req(pool.availableBalance() == 50 ether, "availableBalance not restored on NO");
+
+        // Released funds can now be swept or committed to a new proposal.
+        pool.sweepAvailable(treasury, 50 ether);
+        _req(treasury.balance == 50 ether, "released budget not sweepable");
+    }
 }

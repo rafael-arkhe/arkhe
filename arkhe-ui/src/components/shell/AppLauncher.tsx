@@ -46,6 +46,8 @@ export interface AppLauncherProps {
   current: ArkheSurfaceId;
   urls?: SurfaceUrlOverrides;
   copy?: AppLauncherCopyOverrides;
+  /** Atalho opcional para abrir o modo USF P7 · Unified Studio (`?mode=usf-studio`). */
+  usfStudioHref?: string;
 }
 
 const SURFACE_ICONS = {
@@ -178,7 +180,7 @@ export function resolveMenuKeyTransition(
  * Seletor compartilhado de aplicativos (grade 3x3) para alternar entre
  * Arkhe-Intra Core, Arkhe Enterprise e Arkhe GovTech.
  */
-export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
+export function AppLauncher({ current, urls, copy, usfStudioHref }: AppLauncherProps) {
   const { catalog } = useLocale();
   const triggerLabel = copy?.triggerLabel ?? catalog.shell.appLauncher.triggerAriaLabel;
   const menuLabel = copy?.menuLabel ?? catalog.shell.appLauncher.menuAriaLabel;
@@ -350,6 +352,24 @@ export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
                 </a>
               );
             })}
+            {usfStudioHref ? (
+              <a
+                role="menuitem"
+                href={usfStudioHref}
+                tabIndex={-1}
+                className="arkhe-launcher-item"
+                data-testid="launcher-usf-studio-link"
+                onClick={() => setOpen(false)}
+              >
+                <span className="arkhe-launcher-icon core" aria-hidden="true">
+                  <LayoutGrid size={18} />
+                </span>
+                <span className="arkhe-launcher-copy">
+                  <strong>{catalog.app.workflows.usfStudio.navLabel}</strong>
+                  <small>{catalog.app.workflows.usfStudio.title}</small>
+                </span>
+              </a>
+            ) : null}
           </div>
         </div>
       ) : null}
