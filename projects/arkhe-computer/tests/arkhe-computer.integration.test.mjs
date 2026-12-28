@@ -704,3 +704,172 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /path:\s*"\/usf"/, "src/App.tsx navigation must expose /usf");
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
+
+test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
+  const explorerPath = path.join(PROJECT_ROOT, "src", "components", "ApiExplorer.tsx");
+  const contractsPath = path.join(PROJECT_ROOT, "lib", "contracts.d.ts");
+  const source = fs.readFileSync(explorerPath, "utf8");
+  const contractsSource = fs.readFileSync(contractsPath, "utf8");
+
+  // Contract types must define fail-closed HOLD fallback
+  assert.match(
+    contractsSource,
+    /interface\s+ArkheChainInspectFallbackResponse[\s\S]*?valid:\s*false;[\s\S]*?epistemicStatus:\s*"HOLD";/,
+    "lib/contracts.d.ts must define ArkheChainInspectFallbackResponse with valid: false and epistemicStatus: HOLD",
+  );
+
+  // buildLocalFallback must never emit valid: true for /api/chain-inspect
+  const fallbackMatch = source.match(
+    /function\s+buildLocalFallback[\s\S]*?\n\}\n/,
+  );
+  assert.ok(fallbackMatch, "ApiExplorer.tsx must define buildLocalFallback");
+  const fallbackBody = fallbackMatch[0];
+  assert.doesNotMatch(
+    fallbackBody,
+    /\bvalid\s*:\s*true\b/,
+    "buildLocalFallback must never return valid: true offline",
+  );
+  assert.match(
+    fallbackBody,
+    /case\s+"\/api\/chain-inspect":[\s\S]*?valid:\s*false[\s\S]*?epistemicStatus:\s*"HOLD"/,
+    "buildLocalFallback('/api/chain-inspect') must fail closed with valid: false and epistemicStatus: 'HOLD'",
+  );
+
+  // JSON.parse(inspectPayload) must happen BEFORE fetch() and report errors in role="alert"
+  const runRequestMatch = source.match(/async\s+function\s+runRequest\(\)[\s\S]*?\n  \}\n/);
+  assert.ok(runRequestMatch, "ApiExplorer.tsx must define runRequest()");
+  const runRequestBody = runRequestMatch[0];
+  const parseIdx = runRequestBody.indexOf("JSON.parse(inspectPayload)");
+  const fetchIdx = runRequestBody.indexOf("await fetch(");
+  assert.ok(parseIdx !== -1, "runRequest must parse inspectPayload");
+  assert.ok(fetchIdx !== -1, "runRequest must call fetch");
+  assert.ok(
+    parseIdx < fetchIdx,
+    "JSON.parse(inspectPayload) must execute before fetch() to avoid masking invalid JSON as offline fallback",
+  );
+  assert.match(
+    runRequestBody,
+    /Array\.isArray\(/,
+    "runRequest must reject non-object/array JSON payloads before fetch",
+  );
+
+  // AbortController, role="alert", and disabled={loading} on all interactive controls
+  assert.match(source, /new\s+AbortController\(\)/, "ApiExplorer must instantiate AbortController");
+  assert.match(source, /signal:\s*controller\.signal/, "ApiExplorer must pass AbortController signal to fetch");
+  assert.match(source, /role="alert"/, "ApiExplorer must render validation/network errors in role='alert'");
+
+  const disabledLoadingMatches = source.match(/disabled=\{loading\}/g) || [];
+  assert.ok(
+    disabledLoadingMatches.length >= 4,
+    `ApiExplorer must set disabled={loading} on endpoint buttons, submit button, select, and textarea (found ${disabledLoadingMatches.length})`,
+  );
+});
+
+test("devnetVerifyFormValidatesSignatureAndFailsClosed", async () => {
+  const { default: verifyHandler } = await import("../api/verify.js");
+
+  // 1. Backend POST /api/verify contract: reject invalid Base58 signature -> 400
+  const invalidSigRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: { signature: "0OIl-invalid-signature!", network: "devnet" },
+    }),
+    invalidSigRes,
+  );
+  assert.equal(invalidSigRes._dump().statusCode, 400);
+  assert.equal(invalidSigRes._dump().json.error.code, "INVALID_SIGNATURE");
+
+  // 2. Backend POST /api/verify contract: reject non-devnet network -> 400
+  const badNetRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "mainnet-beta",
+      },
+    }),
+    badNetRes,
+  );
+  assert.equal(badNetRes._dump().statusCode, 400);
+  assert.equal(badNetRes._dump().json.error.code, "UNSUPPORTED_NETWORK");
+
+  // 3. Backend POST /api/verify contract: reject cross-origin -> 403
+  const crossRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      headers: { origin: "https://evil.example" },
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    crossRes,
+  );
+  assert.equal(crossRes._dump().statusCode, 403);
+
+  // 4. Backend POST /api/verify contract: offline fallback fails closed with verified: false
+  const offlineRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    offlineRes,
+  );
+  const offlineOut = offlineRes._dump();
+  assert.equal(offlineOut.statusCode, 200);
+  assertSecurityHeaders(offlineOut.headers);
+  assert.equal(offlineOut.json.verified, false);
+  assert.equal(offlineOut.json.network, "devnet");
+  assert.equal(offlineOut.json.mode, "offline_fallback");
+
+  // 5. Dedicated component src/components/DevnetVerifyForm.tsx and /verify mount in App.tsx
+  const formPath = path.join(PROJECT_ROOT, "src", "components", "DevnetVerifyForm.tsx");
+  assert.ok(fs.existsSync(formPath), "src/components/DevnetVerifyForm.tsx must exist");
+  const formSource = fs.readFileSync(formPath, "utf8");
+
+  assert.match(
+    formSource,
+    /\[1-9A-HJ-NP-Za-km-z\]\{32,88\}/,
+    "DevnetVerifyForm must validate Base58 signatures client-side",
+  );
+  assert.match(
+    formSource,
+    /fetch\(\s*"\/api\/verify"[\s\S]*?method:\s*"POST"/,
+    "DevnetVerifyForm must submit POST /api/verify",
+  );
+  assert.match(
+    formSource,
+    /fetch\(\s*"\/api\/rpc"[\s\S]*?method:\s*"POST"/,
+    "DevnetVerifyForm must support read-only POST /api/rpc",
+  );
+  assert.match(
+    formSource,
+    /value="devnet"[\s\S]*?disabled/,
+    "DevnetVerifyForm must lock the network selector to devnet",
+  );
+  assert.match(formSource, /new\s+AbortController\(\)/, "DevnetVerifyForm must use AbortController");
+  assert.match(formSource, /role="alert"/, "DevnetVerifyForm must expose assertive role='alert' errors");
+  assert.match(formSource, /verified:\s*false/, "DevnetVerifyForm must fail closed with verified: false");
+  assert.match(formSource, /disabled=\{loading\}/, "DevnetVerifyForm must disable controls while loading");
+
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(appSource, /import\s+\{\s*DevnetVerifyForm\s*\}\s+from\s+"\.\/components\/DevnetVerifyForm"/);
+  assert.match(
+    appSource,
+    /case\s+"\/verify":[\s\S]*?<DevnetVerifyForm\s*\/>/,
+    "App.tsx must mount <DevnetVerifyForm /> directly in the /verify route",
+  );
+});
