@@ -576,6 +576,42 @@ export function UsfStudioView({
     announce(ok ? usfCopy.copiedFeedback : usfCopy.copyFailedFeedback, 'polite');
   }, [activeView, announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback]);
 
+  const [copiedDigestKey, setCopiedDigestKey] = useState<string | null>(null);
+  const copiedDigestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedDigestTimerRef.current !== null) {
+        clearTimeout(copiedDigestTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyTelemetryDigest = useCallback(
+    async (
+      digestKey: string,
+      digest: string,
+      copiedAnnouncement: string,
+      failedAnnouncement: string,
+    ) => {
+      const ok = await copyToClipboardSafe(digest);
+      if (ok) {
+        setCopiedDigestKey(digestKey);
+        if (copiedDigestTimerRef.current !== null) {
+          clearTimeout(copiedDigestTimerRef.current);
+        }
+        copiedDigestTimerRef.current = setTimeout(() => {
+          setCopiedDigestKey(null);
+          copiedDigestTimerRef.current = null;
+        }, 1800);
+        announce(copiedAnnouncement, 'polite');
+      } else {
+        announce(failedAnnouncement, 'polite');
+      }
+    },
+    [announce],
+  );
+
   const handleDownloadConformanceReport = useCallback(() => {
     downloadTextFile(
       'usf-p7-conformance-report.json',
@@ -1027,12 +1063,32 @@ export function UsfStudioView({
               </div>
               <div className="usf-kpi-card">
                 <span className="usf-kpi-card__label">Digest JCS (RFC 8785)</span>
-                <strong
-                  className="usf-kpi-card__value usf-mono"
-                  data-testid="usf-ac-telemetry-digest"
-                >
-                  {acTelemetrySummary.snapshot.jcs_sha256}
-                </strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong
+                    className="usf-kpi-card__value usf-mono"
+                    data-testid="usf-ac-telemetry-digest"
+                    title={acTelemetrySummary.snapshot.jcs_sha256}
+                  >
+                    {acTelemetrySummary.snapshot.jcs_sha256}
+                  </strong>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="btn-usf-copy-telemetry-jcs"
+                    onClick={() => {
+                      void handleCopyTelemetryDigest(
+                        'jcs_sha256',
+                        acTelemetrySummary.snapshot.jcs_sha256,
+                        'Digest JCS (RFC 8785) copiado para a área de transferência.',
+                        'Não foi possível copiar o digest JCS. Confira a permissão do navegador.',
+                      );
+                    }}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    {copiedDigestKey === 'jcs_sha256' ? 'Digest JCS copiado' : 'Copiar digest JCS'}
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -1068,7 +1124,39 @@ export function UsfStudioView({
                               {gate.verdict}
                             </span>
                           </td>
-                          <td className="usf-mono">{gate.evidence_digest.slice(0, 23)}…</td>
+                          <td className="usf-mono">
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span title={gate.evidence_digest}>
+                                {gate.evidence_digest.slice(0, 23)}…
+                              </span>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid={`btn-usf-copy-evidence-${gate.ac_id}`}
+                                onClick={() => {
+                                  void handleCopyTelemetryDigest(
+                                    gate.ac_id,
+                                    gate.evidence_digest,
+                                    `Digest de evidência ${gate.ac_id} copiado para a área de transferência.`,
+                                    `Não foi possível copiar o digest de evidência ${gate.ac_id}. Confira a permissão do navegador.`,
+                                  );
+                                }}
+                              >
+                                <Copy size={14} aria-hidden="true" />
+                                {copiedDigestKey === gate.ac_id
+                                  ? `Digest ${gate.ac_id} copiado`
+                                  : `Copiar digest ${gate.ac_id}`}
+                              </Button>
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
