@@ -481,6 +481,77 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
     }
   });
 
+  it('copia o digest JCS e o evidence_digest integrais (sem reticências) com title completo, rótulo único por linha e anúncio aria-live="polite" em pt-BR', async () => {
+    const validTelemetry = makeValidAcMatrixTelemetry();
+    const ac01Gate = validTelemetry.ac_gates[0];
+    if (!ac01Gate) throw new Error('AC-01 ausente na telemetria de teste.');
+    const copySpy = vi.spyOn(browserIo, 'copyToClipboardSafe').mockResolvedValue(true);
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      acMatrixTelemetryOverride: validTelemetry,
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+
+    const jcsDigestEl = container.querySelector<HTMLElement>(
+      '[data-testid="usf-ac-telemetry-digest"]',
+    );
+    expect(jcsDigestEl?.getAttribute('title')).toBe(validTelemetry.jcs_sha256);
+
+    const copyJcsBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-usf-copy-telemetry-jcs"]',
+    );
+    expect(copyJcsBtn).not.toBeNull();
+    expect(copyJcsBtn?.textContent).toContain('Copiar digest JCS');
+
+    await act(async () => {
+      copyJcsBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(copySpy).toHaveBeenCalledWith(validTelemetry.jcs_sha256);
+    expect(validTelemetry.jcs_sha256).not.toContain('…');
+
+    const politeRegion = document.querySelector('[aria-live="polite"]');
+    expect(politeRegion).not.toBeNull();
+    expect(politeRegion?.textContent).toContain('Digest JCS (RFC 8785) copiado');
+
+    // Abre o inspetor AC-01..AC-16 e valida title + botão de cópia único por linha
+    const detailsEl = container.querySelector<HTMLDetailsElement>(
+      '[data-testid="usf-ac-telemetry-details"]',
+    );
+    if (detailsEl) {
+      detailsEl.open = true;
+    }
+
+    const ac01DigestSpan = container.querySelector<HTMLElement>(
+      `[title="${ac01Gate.evidence_digest}"]`,
+    );
+    expect(ac01DigestSpan).not.toBeNull();
+    expect(ac01DigestSpan?.textContent).toContain('…');
+
+    const copyAc01Btn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-usf-copy-evidence-AC-01"]',
+    );
+    const copyAc02Btn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-usf-copy-evidence-AC-02"]',
+    );
+    expect(copyAc01Btn).not.toBeNull();
+    expect(copyAc02Btn).not.toBeNull();
+    expect(copyAc01Btn?.textContent).toContain('Copiar digest AC-01');
+    expect(copyAc02Btn?.textContent).toContain('Copiar digest AC-02');
+    expect(copyAc01Btn?.textContent).not.toBe(copyAc02Btn?.textContent);
+
+    await act(async () => {
+      copyAc01Btn?.click();
+      await Promise.resolve();
+    });
+
+    expect(copySpy).toHaveBeenLastCalledWith(ac01Gate.evidence_digest);
+    expect(copySpy.mock.calls.at(-1)?.[0]).not.toContain('…');
+    expect(politeRegion?.textContent).toContain('Digest de evidência AC-01 copiado');
+  });
+
   it('bloqueia em modo FAIL_CLOSED_MISSING quando telemetria AC-01..AC-16 está ausente sem fabricar estado verde', () => {
     const evalMissing = evaluateUsfAcMatrixTelemetry(undefined, TELEMETRY_FRESH_NOW_UTC);
     expect(evalMissing.status).toBe('FAIL_CLOSED_MISSING');
