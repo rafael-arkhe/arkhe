@@ -7,11 +7,14 @@
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
-/// Sítio atômico na célula unitária.
+/// Sítio atômico na célula unitária em coordenadas cartesianas `(x, y, z)`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct AtomSite {
+    /// Coordenada cartesiana ao longo do eixo `a`.
     pub x: f64,
+    /// Coordenada cartesiana ao longo do eixo `b`.
     pub y: f64,
+    /// Coordenada cartesiana ao longo do eixo `c`.
     pub z: f64,
     /// Número atômico (escala a ocupação da densidade).
     pub atomic_number: f64,
@@ -100,7 +103,7 @@ impl StructureFactors {
     }
 }
 
-/// Grade da célula unitária.
+/// Grade da célula unitária ortorrômbica com dimensões físicas `(a, b, c)`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Cell {
     pub a: f64,
@@ -112,14 +115,19 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// Volume da célula unitária `V = a * b * c`.
+    /// Volume físico total da célula unitária: `V = a * b * c`.
     pub fn volume(&self) -> f64 {
         self.a * self.b * self.c
     }
 
-    /// Volume de cada voxel da grade `dV = V / (nx * ny * nz)`.
+    /// Número total de voxels da grade: `nx * ny * nz`.
+    pub fn grid_len(&self) -> usize {
+        self.nx * self.ny * self.nz
+    }
+
+    /// Volume de cada voxel da grade: `dV = V / (nx * ny * nz)`.
     pub fn voxel_volume(&self) -> f64 {
-        self.volume() / (self.nx * self.ny * self.nz) as f64
+        self.volume() / self.grid_len() as f64
     }
 
     /// Largura gaussiana padrão proporcional à menor aresta da célula.
@@ -207,7 +215,7 @@ pub fn compute_structure_factors(sites: &[AtomSite], cell: &Cell, sigma: f64) ->
         })
         .collect();
 
-    let mut values = vec![Complex::zero(); cell.nx * cell.ny * cell.nz];
+    let mut values = vec![Complex::zero(); cell.grid_len()];
 
     for site in sites {
         assert!(
@@ -392,7 +400,7 @@ pub fn analyze_density_in_cell(
     validate_cell(cell);
     assert_eq!(
         density.len(),
-        cell.nx * cell.ny * cell.nz,
+        cell.grid_len(),
         "tamanho da densidade diverge da grade da célula"
     );
     analyze_density_with_volume(density, cell.volume(), total_electrons_expected)
@@ -569,6 +577,99 @@ mod tests {
                 "carga integrada {integrated_charge} diverge de {expected_charge} para célula {cell:?}"
             );
         }
+    }
+
+    #[test]
+    fn charge_conservation_and_peak_location_across_resolutions() {
+        let cases = [
+            (1.0, 8usize),
+            (1.0, 16usize),
+            (1.0, 32usize),
+            (5.0, 8usize),
+            (5.0, 16usize),
+            (5.0, 32usize),
+        ];
+
+        for (side, n) in cases {
+            let cell = Cell {
+                a: side,
+                b: side,
+                c: side,
+                nx: n,
+                ny: n,
+                nz: n,
+            };
+            let site = AtomSite {
+                x: 0.5 * side,
+                y: 0.5 * side,
+                z: 0.5 * side,
+                atomic_number: 8.0,
+            };
+            let rho = compute_electron_density(&[site], &cell);
+            let res = analyze_density_in_cell(&rho, &cell, 8.0);
+            assert!(
+                res.finite,
+                "densidade deve conservar carga e ser finita para side={side}, n={n} (total_electrons={})",
+                res.total_electrons
+            );
+            assert!(
+                (res.total_electrons - 8.0).abs() < 1e-10,
+                "conservação de carga violada para side={side}, n={n}: obtido {}, esperado 8.0",
+                res.total_electrons
+            );
+            assert!(
+                res.max_density > res.avg_density * 4.0,
+                "pico deve dominar a densidade média para side={side}, n={n}"
+            );
+
+            // Verifica que o pico máximo está localizado no sítio atômico (dentro de 0.5 voxel).
+            let (max_idx, _) = rho
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                .expect("grade não vazia");
+            let ix = max_idx % cell.nx;
+            let iy = (max_idx / cell.nx) % cell.ny;
+            let iz = max_idx / (cell.nx * cell.ny);
+            let rx = (ix as f64 + 0.5) * cell.a / cell.nx as f64;
+            let ry = (iy as f64 + 0.5) * cell.b / cell.ny as f64;
+            let rz = (iz as f64 + 0.5) * cell.c / cell.nz as f64;
+            let half_voxel = 0.5 * side / n as f64 + 1e-12;
+            assert!(
+                (rx - site.x).abs() <= half_voxel
+                    && (ry - site.y).abs() <= half_voxel
+                    && (rz - site.z).abs() <= half_voxel,
+                "pico em ({rx}, {ry}, {rz}) deslocado do sítio ({}, {}, {}) para side={side}, n={n}",
+                site.x,
+                site.y,
+                site.z
+            );
+        }
+    }
+
+    #[test]
+    fn analyze_density_rejects_broken_charge_conservation() {
+        let cell = Cell {
+            a: 5.0,
+            b: 5.0,
+            c: 5.0,
+            nx: 16,
+            ny: 16,
+            nz: 16,
+        };
+        let site = AtomSite {
+            x: 1.25,
+            y: 3.75,
+            z: 2.5,
+            atomic_number: 8.0,
+        };
+        let rho = compute_electron_density(&[site], &cell);
+        let scaled: Vec<f64> = rho.iter().map(|v| v * 2.0).collect();
+        let res = analyze_density_in_cell(&scaled, &cell, 8.0);
+        assert!(
+            !res.finite,
+            "densidade com carga total dobrada deve falhar na verificação de consistência"
+        );
     }
 
     #[test]
