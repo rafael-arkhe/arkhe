@@ -189,6 +189,7 @@ const ARKHE_MMR_AT_1_BAG_DOMAIN: &[u8] = &[0x02];
 /// Checkpoint `arkhe-mmr@1` serializável emitido por `arkhe-wormgraph` para
 /// verificação somente leitura sem alterar formatos em produção.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArkheMmrAt1Checkpoint {
     /// Quantidade de folhas cobertas pelo checkpoint (deve ser maior que zero).
     pub leaf_count: u64,
@@ -619,6 +620,13 @@ mod tests {
         })
         .to_string();
         assert!(serde_json::from_str::<ArkheMmrAt1Checkpoint>(&missing_digest_json).is_err());
+
+        // JSON com campo desconhecido deve falhar fechado na desserialização.
+        let mut extra_field_val = serde_json::to_value(&checkpoint).expect("checkpoint json");
+        extra_field_val["unexpected_field"] = serde_json::json!(true);
+        assert!(
+            serde_json::from_str::<ArkheMmrAt1Checkpoint>(&extra_field_val.to_string()).is_err()
+        );
 
         let empty = ArkheMmrAt1Checkpoint {
             leaf_count: 0,
