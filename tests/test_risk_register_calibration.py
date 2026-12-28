@@ -1025,3 +1025,115 @@ def test_cli_rejects_json_markdown_drift(tmp_path: Path) -> None:
     missing_payload = json.loads(missing_proc.stdout)
     assert missing_payload["ok"] is False
     assert any("fonte JSON canônica não encontrada" in err for err in missing_payload["errors"])
+
+
+def test_warn_within_days_alerts_expiring_open_risks_without_blocking(tmp_path: Path) -> None:
+    """Teste consumidor (Guardrail #1): `expiring_soon` alerta vencimentos em <= 7 dias sem bloquear,
+    enquanto riscos vencidos (`due_date < as_of` com `outcome=null`) continuam falhando fechado."""
+    as_of = datetime.date(2026, 12, 28)
+    markdown = """# Registro com Riscos Próximos do Vencimento
+
+| ID | Risco | Probabilidade | Prazo | Critério de Resolução | Estado |
+|---|---|---|---|---|---|
+| R1 | Risco aberto vence hoje | 0.40 | 2026-12-28 | Verificação de build sem quebra no Domínio A até 2026-12-28 | Aberto |
+| R2 | Risco aberto vence em 3 dias | 0.50 | 2026-12-31 | Auditoria de manifestos Docker/Compose concluída até 2026-12-31 | Aberto |
+| R3 | Risco aberto vence em 7 dias (limite) | 0.35 | 2027-01-04 | Relatório de integração entregue sem erro até 2027-01-04 | Aberto |
+| R4 | Risco aberto fora da janela (8 dias) | 0.45 | 2027-01-05 | Benchmark de fase concluído dentro do prazo de 2027-01-05 | Aberto |
+| R5 | Risco já resolvido dentro da janela | 0.60 | 2026-12-31 | Verificação automatizada concluída com desfecho registrado | Não ocorreu |
+"""
+    # 1) Validação em memória: alerta R1, R2 e R3 (0, 3 e 7 dias) e ignora R4 (8 dias) e R5 (resolvido)
+    report = validator.validate_markdown(markdown, source="fixture-expiring.md", as_of=as_of)
+    assert report.ok, report.errors
+    assert report.warn_within_days == 7
+    assert [(w.risk_id, w.days_remaining) for w in report.expiring_soon] == [
+        ("R1", 0),
+        ("R2", 3),
+        ("R3", 7),
+    ]
+
+    # 2) Janela customizada (--warn-within-days 3): apenas R1 e R2
+    report_short = validator.validate_markdown(
+        markdown,
+        source="fixture-expiring.md",
+        as_of=as_of,
+        warn_within_days=3,
+    )
+    assert report_short.ok
+    assert [(w.risk_id, w.days_remaining) for w in report_short.expiring_soon] == [
+        ("R1", 0),
+        ("R2", 3),
+    ]
+
+    # 3) CLI: retorno 0 (não-bloqueante), aviso em stderr e campo `expiring_soon` no JSON
+    expiring_file = tmp_path / "expiring_register.md"
+    expiring_file.write_text(markdown, encoding="utf-8")
+
+    cli_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-28",
+            "--json",
+            str(expiring_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert cli_proc.returncode == 0, cli_proc.stdout + cli_proc.stderr
+    assert "AVISO:" in cli_proc.stderr
+    assert "(R1)" in cli_proc.stderr and "(R2)" in cli_proc.stderr and "(R3)" in cli_proc.stderr
+    assert "(R4)" not in cli_proc.stderr and "(R5)" not in cli_proc.stderr
+
+    cli_payload = json.loads(cli_proc.stdout)
+    assert cli_payload["ok"] is True
+    assert cli_payload["warn_within_days"] == 7
+    assert [(item["risk_id"], item["days_remaining"]) for item in cli_payload["expiring_soon"]] == [
+        ("R1", 0),
+        ("R2", 3),
+        ("R3", 7),
+    ]
+
+    # 4) Valor negativo em --warn-within-days falha fechado
+    neg_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2026-12-28",
+            "--warn-within-days",
+            "-1",
+            "--json",
+            str(expiring_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert neg_proc.returncode == 1
+    neg_payload = json.loads(neg_proc.stdout)
+    assert neg_payload["ok"] is False
+    assert any("--warn-within-days" in err for err in neg_payload["errors"])
+
+    # 5) Risco vencido (due_date < as_of com outcome=null) continua falhando fechado e não é rebaixado para aviso
+    overdue_proc = subprocess.run(
+        [
+            sys.executable,
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2027-01-01",
+            "--json",
+            str(expiring_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert overdue_proc.returncode == 1
+    overdue_payload = json.loads(overdue_proc.stdout)
+    assert overdue_payload["ok"] is False
+    assert any("(R1)" in err and "vencido" in err for err in overdue_payload["errors"])
+    assert any("(R2)" in err and "vencido" in err for err in overdue_payload["errors"])
+    assert [item["risk_id"] for item in overdue_payload["expiring_soon"]] == ["R3", "R4"]
+
