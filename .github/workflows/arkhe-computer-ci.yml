@@ -8,14 +8,12 @@ on:
     paths:
       - 'projects/arkhe-computer/**'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
-      - 'arkhe-ui/scripts/playwright-determinism.test.mjs'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
   pull_request:
     paths:
       - 'projects/arkhe-computer/**'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
-      - 'arkhe-ui/scripts/playwright-determinism.test.mjs'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
 
