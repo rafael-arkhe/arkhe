@@ -35,11 +35,12 @@ export interface UsfAgiStudioPanelProps {
   readonly agiNowUtcOverride?: string;
 }
 
-interface AgiModalProps {
+export interface AgiModalProps {
   readonly open: boolean;
   readonly title: string;
   readonly tag?: string;
   readonly testId: string;
+  readonly busy?: boolean;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }

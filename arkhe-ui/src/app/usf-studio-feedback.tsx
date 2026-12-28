@@ -1,5 +1,5 @@
 import { Button, useLiveAnnouncer } from '@arkhe/ui';
-import { useCallback, useState } from 'react';
+import { type ReactNode, useCallback, useState } from 'react';
 import { copyToClipboardSafe } from './browser-io';
 import type {
   ClipboardFeedbackState,
@@ -7,6 +7,29 @@ import type {
   UseClipboardFeedbackOptions,
   UseClipboardFeedbackResult,
 } from './usf-studio-model';
+
+/** Estado visual e semântico compartilhado de feedback de ações no USF Studio. */
+export interface UsfActionFeedback {
+  readonly kind: 'ok' | 'error';
+  readonly message: string;
+}
+
+/** Propriedades do banner compartilhado de feedback de ação (`ok` -> polite/status, `error` -> assertive/alert). */
+export interface UsfActionBannerProps {
+  readonly feedback: UsfActionFeedback | null;
+  readonly testId?: string;
+  readonly onDismiss?: () => void;
+  readonly dismissLabel?: string;
+  readonly dismissTestId?: string;
+}
+
+/** Propriedades do fieldset que bloqueia atomicamente controles e botões de um formulário em voo. */
+export interface UsfBusyFieldsetProps {
+  readonly busy: boolean;
+  readonly className?: string;
+  readonly testId?: string;
+  readonly children: ReactNode;
+}
 
 /**
  * Hook reutilizável que acopla `copyToClipboardSafe` a estado visual
