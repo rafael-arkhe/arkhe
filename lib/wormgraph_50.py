@@ -273,6 +273,18 @@ class SpikingWormholeEdge(nn.Module):
 
 
 class NeuromorphicMesh(nn.Module):
+    """Malha neuromórfica de arestas spiking entre domínios.
+
+    Contrato de estado interno (`mem_states` e `syn_states`):
+    - Cada aresta mantém tensores com formato `(B, self.config.dim)`, no mesmo
+      `device` e `dtype` de `src_emb`.
+    - Quando `key` está ausente ou o formato `(B, self.config.dim)` muda, os
+      estados devem ser realocados zerados no `device` e `dtype` de `src_emb`.
+    - Quando apenas `device` ou `dtype` muda preservando o formato, os estados
+      existentes são convertidos via `.to(device=src_emb.device, dtype=src_emb.dtype)`.
+    - `reset_states()` limpa todos os estados acumulados entre episódios ou sessões.
+    """
+
     def __init__(self, config: WormGraphConfig):
         super().__init__()
         self.config = config
@@ -289,9 +301,15 @@ class NeuromorphicMesh(nn.Module):
         self.mem_states: dict[str, torch.Tensor] = {}
         self.syn_states: dict[str, torch.Tensor] = {}
 
+    def reset_states(self) -> None:
+        """Limpa os estados internos de membrana (`mem_states`) e sinapse (`syn_states`)."""
+        self.mem_states.clear()
+        self.syn_states.clear()
+
     def forward(
         self, src_emb: torch.Tensor, tgt_emb: torch.Tensor, src: Domain, tgt: Domain
     ) -> torch.Tensor:
+        """Propaga um passo neuromórfico respeitando o contrato de shape, device e dtype."""
         key = f"{src.value}_{tgt.value}"
         edge = self.nodes[key]
         B = src_emb.shape[0]
