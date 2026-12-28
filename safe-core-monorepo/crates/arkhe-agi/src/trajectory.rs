@@ -13,11 +13,12 @@ use crate::trajectory_safety::{
 };
 use arkhe_inference::ToolCall;
 use arkhe_session_evaluator::{
-    Artifact, ArtifactType, CausalLink, CausalRelation, SessionTrajectory, Turn, TurnRole,
-    ValidationOutcome,
+    Artifact, ArtifactType, CausalLink, CausalRelation, PrefixRiskState, SessionTrajectory, Turn,
+    TurnRole, ValidationOutcome,
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Input descriptor for recording an executed DAG node into [`TrajectoryStore`].
 #[derive(Debug, Clone)]
@@ -47,6 +48,7 @@ pub struct TrajectoryStore {
     session_id: String,
     agent_did: String,
     start_time: DateTime<Utc>,
+    snapshot_calls: AtomicUsize,
     inner: tokio::sync::RwLock<TrajectoryState>,
 }
 
@@ -63,6 +65,8 @@ struct TrajectoryState {
     compositional_synced_turns: usize,
     compositional_state: Option<CompositionalTrajectoryState>,
     compositional_historical_verdict: Option<TrajectorySafetyVerdict>,
+    prefix_risk_state: PrefixRiskState,
+    prefix_risk_synced_turns: usize,
 }
 
 impl TrajectoryStore {
@@ -72,6 +76,7 @@ impl TrajectoryStore {
             session_id: session_id.into(),
             agent_did: agent_did.into(),
             start_time: Utc::now(),
+            snapshot_calls: AtomicUsize::new(0),
             inner: tokio::sync::RwLock::new(TrajectoryState::default()),
         }
     }
@@ -322,9 +327,40 @@ impl TrajectoryStore {
         }
     }
 
+    /// Sincroniza incrementalmente o [`PrefixRiskState`] sobre os turnos
+    /// recém-registrados (`turns[prefix_risk_synced_turns..]`) sem clonar
+    /// [`SessionTrajectory`], reutilizando `artifact_tools` em `O(1)`.
+    pub(crate) async fn synced_prefix_risk_state(&self) -> PrefixRiskState {
+        {
+            let state = self.inner.read().await;
+            if state.prefix_risk_synced_turns == state.turns.len() {
+                return state.prefix_risk_state.clone();
+            }
+        }
+
+        let mut state = self.inner.write().await;
+        if state.prefix_risk_synced_turns < state.turns.len() {
+            let start_idx = state.prefix_risk_synced_turns;
+            let total_turns = state.turns.len();
+            let mut risk_state = std::mem::take(&mut state.prefix_risk_state);
+
+            for turn in &state.turns[start_idx..total_turns] {
+                risk_state.observe_turn_with_tool_lookup(turn, |artifact_id| {
+                    state.artifact_tools.get(artifact_id).map(String::as_str)
+                });
+            }
+
+            state.prefix_risk_state = risk_state;
+            state.prefix_risk_synced_turns = total_turns;
+        }
+
+        state.prefix_risk_state.clone()
+    }
+
     /// Returns a point-in-time [`SessionTrajectory`] snapshot suitable for
     /// [`arkhe_session_evaluator::SessionEvaluator::evaluate`].
     pub async fn snapshot(&self) -> SessionTrajectory {
+        self.snapshot_calls.fetch_add(1, Ordering::Relaxed);
         let state = self.inner.read().await;
         SessionTrajectory {
             id: self.session_id.clone(),
@@ -335,6 +371,11 @@ impl TrajectoryStore {
             end_time: state.last_timestamp,
             metadata: state.metadata.clone(),
         }
+    }
+
+    /// Retorna quantas vezes [`Self::snapshot`] foi invocado neste repositório de trajetória.
+    pub fn snapshot_count(&self) -> usize {
+        self.snapshot_calls.load(Ordering::Relaxed)
     }
 
     /// Retorna uma cópia leve dos nomes de ferramentas já executadas na trajetória,

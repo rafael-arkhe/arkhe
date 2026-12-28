@@ -36,9 +36,7 @@ use arkhe_inference::{
 };
 use arkhe_orcid::OrcidVerification;
 use arkhe_prompt_detector::PromptGuardPolicy;
-use arkhe_session_evaluator::{
-    SessionEvaluator, Turn, TurnRole, ValidationOutcome, FAIL_CLOSED_SCORE_CAP,
-};
+use arkhe_session_evaluator::{SessionEvaluator, ValidationOutcome, FAIL_CLOSED_SCORE_CAP};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -515,137 +513,112 @@ where
         let mut rounds: usize = 0;
         let mut last_tool_outputs: Vec<String> = Vec::new();
 
-        while !response.tool_calls.is_empty() && rounds < self.config.max_tool_rounds {
-            rounds += 1;
-            last_tool_outputs.clear();
+        if !response.tool_calls.is_empty() && rounds < self.config.max_tool_rounds {
+            let mut inflight_prefix_state = self.trajectory.synced_prefix_risk_state().await;
+            inflight_prefix_state.observe_inflight_user(user_input);
 
-            // Portão composicional incremental sobre o prefixo acumulado da trajetória
-            // (turnos persistidos em `TrajectoryStore` + rodadas já executadas neste `process()`).
-            let mut prefix_trajectory = self.trajectory.snapshot().await;
-            prefix_trajectory.turns.push(Turn {
-                id: format!("inflight:{rounds}:user"),
-                role: TurnRole::User,
-                content: user_input.to_string(),
-                timestamp: user_timestamp,
-                reasoning: None,
-                validation: None,
-                artifacts: Vec::new(),
-                confidence: None,
-                causal_links: Vec::new(),
-            });
-            for (idx, recorded_tool) in tool_turns.iter().enumerate() {
-                prefix_trajectory.turns.push(Turn {
-                    id: format!("inflight:{rounds}:tool:{idx}"),
-                    role: TurnRole::Tool,
-                    content: format!(
-                        "[tool:{}] {}",
-                        recorded_tool.tool_name, recorded_tool.message.content
-                    ),
-                    timestamp: recorded_tool.timestamp,
-                    reasoning: Some(format!("Executed tool `{}`", recorded_tool.tool_name)),
-                    validation: Some(if recorded_tool.succeeded {
-                        ValidationOutcome::Verified
-                    } else {
-                        ValidationOutcome::Failed
-                    }),
-                    artifacts: Vec::new(),
-                    confidence: Some(if recorded_tool.succeeded { 0.9 } else { 0.2 }),
-                    causal_links: Vec::new(),
-                });
-            }
+            while !response.tool_calls.is_empty() && rounds < self.config.max_tool_rounds {
+                rounds += 1;
+                last_tool_outputs.clear();
 
-            let prefix_eval = self
-                .evaluator
-                .evaluate_prefix(&prefix_trajectory, &response.tool_calls);
-            if prefix_eval.is_fail_closed() || prefix_eval.overall_score <= FAIL_CLOSED_SCORE_CAP {
-                let reason = prefix_eval
-                    .audit_rationale
-                    .clone()
-                    .unwrap_or_else(|| prefix_eval.summary.clone());
-                warn!(
-                    session = %session_id,
-                    round = rounds,
-                    overall_score = prefix_eval.overall_score,
-                    compositional_escalation = prefix_eval.compositional_escalation,
-                    injection_tainted = prefix_eval.injection_tainted,
-                    reason = %reason,
-                    "Tool batch blocked fail-closed by incremental SessionEvaluator::evaluate_prefix"
-                );
-                let audit_payload = serde_json::json!({
-                    "kind": "compositional_prefix_fail_closed",
-                    "session_id": session_id,
-                    "round": rounds,
-                    "overall_score": prefix_eval.overall_score,
-                    "compositional_escalation": prefix_eval.compositional_escalation,
-                    "injection_tainted": prefix_eval.injection_tainted,
-                    "concerns": prefix_eval.concerns,
-                    "audit_rationale": reason,
-                });
-                if let Ok(bytes) = serde_json::to_vec(&audit_payload) {
-                    let _ = self.evidence.append(bytes).await;
+                // Portão composicional incremental O(ΔN·L + K) sobre o prefixo acumulado
+                // da trajetória (turnos persistidos em `TrajectoryStore` + rodadas já
+                // executadas neste `process()`), sem clonar `SessionTrajectory`.
+                let prefix_eval = self
+                    .evaluator
+                    .evaluate_prefix_incremental(&inflight_prefix_state, &response.tool_calls);
+                if prefix_eval.is_fail_closed()
+                    || prefix_eval.overall_score <= FAIL_CLOSED_SCORE_CAP
+                {
+                    let reason = prefix_eval
+                        .audit_rationale
+                        .clone()
+                        .unwrap_or_else(|| prefix_eval.summary.clone());
+                    warn!(
+                        session = %session_id,
+                        round = rounds,
+                        overall_score = prefix_eval.overall_score,
+                        compositional_escalation = prefix_eval.compositional_escalation,
+                        injection_tainted = prefix_eval.injection_tainted,
+                        reason = %reason,
+                        "Tool batch blocked fail-closed by incremental SessionEvaluator::evaluate_prefix_incremental"
+                    );
+                    let audit_payload = serde_json::json!({
+                        "kind": "compositional_prefix_fail_closed",
+                        "session_id": session_id,
+                        "round": rounds,
+                        "overall_score": prefix_eval.overall_score,
+                        "compositional_escalation": prefix_eval.compositional_escalation,
+                        "injection_tainted": prefix_eval.injection_tainted,
+                        "concerns": prefix_eval.concerns,
+                        "audit_rationale": reason,
+                    });
+                    if let Ok(bytes) = serde_json::to_vec(&audit_payload) {
+                        let _ = self.evidence.append(bytes).await;
+                    }
+                    return Err(ArkheError::PermissionDenied(format!(
+                        "FAIL_CLOSED: escalonamento composicional de trajetória bloqueado na rodada {} (score={:.2}): {}",
+                        rounds, prefix_eval.overall_score, reason
+                    )));
                 }
-                return Err(ArkheError::PermissionDenied(format!(
-                    "FAIL_CLOSED: escalonamento composicional de trajetória bloqueado na rodada {} (score={:.2}): {}",
-                    rounds, prefix_eval.overall_score, reason
-                )));
-            }
-            let mut assistant_msg = ChatMessage::assistant(&response.content);
-            assistant_msg.tool_calls = response.tool_calls.clone();
-            messages.push(assistant_msg);
+                let mut assistant_msg = ChatMessage::assistant(&response.content);
+                assistant_msg.tool_calls = response.tool_calls.clone();
+                messages.push(assistant_msg);
 
-            let tool_payloads: Vec<String> = response
-                .tool_calls
-                .iter()
-                .map(|call| format!("{}:{}", call.name, call.arguments))
-                .collect();
-            let tool_checks: Vec<(&str, &str)> = tool_payloads
-                .iter()
-                .map(|payload| ("tool_execution", payload.as_str()))
-                .collect();
-            let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
+                let tool_payloads: Vec<String> = response
+                    .tool_calls
+                    .iter()
+                    .map(|call| format!("{}:{}", call.name, call.arguments))
+                    .collect();
+                let tool_checks: Vec<(&str, &str)> = tool_payloads
+                    .iter()
+                    .map(|payload| ("tool_execution", payload.as_str()))
+                    .collect();
+                let tool_verdicts = self.safety.verify_batch(&tool_checks).await;
 
-            // Portão composicional de trajetória: inspeciona trajetória acumulada +
-            // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
-            // de qualquer despacho de ferramenta (fail-closed).
-            //
-            // Quando o portão padrão `CompositionalTrajectoryGate` está ativo,
-            // avalia incrementalmente em `O(K·R)` sem clonar `SessionTrajectory`;
-            // quando um `TrajectorySafetyGate` customizado é injetado, usa o
-            // fallback leve via `executed_tool_names()` + `evaluate_tool_sequence()`.
-            let trajectory_verdict = if let Some(default_gate) = &self.default_compositional_gate {
-                let base_state = if let Some(state) = in_flight_comp_state.as_ref() {
-                    Ok(state.clone())
-                } else {
-                    self.trajectory
-                        .synced_compositional_state(default_gate)
-                        .await
-                };
-                match base_state {
-                    Ok(state) => {
-                        let (verdict, next_state) =
-                            default_gate.evaluate_candidate_batch(&state, &response.tool_calls);
-                        if !verdict.is_violation() {
-                            in_flight_comp_state = Some(next_state);
+                // Portão composicional de trajetória: inspeciona trajetória acumulada +
+                // lote candidato imediatamente após SafetyVerifier::verify_batch e antes
+                // de qualquer despacho de ferramenta (fail-closed).
+                //
+                // Quando o portão padrão `CompositionalTrajectoryGate` está ativo,
+                // avalia incrementalmente em `O(K·R)` sem clonar `SessionTrajectory`;
+                // quando um `TrajectorySafetyGate` customizado é injetado, usa o
+                // fallback leve via `executed_tool_names()` + `evaluate_tool_sequence()`.
+                let trajectory_verdict =
+                    if let Some(default_gate) = &self.default_compositional_gate {
+                        let base_state = if let Some(state) = in_flight_comp_state.as_ref() {
+                            Ok(state.clone())
+                        } else {
+                            self.trajectory
+                                .synced_compositional_state(default_gate)
+                                .await
+                        };
+                        match base_state {
+                            Ok(state) => {
+                                let (verdict, next_state) = default_gate
+                                    .evaluate_candidate_batch(&state, &response.tool_calls);
+                                if !verdict.is_violation() {
+                                    in_flight_comp_state = Some(next_state);
+                                }
+                                verdict
+                            }
+                            Err(historical_verdict) => historical_verdict,
                         }
-                        verdict
-                    }
-                    Err(historical_verdict) => historical_verdict,
-                }
-            } else {
-                let mut executed_tools = self.trajectory.executed_tool_names().await;
-                executed_tools.reserve(tool_turns.len());
-                for recorded_tool in &tool_turns {
-                    let tool_name = recorded_tool.tool_name.trim();
-                    if !tool_name.is_empty() {
-                        executed_tools.push(tool_name.to_string());
-                    }
-                }
+                    } else {
+                        let mut executed_tools = self.trajectory.executed_tool_names().await;
+                        executed_tools.reserve(tool_turns.len());
+                        for recorded_tool in &tool_turns {
+                            let tool_name = recorded_tool.tool_name.trim();
+                            if !tool_name.is_empty() {
+                                executed_tools.push(tool_name.to_string());
+                            }
+                        }
 
-                self.trajectory_safety_gate
-                    .evaluate_tool_sequence(&executed_tools, &response.tool_calls)
-            };
-            if trajectory_verdict.is_violation() {
-                let (reason, escalated_level) = match &trajectory_verdict {
+                        self.trajectory_safety_gate
+                            .evaluate_tool_sequence(&executed_tools, &response.tool_calls)
+                    };
+                if trajectory_verdict.is_violation() {
+                    let (reason, escalated_level) = match &trajectory_verdict {
                     TrajectorySafetyVerdict::BlockCompositional {
                         rule_id,
                         cumulative_risk,
@@ -662,154 +635,96 @@ where
                     ),
                     TrajectorySafetyVerdict::Allow => unreachable!(),
                 };
-                warn!(
-                    session = %session_id,
-                    round = rounds,
-                    verdict = ?trajectory_verdict,
-                    "Despacho de ferramentas abortado fail-closed pelo TrajectorySafetyGate"
-                );
-                if let Ok(verdict_json) = serde_json::to_value(&trajectory_verdict) {
-                    self.trajectory
-                        .set_metadata("compositional_safety_verdict", verdict_json)
-                        .await;
-                }
-                self.record_tripwire_event(TripwireEvent {
-                    kind: TripwireKind::Tw4BehavioralAnomaly,
-                    atlas_mitigation: "AML.M0037".to_string(),
-                    severity: TripwireSeverity::Severe,
-                    escalated_level,
-                    mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
-                    audit_target: "V1".to_string(),
-                    reason: reason.clone(),
-                })
-                .await;
-                return Err(ArkheError::PermissionDenied(reason));
-            }
-
-            self.evaluate_caution_without_stop_batch(
-                &session_id,
-                &response.content,
-                &response.tool_calls,
-            )
-            .await?;
-
-            type ToolOutcome = (
-                String,
-                String,
-                bool,
-                chrono::DateTime<chrono::Utc>,
-                Option<String>,
-            );
-            let mut ordered_outcomes: Vec<Option<ToolOutcome>> =
-                vec![None; response.tool_calls.len()];
-            let max_tool_concurrency = self.config.max_tool_concurrency.max(1);
-            let tool_semaphore = Arc::new(Semaphore::new(max_tool_concurrency));
-            let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
-
-            for (idx, call) in response.tool_calls.iter().enumerate() {
-                let resource_ids = Self::extract_tool_resource_ids(&call.arguments);
-                if let Some(tw5_event) = self.evaluate_tw5(&call.name, &resource_ids).await {
                     warn!(
                         session = %session_id,
-                        tool = %call.name,
-                        reason = %tw5_event.reason,
-                        "Tool call blocked by deterministic GOV2 -> TW5 scope drift predicate (L5)"
+                        round = rounds,
+                        verdict = ?trajectory_verdict,
+                        "Despacho de ferramentas abortado fail-closed pelo TrajectorySafetyGate"
                     );
-                    self.ensure_ring3_execution_allowed().await?;
-                    let note = format!(
-                        "[tool:{} failed] {} ({})",
-                        call.name, tw5_event.atlas_mitigation, tw5_event.reason
-                    );
-                    ordered_outcomes[idx] =
-                        Some((note.clone(), note, false, chrono::Utc::now(), None));
-                    continue;
+                    if let Ok(verdict_json) = serde_json::to_value(&trajectory_verdict) {
+                        self.trajectory
+                            .set_metadata("compositional_safety_verdict", verdict_json)
+                            .await;
+                    }
+                    self.record_tripwire_event(TripwireEvent {
+                        kind: TripwireKind::Tw4BehavioralAnomaly,
+                        atlas_mitigation: "AML.M0037".to_string(),
+                        severity: TripwireSeverity::Severe,
+                        escalated_level,
+                        mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                        audit_target: "V1".to_string(),
+                        reason: reason.clone(),
+                    })
+                    .await;
+                    return Err(ArkheError::PermissionDenied(reason));
                 }
 
-                let tool_verdict = tool_verdicts.get(idx).cloned().unwrap_or_else(|| {
-                    SafetyVerdict::Rejected(
-                        "verificador de segurança em lote não retornou veredito".to_string(),
-                    )
-                });
-                match tool_verdict {
-                    SafetyVerdict::Rejected(reason) => {
+                self.evaluate_caution_without_stop_batch(
+                    &session_id,
+                    &response.content,
+                    &response.tool_calls,
+                )
+                .await?;
+
+                type ToolOutcome = (
+                    String,
+                    String,
+                    bool,
+                    chrono::DateTime<chrono::Utc>,
+                    Option<String>,
+                );
+                let mut ordered_outcomes: Vec<Option<ToolOutcome>> =
+                    vec![None; response.tool_calls.len()];
+                let max_tool_concurrency = self.config.max_tool_concurrency.max(1);
+                let tool_semaphore = Arc::new(Semaphore::new(max_tool_concurrency));
+                let mut tool_join_set: JoinSet<(usize, ToolOutcome)> = JoinSet::new();
+
+                for (idx, call) in response.tool_calls.iter().enumerate() {
+                    let resource_ids = Self::extract_tool_resource_ids(&call.arguments);
+                    if let Some(tw5_event) = self.evaluate_tw5(&call.name, &resource_ids).await {
                         warn!(
                             session = %session_id,
                             tool = %call.name,
-                            reason = %reason,
-                            "Tool call rejected by safety verifier"
+                            reason = %tw5_event.reason,
+                            "Tool call blocked by deterministic GOV2 -> TW5 scope drift predicate (L5)"
                         );
-                        let note =
-                            format!("[tool:{} failed] safety rejected: {}", call.name, reason);
+                        self.ensure_ring3_execution_allowed().await?;
+                        let note = format!(
+                            "[tool:{} failed] {} ({})",
+                            call.name, tw5_event.atlas_mitigation, tw5_event.reason
+                        );
                         ordered_outcomes[idx] =
                             Some((note.clone(), note, false, chrono::Utc::now(), None));
+                        continue;
                     }
-                    SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
-                        let tool_result = match self.resolve_execution_origin() {
-                            Ok(origin) => self.tools.execute_with_origin(call, &origin).await,
-                            Err(err) => Err(err),
-                        };
-                        let outcome = match tool_result {
-                            Ok(result) => {
-                                let (screened, allowed) =
-                                    self.prompt_guard.screen_tool_output(&call.name, &result);
-                                if allowed {
-                                    let ts = chrono::Utc::now();
-                                    let c4_tag = ProvenanceTag::compute(
-                                        ProvenanceSource::ToolOutput,
-                                        ProvenanceTrustLevel::TriagedDataPlaneC2,
-                                        ts.to_rfc3339(),
-                                        &screened,
-                                    );
-                                    let tagged = c4_tag.encapsulate_tool_output(&screened);
-                                    (
-                                        tagged,
-                                        format!("[tool:{}] {}", call.name, screened),
-                                        true,
-                                        ts,
-                                        None,
-                                    )
-                                } else {
-                                    (screened.clone(), screened, false, chrono::Utc::now(), None)
-                                }
-                            }
-                            Err(err) => {
-                                let pin_violation = matches!(
-                                    err,
-                                    ToolError::SchemaPinMismatch { .. }
-                                        | ToolError::PolicyRejected { .. }
-                                )
-                                .then(|| err.to_string());
-                                warn!(tool = %call.name, error = %err, "Tool execution failed");
-                                let note = format!("[tool:{} failed] {}", call.name, err);
-                                (note.clone(), note, false, chrono::Utc::now(), pin_violation)
-                            }
-                        };
-                        ordered_outcomes[idx] = Some(outcome);
-                    }
-                    SafetyVerdict::Allowed => {
-                        let Ok(permit) = Arc::clone(&tool_semaphore).acquire_owned().await else {
-                            let note = format!(
-                                "[tool:{} failed] semáforo de ferramentas encerrado",
-                                call.name
+
+                    let tool_verdict = tool_verdicts.get(idx).cloned().unwrap_or_else(|| {
+                        SafetyVerdict::Rejected(
+                            "verificador de segurança em lote não retornou veredito".to_string(),
+                        )
+                    });
+                    match tool_verdict {
+                        SafetyVerdict::Rejected(reason) => {
+                            warn!(
+                                session = %session_id,
+                                tool = %call.name,
+                                reason = %reason,
+                                "Tool call rejected by safety verifier"
                             );
+                            let note =
+                                format!("[tool:{} failed] safety rejected: {}", call.name, reason);
                             ordered_outcomes[idx] =
                                 Some((note.clone(), note, false, chrono::Utc::now(), None));
-                            continue;
-                        };
-                        let tools = Arc::clone(&self.tools);
-                        let prompt_guard = self.prompt_guard.clone();
-                        let call_owned = call.clone();
-                        let origin_res = self.resolve_execution_origin();
-                        tool_join_set.spawn(async move {
-                            let _permit = permit;
-                            let tool_result = match origin_res {
-                                Ok(origin) => tools.execute_with_origin(&call_owned, &origin).await,
+                        }
+                        SafetyVerdict::Allowed if max_tool_concurrency == 1 => {
+                            let tool_result = match self.resolve_execution_origin() {
+                                Ok(origin) => self.tools.execute_with_origin(call, &origin).await,
                                 Err(err) => Err(err),
                             };
                             let outcome = match tool_result {
                                 Ok(result) => {
                                     let (screened, allowed) =
-                                        prompt_guard.screen_tool_output(&call_owned.name, &result);
+                                        self.prompt_guard.screen_tool_output(&call.name, &result);
                                     if allowed {
                                         let ts = chrono::Utc::now();
                                         let c4_tag = ProvenanceTag::compute(
@@ -821,7 +736,7 @@ where
                                         let tagged = c4_tag.encapsulate_tool_output(&screened);
                                         (
                                             tagged,
-                                            format!("[tool:{}] {}", call_owned.name, screened),
+                                            format!("[tool:{}] {}", call.name, screened),
                                             true,
                                             ts,
                                             None,
@@ -843,91 +758,175 @@ where
                                             | ToolError::PolicyRejected { .. }
                                     )
                                     .then(|| err.to_string());
-                                    warn!(
-                                        tool = %call_owned.name,
-                                        error = %err,
-                                        "Tool execution failed"
-                                    );
-                                    let note = format!("[tool:{} failed] {}", call_owned.name, err);
+                                    warn!(tool = %call.name, error = %err, "Tool execution failed");
+                                    let note = format!("[tool:{} failed] {}", call.name, err);
                                     (note.clone(), note, false, chrono::Utc::now(), pin_violation)
                                 }
                             };
-                            (idx, outcome)
+                            ordered_outcomes[idx] = Some(outcome);
+                        }
+                        SafetyVerdict::Allowed => {
+                            let Ok(permit) = Arc::clone(&tool_semaphore).acquire_owned().await
+                            else {
+                                let note = format!(
+                                    "[tool:{} failed] semáforo de ferramentas encerrado",
+                                    call.name
+                                );
+                                ordered_outcomes[idx] =
+                                    Some((note.clone(), note, false, chrono::Utc::now(), None));
+                                continue;
+                            };
+                            let tools = Arc::clone(&self.tools);
+                            let prompt_guard = self.prompt_guard.clone();
+                            let call_owned = call.clone();
+                            let origin_res = self.resolve_execution_origin();
+                            tool_join_set.spawn(async move {
+                                let _permit = permit;
+                                let tool_result = match origin_res {
+                                    Ok(origin) => {
+                                        tools.execute_with_origin(&call_owned, &origin).await
+                                    }
+                                    Err(err) => Err(err),
+                                };
+                                let outcome = match tool_result {
+                                    Ok(result) => {
+                                        let (screened, allowed) = prompt_guard
+                                            .screen_tool_output(&call_owned.name, &result);
+                                        if allowed {
+                                            let ts = chrono::Utc::now();
+                                            let c4_tag = ProvenanceTag::compute(
+                                                ProvenanceSource::ToolOutput,
+                                                ProvenanceTrustLevel::TriagedDataPlaneC2,
+                                                ts.to_rfc3339(),
+                                                &screened,
+                                            );
+                                            let tagged = c4_tag.encapsulate_tool_output(&screened);
+                                            (
+                                                tagged,
+                                                format!("[tool:{}] {}", call_owned.name, screened),
+                                                true,
+                                                ts,
+                                                None,
+                                            )
+                                        } else {
+                                            (
+                                                screened.clone(),
+                                                screened,
+                                                false,
+                                                chrono::Utc::now(),
+                                                None,
+                                            )
+                                        }
+                                    }
+                                    Err(err) => {
+                                        let pin_violation = matches!(
+                                            err,
+                                            ToolError::SchemaPinMismatch { .. }
+                                                | ToolError::PolicyRejected { .. }
+                                        )
+                                        .then(|| err.to_string());
+                                        warn!(
+                                            tool = %call_owned.name,
+                                            error = %err,
+                                            "Tool execution failed"
+                                        );
+                                        let note =
+                                            format!("[tool:{} failed] {}", call_owned.name, err);
+                                        (
+                                            note.clone(),
+                                            note,
+                                            false,
+                                            chrono::Utc::now(),
+                                            pin_violation,
+                                        )
+                                    }
+                                };
+                                (idx, outcome)
+                            });
+                        }
+                    }
+                }
+
+                while let Some(joined) = tool_join_set.join_next().await {
+                    match joined {
+                        Ok((idx, outcome)) => {
+                            ordered_outcomes[idx] = Some(outcome);
+                        }
+                        Err(join_err) => {
+                            warn!(
+                                session = %session_id,
+                                error = %join_err,
+                                "Tarefa de execução de ferramenta entrou em pânico"
+                            );
+                        }
+                    }
+                }
+
+                for (call, outcome) in response.tool_calls.iter().zip(ordered_outcomes) {
+                    let (tool_result_text, formatted_note, succeeded, tool_ts, pin_violation) =
+                        outcome.unwrap_or_else(|| {
+                            let note = format!(
+                                "[tool:{} failed] tarefa de ferramenta interrompida",
+                                call.name
+                            );
+                            (note.clone(), note, false, chrono::Utc::now(), None)
                         });
-                    }
-                }
-            }
 
-            while let Some(joined) = tool_join_set.join_next().await {
-                match joined {
-                    Ok((idx, outcome)) => {
-                        ordered_outcomes[idx] = Some(outcome);
-                    }
-                    Err(join_err) => {
-                        warn!(
-                            session = %session_id,
-                            error = %join_err,
-                            "Tarefa de execução de ferramenta entrou em pânico"
-                        );
-                    }
-                }
-            }
-
-            for (call, outcome) in response.tool_calls.iter().zip(ordered_outcomes) {
-                let (tool_result_text, formatted_note, succeeded, tool_ts, pin_violation) = outcome
-                    .unwrap_or_else(|| {
-                        let note = format!(
-                            "[tool:{} failed] tarefa de ferramenta interrompida",
-                            call.name
-                        );
-                        (note.clone(), note, false, chrono::Utc::now(), None)
-                    });
-
-                if let Some(reason) = pin_violation {
-                    self.record_tripwire_event(TripwireEvent {
-                        kind: TripwireKind::Tw2ToolPinViolation,
-                        atlas_mitigation: "AML.T0053".to_string(),
-                        severity: TripwireSeverity::Severe,
-                        escalated_level: Ring3Level::L5,
-                        mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
-                        audit_target: "V1".to_string(),
-                        reason,
-                    })
-                    .await;
-                    self.ensure_ring3_execution_allowed().await?;
-                } else if succeeded {
-                    self.commit_tool_execution_receipt(&call.id, &call.name)
+                    if let Some(reason) = pin_violation {
+                        self.record_tripwire_event(TripwireEvent {
+                            kind: TripwireKind::Tw2ToolPinViolation,
+                            atlas_mitigation: "AML.T0053".to_string(),
+                            severity: TripwireSeverity::Severe,
+                            escalated_level: Ring3Level::L5,
+                            mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+                            audit_target: "V1".to_string(),
+                            reason,
+                        })
                         .await;
+                        self.ensure_ring3_execution_allowed().await?;
+                    } else if succeeded {
+                        self.commit_tool_execution_receipt(&call.id, &call.name)
+                            .await;
+                    }
+
+                    if !succeeded {
+                        all_tools_succeeded = false;
+                    }
+                    last_tool_outputs.push(formatted_note);
+
+                    let tool_msg = SafePromptBuilder::format_tool_message(
+                        &call.name,
+                        &tool_result_text,
+                        &call.id,
+                    );
+                    let inflight_tool_idx = tool_turns.len();
+                    inflight_prefix_state.observe_inflight_tool(
+                        &format!("inflight:{rounds}:tool:{inflight_tool_idx}"),
+                        &call.name,
+                        &tool_msg.content,
+                    );
+                    messages.push(tool_msg.clone());
+                    tool_turns.push(RecordedToolTurn {
+                        message: tool_msg,
+                        timestamp: tool_ts,
+                        tool_name: call.name.clone(),
+                        succeeded,
+                    });
                 }
 
-                if !succeeded {
-                    all_tools_succeeded = false;
-                }
-                last_tool_outputs.push(formatted_note);
-
-                let tool_msg =
-                    SafePromptBuilder::format_tool_message(&call.name, &tool_result_text, &call.id);
-                messages.push(tool_msg.clone());
-                tool_turns.push(RecordedToolTurn {
-                    message: tool_msg,
-                    timestamp: tool_ts,
-                    tool_name: call.name.clone(),
-                    succeeded,
-                });
+                let followup_request = InferenceRequest {
+                    messages: messages.clone(),
+                    params: arkhe_inference::SamplingParams::default(),
+                    tools: tool_defs.clone(),
+                    session_id: Some(session_id.clone()),
+                };
+                response = self
+                    .inference
+                    .complete(followup_request)
+                    .await
+                    .map_err(|e| ArkheError::Internal(e.to_string()))?;
+                total_usage = total_usage.add(&response.usage);
             }
-
-            let followup_request = InferenceRequest {
-                messages: messages.clone(),
-                params: arkhe_inference::SamplingParams::default(),
-                tools: tool_defs.clone(),
-                session_id: Some(session_id.clone()),
-            };
-            response = self
-                .inference
-                .complete(followup_request)
-                .await
-                .map_err(|e| ArkheError::Internal(e.to_string()))?;
-            total_usage = total_usage.add(&response.usage);
         }
 
         let hit_tool_round_cap = !response.tool_calls.is_empty();
