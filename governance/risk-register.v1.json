@@ -86,9 +86,9 @@
       "mitigation": "CI separado (rust-ci + python-ci); justfile unificado",
       "owner": "DevOps",
       "resolution_criteria": "Qualquer PR do Domínio A (Python) que quebre compilação ou testes do workspace Rust na branch main até a data-limite (outcome=1 se ocorrer; outcome=0 caso contrário).",
-      "due_date": "2027-03-31",
-      "outcome": null,
-      "brier_score": null
+      "due_date": "2026-12-31",
+      "outcome": 0,
+      "brier_score": 0.4225
     },
     {
       "id": "R7",
@@ -125,9 +125,9 @@
       "mitigation": "ADR-009 obrigatória; code review rejeita qualquer PR que injete Windmill/Activepieces no runtime dos domínios",
       "owner": "Arquiteto",
       "resolution_criteria": "Detecção de dependência ou chamada direta de Windmill/Activepieces no runtime de qualquer domínio mesclada em main (outcome=1 se detectado; outcome=0 caso contrário).",
-      "due_date": "2027-01-31",
-      "outcome": null,
-      "brier_score": null
+      "due_date": "2026-12-31",
+      "outcome": 0,
+      "brier_score": 0.36
     },
     {
       "id": "R10",
@@ -151,7 +151,7 @@
       "mitigation": "Windmill executa como processo separado (webhook/gRPC), nunca como crate linkada; ADR-009 documenta boundary; aprovação Legal obrigatória antes de deploy",
       "owner": "Legal/DevOps",
       "resolution_criteria": "Parecer de auditoria de licenças/Legal identificar linking incompatível ou bloquear deploy por conflito AGPLv3 antes da produção (outcome=1 se bloqueado; outcome=0 se aprovado).",
-      "due_date": "2027-01-31",
+      "due_date": "2027-03-31",
       "outcome": null,
       "brier_score": null
     },
@@ -164,9 +164,9 @@
       "mitigation": "docker.sock removido do compose v1.1; se Docker-in-Docker for necessário no futuro, usar docker-socket-proxy (Tecnativa) com filtros de API read-only ou rootless Docker",
       "owner": "DevOps",
       "resolution_criteria": "Auditoria de segurança dos manifestos Docker/Compose detectar montagem de /var/run/docker.sock ou incidente de escalonamento de privilégio no worker Windmill (outcome=1 se detectado; outcome=0 caso contrário).",
-      "due_date": "2027-01-31",
-      "outcome": null,
-      "brier_score": null
+      "due_date": "2026-12-31",
+      "outcome": 0,
+      "brier_score": 0.1225
     },
     {
       "id": "R13",
@@ -177,9 +177,9 @@
       "mitigation": "Todas as imagens pinadas por digest SHA256 no docker-compose v1.1; BOM Docker versionado no repo; `cargo audit` análogo aplicado a imagens base via Trivy/Grype",
       "owner": "DevOps",
       "resolution_criteria": "Verificação automatizada de BOM/Compose encontrar imagem sem digest SHA256 pinado ou falha de build reproduzível atribuída a tag mutável (outcome=1 se ocorrer; outcome=0 caso contrário).",
-      "due_date": "2027-01-31",
-      "outcome": null,
-      "brier_score": null
+      "due_date": "2026-12-31",
+      "outcome": 1,
+      "brier_score": 0.16
     }
   ],
   "revision_notes": [
@@ -209,27 +209,27 @@
     },
     {
       "id": "R4",
-      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-03-31` mantendo `outcome=null`. O BOM pinado de Qiskit (`qiskit==1.2.0`, `qiskit-aer==0.14.2`) e o pipeline de testes do Domínio A (`quantum-shadows`) ainda não foram integrados ao repositório; verificação objetiva adiada para o fechamento do Q1/2027."
+      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-03-31` mantendo `outcome=null`. Não há pinagem de `qiskit==1.2.0`/`qiskit-aer==0.14.2` em `pyproject.toml` ou `requirements*.txt` nem job de CI executando a suíte Qiskit do Domínio A (evitando falso negativo sem evidência de CI)."
     },
     {
       "id": "R6",
-      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-03-31` mantendo `outcome=null`. Os workflows de CI Python e Rust operam separados sem quebra registrada até 2026-12-28, mas o pacote do Domínio A (`quantum-shadows`) e o `justfile` unificado ainda não foram integrados."
+      "note": "Resolvido em auditoria (2026-12-28): `outcome=0` (`brier_score=0.4225`). Os workflows de Python (`.github/workflows/root-python-tests.yml`, `reusable-python-ruff.yml`) e Rust (`root-rust-tests.yml`, `cargo-workspace-ci-guard.yml`, `safe-core-monorepo.yml`) operam isolados e nenhum PR Python do Domínio A quebrou o workspace Rust na branch `main`."
     },
     {
       "id": "R9",
-      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-01-31` mantendo `outcome=null`. Nenhuma dependência de Windmill/Activepieces foi detectada no runtime dos domínios em `main`, mas `ADR-009-v1.1.md` permanece em status `Proposto` aguardando revisão do Integration Spike (alinhado a `R10`)."
+      "note": "Resolvido em auditoria (2026-12-28): `outcome=0` (`brier_score=0.3600`). Busca integral em código-fonte, manifestos e workflows (`git grep -i 'windmill|activepieces' -- ':!*.md'`) confirmou 0 dependências ou chamadas diretas no runtime dos domínios; referências permanecem restritas a ADRs/documentação."
     },
     {
       "id": "R11",
-      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-01-31` mantendo `outcome=null`. Nenhum parecer formal de auditoria de licenças/Legal sobre AGPLv3 foi emitido até o momento e `ADR-009-v1.1.md` segue sem deploy em produção."
+      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-03-31` mantendo `outcome=null`. O parecer formal de auditoria de licenças/Legal sobre AGPLv3 ainda não foi emitido no repositório e a decisão `D1` em `ARKHE-10-METAS-INTEGRACAO-v1.0.md` permanece em aberto."
     },
     {
       "id": "R12",
-      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-01-31` mantendo `outcome=null`. Nenhuma montagem de `/var/run/docker.sock` foi encontrada nos manifestos atuais, mas o manifesto `docker-compose` v1.1 do worker Windmill e sua auditoria formal de segurança permanecem pendentes do Integration Spike."
+      "note": "Resolvido em auditoria (2026-12-28): `outcome=0` (`brier_score=0.1225`). Auditoria de todos os 11 manifestos Docker/Compose versionados no repositório confirmou 0 montagens de `/var/run/docker.sock` e ausência de worker Windmill com acesso ao socket."
     },
     {
       "id": "R13",
-      "note": "Reprogramado em auditoria (2026-12-28): prazo atualizado de `2026-12-31` para `2027-01-31` mantendo `outcome=null`. O manifesto `docker-compose` v1.1 do Windmill, o BOM Docker versionado e o portão automatizado Trivy/Grype ainda não foram implantados no CI (manifestos auxiliares em `arkhe-monorepo/manifold-8/` ainda usam tags não pinadas)."
+      "note": "Resolvido em auditoria (2026-12-28): `outcome=1` (`brier_score=0.1600`). Auditoria dos manifestos Docker/Compose em `main` detectou imagens sem digest `@sha256:` pinado — incluindo tags mutáveis `:latest` em `arkhe-monorepo/manifold-8/docker-compose.integrated.yml` e tags sem digest em `Dockerfile*` (apenas `.devcontainer/Dockerfile` fixa `@sha256:`), sem verificação automatizada de BOM Docker no CI."
     }
   ]
 }

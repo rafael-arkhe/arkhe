@@ -3,7 +3,7 @@
 use arkhe_timechain::block::TimeBlock;
 use arkhe_timechain::encode_echo;
 use arkhe_timechain::retro::EchoSignal;
-use arkhe_timechain::utxo::FluxLedger;
+use arkhe_timechain::utxo::{AmountUnits, FluxLedger, FluxUnits, UtxoError};
 use arkhe_timechain::{consensus, simulate_network, BlockHash};
 
 #[test]
@@ -40,11 +40,82 @@ fn loop_closure_finality_in_network() {
 #[test]
 fn utxo_ledger_reconnects_flux() {
     let mut ledger = FluxLedger::new();
-    ledger.mint([9u8; 32], 0, 200.0, 0.40, 10);
+    ledger
+        .mint(
+            [9u8; 32],
+            0,
+            AmountUnits(200_000_000),
+            FluxUnits(400_000),
+            10,
+        )
+        .unwrap();
     let txid = ledger
-        .spend(&[0], &[(120.0, 0.25), (80.0, 0.15)], 11, 1e-9)
+        .spend(
+            &[0],
+            &[
+                (AmountUnits(120_000_000), FluxUnits(250_000)),
+                (AmountUnits(80_000_000), FluxUnits(150_000)),
+            ],
+            11,
+        )
         .unwrap();
     assert_eq!(txid.len(), 32);
+    assert_eq!(ledger.unspent_count(), 2);
+    assert!(ledger.utxos[0].spent);
+    assert_eq!(ledger.utxos[1].amount, AmountUnits(120_000_000));
+    assert_eq!(ledger.utxos[1].flux, FluxUnits(250_000));
+    assert_eq!(ledger.utxos[2].amount, AmountUnits(80_000_000));
+    assert_eq!(ledger.utxos[2].flux, FluxUnits(150_000));
+}
+
+#[test]
+fn utxo_rejects_duplicate_input_and_overflow() {
+    let mut ledger = FluxLedger::new();
+    ledger
+        .mint([10u8; 32], 0, AmountUnits(u128::MAX), FluxUnits(500_000), 1)
+        .unwrap();
+    ledger
+        .mint([10u8; 32], 1, AmountUnits(1), FluxUnits(500_000), 1)
+        .unwrap();
+
+    // Intra-transaction double-spend via duplicate input index must fail atomically.
+    let dup = ledger.spend(&[1, 1], &[(AmountUnits(2), FluxUnits(1_000_000))], 2);
+    assert_eq!(dup, Err(UtxoError::DuplicateInput));
+    assert!(!ledger.utxos[1].spent);
+
+    // Input sum overflow must be caught via checked_add.
+    let input_overflow = ledger.spend(
+        &[0, 1],
+        &[(AmountUnits(u128::MAX), FluxUnits(1_000_000))],
+        2,
+    );
+    assert_eq!(input_overflow, Err(UtxoError::ArithmeticOverflow));
+
+    // Output sum overflow must be caught via checked_add.
+    let output_overflow = ledger.spend(
+        &[0],
+        &[
+            (AmountUnits(u128::MAX), FluxUnits(250_000)),
+            (AmountUnits(1), FluxUnits(250_000)),
+        ],
+        2,
+    );
+    assert_eq!(output_overflow, Err(UtxoError::ArithmeticOverflow));
+
+    // Empty inputs, zero outputs, and off-by-1 conservation mismatch must fail closed.
+    assert_eq!(
+        ledger.spend(&[], &[(AmountUnits(1), FluxUnits(1))], 2),
+        Err(UtxoError::EmptyInputs)
+    );
+    assert_eq!(ledger.spend(&[1], &[], 2), Err(UtxoError::ZeroOutput));
+    assert_eq!(
+        ledger.spend(&[1], &[(AmountUnits::ZERO, FluxUnits(500_000))], 2),
+        Err(UtxoError::ZeroOutput)
+    );
+    assert_eq!(
+        ledger.spend(&[1], &[(AmountUnits(1), FluxUnits(499_999))], 2),
+        Err(UtxoError::ConservationMismatch)
+    );
     assert_eq!(ledger.unspent_count(), 2);
 }
 
