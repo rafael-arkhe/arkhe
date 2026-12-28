@@ -10,6 +10,17 @@ interface IAlloPool {
     function availableBalance() external view returns (uint256);
 }
 
+interface ICookieJar {
+    event PolicyUpdated(uint256 maxGrant, uint256 cooldown, uint256 windowBudget, uint256 grantExpiry);
+
+    function windowBudget() external view returns (uint256);
+    function windowDuration() external view returns (uint256);
+    function windowSpent(uint256 epoch) external view returns (uint256);
+    function grantExpiry() external view returns (uint256);
+    function setPolicy(uint256 newMaxGrant, uint256 newCooldown, uint256 newWindowBudget, uint256 newGrantExpiry)
+        external;
+}
+
 /// @title CookieJar — grant requests decoupled from pool accounting.
 /// @notice Fixes the original bug: `claimGrant` used to immediately call
 ///         `pool.allocate`, so any never-approved grant permanently locked
