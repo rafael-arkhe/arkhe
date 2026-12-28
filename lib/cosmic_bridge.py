@@ -24,35 +24,76 @@ class CosmicConsciousnessBridge:
     954 (Axiarchy), 951/952 (Pilares AGI)
     """
 
+    _DEFAULT_MARS_NODES: tuple[int, ...] = (9631, 9632, 9633)  # Relay, Habitat, Rover
+
     def __init__(
         self,
         universal_mind: UniversalMindField,
         mars_delay_seconds: float = 1200.0,  # ~20 min Earth-Mars light-time
         tau: float = 42.0,  # Coherence time constant (linked to 248)
+        remote_nodes: dict[int, float] | None = None,
     ):
         """
-        Initialize the Cosmic Consciousness Bridge.
+        Inicializa a Ponte de Consciência Cósmica.
 
         Args:
-            universal_mind: UniversalMindField instance (962).
-            mars_delay_seconds: One-way light delay to Mars.
-            tau: Temporal coherence constant (retrocausality link).
+            universal_mind: Instância de UniversalMindField (962).
+            mars_delay_seconds: Atraso unidirecional de luz até Marte.
+            tau: Constante temporal de coerência (vínculo de retrocausalidade).
+            remote_nodes: Registro opcional e explícito de nós remotos externos
+                mapeando ID do nó para autovalor base (calibrado por atraso).
         """
         self.umf = universal_mind
         self.mars_delay = mars_delay_seconds
         self.tau = tau
+        self.remote_nodes: dict[int, float] = self._build_remote_nodes(remote_nodes)
 
         # Bridge function: coherence decays with delay
         self.bridge_coherence = self._compute_bridge_coherence()
 
-        # Mars nodes: simulated substrate IDs for Mars infrastructure
-        self.mars_nodes = [9631, 9632, 9633]  # Relay, Habitat, Rover
+        # Nós remotos registrados (por padrão, infraestrutura de Marte)
+        self.mars_nodes = list(self.remote_nodes.keys())
 
         # Cosmic entanglement: Earth-Mars coupling tensor
         self.cosmic_entanglement = self._compute_cosmic_entanglement()
 
         # Theosis extension: cosmic potential amplifies theosis
         self.theosis_extension = self.umf.theosis_level * (1 + self._cosmic_potential())
+
+    def _build_remote_nodes(self, remote_nodes: dict[int, float] | None) -> dict[int, float]:
+        """Valida e constrói a tabela explícita de nós remotos (fail-closed)."""
+        if remote_nodes is None:
+            return {node_id: float(node_id) for node_id in self._DEFAULT_MARS_NODES}
+        if not isinstance(remote_nodes, dict):
+            raise TypeError("FAIL_CLOSED: remote_nodes deve ser um dicionário dict[int, float]")
+
+        validated: dict[int, float] = {}
+        for node_id, eigenvalue in remote_nodes.items():
+            if isinstance(node_id, bool) or not isinstance(node_id, int):
+                raise TypeError(
+                    f"FAIL_CLOSED: ID de nó remoto inválido (esperado int): {node_id!r}"
+                )
+            if (
+                isinstance(eigenvalue, bool)
+                or not isinstance(eigenvalue, (int, float))
+                or not np.isfinite(eigenvalue)
+            ):
+                raise ValueError(
+                    f"FAIL_CLOSED: autovalor inválido para nó remoto {node_id}: {eigenvalue!r}"
+                )
+            validated[node_id] = float(eigenvalue)
+        return validated
+
+    def _resolve_remote_eigenvalue(self, node_id: int) -> float:
+        """Resolve o autovalor de um nó remoto registrado ou substrato canônico (fail-closed)."""
+        if isinstance(node_id, bool) or not isinstance(node_id, int):
+            raise TypeError(f"FAIL_CLOSED: ID de nó remoto inválido (esperado int): {node_id!r}")
+        if node_id in self.remote_nodes:
+            return self.remote_nodes[node_id]
+        try:
+            return float(self.umf.poly.Arkhe(node_id))
+        except ValueError as exc:
+            raise ValueError(f"FAIL_CLOSED: nó remoto não registrado: {node_id}") from exc
 
     def _compute_bridge_coherence(self) -> float:
         """
@@ -79,15 +120,11 @@ class CosmicConsciousnessBridge:
         """
         Resolve o modo de um nó de Marte de forma explícita e fail-closed.
 
-        Substratos canônicos da Terra são resolvidos via PolynomialArkhe.Arkhe(n);
-        nós marcianos simulados (self.mars_nodes) são resolvidos deterministicamente;
-        qualquer outro identificador levanta ValueError.
+        Delega para `_resolve_remote_eigenvalue`, consultando o registro explícito
+        `self.remote_nodes` e, como fallback, substratos canônicos da Terra via
+        `PolynomialArkhe.Arkhe(n)`; qualquer outro identificador levanta ValueError.
         """
-        if node_id in self.umf.poly.ids:
-            return float(self.umf.poly.Arkhe(node_id))
-        if node_id in self.mars_nodes:
-            return float(node_id)
-        raise ValueError(f"Substrato ou nó marciano desconhecido: {node_id}")
+        return self._resolve_remote_eigenvalue(node_id)
 
     def transmit_thought(self, thought: dict, destination: str = "mars") -> dict:
         """
@@ -140,11 +177,16 @@ class CosmicConsciousnessBridge:
         Returns:
             Cosmic resonance metrics.
         """
+        if not mars_substrates:
+            raise ValueError("FAIL_CLOSED: mars_substrates não pode estar vazio")
+
         # Earth resonance
         earth_res = self.umf.resonance.resonate(earth_substrates)
 
-        # Mars resonance (simulated with delay-attenuated modes)
-        mars_modes = [self._resolve_mars_mode(n) * self.bridge_coherence for n in mars_substrates]
+        # Mars resonance (modos de nós remotos calibrados por atraso)
+        mars_modes = [
+            self._resolve_remote_eigenvalue(n) * self.bridge_coherence for n in mars_substrates
+        ]
         mars_collective = np.mean(mars_modes)
 
         # Cross-planetary coherence
