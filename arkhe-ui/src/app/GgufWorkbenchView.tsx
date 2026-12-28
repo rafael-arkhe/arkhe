@@ -13,7 +13,6 @@ import {
   TabList,
   TabPanel,
   Tabs,
-  type Tau,
   TauBadge,
   Textarea,
   useLiveAnnouncer,
@@ -71,7 +70,14 @@ import {
   DEMO_GGUF_FILENAME,
   DEMO_GGUF_TRUST_ROOT_JSON,
 } from './gguf-demo-fixture';
-import { downloadGgufCsv, downloadGgufJson, downloadGgufSarif } from './gguf-export';
+import {
+  downloadGgufCsv,
+  downloadGgufJson,
+  downloadGgufSarif,
+  type GgufInferenceOutcome,
+  type InferenceOutcomeKind,
+  resolveGgufTau,
+} from './gguf-export';
 import { summarizeGgufQuantization } from './gguf-prefix-parser';
 import { parseIntakeFiles } from './intake-parser';
 import {
@@ -103,53 +109,7 @@ const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export type GgufVerifiedSnapshot = VerdictInputSnapshot;
 
-/**
- * Classificação discriminada do resultado de inferência/avaliação no Workbench GGUF,
- * separando conclusão normal, abstenção calibrada por mudança de regra e erro técnico.
- */
-export type InferenceOutcomeKind = 'completed' | 'calibrated_abstention' | 'runtime_error';
-
-/**
- * Metadados da regra alterada em tempo real que acionou abstenção calibrada segura.
- */
-export interface GgufRuleChangeMetadata {
-  /** Identificador estável da regra ou política alterada. */
-  ruleId: string;
-  /** Versão ou revisão da regra após a mudança (opcional). */
-  ruleVersion?: string;
-  /** Motivo legível explicando a abstenção calibrada após mudança de regra. */
-  reason: string;
-  /** Instante ISO-8601 em que a mudança de regra foi detectada (opcional). */
-  changedAt?: string;
-  /** Rótulo auxiliar de retenção epistêmica exibido junto a τ: HIPÓTESE. */
-  holdLabel?: 'HOLD';
-}
-
-/**
- * Metadados diagnósticos de uma falha técnica de execução no runtime GGUF.
- */
-export interface GgufRuntimeErrorMetadata {
-  /** Código diagnóstico estável da falha técnica (ex.: `GGUF_HEADER_INVALID`). */
-  diagnosticCode: string;
-  /** Mensagem técnica da falha de execução. */
-  message: string;
-}
-
-/**
- * Resultado discriminado da avaliação/inferência GGUF na sessão atual.
- */
-export type GgufInferenceOutcome =
-  | {
-      kind: 'completed';
-    }
-  | {
-      kind: 'calibrated_abstention';
-      ruleChange: GgufRuleChangeMetadata;
-    }
-  | {
-      kind: 'runtime_error';
-      error: GgufRuntimeErrorMetadata;
-    };
+export type { GgufInferenceOutcome, InferenceOutcomeKind };
 
 export interface GgufSessionModel {
   id: string;
@@ -299,31 +259,6 @@ function modelStatus(
     return { kind: 'attention', badgeStatus: 'pending' };
   }
   return { kind: 'header-valid', badgeStatus: 'pending' };
-}
-
-function resolveGgufTau(
-  kind: ReturnType<typeof modelStatus>['kind'],
-  holdLabel?: 'HOLD',
-): {
-  tau: Tau;
-  degraded: boolean;
-  note?: string;
-} {
-  switch (kind) {
-    case 'verified':
-      return { tau: 'CONFIRMADO', degraded: false };
-    case 'stale':
-      return { tau: 'HIPÓTESE', degraded: true };
-    case 'header-valid':
-      return { tau: 'REPORTADO', degraded: false };
-    case 'attention':
-      return { tau: 'HIPÓTESE', degraded: true };
-    case 'calibrated-abstention':
-      return { tau: 'HIPÓTESE', degraded: false, note: holdLabel ?? 'HOLD' };
-    case 'runtime-error':
-    case 'failed':
-      return { tau: 'NÃO ENCONTRADO', degraded: true };
-  }
 }
 
 function typeBadgeTone(valueType: string): string {
@@ -1254,10 +1189,10 @@ export function GgufWorkbenchView({
   const selectedOutcome = selectedModel ? resolveInferenceOutcome(selectedModel) : null;
   const selectedTau = selectedModel
     ? resolveGgufTau(
-        modelStatus(selectedModel, selectedIsStale).kind,
-        selectedOutcome?.kind === 'calibrated_abstention'
-          ? selectedOutcome.ruleChange.holdLabel
-          : undefined,
+        selectedModel.inspection,
+        selectedModel.attestationReport,
+        selectedOutcome,
+        selectedIsStale,
       )
     : null;
 
@@ -1650,7 +1585,15 @@ export function GgufWorkbenchView({
                   title={selectedIsStale ? wb.exportStaleHint : undefined}
                   onClick={() => {
                     if (selectedIsStale) return;
-                    downloadGgufJson(selectedModel.inspection, selectedModel.attestationReport);
+                    if (selectedOutcome) {
+                      downloadGgufJson(
+                        selectedModel.inspection,
+                        selectedModel.attestationReport,
+                        selectedOutcome,
+                      );
+                    } else {
+                      downloadGgufJson(selectedModel.inspection, selectedModel.attestationReport);
+                    }
                   }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -1666,7 +1609,15 @@ export function GgufWorkbenchView({
                   title={selectedIsStale ? wb.exportStaleHint : undefined}
                   onClick={() => {
                     if (selectedIsStale) return;
-                    downloadGgufCsv(selectedModel.inspection, selectedModel.attestationReport);
+                    if (selectedOutcome) {
+                      downloadGgufCsv(
+                        selectedModel.inspection,
+                        selectedModel.attestationReport,
+                        selectedOutcome,
+                      );
+                    } else {
+                      downloadGgufCsv(selectedModel.inspection, selectedModel.attestationReport);
+                    }
                   }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -1682,11 +1633,20 @@ export function GgufWorkbenchView({
                   title={selectedIsStale ? wb.exportStaleHint : undefined}
                   onClick={() => {
                     if (selectedIsStale) return;
-                    downloadGgufSarif(
-                      selectedModel.inspection,
-                      selectedModel.attestationReport,
-                      catalog,
-                    );
+                    if (selectedOutcome) {
+                      downloadGgufSarif(
+                        selectedModel.inspection,
+                        selectedModel.attestationReport,
+                        catalog,
+                        selectedOutcome,
+                      );
+                    } else {
+                      downloadGgufSarif(
+                        selectedModel.inspection,
+                        selectedModel.attestationReport,
+                        catalog,
+                      );
+                    }
                   }}
                 >
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />

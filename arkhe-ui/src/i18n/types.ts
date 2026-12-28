@@ -1019,6 +1019,8 @@ export interface MessageCatalog {
         };
         readonly attestationFailedShortDescription: string;
         readonly attestationFailedFallback: string;
+        readonly unattestedShortDescription: string;
+        readonly unattestedMessage: string;
       };
     };
   };

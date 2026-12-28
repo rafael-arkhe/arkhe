@@ -20,7 +20,9 @@ import {
   formatGgufJson,
   formatGgufSarif,
   type GgufEpistemicState,
+  type GgufInferenceOutcome,
   type GgufJsonReport,
+  resolveGgufTau,
   toGgufSarifLog,
 } from './gguf-export';
 import { initVerifyFromBytes } from './verify-adapter';
@@ -306,7 +308,7 @@ describe('GGUF WASM streaming, demo fixture, and export parity', () => {
     );
   });
 
-  it('formatGgufJson_distinguishes_unattested_REPORTADO_from_attested_CONFIRMADO', () => {
+  it('exports epistemic_state REPORTADO for unattested header-valid models and CONFIRMADO only when attestation passes across JSON, CSV, and SARIF', () => {
     const bytes = getDemoGgufBytes();
     const stream = verify.inspectGgufBytes(bytes);
     const inspection: ModelInspection = { path: DEMO_GGUF_FILENAME, ...stream };
@@ -325,27 +327,31 @@ describe('GGUF WASM streaming, demo fixture, and export parity', () => {
       DEMO_GGUF_TRUST_ROOT_JSON,
     );
 
-    const unattested = JSON.parse(formatGgufJson(inspection, null)) as GgufJsonReport;
-    const expectedUnattestedState: GgufEpistemicState = { tau: 'REPORTADO', degraded: false };
-    expect(unattested.ok).toBe(true);
-    expect(unattested.epistemic_state).toEqual(expectedUnattestedState);
+    // 1. Unattested header-valid model => REPORTADO (never CONFIRMADO), cryptographically_verified: false
+    const unattestedTau = resolveGgufTau(inspection, null);
+    expect(unattestedTau).toEqual({
+      tau: 'REPORTADO',
+      degraded: false,
+      reason: 'header-valid',
+      cryptographically_verified: false,
+    });
+
+    const unattestedJson = JSON.parse(formatGgufJson(inspection, null)) as GgufJsonReport;
+    expect(unattestedJson.ok).toBe(true);
+    expect(unattestedJson.epistemic_state).toEqual(unattestedTau);
+    expect(unattestedJson.epistemic_state.tau).toBe('REPORTADO');
+    expect(unattestedJson.epistemic_state.cryptographically_verified).toBe(false);
 
     const unattestedWithMetadataError = JSON.parse(
       formatGgufJson({ ...inspection, metadata_error: 'Truncated KV table' }, null),
     ) as GgufJsonReport;
     expect(unattestedWithMetadataError.ok).toBe(true);
     expect(unattestedWithMetadataError.epistemic_state).toEqual({
-      tau: 'REPORTADO',
+      tau: 'HIPÓTESE',
       degraded: true,
+      reason: 'attention',
+      cryptographically_verified: false,
     });
-
-    const attested = JSON.parse(formatGgufJson(inspection, verifiedReport)) as GgufJsonReport;
-    expect(attested.ok).toBe(true);
-    expect(attested.epistemic_state).toEqual({ tau: 'CONFIRMADO', degraded: false });
-
-    const attestedFailed = JSON.parse(formatGgufJson(inspection, failedReport)) as GgufJsonReport;
-    expect(attestedFailed.ok).toBe(false);
-    expect(attestedFailed.epistemic_state).toEqual({ tau: 'NÃO ENCONTRADO', degraded: true });
 
     const invalidHeader = JSON.parse(
       formatGgufJson(
@@ -357,12 +363,144 @@ describe('GGUF WASM streaming, demo fixture, and export parity', () => {
       ),
     ) as GgufJsonReport;
     expect(invalidHeader.ok).toBe(false);
-    expect(invalidHeader.epistemic_state).toEqual({ tau: 'NÃO ENCONTRADO', degraded: true });
+    expect(invalidHeader.epistemic_state).toEqual({
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'runtime-error',
+      cryptographically_verified: false,
+    });
 
-    // CSV e SARIF permanecem intactos (sem adicionar linhas/propriedades epistemic_state ou tau)
-    expect(formatGgufCsv(inspection, null)).not.toContain('epistemic_state');
-    expect(toGgufSarifLog(inspection, null).runs[0].invocations[0].properties).not.toHaveProperty(
-      'epistemic_state',
+    const unattestedCsv = formatGgufCsv(inspection, null);
+    expect(unattestedCsv).toContain('epistemic,tau,string,REPORTADO,false');
+    expect(unattestedCsv).toContain('epistemic,degraded,bool,false,false');
+    expect(unattestedCsv).toContain('epistemic,reason,string,header-valid,false');
+    expect(unattestedCsv).toContain('epistemic,cryptographically_verified,bool,false,false');
+
+    const unattestedSarif = toGgufSarifLog(inspection, null);
+    expect(unattestedSarif.runs[0].properties).toEqual({
+      epistemicTau: 'REPORTADO',
+      epistemicDegraded: false,
+      epistemicReason: 'header-valid',
+      cryptographicallyVerified: false,
+    });
+    expect(
+      unattestedSarif.runs[0].results.some(
+        (r) => r.ruleId === 'gguf.attestation.unattested' && r.level === 'note',
+      ),
+    ).toBe(true);
+
+    // 2. Verified attestation => CONFIRMADO, cryptographically_verified: true, no unattested note
+    const verifiedTau = resolveGgufTau(inspection, verifiedReport);
+    expect(verifiedTau).toEqual({
+      tau: 'CONFIRMADO',
+      degraded: false,
+      reason: 'verified',
+      cryptographically_verified: true,
+    });
+
+    const verifiedJson = JSON.parse(formatGgufJson(inspection, verifiedReport)) as GgufJsonReport;
+    expect(verifiedJson.ok).toBe(true);
+    expect(verifiedJson.epistemic_state).toEqual(verifiedTau);
+
+    const verifiedCsv = formatGgufCsv(inspection, verifiedReport);
+    expect(verifiedCsv).toContain('epistemic,tau,string,CONFIRMADO,false');
+    expect(verifiedCsv).toContain('epistemic,degraded,bool,false,false');
+    expect(verifiedCsv).toContain('epistemic,cryptographically_verified,bool,true,false');
+
+    const verifiedSarif = toGgufSarifLog(inspection, verifiedReport);
+    expect(verifiedSarif.runs[0].properties).toEqual({
+      epistemicTau: 'CONFIRMADO',
+      epistemicDegraded: false,
+      epistemicReason: 'verified',
+      cryptographicallyVerified: true,
+    });
+    expect(
+      verifiedSarif.runs[0].results.some((r) => r.ruleId === 'gguf.attestation.unattested'),
+    ).toBe(false);
+
+    // 3. Failing attestation => NÃO ENCONTRADO, degraded: true
+    const failedJson = JSON.parse(formatGgufJson(inspection, failedReport)) as GgufJsonReport;
+    expect(failedJson.ok).toBe(false);
+    expect(failedJson.epistemic_state).toEqual({
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'failed',
+      cryptographically_verified: false,
+    });
+    expect(formatGgufCsv(inspection, failedReport)).toContain(
+      'epistemic,tau,string,NÃO ENCONTRADO,false',
     );
+    expect(formatGgufCsv(inspection, failedReport)).toContain('epistemic,degraded,bool,true,false');
+    expect(toGgufSarifLog(inspection, failedReport).runs[0].properties).toMatchObject({
+      epistemicTau: 'NÃO ENCONTRADO',
+      epistemicDegraded: true,
+      epistemicReason: 'failed',
+      cryptographicallyVerified: false,
+    });
+
+    // 4. Calibrated abstention outcome => HIPÓTESE (HOLD), degraded: false
+    const abstentionOutcome: GgufInferenceOutcome = {
+      kind: 'calibrated_abstention',
+      ruleChange: {
+        ruleId: 'policy.max-quant-drift',
+        reason: 'Política de quantização alterada em tempo real',
+        holdLabel: 'HOLD',
+      },
+    };
+    const abstentionJson = JSON.parse(
+      formatGgufJson(inspection, verifiedReport, abstentionOutcome),
+    ) as {
+      epistemic_state: GgufEpistemicState;
+    };
+    expect(abstentionJson.epistemic_state).toEqual({
+      tau: 'HIPÓTESE',
+      degraded: false,
+      note: 'HOLD',
+      reason: 'calibrated-abstention',
+      cryptographically_verified: false,
+    });
+    expect(formatGgufCsv(inspection, verifiedReport, abstentionOutcome)).toContain(
+      'epistemic,tau,string,HIPÓTESE,false',
+    );
+    expect(formatGgufCsv(inspection, verifiedReport, abstentionOutcome)).toContain(
+      'epistemic,note,string,HOLD,false',
+    );
+    expect(
+      toGgufSarifLog(inspection, verifiedReport, PT_BR, abstentionOutcome).runs[0].properties,
+    ).toEqual({
+      epistemicTau: 'HIPÓTESE',
+      epistemicDegraded: false,
+      epistemicReason: 'calibrated-abstention',
+      cryptographicallyVerified: false,
+      epistemicNote: 'HOLD',
+    });
+
+    // 5. Runtime error outcome => NÃO ENCONTRADO, degraded: true
+    const runtimeErrorOutcome: GgufInferenceOutcome = {
+      kind: 'runtime_error',
+      error: {
+        diagnosticCode: 'GGUF_RUNTIME_FAULT',
+        message: 'Falha de execução no runtime GGUF',
+      },
+    };
+    const runtimeErrJson = JSON.parse(
+      formatGgufJson(inspection, verifiedReport, runtimeErrorOutcome),
+    ) as {
+      epistemic_state: GgufEpistemicState;
+    };
+    expect(runtimeErrJson.epistemic_state).toEqual({
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      reason: 'runtime-error',
+      cryptographically_verified: false,
+    });
+    expect(
+      toGgufSarifLog(inspection, verifiedReport, PT_BR, runtimeErrorOutcome).runs[0].properties,
+    ).toMatchObject({
+      epistemicTau: 'NÃO ENCONTRADO',
+      epistemicDegraded: true,
+      epistemicReason: 'runtime-error',
+      cryptographicallyVerified: false,
+    });
   });
 });
