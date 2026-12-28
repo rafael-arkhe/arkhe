@@ -83,6 +83,24 @@ impl TdxQuoteBackend {
 /// Counter for unique temporary TSM configfs report directory names.
 static TSM_ENTRY_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// Lê os bytes brutos do `outblob` TSM respeitando o limite máximo
+/// [`MAX_TDX_QUOTE_BYTES`] e rejeitando respostas vazias (fail-closed).
+pub fn read_tsm_outblob(outblob_path: &Path) -> TeeResult<Vec<u8>> {
+    let quote = std::fs::read(outblob_path).map_err(|e| TeeError::QuoteGenerationFailed {
+        backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
+        reason: format!("read {}: {e}", outblob_path.display()),
+    })?;
+
+    if quote.is_empty() {
+        return Err(TeeError::QuoteGenerationFailed {
+            backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
+            reason: format!("{} returned empty quote", outblob_path.display()),
+        });
+    }
+
+    Ok(quote)
+}
+
 /// Generate a raw TDX DCAP quote using a custom TSM configfs root directory.
 ///
 /// Exposed so unit tests can exercise the TSM `inblob` -> `outblob` protocol
@@ -112,19 +130,7 @@ pub fn generate_tdx_quote_via_tsm_dir(
         })?;
 
         let outblob_path = entry_dir.join("outblob");
-        let quote = std::fs::read(&outblob_path).map_err(|e| TeeError::QuoteGenerationFailed {
-            backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
-            reason: format!("read {}: {e}", outblob_path.display()),
-        })?;
-
-        if quote.is_empty() {
-            return Err(TeeError::QuoteGenerationFailed {
-                backend: TdxQuoteBackend::ConfigfsTsm.as_str().to_string(),
-                reason: format!("{} returned empty quote", outblob_path.display()),
-            });
-        }
-
-        Ok(quote)
+        read_tsm_outblob(&outblob_path)
     })();
 
     let _ = std::fs::remove_dir_all(&entry_dir);
