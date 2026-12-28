@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const E2E_DIR = path.join(UI_ROOT, 'e2e');
+const ARKHE_COMPUTER_E2E_DIR = path.join(REPO_ROOT, 'projects', 'arkhe-computer', 'e2e');
 const BENCHMARK_WORKER_PATH = path.join(UI_ROOT, 'scripts', 'benchmark-worker.mjs');
 
 const FORBIDDEN_PATTERNS = [
@@ -40,11 +41,12 @@ function toPosixRelative(filePath) {
 
 function discoverTargetPlaywrightFiles() {
   const files = [];
-  if (existsSync(E2E_DIR)) {
-    for (const entry of readdirSync(E2E_DIR, { withFileTypes: true })) {
+  for (const dir of [E2E_DIR, ARKHE_COMPUTER_E2E_DIR]) {
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
-      if (!entry.name.endsWith('.spec.ts')) continue;
-      const fullPath = path.join(E2E_DIR, entry.name);
+      if (!/\.spec\.[cm]?[jt]s$/.test(entry.name)) continue;
+      const fullPath = path.join(dir, entry.name);
       files.push({ fullPath, relPosix: toPosixRelative(fullPath) });
     }
   }
@@ -147,6 +149,45 @@ test('contrato test:e2e:lint está acoplado em arkhe-ui/package.json e .github/w
     e2eLintMatch.index < playwrightTestMatch.index,
     'Passo `npm run test:e2e:lint` em .github/workflows/arkhe-ui-ci.yml deve rodar antes de `npx playwright test`',
   );
+
+  const computerPkgPath = path.join(REPO_ROOT, 'projects', 'arkhe-computer', 'package.json');
+  assert.ok(existsSync(computerPkgPath), 'projects/arkhe-computer/package.json ausente');
+  const computerPkg = JSON.parse(readFileSync(computerPkgPath, 'utf8'));
+  assert.equal(
+    computerPkg?.scripts?.['test:e2e:lint'],
+    'node --test ../../arkhe-ui/scripts/playwright-determinism.test.mjs',
+    'projects/arkhe-computer/package.json deve reutilizar scripts["test:e2e:lint"] apontando para ../../arkhe-ui/scripts/playwright-determinism.test.mjs',
+  );
+
+  const computerWorkflowPath = path.join(
+    REPO_ROOT,
+    '.github',
+    'workflows',
+    'arkhe-computer-ci.yml',
+  );
+  assert.ok(
+    existsSync(computerWorkflowPath),
+    '.github/workflows/arkhe-computer-ci.yml ausente',
+  );
+  const computerWorkflow = readFileSync(computerWorkflowPath, 'utf8');
+  const computerLintMatch = computerWorkflow.match(
+    /^[ \t]*run:[ \t]+[^\r\n]*\bnpm run test:e2e:lint\b/m,
+  );
+  const computerE2eMatch = computerWorkflow.match(
+    /^[ \t]*run:[ \t]+[^\r\n]*\b(?:npm run test:e2e|npx playwright test)\b/m,
+  );
+  assert.ok(
+    computerLintMatch,
+    '.github/workflows/arkhe-computer-ci.yml deve invocar `npm run test:e2e:lint`',
+  );
+  assert.ok(
+    computerE2eMatch,
+    '.github/workflows/arkhe-computer-ci.yml deve invocar `npm run test:e2e` ou `npx playwright test`',
+  );
+  assert.ok(
+    computerLintMatch.index < computerE2eMatch.index,
+    'Passo `npm run test:e2e:lint` em .github/workflows/arkhe-computer-ci.yml deve rodar antes da suíte Playwright',
+  );
 });
 
 test('suítes Playwright e benchmark-worker não usam networkidle, waitForTimeout, test.skip ou test.fixme', () => {
@@ -162,6 +203,10 @@ test('suítes Playwright e benchmark-worker não usam networkidle, waitForTimeou
   assert.ok(
     files.some((f) => f.relPosix === 'arkhe-ui/e2e/verifier-app.spec.ts'),
     'Guardrail deve incluir arkhe-ui/e2e/verifier-app.spec.ts na varredura',
+  );
+  assert.ok(
+    files.some((f) => f.relPosix === 'projects/arkhe-computer/e2e/smoke.spec.ts'),
+    'Guardrail deve incluir projects/arkhe-computer/e2e/smoke.spec.ts na varredura',
   );
 
   const allViolations = [];

@@ -704,3 +704,63 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /path:\s*"\/usf"/, "src/App.tsx navigation must expose /usf");
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
+
+test("SEO on-page contract passes checkHtmlApp (title <= 60, description 30..160, JSON-LD, robots.txt, sitemap.xml, manifest)", async () => {
+  const { checkHtmlApp } = await import("../../../arkhe-ui/scripts/check-seo-onpage.mjs");
+  const result = checkHtmlApp({
+    name: "arkhe-computer",
+    indexHtmlPath: path.join(PROJECT_ROOT, "index.html"),
+    robotsPath: path.join(PROJECT_ROOT, "public", "robots.txt"),
+    sitemapPath: path.join(PROJECT_ROOT, "public", "sitemap.xml"),
+    manifestPath: path.join(PROJECT_ROOT, "public", "manifest.webmanifest"),
+    rootDir: PROJECT_ROOT,
+  });
+
+  assert.equal(
+    result.ok,
+    true,
+    `Violações de SEO on-page em projects/arkhe-computer (${result.violations.length}):\n` +
+      result.violations.map((v) => `  - [${v.code}] ${v.file}: ${v.message}`).join("\n"),
+  );
+
+  const robots = fs.readFileSync(path.join(PROJECT_ROOT, "public", "robots.txt"), "utf8");
+  assert.match(robots, /^Sitemap:\s*https:\/\/arkhe\.computer\/sitemap\.xml\s*$/m);
+
+  const sitemap = fs.readFileSync(path.join(PROJECT_ROOT, "public", "sitemap.xml"), "utf8");
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/usf<\/loc>/);
+});
+
+test("lighthouserc.json enforces CWV and SEO >= 0.9 budgets on ./dist", () => {
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  assert.ok(fs.existsSync(lhciPath), "projects/arkhe-computer/lighthouserc.json ausente");
+  const config = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+
+  assert.equal(config?.ci?.collect?.staticDistDir, "./dist");
+  const assertions = config?.ci?.assert?.assertions ?? {};
+  assert.equal(assertions["largest-contentful-paint"]?.[0], "error");
+  assert.ok(assertions["largest-contentful-paint"]?.[1]?.maxNumericValue <= 2500);
+  assert.equal(assertions["cumulative-layout-shift"]?.[0], "error");
+  assert.ok(assertions["cumulative-layout-shift"]?.[1]?.maxNumericValue <= 0.1);
+  assert.equal(assertions["max-potential-fid"]?.[0], "error");
+  assert.ok(assertions["max-potential-fid"]?.[1]?.maxNumericValue <= 200);
+  assert.equal(assertions["categories:seo"]?.[0], "error");
+  assert.ok(assertions["categories:seo"]?.[1]?.minScore >= 0.9);
+});
+
+test("workflow .github/workflows/arkhe-computer-ci.yml enforces test, typecheck, build, e2e determinism, smoke E2E, and LHCI", () => {
+  const repoRoot = path.resolve(PROJECT_ROOT, "..", "..");
+  const workflowPath = path.join(repoRoot, ".github", "workflows", "arkhe-computer-ci.yml");
+  assert.ok(fs.existsSync(workflowPath), ".github/workflows/arkhe-computer-ci.yml ausente");
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+
+  assert.match(workflow, /^permissions:\s*\r?\n\s+contents:\s*read\b/m);
+  assert.match(workflow, /^concurrency:\s*$/m);
+  assert.match(workflow, /working-directory:\s*projects\/arkhe-computer\b/);
+  assert.match(workflow, /\bnpm test\b/);
+  assert.match(workflow, /\bnpm run check:types\b/);
+  assert.match(workflow, /\bnpm run build\b/);
+  assert.match(workflow, /\bnpm run test:e2e:lint\b/);
+  assert.match(workflow, /\bnpm run test:e2e\b/);
+  assert.match(workflow, /\bnpm run check:lhci\b/);
+});
