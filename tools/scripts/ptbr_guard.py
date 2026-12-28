@@ -30,16 +30,22 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from generate_ptbr_glossary_doc import validate_glossary  # noqa: E402
-from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+from strict_json_f01 import (  # noqa: E402
+    StrictJsonError,
+    dumps_strict_json,
+    parse_strict_json,
+)
 
 DEFAULT_IGNORED_DIRS = {
     ".git",
     ".github",
+    ".lake",
     ".mypy_cache",
     ".next",
     ".ptbr-guard-tools",
     ".pytest_cache",
     ".ruff_cache",
+    ".tox",
     ".venv",
     "__pycache__",
     "build",
@@ -2000,7 +2006,9 @@ def write_baseline(path: Path, fingerprints: set[str], glossary_version: str) ->
         "entries": sorted(fingerprints),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        dumps_strict_json(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
 def _parse_bool(value: str) -> bool:
@@ -2182,7 +2190,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.report_out is not None:
         args.report_out.parent.mkdir(parents=True, exist_ok=True)
         args.report_out.write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            dumps_strict_json(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
 
     print(
