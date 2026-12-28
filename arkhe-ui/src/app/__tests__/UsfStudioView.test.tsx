@@ -717,6 +717,80 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
     }
   });
 
+  it('navega pelas 6 sub-abas com ArrowRight/ArrowLeft/Home/End, tabIndex móvel, aria-controls -> tabpanel e cumpre WCAG 2.2 AA', async () => {
+    const subTabCases = [
+      { view: 'execution-debugger', tablistLabel: 'Sub-visões do Debugger', expectedCount: 2 },
+      { view: 'policy-mount', tablistLabel: 'Sub-visões de Policy & Mount', expectedCount: 4 },
+      { view: 'artifacts-worm', tablistLabel: 'Sub-visões de Artefatos WORM', expectedCount: 3 },
+      { view: 'conformance', tablistLabel: 'Suítes de Conformidade', expectedCount: 3 },
+      { view: 'trust-identity', tablistLabel: 'Sub-visões de Trust', expectedCount: 3 },
+      { view: 'ipc-rpc', tablistLabel: 'Sub-visões do Protocolo RPC', expectedCount: 3 },
+    ] as const;
+
+    const dispatchKey = (target: HTMLElement, key: string) => {
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
+      });
+    };
+
+    for (const { view, tablistLabel, expectedCount } of subTabCases) {
+      const { container } = renderUsfStudio({ initialView: view });
+      const tablist = container.querySelector<HTMLElement>(
+        `[role="tablist"][aria-label="${tablistLabel}"]`,
+      );
+      expect(tablist, `Tablist "${tablistLabel}" deve existir na visão ${view}`).not.toBeNull();
+
+      const tabs = Array.from(tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+      expect(tabs).toHaveLength(expectedCount);
+
+      const assertActive = (activeIdx: number) => {
+        tabs.forEach((tab, idx) => {
+          const isSelected = idx === activeIdx;
+          expect(tab.getAttribute('aria-selected')).toBe(String(isSelected));
+          expect(tab.getAttribute('tabindex')).toBe(isSelected ? '0' : '-1');
+          const controlsId = tab.getAttribute('aria-controls');
+          expect(controlsId).toBeTruthy();
+          if (controlsId) {
+            const panel = container.querySelector<HTMLElement>(
+              `[id="${controlsId}"][role="tabpanel"]`,
+            );
+            expect(panel, `Painel ${controlsId} deve existir`).not.toBeNull();
+            expect(panel?.hasAttribute('hidden')).toBe(!isSelected);
+          }
+        });
+      };
+
+      assertActive(0);
+
+      // ArrowRight: 0 -> 1
+      tabs[0]?.focus();
+      if (tabs[0]) dispatchKey(tabs[0], 'ArrowRight');
+      assertActive(1);
+      expect(document.activeElement).toBe(tabs[1]);
+
+      // End: -> última aba
+      if (tabs[1]) dispatchKey(tabs[1], 'End');
+      assertActive(expectedCount - 1);
+      expect(document.activeElement).toBe(tabs[expectedCount - 1]);
+
+      // Home: -> primeira aba
+      if (tabs[expectedCount - 1]) dispatchKey(tabs[expectedCount - 1], 'Home');
+      assertActive(0);
+      expect(document.activeElement).toBe(tabs[0]);
+
+      // ArrowLeft: 0 -> última aba (wrap)
+      if (tabs[0]) dispatchKey(tabs[0], 'ArrowLeft');
+      assertActive(expectedCount - 1);
+      expect(document.activeElement).toBe(tabs[expectedCount - 1]);
+
+      const axeResult = await axe.run(container);
+      expect(axeResult.violations).toEqual([]);
+      cleanupAll();
+    }
+  }, 30_000);
+
   it('exibe linha padronizada de estado vazio com botão "Limpar filtros" nas 3 tabelas filtráveis (Labs, NEG e XCF)', () => {
     const setInputValue = (input: HTMLInputElement | null, value: string) => {
       expect(input).not.toBeNull();
