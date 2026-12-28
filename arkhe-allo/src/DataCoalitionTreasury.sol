@@ -179,6 +179,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
                 ATTESTATION_DOMAIN,
                 attestation.proposalId,
                 attestation.policyDigest,
+                attestation.executionDigest,
                 attestation.bridgingScoreBps,
                 attestation.groupCount,
                 attestation.minGroupSupportBps,
@@ -207,6 +208,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     {
         if (attestation.proposalId == bytes32(0)) return false;
         if (attestation.policyDigest != activePolicyDigest) return false;
+        if (attestation.executionDigest == bytes32(0)) return false;
         if (attestation.dissentLogHash == bytes32(0)) return false;
         if (attestation.bridgingScoreBps > BPS_SCALE || attestation.minGroupSupportBps > BPS_SCALE) return false;
         if (attestation.groupCount < minGroupCount) return false;
@@ -239,6 +241,9 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         require(attestation.proposalId != bytes32(0), "FAIL_CLOSED: zero proposal");
         require(!licenses[attestation.proposalId].approved, "FAIL_CLOSED: proposal already approved");
         require(attestation.policyDigest == activePolicyDigest, "FAIL_CLOSED: policy digest mismatch");
+        require(attestation.executionDigest != bytes32(0), "FAIL_CLOSED: zero execution digest");
+        bytes32 expectedExecutionDigest = computeExecutionDigest(datasetId, licensee, treasuryRecipient, releaseAmount);
+        require(attestation.executionDigest == expectedExecutionDigest, "FAIL_CLOSED: execution digest mismatch");
         require(attestation.dissentLogHash != bytes32(0), "FAIL_CLOSED: missing dissent log hash");
         require(
             attestation.bridgingScoreBps <= BPS_SCALE && attestation.minGroupSupportBps <= BPS_SCALE,

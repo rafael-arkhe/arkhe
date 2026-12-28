@@ -259,7 +259,7 @@ contract DataCoalitionTreasuryTest {
             expiresAt: 1_700_086_400
         });
         bytes32 digest = treasury.attestationDigest(att);
-        bytes32 expected = 0x8369672e7b8955586e6ab8c493f7916220947ad355883c2fb0795a8b8a662eed;
+        bytes32 expected = 0x0929a2da8e9527184d6bdab31e46346009f0c9720ef7f2f4bccfe7f17c83e909;
         _req(digest == expected, "canonical digest mismatch with Rust emitter");
     }
 }

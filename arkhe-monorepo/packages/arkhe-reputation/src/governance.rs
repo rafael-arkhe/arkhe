@@ -91,10 +91,11 @@ impl PluralDeliberationAttestation {
     /// Computa o digest `keccak256(abi.encode(...))` idêntico ao verificador Solidity.
     pub fn compute_digest(&self) -> [u8; 32] {
         let domain_hash: [u8; 32] = Keccak256::digest(PLURAL_DELIBERATION_DOMAIN_TAG).into();
-        let mut encoded = Vec::with_capacity(11 * 32);
+        let mut encoded = Vec::with_capacity(12 * 32);
         encoded.extend_from_slice(&domain_hash);
         encoded.extend_from_slice(&self.proposal_id);
         encoded.extend_from_slice(&self.policy_digest);
+        encoded.extend_from_slice(&self.execution_digest);
         push_abi_u64(&mut encoded, u64::from(self.bridging_score_bps));
         push_abi_u64(&mut encoded, u64::from(self.group_count));
         push_abi_u64(&mut encoded, u64::from(self.min_group_support_bps));
@@ -520,6 +521,9 @@ impl ReputationMatrix {
     ) -> Result<PluralDeliberationAttestation, GovernanceError> {
         if !self.proposals.iter().any(|p| p.id == proposal_id) {
             return Err(GovernanceError::UnknownProposal(proposal_id.to_string()));
+        }
+        if execution_digest == [0u8; 32] {
+            return Err(GovernanceError::ZeroExecutionDigest);
         }
         let expires_at = issued_at
             .checked_add(ttl_secs)
@@ -968,6 +972,16 @@ mod tests {
         assert_eq!(att.attestation_digest, att.compute_digest());
         assert!(att.bridging_score_bps >= DEFAULT_MIN_BRIDGING_SCORE_BPS);
         assert!(att.min_group_support_bps >= DEFAULT_MIN_GROUP_SUPPORT_BPS);
+        assert_eq!(
+            m.issue_plural_deliberation_attestation(
+                "COALITION-LIC-001",
+                policy_digest,
+                [0u8; 32],
+                1_700_000_000,
+                86_400,
+            ),
+            Err(GovernanceError::ZeroExecutionDigest)
+        );
     }
 
     #[test]
@@ -1117,9 +1131,9 @@ mod tests {
             "alterar execution_digest deve alterar o digest canônico"
         );
         let expected: [u8; 32] = [
-            0x83, 0x69, 0x67, 0x2e, 0x7b, 0x89, 0x55, 0x58, 0x6e, 0x6a, 0xb8, 0xc4, 0x93, 0xf7,
-            0x91, 0x62, 0x20, 0x94, 0x7a, 0xd3, 0x55, 0x88, 0x3c, 0x2f, 0xb0, 0x79, 0x5a, 0x8b,
-            0x8a, 0x66, 0x2e, 0xed,
+            0x09, 0x29, 0xa2, 0xda, 0x8e, 0x95, 0x27, 0x18, 0x4d, 0x6b, 0xda, 0xb3, 0x1e, 0x46,
+            0x34, 0x60, 0x09, 0xf0, 0xc9, 0x72, 0x0e, 0xf7, 0xf2, 0xf4, 0xbc, 0xcf, 0xe7, 0xf1,
+            0x7c, 0x83, 0xe9, 0x09,
         ];
         assert_eq!(digest, expected);
     }
