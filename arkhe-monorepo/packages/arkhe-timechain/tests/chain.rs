@@ -3,7 +3,7 @@
 use arkhe_timechain::block::TimeBlock;
 use arkhe_timechain::encode_echo;
 use arkhe_timechain::retro::EchoSignal;
-use arkhe_timechain::utxo::FluxLedger;
+use arkhe_timechain::utxo::{FluxLedger, UtxoError};
 use arkhe_timechain::{consensus, simulate_network, BlockHash};
 
 #[test]
@@ -46,6 +46,131 @@ fn utxo_ledger_reconnects_flux() {
         .unwrap();
     assert_eq!(txid.len(), 32);
     assert_eq!(ledger.unspent_count(), 2);
+}
+
+#[test]
+fn utxo_rejects_intra_tx_duplicate_input() {
+    let mut ledger = FluxLedger::new();
+    ledger.try_mint([11u8; 32], 0, 100.0, 0.25, 1).unwrap();
+
+    // Intra-transaction double-spend using the same UTXO index twice must fail closed.
+    let err = ledger.spend(&[0, 0], &[(200.0, 0.50)], 2, 1e-9);
+    assert_eq!(err, Err(UtxoError::DuplicateInput));
+    assert!(!ledger.utxos[0].spent);
+    assert_eq!(ledger.unspent_count(), 1);
+    assert_eq!(ledger.utxos.len(), 1);
+
+    // Empty inputs must also be rejected fail-closed.
+    let empty_err = ledger.spend(&[], &[(100.0, 0.25)], 2, 1e-9);
+    assert_eq!(empty_err, Err(UtxoError::EmptyInputs));
+    assert_eq!(ledger.unspent_count(), 1);
+}
+
+#[test]
+fn utxo_rejects_nan_and_negative_outputs_or_tolerance() {
+    let mut ledger = FluxLedger::new();
+
+    // try_mint must reject NaN, Infinity, zero/negative amount, and negative flux.
+    assert_eq!(
+        ledger.try_mint([12u8; 32], 0, f64::NAN, 0.1, 1),
+        Err(UtxoError::InvalidAmountOrFlux)
+    );
+    assert_eq!(
+        ledger.try_mint([12u8; 32], 0, f64::INFINITY, 0.1, 1),
+        Err(UtxoError::InvalidAmountOrFlux)
+    );
+    assert_eq!(
+        ledger.try_mint([12u8; 32], 0, 0.0, 0.1, 1),
+        Err(UtxoError::InvalidAmountOrFlux)
+    );
+    assert_eq!(
+        ledger.try_mint([12u8; 32], 0, -5.0, 0.1, 1),
+        Err(UtxoError::InvalidAmountOrFlux)
+    );
+    assert_eq!(
+        ledger.try_mint([12u8; 32], 0, 10.0, f64::NAN, 1),
+        Err(UtxoError::InvalidAmountOrFlux)
+    );
+    assert_eq!(
+        ledger.try_mint([12u8; 32], 0, 10.0, -0.01, 1),
+        Err(UtxoError::InvalidAmountOrFlux)
+    );
+    assert_eq!(ledger.unspent_count(), 0);
+
+    // Mint a valid UTXO and verify spend rejects NaN/Inf/negative outputs and tolerances.
+    ledger.try_mint([12u8; 32], 0, 100.0, 0.25, 1).unwrap();
+
+    for bad_outputs in [
+        vec![(f64::NAN, 0.25)],
+        vec![(100.0, f64::NAN)],
+        vec![(f64::INFINITY, 0.25)],
+        vec![(100.0, f64::INFINITY)],
+        vec![(0.0, 0.25)],
+        vec![(110.0, 0.25), (-10.0, 0.0)],
+        vec![(50.0, 0.30), (50.0, -0.05)],
+    ] {
+        assert_eq!(
+            ledger.spend(&[0], &bad_outputs, 2, 1e-9),
+            Err(UtxoError::InvalidAmountOrFlux),
+            "expected InvalidAmountOrFlux for outputs {bad_outputs:?}"
+        );
+    }
+
+    for bad_tolerance in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e-9] {
+        assert_eq!(
+            ledger.spend(&[0], &[(100.0, 0.25)], 2, bad_tolerance),
+            Err(UtxoError::InvalidTolerance),
+            "expected InvalidTolerance for tolerance {bad_tolerance:?}"
+        );
+    }
+
+    assert!(!ledger.utxos[0].spent);
+    assert_eq!(ledger.unspent_count(), 1);
+}
+
+#[test]
+fn utxo_txid_distinguishes_high_height_and_outputs() {
+    let base_txid = [13u8; 32];
+
+    // Heights differing by 256 (same low byte) must yield distinct txids.
+    let mut ledger_h1 = FluxLedger::new();
+    ledger_h1.try_mint(base_txid, 1, 100.0, 0.25, 0).unwrap();
+    let txid_h1 = ledger_h1.spend(&[0], &[(100.0, 0.25)], 1, 1e-9).unwrap();
+
+    let mut ledger_h257 = FluxLedger::new();
+    ledger_h257.try_mint(base_txid, 1, 100.0, 0.25, 0).unwrap();
+    let txid_h257 = ledger_h257
+        .spend(&[0], &[(100.0, 0.25)], 257, 1e-9)
+        .unwrap();
+    assert_ne!(txid_h1, txid_h257);
+
+    // Input out_index values differing by 256 (same low byte) must yield distinct txids.
+    let mut ledger_out257 = FluxLedger::new();
+    ledger_out257
+        .try_mint(base_txid, 257, 100.0, 0.25, 0)
+        .unwrap();
+    let txid_out257 = ledger_out257
+        .spend(&[0], &[(100.0, 0.25)], 1, 1e-9)
+        .unwrap();
+    assert_ne!(txid_h1, txid_out257);
+
+    // Distinct output splits conserving the same totals at the same height must yield distinct txids.
+    let mut ledger_split_a = FluxLedger::new();
+    ledger_split_a
+        .try_mint(base_txid, 1, 100.0, 0.25, 0)
+        .unwrap();
+    let txid_split_a = ledger_split_a
+        .spend(&[0], &[(60.0, 0.15), (40.0, 0.10)], 5, 1e-9)
+        .unwrap();
+
+    let mut ledger_split_b = FluxLedger::new();
+    ledger_split_b
+        .try_mint(base_txid, 1, 100.0, 0.25, 0)
+        .unwrap();
+    let txid_split_b = ledger_split_b
+        .spend(&[0], &[(50.0, 0.125), (50.0, 0.125)], 5, 1e-9)
+        .unwrap();
+    assert_ne!(txid_split_a, txid_split_b);
 }
 
 #[tokio::test]

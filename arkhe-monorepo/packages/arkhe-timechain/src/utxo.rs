@@ -6,7 +6,31 @@
 //! transaction is only valid when **flux is conserved** across the reconnection
 //! (matching helicity/magnetic flux conservation in the MHD layer).
 
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
+
+const TXID_DOMAIN_SEPARATOR: &[u8] = b"arkhe-timechain:utxo:txid:v1";
+
+fn is_valid_amount_and_flux(amount: f64, flux: f64) -> bool {
+    amount.is_finite() && amount > 0.0 && flux.is_finite() && flux >= 0.0
+}
+
+fn within_tolerance(diff: f64, eff_tol: f64) -> bool {
+    matches!(
+        diff.partial_cmp(&eff_tol),
+        Some(Ordering::Less | Ordering::Equal)
+    )
+}
+
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
 
 /// Failure modes of a flux-tube spend or mint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +74,6 @@ pub struct Utxo {
     pub spent: bool,
 }
 
-impl Utxo {
-    fn is_spendable(&self) -> bool {
-        !self.spent && self.amount.is_finite() && self.flux.is_finite()
-    }
-}
-
 /// The canonical flux-tube UTXO ledger.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FluxLedger {
@@ -83,7 +101,7 @@ impl FluxLedger {
         flux: f64,
         height: u64,
     ) -> Result<(), UtxoError> {
-        if !(amount.is_finite() && amount > 0.0 && flux.is_finite() && flux >= 0.0) {
+        if !is_valid_amount_and_flux(amount, flux) {
             return Err(UtxoError::InvalidAmountOrFlux);
         }
         self.utxos.push(Utxo {
@@ -124,37 +142,83 @@ impl FluxLedger {
         height: u64,
         tolerance: f64,
     ) -> Result<[u8; 32], UtxoError> {
-        let mut in_flux = 0.0;
-        let mut in_total = 0.0;
+        if inputs.is_empty() {
+            return Err(UtxoError::EmptyInputs);
+        }
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return Err(UtxoError::InvalidTolerance);
+        }
+
+        let mut seen_inputs = BTreeSet::new();
+        let mut in_flux = 0.0_f64;
+        let mut in_total = 0.0_f64;
         for &idx in inputs {
+            if !seen_inputs.insert(idx) {
+                return Err(UtxoError::DuplicateInput);
+            }
             let u = self.utxos.get(idx).ok_or(UtxoError::UnknownInput)?;
-            if !u.is_spendable() {
+            if u.spent {
                 return Err(UtxoError::AlreadySpent);
+            }
+            if !is_valid_amount_and_flux(u.amount, u.flux) {
+                return Err(UtxoError::InvalidAmountOrFlux);
             }
             in_flux += u.flux;
             in_total += u.amount;
         }
 
-        let out_flux: f64 = outputs.iter().map(|(_, f)| f).sum();
-        let out_total: f64 = outputs.iter().map(|(a, _)| a).sum();
-
-        if outputs.is_empty() || (in_flux - out_flux).abs() > tolerance.max(1e-12) {
+        if outputs.is_empty() {
             return Err(UtxoError::FluxMismatch);
         }
-        if (in_total - out_total).abs() > tolerance.max(1e-12) {
+        if u32::try_from(outputs.len()).is_err() {
+            return Err(UtxoError::InvalidAmountOrFlux);
+        }
+
+        let mut out_flux = 0.0_f64;
+        let mut out_total = 0.0_f64;
+        for &(amount, flux) in outputs {
+            if !is_valid_amount_and_flux(amount, flux) {
+                return Err(UtxoError::InvalidAmountOrFlux);
+            }
+            out_flux += flux;
+            out_total += amount;
+        }
+
+        if !in_flux.is_finite()
+            || !in_total.is_finite()
+            || !out_flux.is_finite()
+            || !out_total.is_finite()
+        {
+            return Err(UtxoError::InvalidAmountOrFlux);
+        }
+
+        let eff_tol = tolerance.max(1e-12);
+        let flux_diff = (in_flux - out_flux).abs();
+        let amount_diff = (in_total - out_total).abs();
+        if !within_tolerance(flux_diff, eff_tol) || !within_tolerance(amount_diff, eff_tol) {
             return Err(UtxoError::FluxMismatch);
         }
 
-        // Clone the inputs' txids to form a deterministic new txid.
-        let metasci = bincode::serialize(&in_flux).unwrap_or_default();
-        let mut bs = metasci;
+        // Deterministic fixed-width preimage with explicit domain separation.
+        let mut preimage = Vec::with_capacity(
+            TXID_DOMAIN_SEPARATOR.len() + 40 + inputs.len() * 36 + outputs.len() * 16,
+        );
+        preimage.extend_from_slice(TXID_DOMAIN_SEPARATOR);
+        preimage.extend_from_slice(&height.to_le_bytes());
+        preimage.extend_from_slice(&canonical_f64_bits(in_flux).to_le_bytes());
+        preimage.extend_from_slice(&canonical_f64_bits(in_total).to_le_bytes());
+        preimage.extend_from_slice(&(inputs.len() as u64).to_le_bytes());
         for &idx in inputs {
             let u = &self.utxos[idx];
-            bs.extend_from_slice(&u.txid);
-            bs.push(u.out_index as u8);
+            preimage.extend_from_slice(&u.txid);
+            preimage.extend_from_slice(&u.out_index.to_le_bytes());
         }
-        bs.push(height as u8);
-        let txid = crypto_hash(&bs);
+        preimage.extend_from_slice(&(outputs.len() as u64).to_le_bytes());
+        for &(amount, flux) in outputs {
+            preimage.extend_from_slice(&canonical_f64_bits(amount).to_le_bytes());
+            preimage.extend_from_slice(&canonical_f64_bits(flux).to_le_bytes());
+        }
+        let txid = crypto_hash(&preimage);
 
         // Mark inputs spent.
         for &idx in inputs {
