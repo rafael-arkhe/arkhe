@@ -18,16 +18,17 @@ interface IAlloPool {
 /// @notice Per-donor cumulative square roots are tracked as contributions arrive, so
 ///         repeat calls from the same donor cannot inflate the QF signal. Donor
 ///         identity is gated by an off-chain oracle EIP-191 attestation bound to
-///         (donor, address(this), chainid). Contributions AND the matching pool are
-///         held in the AlloPool; both are allocated then distributed, so nothing is
-///         stranded.
+///         (donor, deadline, address(this), chainid). Contributions AND the matching
+///         pool are held in isolated local custody inside this contract (protected
+///         from `AlloPool.sweepAvailable`) and forwarded to the AlloPool JIT during
+///         `calculateMatching()`, so nothing is drained prematurely or stranded.
 contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
 
     IAlloPool public immutable pool;
     address public oracle;
-    uint256 public matchingPool; // matching ETH, held inside the pool
+    uint256 public matchingPool; // matching ETH, held in local custody until calculateMatching
     uint256 public roundEnd;
     uint256 public minContribution = 1e12;
     bool public isFinalized;
@@ -77,28 +78,30 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
         recipients.push(r);
     }
 
-    /// @notice Fund matching; ETH is forwarded into the pool so allocations are backed.
+    /// @notice Fund matching; ETH is retained in isolated custody and forwarded to the pool JIT on finalization.
     function fundMatching() external payable onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(!isFinalized, "finalized");
         require(msg.value > 0, "zero");
         matchingPool += msg.value;
-        pool.deposit{value: msg.value}();
     }
 
     /// @notice Helper so off-chain identity oracles and tests build the identical donor digest.
-    function donorDigest(address donor) public view returns (bytes32) {
-        bytes32 h = keccak256(abi.encodePacked(donor, address(this), block.chainid));
+    function donorDigest(address donor, uint256 deadline) public view returns (bytes32) {
+        bytes32 h = keccak256(abi.encodePacked(donor, deadline, address(this), block.chainid));
         return h.toEthSignedMessageHash();
     }
 
     /// @notice Contribute to a recipient; requires an oracle EIP-191 donor attestation;
-    ///         ETH forwarded to the pool; per-donor cumulative Σ√c updated.
-    function contribute(address recipient, bytes calldata signature) external payable nonReentrant {
+    ///         ETH is retained in isolated custody and forwarded to the pool JIT on finalization;
+    ///         per-donor cumulative Σ√c updated.
+    function contribute(address recipient, uint256 deadline, bytes calldata signature) external payable nonReentrant {
         require(block.timestamp <= roundEnd, "round ended");
+        require(block.timestamp <= deadline, "expired");
         require(msg.value > 0, "zero");
         require(msg.value >= minContribution, "below min");
         require(data[recipient].registered, "not registered");
 
-        (address signer, ECDSA.RecoverError err,) = donorDigest(msg.sender).tryRecover(signature);
+        (address signer, ECDSA.RecoverError err,) = donorDigest(msg.sender, deadline).tryRecover(signature);
         require(err == ECDSA.RecoverError.NoError && signer == oracle, "bad signature");
 
         RecipientData storage d = data[recipient];
@@ -108,25 +111,34 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
         d.totalContributions += msg.value;
         d.sumSqrt = d.sumSqrt - Math.sqrt(prev) + Math.sqrt(next);
 
-        pool.deposit{value: msg.value}();
         emit Contributed(recipient, msg.sender, msg.value);
     }
 
     /// @notice True QF matching, scaled proportionally to the matching pool, then
-    ///         each recipient's own contributions are allocated too.
-    function calculateMatching() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    ///         each recipient's own contributions are allocated too. Forwards held
+    ///         matching + contribution ETH to AlloPool JIT before allocating.
+    function calculateMatching() external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
         require(block.timestamp > roundEnd, "not ended");
         require(!isFinalized, "finalized");
+
+        isFinalized = true;
 
         uint256 n = recipients.length;
         uint256[] memory raw = new uint256[](n);
         uint256 totalRaw;
+        uint256 totalContributions;
         for (uint256 i = 0; i < n; i++) {
             RecipientData storage d = data[recipients[i]];
             uint256 sq = d.sumSqrt * d.sumSqrt; // (Σ√c)²
             uint256 r = sq > d.totalContributions ? sq - d.totalContributions : 0;
             raw[i] = r;
             totalRaw += r;
+            totalContributions += d.totalContributions;
+        }
+
+        uint256 totalToDeposit = matchingPool + totalContributions;
+        if (totalToDeposit > 0) {
+            pool.deposit{value: totalToDeposit}();
         }
 
         for (uint256 i = 0; i < n; i++) {
@@ -142,7 +154,6 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
             }
         }
 
-        isFinalized = true;
         emit Finalized(matchingPool, totalRaw);
     }
 
