@@ -116,6 +116,16 @@ class CosmicConsciousnessBridge:
         """Cosmic potential: how much the cosmos amplifies theosis."""
         return self.cosmic_entanglement * 0.3
 
+    def _resolve_mars_mode(self, node_id: int) -> float:
+        """
+        Resolve o modo de um nó de Marte de forma explícita e fail-closed.
+
+        Delega para `_resolve_remote_eigenvalue`, consultando o registro explícito
+        `self.remote_nodes` e, como fallback, substratos canônicos da Terra via
+        `PolynomialArkhe.Arkhe(n)`; qualquer outro identificador levanta ValueError.
+        """
+        return self._resolve_remote_eigenvalue(node_id)
+
     def transmit_thought(self, thought: dict, destination: str = "mars") -> dict:
         """
         Transmit a thought across the cosmic bridge.
@@ -133,7 +143,9 @@ class CosmicConsciousnessBridge:
             Transmission result with bridge metrics.
         """
         # Encode thought into eigenvalue space
-        thought_mode = np.mean([self.umf.poly.Arkhe(n) for n in thought.get("substrates", [960])])
+        thought_mode = np.mean(
+            [self.umf.poly.Arkhe(n) for n in thought.get("substrates", [self.umf.poly.ids[-1]])]
+        )
 
         # Apply bridge coherence decay
         received_mode = thought_mode * self.bridge_coherence
