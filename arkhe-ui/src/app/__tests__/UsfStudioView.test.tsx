@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
+import { sha256Hex } from '../ovb-export';
 import { UsfStudioView } from '../UsfStudioView';
 import {
   buildUsfStudioAuditBundle,
@@ -33,7 +34,6 @@ import {
   type UsfLabTelemetryEntry,
   type UsfStudioAuditBundle,
 } from '../usf-studio-model';
-import { sha256Hex } from '../ovb-export';
 
 const TELEMETRY_MEASURED_UTC = '2026-12-27T12:00:00Z';
 const TELEMETRY_FRESH_NOW_UTC = '2026-12-27T12:00:45Z';
@@ -642,6 +642,373 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
       });
       const missingAxe = await axe.run(missingRender.container);
       expect(missingAxe.violations).toEqual([]);
+      cleanupAll();
+    }
+  });
+
+  it('exibe contador/limpeza no Workspace e estados vazios com ação de limpar filtros em Workspace, NEG e XCF', () => {
+    const setInputValue = (input: HTMLInputElement | null, value: string) => {
+      expect(input).not.toBeNull();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter || !input) throw new Error('Input não encontrado para preenchimento.');
+      act(() => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    const { container } = renderUsfStudio({ initialView: 'workspace' });
+
+    // 1. Workspace: contador inicial e ausência do botão de limpar filtros
+    expect(
+      container.querySelector('[data-testid="usf-workspace-filter-count"]')?.textContent,
+    ).toContain('Exibindo 25 de 25 laboratórios');
+    expect(container.querySelector('[data-testid="btn-usf-workspace-clear-filters"]')).toBeNull();
+    expect(container.querySelector('[data-testid="usf-workspace-empty-row"]')).toBeNull();
+
+    // Busca sem correspondência no Workspace
+    setInputValue(
+      container.querySelector<HTMLInputElement>('[data-testid="usf-lab-search"]'),
+      'termo-inexistente-usf-xyz',
+    );
+    expect(
+      container.querySelector('[data-testid="usf-workspace-filter-count"]')?.textContent,
+    ).toContain('Exibindo 0 de 25 laboratórios');
+    expect(
+      container.querySelector('[data-testid="btn-usf-workspace-clear-filters"]'),
+    ).not.toBeNull();
+
+    const workspaceEmptyRow = container.querySelector<HTMLTableRowElement>(
+      '[data-testid="usf-workspace-empty-row"]',
+    );
+    expect(workspaceEmptyRow).not.toBeNull();
+    expect(workspaceEmptyRow?.querySelector('td')?.colSpan).toBe(6);
+    expect(workspaceEmptyRow?.textContent).toContain('Nenhum laboratório encontrado');
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-workspace-empty-clear-filters"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-workspace-empty-row"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="usf-workspace-filter-count"]')?.textContent,
+    ).toContain('Exibindo 25 de 25 laboratórios');
+
+    // 2. NEG: busca sem correspondência -> linha vazia -> limpar filtros
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-conformance"]')?.click();
+    });
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-conf-tab-neg"]')?.click();
+    });
+    setInputValue(
+      container.querySelector<HTMLInputElement>('[data-testid="usf-neg-search"]'),
+      'vetor-inexistente-xyz',
+    );
+    const negEmptyRow = container.querySelector<HTMLTableRowElement>(
+      '[data-testid="usf-neg-empty-row"]',
+    );
+    expect(negEmptyRow).not.toBeNull();
+    expect(negEmptyRow?.querySelector('td')?.colSpan).toBe(6);
+    expect(negEmptyRow?.textContent).toContain('Nenhum vetor negativo encontrado');
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-neg-empty-clear-filters"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-neg-empty-row"]')).toBeNull();
+    expect(container.querySelector('[data-testid="usf-neg-filter-count"]')?.textContent).toContain(
+      'Exibindo 35 de 35 vetores',
+    );
+
+    // 3. XCF: busca sem correspondência -> linha vazia -> limpar filtros
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-xcf-review"]')?.click();
+    });
+    setInputValue(
+      container.querySelector<HTMLInputElement>('[data-testid="usf-xcf-search"]'),
+      'achado-inexistente-xyz',
+    );
+    const xcfEmptyRow = container.querySelector<HTMLTableRowElement>(
+      '[data-testid="usf-xcf-empty-row"]',
+    );
+    expect(xcfEmptyRow).not.toBeNull();
+    expect(xcfEmptyRow?.querySelector('td')?.colSpan).toBe(6);
+    expect(xcfEmptyRow?.textContent).toContain('Nenhum achado cruzado encontrado');
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-xcf-empty-clear-filters"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-xcf-empty-row"]')).toBeNull();
+    expect(container.querySelector('[data-testid="usf-xcf-filter-count"]')?.textContent).toContain(
+      'Exibindo 9 de 9 achados',
+    );
+  });
+
+  it('exibe banner visual e anúncio assertivo ao falhar cópia na área de transferência e status educado ao obter sucesso', async () => {
+    const copySpy = vi.spyOn(browserIo, 'copyToClipboardSafe').mockResolvedValue(false);
+    const { container } = renderUsfStudio({ initialView: 'workspace' });
+
+    expect(container.querySelector('[data-testid="usf-copy-feedback-banner"]')).toBeNull();
+
+    // Falha de cópia do pacote JCS -> banner role="alert" + região live assertiva
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-copy-jcs"]')?.click();
+      await Promise.resolve();
+    });
+
+    expect(copySpy).toHaveBeenCalledTimes(1);
+    const errorBanner = container.querySelector<HTMLElement>(
+      '[data-testid="usf-copy-feedback-banner"]',
+    );
+    expect(errorBanner).not.toBeNull();
+    expect(errorBanner?.getAttribute('role')).toBe('alert');
+    expect(errorBanner?.getAttribute('aria-live')).toBe('assertive');
+    expect(errorBanner?.className).toContain('usf-banner--err');
+    expect(
+      container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent?.trim(),
+    ).not.toBe('');
+
+    // Sucesso de cópia do link do Studio -> banner role="status" + região live educada
+    copySpy.mockResolvedValue(true);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-copy-link"]')?.click();
+      await Promise.resolve();
+    });
+
+    const okBanner = container.querySelector<HTMLElement>(
+      '[data-testid="usf-copy-feedback-banner"]',
+    );
+    expect(okBanner).not.toBeNull();
+    expect(okBanner?.getAttribute('role')).toBe('status');
+    expect(okBanner?.getAttribute('aria-live')).toBe('polite');
+    expect(okBanner?.className).toContain('usf-banner--ok');
+    expect(
+      container.querySelector('[data-slot="live-announcer-polite"]')?.textContent?.trim(),
+    ).not.toBe('');
+
+    // Dispensar banner visível
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-dismiss-copy-feedback"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-copy-feedback-banner"]')).toBeNull();
+  });
+
+  it('bloqueia submissão fail-closed com erro inline nos modais atomic-publish, request-projection e reconcile-record sem gravar placeholders no WORM', () => {
+    const setInputValue = (input: HTMLInputElement | null, value: string) => {
+      expect(input).not.toBeNull();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter || !input) throw new Error('Input não encontrado para preenchimento.');
+      act(() => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    const { container } = renderUsfStudio({ initialView: 'artifacts-worm' });
+
+    // 1. Modal atomic-publish com campos vazios/espaços
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-atomic-publish"]')?.click();
+    });
+    const pubNameInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-pub-name-input"]',
+    );
+    const pubDigestInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-pub-digest-input"]',
+    );
+    expect(pubNameInput?.required).toBe(true);
+    expect(pubDigestInput?.required).toBe(true);
+    setInputValue(pubNameInput, '   ');
+    setInputValue(pubDigestInput, '');
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-atomic-publish"]')
+        ?.click();
+    });
+
+    expect(container.querySelector('[data-testid="usf-modal-atomic-publish"]')).not.toBeNull();
+    const pubAlert = container.querySelector<HTMLElement>('[data-testid="usf-pub-form-error"]');
+    expect(pubAlert).not.toBeNull();
+    expect(pubAlert?.getAttribute('role')).toBe('alert');
+    expect(pubNameInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(pubDigestInput?.getAttribute('aria-invalid')).toBe('true');
+
+    // Editar limpa o erro inline
+    setInputValue(pubNameInput, 'novo-artefato.bin');
+    expect(container.querySelector('[data-testid="usf-pub-form-error"]')).toBeNull();
+
+    // Fechar modal e verificar que nenhum placeholder foi gravado nos artefatos/WORM
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-atomic-publish-close"]')
+        ?.click();
+    });
+    expect(container.textContent).not.toContain('artefato-sem-nome.bin');
+    expect(container.textContent).not.toContain('sha256:0000...');
+
+    // 2. Modal reconcile-record com recibo vazio
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-worm-tab-quarantine"]')
+        ?.click();
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-reconcile-rec-q-402"]')
+        ?.click();
+    });
+    const proofInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-reconcile-proof-input"]',
+    );
+    expect(proofInput?.required).toBe(true);
+    setInputValue(proofInput, '   ');
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-submit-reconcile"]')?.click();
+    });
+
+    expect(container.querySelector('[data-testid="usf-modal-reconcile"]')).not.toBeNull();
+    const reconcileAlert = container.querySelector<HTMLElement>(
+      '[data-testid="usf-reconcile-form-error"]',
+    );
+    expect(reconcileAlert).not.toBeNull();
+    expect(reconcileAlert?.getAttribute('role')).toBe('alert');
+    expect(proofInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(
+      container.querySelector('[data-testid="usf-quarantine-state-rec-q-402"]')?.textContent,
+    ).toBe('EFFECT_UNKNOWN_QUARANTINED');
+
+    // Fechar e reabrir limpa o erro anterior
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-reconcile-close"]')
+        ?.click();
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-reconcile-rec-q-402"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-reconcile-form-error"]')).toBeNull();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-reconcile-close"]')
+        ?.click();
+    });
+
+    // Verifica aba de registros WORM: nenhum placeholder gravado
+    const wormTabBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ).find((btn) => btn.textContent?.includes('Registros WORM'));
+    act(() => {
+      wormTabBtn?.click();
+    });
+    expect(container.textContent).not.toContain('rcpt:none');
+    expect(container.textContent).not.toContain('artefato-sem-nome.bin');
+
+    // 3. Modal request-projection com campos obrigatórios vazios
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-policy-mount"]')?.click();
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-request-projection"]')
+        ?.click();
+    });
+    const execInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-proj-exec-input"]',
+    );
+    const sourceInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-proj-source-input"]',
+    );
+    const limitsInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-proj-limits-input"]',
+    );
+    const policyInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-proj-policy-input"]',
+    );
+    expect(execInput?.required).toBe(true);
+    expect(sourceInput?.required).toBe(true);
+    expect(limitsInput?.required).toBe(true);
+    expect(policyInput?.required).toBe(true);
+
+    setInputValue(execInput, '');
+    setInputValue(sourceInput, '   ');
+    setInputValue(limitsInput, '');
+    setInputValue(policyInput, '');
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-request-projection"]')
+        ?.click();
+    });
+
+    expect(container.querySelector('[data-testid="usf-modal-request-projection"]')).not.toBeNull();
+    const projAlert = container.querySelector<HTMLElement>('[data-testid="usf-proj-form-error"]');
+    expect(projAlert).not.toBeNull();
+    expect(projAlert?.getAttribute('role')).toBe('alert');
+    expect(execInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(sourceInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(limitsInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(policyInput?.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('cumpre WCAG 2.2 AA (axe-core zero violações) nos estados vazios, banner de erro de cópia e alerta inline de validação', async () => {
+    vi.spyOn(browserIo, 'copyToClipboardSafe').mockResolvedValue(false);
+    const setInputValue = (input: HTMLInputElement | null, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter || !input) throw new Error('Input não encontrado.');
+      act(() => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    for (const theme of ['dark', 'light'] as const) {
+      document.documentElement.setAttribute('data-theme', theme);
+      const { container } = renderUsfStudio({ initialView: 'workspace' });
+
+      // Estado vazio + banner de erro de cópia
+      setInputValue(
+        container.querySelector<HTMLInputElement>('[data-testid="usf-lab-search"]'),
+        'nenhum-lab-corresponde',
+      );
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-copy-link"]')?.click();
+        await Promise.resolve();
+      });
+      const emptyAndBannerAxe = await axe.run(container);
+      expect(emptyAndBannerAxe.violations).toEqual([]);
+
+      // Modal com erro inline de validação
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="usf-nav-artifacts-worm"]')
+          ?.click();
+      });
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="btn-usf-atomic-publish"]')
+          ?.click();
+      });
+      setInputValue(
+        container.querySelector<HTMLInputElement>('[data-testid="usf-pub-name-input"]'),
+        '',
+      );
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="btn-submit-atomic-publish"]')
+          ?.click();
+      });
+      const modalErrorAxe = await axe.run(container);
+      expect(modalErrorAxe.violations).toEqual([]);
       cleanupAll();
     }
   });

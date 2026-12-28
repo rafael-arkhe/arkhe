@@ -61,6 +61,7 @@ import {
   INITIAL_TEMPORARY_LEASES,
   INITIAL_WORM_RECORDS,
   resolveNegativeVectorDetail,
+  resolveUsfCopyFeedback,
   resolveXcfFindingDetail,
   simulateRpcValidation,
   simulateTrustLifecycle,
@@ -85,7 +86,9 @@ import {
   USF_VIEWS,
   USF_XCF_FINDINGS,
   type UsfArtifactRecord,
+  type UsfAtomicPublishFormField,
   type UsfConformanceTest,
+  type UsfCopyFeedback,
   type UsfFhsCategory,
   type UsfFilterCriteria,
   type UsfFsTestCategory,
@@ -95,10 +98,12 @@ import {
   type UsfNegBucket,
   type UsfNormativeGateId,
   type UsfProfileId,
+  type UsfProjectionFormField,
   type UsfProjectionModality,
   type UsfProjectionRecord,
   type UsfPublishSimulationMode,
   type UsfQuarantineRecord,
+  type UsfReconcileFormField,
   type UsfReconciliationOutcome,
   type UsfRpcEnvelopePresetId,
   type UsfRpcValidationCase,
@@ -108,6 +113,9 @@ import {
   type UsfWormRecord,
   type UsfXcfFinding,
   type UsfXcfSeverity,
+  validateUsfAtomicPublishForm,
+  validateUsfProjectionForm,
+  validateUsfReconcileForm,
   validateUsfRpcEnvelopeContract,
 } from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
@@ -243,6 +251,19 @@ export function UsfStudioView({
 
   const [activeView, setActiveView] = useState<UsfViewId>(initialView ?? 'workspace');
   const [modal, setModal] = useState<ActiveModalState>(null);
+  const [copyFeedback, setCopyFeedback] = useState<UsfCopyFeedback | null>(null);
+  const [projFormError, setProjFormError] = useState<{
+    summary: string;
+    fields: Readonly<Partial<Record<UsfProjectionFormField, string>>>;
+  } | null>(null);
+  const [pubFormError, setPubFormError] = useState<{
+    summary: string;
+    fields: Readonly<Partial<Record<UsfAtomicPublishFormField, string>>>;
+  } | null>(null);
+  const [reconcileFormError, setReconcileFormError] = useState<{
+    summary: string;
+    fields: Readonly<Partial<Record<UsfReconcileFormField, string>>>;
+  } | null>(null);
 
   useEffect(() => {
     registerArkheElements();
@@ -528,11 +549,18 @@ export function UsfStudioView({
 
   const handleCopyAuditBundleJcs = useCallback(async () => {
     if (!jcsExportState.ok) {
+      setCopyFeedback({ kind: 'error', message: jcsExportState.reason });
       announce(jcsExportState.reason, 'assertive');
       return;
     }
     const ok = await copyToClipboardSafe(jcsExportState.canonicalJson);
-    announce(ok ? usfCopy.copiedFeedback : usfCopy.copyFailedFeedback, 'polite');
+    const { feedback, politeness } = resolveUsfCopyFeedback(
+      ok,
+      usfCopy.copiedFeedback,
+      usfCopy.copyFailedFeedback,
+    );
+    setCopyFeedback(feedback);
+    announce(feedback.message, politeness);
   }, [announce, jcsExportState, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback]);
 
   const handleJumpToXcf = useCallback(
@@ -563,7 +591,13 @@ export function UsfStudioView({
   const handleCopyJsonPayload = useCallback(
     async (payload: string) => {
       const ok = await copyToClipboardSafe(payload);
-      announce(ok ? usfCopy.copiedFeedback : usfCopy.copyFailedFeedback, 'polite');
+      const { feedback, politeness } = resolveUsfCopyFeedback(
+        ok,
+        usfCopy.copiedFeedback,
+        usfCopy.copyFailedFeedback,
+      );
+      setCopyFeedback(feedback);
+      announce(feedback.message, politeness);
     },
     [announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback],
   );
@@ -573,7 +607,13 @@ export function UsfStudioView({
       typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '/';
     const url = buildUsfStudioUrl(base, activeView);
     const ok = await copyToClipboardSafe(url);
-    announce(ok ? usfCopy.copiedFeedback : usfCopy.copyFailedFeedback, 'polite');
+    const { feedback, politeness } = resolveUsfCopyFeedback(
+      ok,
+      usfCopy.copiedFeedback,
+      usfCopy.copyFailedFeedback,
+    );
+    setCopyFeedback(feedback);
+    announce(feedback.message, politeness);
   }, [activeView, announce, usfCopy.copiedFeedback, usfCopy.copyFailedFeedback]);
 
   const handleDownloadConformanceReport = useCallback(() => {
@@ -654,16 +694,32 @@ export function UsfStudioView({
   const handleRequestProjection = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
+      const validation = validateUsfProjectionForm({
+        executionId: projExec,
+        sourceObject: projSource,
+        limits: projLimits,
+        policyDecision: projPolicy,
+      });
+      if (!validation.ok) {
+        setProjFormError({
+          summary: validation.summary,
+          fields: validation.fieldErrors,
+        });
+        announce(validation.summary, 'assertive');
+        return;
+      }
+
+      setProjFormError(null);
       const nextSeq = projSeq + 1;
       setProjSeq(nextSeq);
       const id = `${projModality === 'CONTROLLED_DATA_EXCHANGE' ? 'exch-' : 'mnt-'}${nextSeq}`;
       const newRecord: UsfProjectionRecord = {
         id,
         modality: projModality,
-        sourceObject: projSource.trim() || 'art-seccomp-prof',
-        executionId: projExec.trim() || 'exec-9925',
-        limits: projLimits.trim() || 'RO · 256 MiB · TTL 30m',
-        policyDecision: projPolicy.trim() || 'pol-dec-4031',
+        sourceObject: validation.values.sourceObject,
+        executionId: validation.values.executionId,
+        limits: validation.values.limits,
+        policyDecision: validation.values.policyDecision,
         state: 'ACTIVE',
       };
       setProjections((prev) => [newRecord, ...prev]);
@@ -725,8 +781,21 @@ export function UsfStudioView({
   const handleAtomicPublishSubmit = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
-      const name = pubName.trim() || 'artefato-sem-nome.bin';
-      const digest = pubDigest.trim() || 'sha256:0000...';
+      const validation = validateUsfAtomicPublishForm({
+        name: pubName,
+        digest: pubDigest,
+      });
+      if (!validation.ok) {
+        setPubFormError({
+          summary: validation.summary,
+          fields: validation.fieldErrors,
+        });
+        announce(validation.summary, 'assertive');
+        return;
+      }
+
+      setPubFormError(null);
+      const { name, digest } = validation.values;
 
       if (pubMode === 'SUCCESS') {
         const created: UsfArtifactRecord = {
@@ -798,7 +867,20 @@ export function UsfStudioView({
   const handleReconcileSubmit = useCallback(
     (event: FormEvent, record: UsfQuarantineRecord) => {
       event.preventDefault();
-      const proof = reconcileProof.trim() || 'rcpt:none';
+      const validation = validateUsfReconcileForm({
+        proofDigest: reconcileProof,
+      });
+      if (!validation.ok) {
+        setReconcileFormError({
+          summary: validation.summary,
+          fields: validation.fieldErrors,
+        });
+        announce(validation.summary, 'assertive');
+        return;
+      }
+
+      setReconcileFormError(null);
+      const proof = validation.values.proofDigest;
       setQuarantineRecords((prev) =>
         prev.map((item) => (item.id === record.id ? { ...item, state: reconcileOutcome } : item)),
       );
@@ -956,6 +1038,28 @@ export function UsfStudioView({
           </a>
         </div>
       </section>
+
+      {copyFeedback && (
+        <div
+          className={
+            copyFeedback.kind === 'ok' ? 'usf-banner usf-banner--ok' : 'usf-banner usf-banner--err'
+          }
+          role={copyFeedback.kind === 'ok' ? 'status' : 'alert'}
+          aria-live={copyFeedback.kind === 'ok' ? 'polite' : 'assertive'}
+          data-testid="usf-copy-feedback-banner"
+        >
+          <span>{copyFeedback.message}</span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="btn-usf-dismiss-copy-feedback"
+            onClick={() => setCopyFeedback(null)}
+          >
+            Fechar
+          </Button>
+        </div>
+      )}
 
       {!jcsExportState.ok && (
         <div className="usf-inspector" role="alert" data-testid="usf-jcs-export-blocked-alert">
@@ -1264,6 +1368,25 @@ export function UsfStudioView({
                     data-testid="usf-lab-search"
                   />
                 </label>
+                <div className="usf-actions">
+                  <span className="usf-mono-caption" data-testid="usf-workspace-filter-count">
+                    Exibindo {filteredLabs.length} de {USF_LABS_CATALOG.length} laboratórios
+                  </span>
+                  {(familyFilter !== 'ALL' || labSearch.trim().length > 0) && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="btn-usf-workspace-clear-filters"
+                      onClick={() => {
+                        setFamilyFilter('ALL');
+                        setLabSearch('');
+                      }}
+                    >
+                      Limpar filtros
+                    </Button>
+                  )}
+                </div>
               </div>
 
               <div className="usf-split">
@@ -1280,35 +1403,59 @@ export function UsfStudioView({
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredLabs.map((lab) => (
-                        <tr
-                          key={lab.id}
-                          className={
-                            selectedLab.id === lab.id ? 'usf-row usf-row--selected' : 'usf-row'
-                          }
-                        >
-                          <td className="usf-mono">{lab.id}</td>
-                          <td>
-                            <strong>{lab.name}</strong>
-                            <div className="ovb-text-muted">Família {lab.family}</div>
-                          </td>
-                          <td>{lab.scope}</td>
-                          <td className="usf-mono">{lab.profiles}</td>
-                          <td>
-                            <span className="usf-badge">{lab.status}</span>
-                          </td>
-                          <td>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setSelectedLabId(lab.id)}
-                            >
-                              Inspecionar
-                            </Button>
+                      {filteredLabs.length === 0 ? (
+                        <tr data-testid="usf-workspace-empty-row">
+                          <td colSpan={6}>
+                            <div className="usf-actions">
+                              <span className="ovb-text-muted">
+                                Nenhum laboratório encontrado para os filtros aplicados.
+                              </span>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="btn-usf-workspace-empty-clear-filters"
+                                onClick={() => {
+                                  setFamilyFilter('ALL');
+                                  setLabSearch('');
+                                }}
+                              >
+                                Limpar filtros
+                              </Button>
+                            </div>
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredLabs.map((lab) => (
+                          <tr
+                            key={lab.id}
+                            className={
+                              selectedLab.id === lab.id ? 'usf-row usf-row--selected' : 'usf-row'
+                            }
+                          >
+                            <td className="usf-mono">{lab.id}</td>
+                            <td>
+                              <strong>{lab.name}</strong>
+                              <div className="ovb-text-muted">Família {lab.family}</div>
+                            </td>
+                            <td>{lab.scope}</td>
+                            <td className="usf-mono">{lab.profiles}</td>
+                            <td>
+                              <span className="usf-badge">{lab.status}</span>
+                            </td>
+                            <td>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setSelectedLabId(lab.id)}
+                              >
+                                Inspecionar
+                              </Button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1653,7 +1800,10 @@ export function UsfStudioView({
                     variant="primary"
                     size="sm"
                     data-testid="btn-usf-request-projection"
-                    onClick={() => setModal({ kind: 'request-projection' })}
+                    onClick={() => {
+                      setProjFormError(null);
+                      setModal({ kind: 'request-projection' });
+                    }}
                   >
                     Solicitar projeção
                   </Button>
@@ -2114,6 +2264,7 @@ export function UsfStudioView({
                     data-testid="btn-usf-atomic-publish"
                     onClick={() => {
                       setPubResultBadge(null);
+                      setPubFormError(null);
                       setModal({ kind: 'atomic-publish' });
                     }}
                   >
@@ -2302,7 +2453,10 @@ export function UsfStudioView({
                                 variant="primary"
                                 size="sm"
                                 data-testid={`btn-reconcile-${rec.id}`}
-                                onClick={() => setModal({ kind: 'reconcile-record', record: rec })}
+                                onClick={() => {
+                                  setReconcileFormError(null);
+                                  setModal({ kind: 'reconcile-record', record: rec });
+                                }}
                               >
                                 Reconciliar
                               </Button>
@@ -2676,64 +2830,91 @@ export function UsfStudioView({
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredNegVectors.map((v) => (
-                            <tr
-                              key={v.id}
-                              className={
-                                selectedNegDetail?.id === v.id
-                                  ? 'usf-row usf-row--selected'
-                                  : 'usf-row'
-                              }
-                            >
-                              <td className="usf-mono">{v.id}</td>
-                              <td className="usf-mono">{v.group}</td>
-                              <td>{v.description}</td>
-                              <td className="usf-mono">{v.expected}</td>
-                              <td>
-                                <span
-                                  className={
-                                    v.verdict === 'PASS' ? 'usf-badge usf-badge--ok' : 'usf-badge'
-                                  }
-                                >
-                                  {v.verdict}
-                                </span>
-                              </td>
-                              <td>
+                          {filteredNegVectors.length === 0 ? (
+                            <tr data-testid="usf-neg-empty-row">
+                              <td colSpan={6}>
                                 <div className="usf-actions">
+                                  <span className="ovb-text-muted">
+                                    Nenhum vetor negativo encontrado para os filtros aplicados.
+                                  </span>
                                   <Button
                                     type="button"
                                     variant="secondary"
                                     size="sm"
-                                    data-testid={`btn-inspect-${v.id}`}
-                                    onClick={() => {
-                                      setSelectedNegId(v.id);
-                                      announce(
-                                        `Inspecionando vetor negativo ${v.id}: ${v.description}.`,
-                                        'polite',
-                                      );
-                                    }}
-                                  >
-                                    Inspecionar
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="secondary"
-                                    size="sm"
+                                    data-testid="btn-usf-neg-empty-clear-filters"
                                     onClick={() =>
-                                      setModal({
-                                        kind: 'test-evidence',
-                                        id: v.id,
-                                        expected: v.expected,
-                                        verdict: v.verdict,
+                                      setNegFilter({
+                                        category: 'ALL',
+                                        normativeGate: 'ALL',
+                                        search: '',
                                       })
                                     }
                                   >
-                                    Contrato
+                                    Limpar filtros
                                   </Button>
                                 </div>
                               </td>
                             </tr>
-                          ))}
+                          ) : (
+                            filteredNegVectors.map((v) => (
+                              <tr
+                                key={v.id}
+                                className={
+                                  selectedNegDetail?.id === v.id
+                                    ? 'usf-row usf-row--selected'
+                                    : 'usf-row'
+                                }
+                              >
+                                <td className="usf-mono">{v.id}</td>
+                                <td className="usf-mono">{v.group}</td>
+                                <td>{v.description}</td>
+                                <td className="usf-mono">{v.expected}</td>
+                                <td>
+                                  <span
+                                    className={
+                                      v.verdict === 'PASS' ? 'usf-badge usf-badge--ok' : 'usf-badge'
+                                    }
+                                  >
+                                    {v.verdict}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div className="usf-actions">
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      data-testid={`btn-inspect-${v.id}`}
+                                      onClick={() => {
+                                        setSelectedNegId(v.id);
+                                        announce(
+                                          `Inspecionando vetor negativo ${v.id}: ${v.description}.`,
+                                          'polite',
+                                        );
+                                      }}
+                                    >
+                                      Inspecionar
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      onClick={() =>
+                                        setModal({
+                                          kind: 'test-evidence',
+                                          id: v.id,
+                                          expected: v.expected,
+                                          verdict: v.verdict,
+                                        })
+                                      }
+                                    >
+                                      Contrato
+                                    </Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -3022,46 +3203,73 @@ export function UsfStudioView({
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredXcf.map((item) => (
-                        <tr
-                          key={item.id}
-                          className={
-                            selectedXcfDetail?.id === item.id
-                              ? 'usf-row usf-row--selected'
-                              : 'usf-row'
-                          }
-                        >
-                          <td className="usf-mono">{item.id}</td>
-                          <td>
-                            <span
-                              className={
-                                item.severity === 'BLOCKER'
-                                  ? 'usf-badge usf-badge--err'
-                                  : 'usf-badge usf-badge--warn'
-                              }
-                            >
-                              {item.severity}
-                            </span>
-                          </td>
-                          <td className="usf-mono">{item.domains}</td>
-                          <td>
-                            <strong>{item.title}</strong>
-                            <div className="ovb-text-muted">{item.risk}</div>
-                          </td>
-                          <td className="usf-mono">{item.tests.length} ref(s)</td>
-                          <td>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              data-testid={`btn-inspect-${item.id}`}
-                              onClick={() => setSelectedXcf(item)}
-                            >
-                              Inspecionar
-                            </Button>
+                      {filteredXcf.length === 0 ? (
+                        <tr data-testid="usf-xcf-empty-row">
+                          <td colSpan={6}>
+                            <div className="usf-actions">
+                              <span className="ovb-text-muted">
+                                Nenhum achado cruzado encontrado para os filtros aplicados.
+                              </span>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="btn-usf-xcf-empty-clear-filters"
+                                onClick={() =>
+                                  setXcfFilter({
+                                    category: 'ALL',
+                                    normativeGate: 'ALL',
+                                    search: '',
+                                  })
+                                }
+                              >
+                                Limpar filtros
+                              </Button>
+                            </div>
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredXcf.map((item) => (
+                          <tr
+                            key={item.id}
+                            className={
+                              selectedXcfDetail?.id === item.id
+                                ? 'usf-row usf-row--selected'
+                                : 'usf-row'
+                            }
+                          >
+                            <td className="usf-mono">{item.id}</td>
+                            <td>
+                              <span
+                                className={
+                                  item.severity === 'BLOCKER'
+                                    ? 'usf-badge usf-badge--err'
+                                    : 'usf-badge usf-badge--warn'
+                                }
+                              >
+                                {item.severity}
+                              </span>
+                            </td>
+                            <td className="usf-mono">{item.domains}</td>
+                            <td>
+                              <strong>{item.title}</strong>
+                              <div className="ovb-text-muted">{item.risk}</div>
+                            </td>
+                            <td className="usf-mono">{item.tests.length} ref(s)</td>
+                            <td>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid={`btn-inspect-${item.id}`}
+                                onClick={() => setSelectedXcf(item)}
+                              >
+                                Inspecionar
+                              </Button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -3760,9 +3968,21 @@ export function UsfStudioView({
         title="Solicitar Projeção / Intercâmbio (FS-ADR-002)"
         tag="Mediação USF-FND-003"
         testId="usf-modal-request-projection"
-        onClose={() => setModal(null)}
+        onClose={() => {
+          setProjFormError(null);
+          setModal(null);
+        }}
       >
-        <form onSubmit={handleRequestProjection} className="usf-stack">
+        <form onSubmit={handleRequestProjection} noValidate className="usf-stack">
+          {projFormError && (
+            <div
+              className="usf-banner usf-banner--err"
+              role="alert"
+              data-testid="usf-proj-form-error"
+            >
+              <span>{projFormError.summary}</span>
+            </div>
+          )}
           <label className="app-form__field">
             <span className="app-form__label">Modalidade</span>
             <select
@@ -3780,42 +4000,99 @@ export function UsfStudioView({
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.executionId)}
+              data-testid="usf-proj-exec-input"
               value={projExec}
-              onChange={(e) => setProjExec(e.target.value)}
+              onChange={(e) => {
+                setProjExec(e.target.value);
+                if (projFormError?.fields.executionId) {
+                  setProjFormError(null);
+                }
+              }}
             />
+            {projFormError?.fields.executionId && (
+              <span className="app-form__error">{projFormError.fields.executionId}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Objeto de origem</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.sourceObject)}
+              data-testid="usf-proj-source-input"
               value={projSource}
-              onChange={(e) => setProjSource(e.target.value)}
+              onChange={(e) => {
+                setProjSource(e.target.value);
+                if (projFormError?.fields.sourceObject) {
+                  setProjFormError(null);
+                }
+              }}
             />
+            {projFormError?.fields.sourceObject && (
+              <span className="app-form__error">{projFormError.fields.sourceObject}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Limites e TTL</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.limits)}
+              data-testid="usf-proj-limits-input"
               value={projLimits}
-              onChange={(e) => setProjLimits(e.target.value)}
+              onChange={(e) => {
+                setProjLimits(e.target.value);
+                if (projFormError?.fields.limits) {
+                  setProjFormError(null);
+                }
+              }}
             />
+            {projFormError?.fields.limits && (
+              <span className="app-form__error">{projFormError.fields.limits}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Decisão de política</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(projFormError?.fields.policyDecision)}
+              data-testid="usf-proj-policy-input"
               value={projPolicy}
-              onChange={(e) => setProjPolicy(e.target.value)}
+              onChange={(e) => {
+                setProjPolicy(e.target.value);
+                if (projFormError?.fields.policyDecision) {
+                  setProjFormError(null);
+                }
+              }}
             />
+            {projFormError?.fields.policyDecision && (
+              <span className="app-form__error">{projFormError.fields.policyDecision}</span>
+            )}
           </label>
           <div className="usf-actions">
-            <Button type="button" variant="secondary" size="sm" onClick={() => setModal(null)}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setProjFormError(null);
+                setModal(null);
+              }}
+            >
               Cancelar
             </Button>
-            <Button type="submit" variant="primary" size="sm">
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              data-testid="btn-submit-request-projection"
+            >
               Submeter ao Manager
             </Button>
           </div>
@@ -3858,26 +4135,60 @@ export function UsfStudioView({
         title="Publicação Atômica de Artefato (FS-ADR-004 · 7.2)"
         tag={pubResultBadge ?? 'PRONTO'}
         testId="usf-modal-atomic-publish"
-        onClose={() => setModal(null)}
+        onClose={() => {
+          setPubFormError(null);
+          setModal(null);
+        }}
       >
-        <form onSubmit={handleAtomicPublishSubmit} className="usf-stack">
+        <form onSubmit={handleAtomicPublishSubmit} noValidate className="usf-stack">
+          {pubFormError && (
+            <div
+              className="usf-banner usf-banner--err"
+              role="alert"
+              data-testid="usf-pub-form-error"
+            >
+              <span>{pubFormError.summary}</span>
+            </div>
+          )}
           <label className="app-form__field">
             <span className="app-form__label">Nome do artefato</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(pubFormError?.fields.name)}
+              data-testid="usf-pub-name-input"
               value={pubName}
-              onChange={(e) => setPubName(e.target.value)}
+              onChange={(e) => {
+                setPubName(e.target.value);
+                if (pubFormError?.fields.name) {
+                  setPubFormError(null);
+                }
+              }}
             />
+            {pubFormError?.fields.name && (
+              <span className="app-form__error">{pubFormError.fields.name}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Digest SHA-256 esperado</span>
             <input
               type="text"
               className="usf-input"
+              required
+              aria-invalid={Boolean(pubFormError?.fields.digest)}
+              data-testid="usf-pub-digest-input"
               value={pubDigest}
-              onChange={(e) => setPubDigest(e.target.value)}
+              onChange={(e) => {
+                setPubDigest(e.target.value);
+                if (pubFormError?.fields.digest) {
+                  setPubFormError(null);
+                }
+              }}
             />
+            {pubFormError?.fields.digest && (
+              <span className="app-form__error">{pubFormError.fields.digest}</span>
+            )}
           </label>
           <label className="app-form__field">
             <span className="app-form__label">Modo de simulação normativa</span>
@@ -3897,7 +4208,15 @@ export function UsfStudioView({
             </select>
           </label>
           <div className="usf-actions">
-            <Button type="button" variant="secondary" size="sm" onClick={() => setModal(null)}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setPubFormError(null);
+                setModal(null);
+              }}
+            >
               Fechar
             </Button>
             <Button
@@ -3917,10 +4236,26 @@ export function UsfStudioView({
         title="Reconciliar Registro"
         tag={modal?.kind === 'reconcile-record' ? modal.record.id : undefined}
         testId="usf-modal-reconcile"
-        onClose={() => setModal(null)}
+        onClose={() => {
+          setReconcileFormError(null);
+          setModal(null);
+        }}
       >
         {modal?.kind === 'reconcile-record' && (
-          <form onSubmit={(e) => handleReconcileSubmit(e, modal.record)} className="usf-stack">
+          <form
+            onSubmit={(e) => handleReconcileSubmit(e, modal.record)}
+            noValidate
+            className="usf-stack"
+          >
+            {reconcileFormError && (
+              <div
+                className="usf-banner usf-banner--err"
+                role="alert"
+                data-testid="usf-reconcile-form-error"
+              >
+                <span>{reconcileFormError.summary}</span>
+              </div>
+            )}
             <p className="usf-mono">
               Operação: {modal.record.operation} · Etapa: {modal.record.interruptedStage}
             </p>
@@ -3942,12 +4277,31 @@ export function UsfStudioView({
               <input
                 type="text"
                 className="usf-input"
+                required
+                aria-invalid={Boolean(reconcileFormError?.fields.proofDigest)}
+                data-testid="usf-reconcile-proof-input"
                 value={reconcileProof}
-                onChange={(e) => setReconcileProof(e.target.value)}
+                onChange={(e) => {
+                  setReconcileProof(e.target.value);
+                  if (reconcileFormError?.fields.proofDigest) {
+                    setReconcileFormError(null);
+                  }
+                }}
               />
+              {reconcileFormError?.fields.proofDigest && (
+                <span className="app-form__error">{reconcileFormError.fields.proofDigest}</span>
+              )}
             </label>
             <div className="usf-actions">
-              <Button type="button" variant="secondary" size="sm" onClick={() => setModal(null)}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setReconcileFormError(null);
+                  setModal(null);
+                }}
+              >
                 Cancelar
               </Button>
               <Button type="submit" variant="primary" size="sm" data-testid="btn-submit-reconcile">
