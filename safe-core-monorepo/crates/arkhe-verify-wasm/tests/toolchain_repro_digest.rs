@@ -259,6 +259,7 @@ fn wasm_verifier_rejects_unknown_fields_in_formal_toolchain_and_receipt() {
         build_signed_receipt(2026, message, expected.clone());
 
     let expected_json = serde_json::to_string(&expected).expect("serializa manifesto");
+    let receipt_json = serde_json::to_string(&valid_receipt).expect("serializa recibo");
 
     // 1. Campo desconhecido em `FormalToolchainManifest`.
     let mut manifest_val = serde_json::to_value(&expected).expect("manifesto como Value");
@@ -290,6 +291,11 @@ fn wasm_verifier_rejects_unknown_fields_in_formal_toolchain_and_receipt() {
             &manifest_with_extra
         ));
         assert!(!verify_formal_toolchain_receipt(
+            &receipt_json,
+            &manifest_with_extra,
+            &trust_root_json
+        ));
+        assert!(!verify_formal_toolchain_receipt(
             &receipt_with_extra,
             &expected_json,
             &trust_root_json
@@ -301,5 +307,5 @@ fn wasm_verifier_rejects_unknown_fields_in_formal_toolchain_and_receipt() {
         ));
     }
     #[cfg(not(feature = "extended-wasm-api"))]
-    let _ = (&expected_json, &trust_root_json);
+    let _ = (&expected_json, &receipt_json, &trust_root_json);
 }

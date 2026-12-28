@@ -108,10 +108,20 @@ mod tests {
             1
         );
 
+        // Chave desconhecida em `PolicyRequest` deve ser rejeitada com -1 (fail-closed).
         let req_with_extra = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500,"unexpected_field":true}"#;
         assert!(serde_json::from_str::<PolicyRequest>(req_with_extra).is_err());
         assert_eq!(
             evaluate_policy_bytes(req_with_extra.as_bytes(), valid_ctx.as_bytes()),
+            -1
+        );
+
+        // Chave desconhecida em `TrustedPolicyContext` (ex.: typo `kill_switch` em vez de
+        // `kill_switch_engaged`) deve ser rejeitada com -1 em vez de liberar a ação silenciosamente.
+        let ctx_with_kill_switch_typo = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch":true}"#;
+        assert!(serde_json::from_str::<TrustedPolicyContext>(ctx_with_kill_switch_typo).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), ctx_with_kill_switch_typo.as_bytes()),
             -1
         );
 
