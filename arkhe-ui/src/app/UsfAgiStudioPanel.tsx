@@ -4,6 +4,7 @@ import {
   type FormEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -34,7 +35,12 @@ import {
   UsfBusyFieldset,
   useClipboardFeedback,
 } from './usf-studio-feedback';
-import { USF_AUTHORITY_BANNER } from './usf-studio-model';
+import {
+  resolveUsfConnectivityTauState,
+  USF_AUTHORITY_BANNER,
+  type UsfConnectivityEvaluatedStatus,
+  type UsfConnectivityTauState,
+} from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface UsfAgiStudioPanelProps {
@@ -130,6 +136,36 @@ function getTauBadgeClass(tau: UsfAgiTauLabel): string {
   return 'usf-badge usf-badge--err';
 }
 
+function useUsfConnectivityState(
+  evaluatedStatus: UsfConnectivityEvaluatedStatus,
+): UsfConnectivityTauState {
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    setIsOnline(window.navigator.onLine);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  return useMemo(
+    () => resolveUsfConnectivityTauState(isOnline, evaluatedStatus),
+    [isOnline, evaluatedStatus],
+  );
+}
+
 export function UsfAgiStudioPanel({
   activeView,
   agiSnapshotOverride,
@@ -197,6 +233,10 @@ export function UsfAgiStudioPanel({
   );
 
   const snapshot = evaluation.status === 'VERIFIED' ? evaluation.snapshot : null;
+
+  const evaluatedConnectivityStatus: UsfConnectivityEvaluatedStatus =
+    evaluation.status === 'MISSING' ? 'FAIL_CLOSED_MISSING' : evaluation.status;
+  const connectivityTauState = useUsfConnectivityState(evaluatedConnectivityStatus);
 
   const jcsExport = useMemo(
     () => exportUsfAgiSnapshotRfc8785Jcs(agiSnapshotOverride, agiNowUtcOverride),
@@ -587,13 +627,17 @@ export function UsfAgiStudioPanel({
           <div className="usf-actions">
             <span
               className={
-                evaluation.status === 'VERIFIED'
-                  ? 'usf-badge usf-badge--ok'
-                  : 'usf-badge usf-badge--err'
+                connectivityTauState.degradedToHold
+                  ? 'usf-badge usf-badge--warn'
+                  : evaluation.status === 'VERIFIED'
+                    ? 'usf-badge usf-badge--ok'
+                    : 'usf-badge usf-badge--err'
               }
               data-testid="usf-agi-freshness-badge"
             >
-              {evaluation.status}
+              {connectivityTauState.degradedToHold
+                ? `HOLD (${connectivityTauState.reasonCode})`
+                : evaluation.status}
             </span>
             <Button
               type="button"
@@ -610,6 +654,28 @@ export function UsfAgiStudioPanel({
         </div>
 
         <UsfActionBanner feedback={exportFeedback} testId="usf-agi-export-feedback" />
+
+        {!connectivityTauState.isOnline && (
+          <div
+            className="usf-banner usf-banner--warn"
+            role="status"
+            aria-live="polite"
+            data-testid="usf-agi-connectivity-status-banner"
+          >
+            <div>
+              <strong>
+                {connectivityTauState.degradedToHold
+                  ? `HOLD (${connectivityTauState.reasonCode})`
+                  : `Modo offline (${connectivityTauState.status})`}
+              </strong>
+              <p>
+                {connectivityTauState.degradedToHold
+                  ? 'Conexão offline detectada: telemetria AGI degradada em modo fail-closed de VERIFIED para HOLD enquanto os dados permanecerem em cache.'
+                  : 'Conexão offline detectada: estado não verificado da telemetria AGI preservado em modo fail-closed sem promoção para VERIFIED.'}
+              </p>
+            </div>
+          </div>
+        )}
 
         {!snapshot ? (
           <div
