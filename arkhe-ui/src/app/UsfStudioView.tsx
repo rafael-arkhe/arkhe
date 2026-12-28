@@ -12,6 +12,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  Brain,
   CheckCircle2,
   Copy,
   Download,
@@ -19,10 +20,12 @@ import {
   FileCode2,
   GitBranch,
   KeyRound,
+  Landmark,
   Layers,
   Link2,
   Network,
   Play,
+  Scale,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -110,6 +113,8 @@ import {
   type UsfXcfSeverity,
   validateUsfRpcEnvelopeContract,
 } from './usf-studio-model';
+import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
+import { isUsfAgiViewId } from './usf-agi-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 import type { VerifierMode } from './verifier-mode';
 
@@ -124,6 +129,10 @@ export interface UsfStudioViewProps {
   acMatrixTelemetryOverride?: unknown;
   /** Timestamp UTC opcional (`nowUtc`) para avaliação determinística de TTL da telemetria viva. */
   telemetryNowUtcOverride?: string;
+  /** Snapshot externo opcional da AGI (`UsfAgiSnapshotV1`) validado em modo fail-closed. */
+  agiSnapshotOverride?: unknown;
+  /** Timestamp UTC opcional (`nowUtc`) para avaliação determinística de TTL do snapshot AGI. */
+  agiNowUtcOverride?: string;
 }
 
 interface UsfModalProps {
@@ -227,6 +236,14 @@ function getViewIcon(id: UsfViewId) {
       return <KeyRound size={15} aria-hidden="true" />;
     case 'ipc-rpc':
       return <Network size={15} aria-hidden="true" />;
+    case 'agi-cognition':
+      return <Brain size={15} aria-hidden="true" />;
+    case 'agi-execution':
+      return <ShieldAlert size={15} aria-hidden="true" />;
+    case 'agi-evaluation':
+      return <Scale size={15} aria-hidden="true" />;
+    case 'agi-governance':
+      return <Landmark size={15} aria-hidden="true" />;
   }
 }
 
@@ -236,6 +253,8 @@ export function UsfStudioView({
   auditBundleOverride,
   acMatrixTelemetryOverride,
   telemetryNowUtcOverride,
+  agiSnapshotOverride,
+  agiNowUtcOverride,
 }: UsfStudioViewProps = {}) {
   const { announce } = useLiveAnnouncer();
   const { catalog } = useLocale();
@@ -1164,6 +1183,13 @@ export function UsfStudioView({
 
         {/* Área principal da visão ativa */}
         <div className="usf-stage">
+          {isUsfAgiViewId(activeView) && (
+            <UsfAgiStudioPanel
+              activeView={activeView}
+              agiSnapshotOverride={agiSnapshotOverride}
+              agiNowUtcOverride={agiNowUtcOverride}
+            />
+          )}
           {/* ================================================================
               1. UNIFIED STUDIO WORKSPACE (25 LABORATÓRIOS A–F)
              ================================================================ */}

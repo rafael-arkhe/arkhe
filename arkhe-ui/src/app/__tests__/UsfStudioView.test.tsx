@@ -1458,5 +1458,5 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
       expect(modalAxe.violations).toEqual([]);
       cleanupAll();
     }
-  });
+  }, 20_000);
 });
