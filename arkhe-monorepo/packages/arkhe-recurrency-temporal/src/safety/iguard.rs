@@ -40,6 +40,8 @@ const DEFAULT_WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const WEBHOOK_CLIENT_CACHE_CAPACITY: usize = 16;
 /// Time-to-live for cached `reqwest::Client` instances.
 const WEBHOOK_CLIENT_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Maximum allowed response body size (bytes) read from an iGuard webhook endpoint.
+pub const MAX_WEBHOOK_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// Configuration for iGuard webhook authentication and outbound SSRF protection.
 ///
@@ -329,7 +331,7 @@ impl WebhookClientCache {
         F: FnOnce(&WebhookClientKey) -> Result<reqwest::Client, RecurrencyError>,
     {
         {
-            let mut guard = self.lock_entries();
+            let mut guard = self.lock_entries()?;
             if let Some((inserted_at, client)) = guard.get(&key) {
                 if now.saturating_duration_since(*inserted_at) < self.ttl {
                     return Ok(client.clone());
@@ -340,7 +342,7 @@ impl WebhookClientCache {
 
         let client = build(&key)?;
 
-        let mut guard = self.lock_entries();
+        let mut guard = self.lock_entries()?;
         guard.retain(|_, (inserted_at, _)| now.saturating_duration_since(*inserted_at) < self.ttl);
 
         if let Some((_, existing)) = guard.get(&key) {
@@ -368,19 +370,19 @@ impl WebhookClientCache {
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.lock_entries().len()
+        self.lock_entries().expect("unpoisoned cache mutex").len()
     }
 
     fn lock_entries(
         &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<WebhookClientKey, (Instant, reqwest::Client)>> {
-        match self.entries.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                tracing::error!("iguard webhook client cache mutex poisoned; recovering");
-                poisoned.into_inner()
-            }
-        }
+    ) -> Result<
+        std::sync::MutexGuard<'_, HashMap<WebhookClientKey, (Instant, reqwest::Client)>>,
+        RecurrencyError,
+    > {
+        self.entries.lock().map_err(|_| {
+            tracing::error!("iguard webhook client cache mutex poisoned; failing closed");
+            RecurrencyError::Transport("iguard webhook client cache mutex poisoned".into())
+        })
     }
 }
 

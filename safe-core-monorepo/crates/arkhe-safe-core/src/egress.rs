@@ -374,6 +374,26 @@ impl Resolve for SafeEgressResolver {
     }
 }
 
+/// Constrói um [`reqwest::ClientBuilder`] endurecido para egresso HTTP fail-closed.
+///
+/// Aplica o contrato canônico de egresso:
+/// - `.no_proxy()` para impedir bypass via variáveis de ambiente (`HTTP_PROXY`/`HTTPS_PROXY`);
+/// - `reqwest::redirect::Policy::none()` para não seguir redirecionamentos automaticamente;
+/// - `SafeEgressResolver::with_allow_loopback(allow_loopback)` para validação CIDR `O(k)`
+///   e proteção contra SSRF e DNS rebinding no momento da conexão.
+///
+/// Os chamadores devem configurar timeouts explícitos (`connect_timeout` / `timeout`)
+/// adequados ao seu contrato antes de chamar `.build()`.
+#[cfg(feature = "egress")]
+pub fn hardened_http_client_builder(allow_loopback: bool) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
+            allow_loopback,
+        )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
