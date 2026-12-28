@@ -32,7 +32,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
 
-    bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v1");
+    bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v2");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant MAX_PROTOCOL_FEE_BPS = 1_000; // 10%
     uint16 public constant FLOOR_MIN_BRIDGING_SCORE_BPS = 5_000;
@@ -107,6 +107,16 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
     }
 
+    /// @notice Computa o digest canônico dos parâmetros econômicos de execução (`P-06`).
+    function computeExecutionDigest(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount
+    ) public pure override returns (bytes32) {
+        return keccak256(abi.encode(datasetId, licensee, treasuryRecipient, releaseAmount));
+    }
+
     /// @notice Computa o digest canônico `keccak256(abi.encode(...))` idêntico a `arkhe-reputation` e `arkhe-governance`.
     function attestationDigest(PluralDeliberationAttestation calldata attestation)
         public
@@ -119,6 +129,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
                 ATTESTATION_DOMAIN,
                 attestation.proposalId,
                 attestation.policyDigest,
+                attestation.executionDigest,
                 attestation.bridgingScoreBps,
                 attestation.groupCount,
                 attestation.minGroupSupportBps,
@@ -147,6 +158,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     {
         if (attestation.proposalId == bytes32(0)) return false;
         if (attestation.policyDigest != activePolicyDigest) return false;
+        if (attestation.executionDigest == bytes32(0)) return false;
         if (attestation.dissentLogHash == bytes32(0)) return false;
         if (attestation.bridgingScoreBps > BPS_SCALE || attestation.minGroupSupportBps > BPS_SCALE) return false;
         if (attestation.groupCount < minGroupCount) return false;
@@ -216,13 +228,16 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
     }
 
     /// @notice Valida e consome atestado criptográfico ECDSA `P-04` em modo fail-closed.
-    function _verifyAndConsumeAttestation(PluralDeliberationAttestation calldata attestation, bytes calldata signature)
-        internal
-        returns (bytes32 digest)
-    {
+    function _verifyAndConsumeAttestation(
+        PluralDeliberationAttestation calldata attestation,
+        bytes calldata signature,
+        bytes32 expectedExecutionDigest
+    ) internal returns (bytes32 digest) {
         require(attestation.proposalId != bytes32(0), "FAIL_CLOSED: zero proposal");
         require(!licenses[attestation.proposalId].approved, "FAIL_CLOSED: proposal already approved");
         require(attestation.policyDigest == activePolicyDigest, "FAIL_CLOSED: policy digest mismatch");
+        require(attestation.executionDigest != bytes32(0), "FAIL_CLOSED: zero execution digest");
+        require(attestation.executionDigest == expectedExecutionDigest, "FAIL_CLOSED: execution digest mismatch");
         require(attestation.dissentLogHash != bytes32(0), "FAIL_CLOSED: missing dissent log hash");
         require(
             attestation.bridgingScoreBps <= BPS_SCALE && attestation.minGroupSupportBps <= BPS_SCALE,
@@ -268,7 +283,9 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         }
         require(releaseAmount <= pool.availableBalance(), "FAIL_CLOSED: pool underfunded");
 
-        bytes32 digest = _verifyAndConsumeAttestation(attestation, signature);
+        bytes32 digest = _verifyAndConsumeAttestation(
+            attestation, signature, computeExecutionDigest(datasetId, licensee, treasuryRecipient, releaseAmount)
+        );
 
         // Checks-Effects-Interactions
         licenses[attestation.proposalId] = LicenseRecord({
@@ -316,7 +333,9 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         require(licensee != address(0), "FAIL_CLOSED: zero licensee");
         require(minRoyalty > 0, "FAIL_CLOSED: zero min royalty");
 
-        bytes32 digest = _verifyAndConsumeAttestation(attestation, signature);
+        bytes32 digest = _verifyAndConsumeAttestation(
+            attestation, signature, computeExecutionDigest(datasetId, licensee, address(0), minRoyalty)
+        );
 
         licenses[attestation.proposalId] = LicenseRecord({
             datasetId: datasetId,

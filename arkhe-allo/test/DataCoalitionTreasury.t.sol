@@ -28,6 +28,7 @@ contract DataCoalitionTreasuryTest {
     address attester;
     address constant LICENSEE = address(0x11CE);
     address constant TREASURY_RECIPIENT = address(0xC0A1);
+    address constant ATTACKER = address(0xBADBEEF);
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
     address constant CAROL = address(0xCA201);
@@ -56,10 +57,19 @@ contract DataCoalitionTreasuryTest {
         require(cond, msg_);
     }
 
-    function _validAttestation() internal pure returns (PluralDeliberationAttestation memory) {
+    function _validAttestation(uint256 releaseAmount) internal view returns (PluralDeliberationAttestation memory) {
+        return _validAttestationFor(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, releaseAmount);
+    }
+
+    function _validAttestationFor(bytes32 datasetId, address licensee, address recipient, uint256 amount)
+        internal
+        view
+        returns (PluralDeliberationAttestation memory)
+    {
         return PluralDeliberationAttestation({
             proposalId: PROPOSAL_ID,
             policyDigest: POLICY_DIGEST,
+            executionDigest: treasury.computeExecutionDigest(datasetId, licensee, recipient, amount),
             bridgingScoreBps: 7_500,
             groupCount: 2,
             minGroupSupportBps: 7_500,
@@ -79,7 +89,7 @@ contract DataCoalitionTreasuryTest {
 
     /// Fluxo E2E feliz: atestado P-04 com bridging inter-grupos e hash explícito de dissenso aprova licença e libera tesouraria.
     function testBridgedAttestationWithDissentApprovesAndReleasesTreasury() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(25 ether);
         bytes memory sig = _sign(ATTESTER_PK, att);
 
         _req(treasury.verifyAttestation(att, sig), "valid P-04 attestation must verify");
@@ -110,7 +120,7 @@ contract DataCoalitionTreasuryTest {
 
     /// Guardrail #1: atestado P-04 polarizado (ausência de bridging entre grupos) DEVE falhar fechado.
     function testPolarizedAttestationWithoutBridgingReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(25 ether);
         att.bridgingScoreBps = 0;
         att.minGroupSupportBps = 0;
         bytes memory sig = _sign(ATTESTER_PK, att);
@@ -126,7 +136,7 @@ contract DataCoalitionTreasuryTest {
 
     /// Guardrail #1: omissão do hash do registro de dissenso (`bytes32(0)`) DEVE falhar fechado.
     function testMissingDissentLogHashReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(25 ether);
         att.dissentLogHash = bytes32(0);
         bytes memory sig = _sign(ATTESTER_PK, att);
 
@@ -140,7 +150,7 @@ contract DataCoalitionTreasuryTest {
     }
 
     function testSingleGroupEchoChamberReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(10 ether);
         att.groupCount = 1;
         bytes memory sig = _sign(ATTESTER_PK, att);
 
@@ -149,7 +159,7 @@ contract DataCoalitionTreasuryTest {
     }
 
     function testGroupSupportBelowFloorReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(10 ether);
         att.bridgingScoreBps = 6_200;
         att.minGroupSupportBps = 4_000; // abaixo do piso de 5_000 bps
         bytes memory sig = _sign(ATTESTER_PK, att);
@@ -159,7 +169,7 @@ contract DataCoalitionTreasuryTest {
     }
 
     function testPolicyDigestMismatchReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(10 ether);
         att.policyDigest = keccak256("wrong-policy");
         bytes memory sig = _sign(ATTESTER_PK, att);
 
@@ -168,7 +178,7 @@ contract DataCoalitionTreasuryTest {
     }
 
     function testInvalidSignatureAndReplayReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(10 ether);
         bytes memory rogueSig = _sign(ROGUE_PK, att);
 
         vm.expectRevert(bytes("FAIL_CLOSED: invalid attester signature"));
@@ -182,7 +192,7 @@ contract DataCoalitionTreasuryTest {
     }
 
     function testExpiredAndFutureAttestationReverts() public {
-        PluralDeliberationAttestation memory att = _validAttestation();
+        PluralDeliberationAttestation memory att = _validAttestation(10 ether);
         bytes memory sig = _sign(ATTESTER_PK, att);
 
         vm.warp(att.expiresAt + 1);
@@ -205,11 +215,52 @@ contract DataCoalitionTreasuryTest {
         treasury.setThresholds(6_000, 2, 2_999);
     }
 
+    /// Guardrail #1: adulterar destinatário, valor, dataset, licenciado ou `executionDigest` DEVE falhar fechado (anti-front-running).
+    function testTamperedRecipientOrAmountReverts() public {
+        PluralDeliberationAttestation memory att = _validAttestation(25 ether);
+        bytes memory sig = _sign(ATTESTER_PK, att);
+
+        // 1. Front-running do destinatário da tesouraria para o atacante.
+        vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, ATTACKER, 25 ether, att, sig);
+
+        // 2. Front-running do valor liberado para drenar o AlloPool.
+        vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 100 ether, att, sig);
+
+        // 3. Adulteração de datasetId ou licensee.
+        vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+        treasury.approveLicenseAndRelease(keccak256("dataset:outro"), LICENSEE, TREASURY_RECIPIENT, 25 ether, att, sig);
+
+        vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+        treasury.approveLicenseAndRelease(DATASET_ID, ATTACKER, TREASURY_RECIPIENT, 25 ether, att, sig);
+
+        // 4. Atacante altera `att.executionDigest` para casar com os parâmetros adulterados sem nova assinatura do attester:
+        //    falha na assinatura porque `executionDigest` integra o `attestationDigest` assinado.
+        PluralDeliberationAttestation memory forged = att;
+        forged.executionDigest = treasury.computeExecutionDigest(DATASET_ID, LICENSEE, ATTACKER, 100 ether);
+        vm.expectRevert(bytes("FAIL_CLOSED: invalid attester signature"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, ATTACKER, 100 ether, forged, sig);
+
+        // 5. `executionDigest` nulo (`bytes32(0)`) falha fechado em `verifyAttestation` e `approveLicenseAndRelease`.
+        PluralDeliberationAttestation memory zeroed = att;
+        zeroed.executionDigest = bytes32(0);
+        bytes memory zeroSig = _sign(ATTESTER_PK, zeroed);
+        _req(!treasury.verifyAttestation(zeroed, zeroSig), "zero executionDigest must fail verifyAttestation");
+        vm.expectRevert(bytes("FAIL_CLOSED: zero execution digest"));
+        treasury.approveLicenseAndRelease(DATASET_ID, LICENSEE, TREASURY_RECIPIENT, 25 ether, zeroed, zeroSig);
+
+        _req(ATTACKER.balance == 0, "attacker drained funds");
+        _req(TREASURY_RECIPIENT.balance == 0, "tampered call released treasury");
+        _req(pool.availableBalance() == 100 ether, "tampered call touched pool");
+    }
+
     /// Paridade criptográfica cross-camada: digest canônico idêntico ao vetor de ouro em Rust (`arkhe-reputation` e `arkhe-governance`).
     function testCanonicalDigestMatchesRustGoldenVector() public view {
         PluralDeliberationAttestation memory att = PluralDeliberationAttestation({
             proposalId: bytes32(uint256(0x1111111111111111111111111111111111111111111111111111111111111111)),
             policyDigest: bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222)),
+            executionDigest: bytes32(uint256(0x4444444444444444444444444444444444444444444444444444444444444444)),
             bridgingScoreBps: 7_500,
             groupCount: 3,
             minGroupSupportBps: 6_500,
@@ -220,7 +271,7 @@ contract DataCoalitionTreasuryTest {
             expiresAt: 1_700_086_400
         });
         bytes32 digest = treasury.attestationDigest(att);
-        bytes32 expected = 0x8369672e7b8955586e6ab8c493f7916220947ad355883c2fb0795a8b8a662eed;
+        bytes32 expected = 0x0929a2da8e9527184d6bdab31e46346009f0c9720ef7f2f4bccfe7f17c83e909;
         _req(digest == expected, "canonical digest mismatch with Rust emitter");
     }
 
@@ -293,19 +344,25 @@ contract DataCoalitionTreasuryTest {
 
         // Atestado polarizado (bridgingScoreBps = 0) ou assinatura inválida não aprova licença de royalties.
         {
-            PluralDeliberationAttestation memory polarized = _validAttestation();
+            PluralDeliberationAttestation memory polarized =
+                _validAttestationFor(coalitionDataset, LICENSEE, address(0), 1 ether);
             polarized.bridgingScoreBps = 0;
             bytes memory polarizedSig = _sign(ATTESTER_PK, polarized);
             vm.expectRevert(bytes("FAIL_CLOSED: polarized deliberation"));
             treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, polarized, polarizedSig);
 
-            PluralDeliberationAttestation memory att = _validAttestation();
+            PluralDeliberationAttestation memory att =
+                _validAttestationFor(coalitionDataset, LICENSEE, address(0), 1 ether);
             bytes memory rogueSig = _sign(ROGUE_PK, att);
             vm.expectRevert(bytes("FAIL_CLOSED: invalid attester signature"));
             treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, att, rogueSig);
 
-            // Atestado ECDSA P-04 válido aprova a licença comunitária preservando dissenso.
+            // Adulteração de minRoyalty falha fechado por divergência de executionDigest.
             bytes memory validSig = _sign(ATTESTER_PK, att);
+            vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 wei, att, validSig);
+
+            // Atestado ECDSA P-04 válido aprova a licença comunitária preservando dissenso.
             treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, att, validSig);
         }
 
@@ -338,15 +395,20 @@ contract DataCoalitionTreasuryTest {
         treasury.distributeRoyalty{value: 1 ether}(PROPOSAL_ID);
 
         // Nova aprovação (tanto royalty quanto release) sobre dataset revogado DEVE reverter.
-        PluralDeliberationAttestation memory att2 = _validAttestation();
+        PluralDeliberationAttestation memory att2 =
+            _validAttestationFor(coalitionDataset, LICENSEE, address(0), 1 ether);
         att2.proposalId = keccak256("COALITION-LIC-002");
         bytes memory sig2 = _sign(ATTESTER_PK, att2);
 
         vm.expectRevert(bytes("FAIL_CLOSED: dataset consent revoked"));
         treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, att2, sig2);
 
+        PluralDeliberationAttestation memory att3 =
+            _validAttestationFor(coalitionDataset, LICENSEE, TREASURY_RECIPIENT, 5 ether);
+        att3.proposalId = keccak256("COALITION-LIC-003");
+        bytes memory sig3 = _sign(ATTESTER_PK, att3);
         vm.expectRevert(bytes("FAIL_CLOSED: dataset consent revoked"));
-        treasury.approveLicenseAndRelease(coalitionDataset, LICENSEE, TREASURY_RECIPIENT, 5 ether, att2, sig2);
+        treasury.approveLicenseAndRelease(coalitionDataset, LICENSEE, TREASURY_RECIPIENT, 5 ether, att3, sig3);
     }
 
     function testRegisterDatasetAndProtocolFeeFailClosedValidation() public {

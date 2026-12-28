@@ -6,6 +6,7 @@ pragma solidity ^0.8.24;
 struct PluralDeliberationAttestation {
     bytes32 proposalId;
     bytes32 policyDigest;
+    bytes32 executionDigest;
     uint16 bridgingScoreBps;
     uint16 groupCount;
     uint16 minGroupSupportBps;
@@ -86,6 +87,13 @@ interface IDataCoalitionTreasury {
     // -------------------------------------------------------------------------
     // Funções de governança comunitária e tesouraria (P-06)
     // -------------------------------------------------------------------------
+    function computeExecutionDigest(
+        bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount
+    ) external pure returns (bytes32);
+
     function registerDataset(
         bytes32 datasetId,
         bytes32 contentHash,
