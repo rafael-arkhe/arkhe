@@ -2,18 +2,21 @@
 //! de escrita durável da quarentena em rede L10.
 
 use arkhe_federation_proto::{
-    AcalEpistemicAttestation, CorrelatedAuditRecord, CrossValidationAttestation,
-    NetworkQuarantineOrder, WorkloadIdentityBinding,
+    sign_correlated_audit_record, verify_correlated_audit_record, AcalEpistemicAttestation,
+    CorrelatedAuditRecord, CrossValidationAttestation, NetworkQuarantineOrder,
+    WorkloadIdentityBinding, PROTOCOL_VERSION,
 };
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 #[cfg(any(test, feature = "test-constitutional-evaluator"))]
 use std::time::Duration;
+use tokio::sync::mpsc::error::TrySendError;
 use tonic::Status;
 
-use super::DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY;
+use super::{AUDIT_SINK_OVERLOADED_CODE, DEFAULT_AUDIT_WRITER_QUEUE_CAPACITY};
 
 /// Configuração de fila finita para o actor assíncrono de escrita de auditoria correlacionada.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,20 +40,31 @@ impl Default for AuditWriterQueueConfig {
 
 impl AuditWriterQueueConfig {
     /// Cria uma configuração de fila finita, falhando fechado se `capacity == 0`.
-    pub fn new(_capacity: usize) -> Result<Self, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub fn new(capacity: usize) -> Result<Self, String> {
+        if capacity == 0 {
+            return Err("FAIL_CLOSED: AuditWriterQueueConfig.capacity must be >= 1".into());
+        }
+        Ok(Self {
+            capacity,
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
+        })
     }
 
     /// Valida a configuração em modo fail-closed.
     pub fn validate(&self) -> Result<(), String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        if self.capacity == 0 {
+            return Err("FAIL_CLOSED: AuditWriterQueueConfig.capacity must be >= 1".into());
+        }
+        Ok(())
     }
 
     /// Configura um atraso simulado de `sync_data` exclusivamente para testes de regressão.
     #[cfg(any(test, feature = "test-constitutional-evaluator"))]
     #[must_use]
-    pub fn with_test_sync_delay(self, _delay: Duration) -> Self {
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub fn with_test_sync_delay(mut self, delay: Duration) -> Self {
+        self.test_sync_delay = Some(delay);
+        self
     }
 }
 
@@ -86,15 +100,30 @@ pub struct PersistedWorkloadIdentityBinding {
 }
 
 impl PersistedWorkloadIdentityBinding {
-    #[allow(dead_code)]
     #[must_use]
-    fn from_proto(_wi: &WorkloadIdentityBinding) -> Self {
-        todo!("implementado no commit de migração da camada de auditoria")
+    fn from_proto(wi: &WorkloadIdentityBinding) -> Self {
+        Self {
+            workload_id: wi.workload_id.clone(),
+            binary_sha256_hex: hex::encode(&wi.binary_sha256),
+            trusted_base_manifest_digest_hex: hex::encode(&wi.trusted_base_manifest_digest),
+            compiler_version: wi.compiler_version.clone(),
+        }
     }
 
-    #[allow(dead_code)]
-    fn to_proto(&self, _ctx: &str) -> Result<WorkloadIdentityBinding, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+    fn to_proto(&self, ctx: &str) -> Result<WorkloadIdentityBinding, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        Ok(WorkloadIdentityBinding {
+            workload_id: self.workload_id.clone(),
+            binary_sha256: decode_hex("binary_sha256_hex", &self.binary_sha256_hex)?,
+            trusted_base_manifest_digest: decode_hex(
+                "trusted_base_manifest_digest_hex",
+                &self.trusted_base_manifest_digest_hex,
+            )?,
+            compiler_version: self.compiler_version.clone(),
+        })
     }
 }
 
@@ -129,12 +158,47 @@ pub struct PersistedCrossValidationAttestation {
 
 impl PersistedCrossValidationAttestation {
     #[must_use]
-    pub(super) fn from_proto(_att: &CrossValidationAttestation) -> Self {
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub(super) fn from_proto(att: &CrossValidationAttestation) -> Self {
+        Self {
+            protocol_version: att.protocol_version.clone(),
+            hub_id: att.hub_id.clone(),
+            region_id: att.region_id.clone(),
+            subject_digest_hex: hex::encode(&att.subject_digest),
+            approved: att.approved,
+            verdict_code: att.verdict_code,
+            attested_at_unix: att.attested_at_unix,
+            canonical_digest_hex: hex::encode(&att.canonical_digest),
+            signer_public_key_hex: hex::encode(&att.signer_public_key),
+            signature_hex: hex::encode(&att.signature),
+            workload_identity: att
+                .workload_identity
+                .as_ref()
+                .map(PersistedWorkloadIdentityBinding::from_proto),
+        }
     }
 
-    pub(super) fn to_proto(&self, _ctx: &str) -> Result<CrossValidationAttestation, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub(super) fn to_proto(&self, ctx: &str) -> Result<CrossValidationAttestation, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        let workload_identity = match self.workload_identity.as_ref() {
+            Some(wi) => Some(wi.to_proto(&format!("{ctx}.workload_identity"))?),
+            None => None,
+        };
+        Ok(CrossValidationAttestation {
+            protocol_version: self.protocol_version.clone(),
+            hub_id: self.hub_id.clone(),
+            region_id: self.region_id.clone(),
+            subject_digest: decode_hex("subject_digest_hex", &self.subject_digest_hex)?,
+            approved: self.approved,
+            verdict_code: self.verdict_code,
+            attested_at_unix: self.attested_at_unix,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            workload_identity,
+        })
     }
 }
 
@@ -173,15 +237,56 @@ pub struct PersistedNetworkQuarantineOrder {
 }
 
 impl PersistedNetworkQuarantineOrder {
-    #[allow(dead_code)]
     #[must_use]
-    fn from_proto(_order: &NetworkQuarantineOrder) -> Self {
-        todo!("implementado no commit de migração da camada de auditoria")
+    fn from_proto(order: &NetworkQuarantineOrder) -> Self {
+        Self {
+            protocol_version: order.protocol_version.clone(),
+            order_id: order.order_id.clone(),
+            issuer_hub_id: order.issuer_hub_id.clone(),
+            region_id: order.region_id.clone(),
+            reason: order.reason.clone(),
+            coherence_score_e6: order.coherence_score_e6,
+            threshold_e6: order.threshold_e6,
+            issued_at_unix: order.issued_at_unix,
+            expires_at_unix: order.expires_at_unix,
+            attestations: order
+                .attestations
+                .iter()
+                .map(PersistedCrossValidationAttestation::from_proto)
+                .collect(),
+            canonical_digest_hex: hex::encode(&order.canonical_digest),
+            signer_public_key_hex: hex::encode(&order.signer_public_key),
+            signature_hex: hex::encode(&order.signature),
+            ood_hold_state: order.ood_hold_state,
+        }
     }
 
-    #[allow(dead_code)]
-    fn to_proto(&self, _ctx: &str) -> Result<NetworkQuarantineOrder, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+    fn to_proto(&self, ctx: &str) -> Result<NetworkQuarantineOrder, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value)
+                .map_err(|e| format!("FAIL_CLOSED: invalid hex field '{field}' in {ctx}: {e}"))
+        };
+        let mut attestations = Vec::with_capacity(self.attestations.len());
+        for (att_idx, att) in self.attestations.iter().enumerate() {
+            let att_ctx = format!("{ctx}.attestations[{att_idx}]");
+            attestations.push(att.to_proto(&att_ctx)?);
+        }
+        Ok(NetworkQuarantineOrder {
+            protocol_version: self.protocol_version.clone(),
+            order_id: self.order_id.clone(),
+            issuer_hub_id: self.issuer_hub_id.clone(),
+            region_id: self.region_id.clone(),
+            reason: self.reason.clone(),
+            coherence_score_e6: self.coherence_score_e6,
+            threshold_e6: self.threshold_e6,
+            issued_at_unix: self.issued_at_unix,
+            expires_at_unix: self.expires_at_unix,
+            attestations,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            ood_hold_state: self.ood_hold_state,
+        })
     }
 }
 
@@ -228,37 +333,106 @@ pub struct PersistedCorrelatedAuditLine {
 impl PersistedCorrelatedAuditLine {
     /// Converte um [`CorrelatedAuditRecord`] para a representação fechada de persistência NDJSON.
     #[must_use]
-    pub fn from_proto(_record: &CorrelatedAuditRecord) -> Self {
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub fn from_proto(record: &CorrelatedAuditRecord) -> Self {
+        Self::from_proto_with_order(record, None)
     }
 
     /// Converte um [`CorrelatedAuditRecord`] e uma [`NetworkQuarantineOrder`] opcional para a
     /// representação fechada de persistência NDJSON.
     #[must_use]
     pub fn from_proto_with_order(
-        _record: &CorrelatedAuditRecord,
-        _quarantine_order: Option<&NetworkQuarantineOrder>,
+        record: &CorrelatedAuditRecord,
+        quarantine_order: Option<&NetworkQuarantineOrder>,
     ) -> Self {
-        todo!("implementado no commit de migração da camada de auditoria")
+        Self {
+            protocol_version: record.protocol_version.clone(),
+            instance_id: record.instance_id.clone(),
+            region_id: record.region_id.clone(),
+            correlation_id: record.correlation_id.clone(),
+            logical_clock: record.logical_clock,
+            source_component: record.source_component.clone(),
+            stage: record.stage.clone(),
+            intent_digest_hex: hex::encode(&record.intent_digest),
+            error_code: record.error_code.clone(),
+            payload_digest_hex: hex::encode(&record.payload_digest),
+            prev_hash_hex: hex::encode(&record.prev_hash),
+            canonical_digest_hex: hex::encode(&record.canonical_digest),
+            signer_public_key_hex: hex::encode(&record.signer_public_key),
+            signature_hex: hex::encode(&record.signature),
+            acal_attestation: record.acal_attestation.as_ref().map(|att| {
+                PersistedAcalEpistemicAttestation {
+                    tau_label: att.tau_label.clone(),
+                    provenance: att.provenance.clone(),
+                    ablation_integrity_ok: att.ablation_integrity_ok,
+                    calibration_error_e6: att.calibration_error_e6,
+                    attestation_digest_hex: hex::encode(&att.attestation_digest),
+                }
+            }),
+            quarantine_order: quarantine_order.map(PersistedNetworkQuarantineOrder::from_proto),
+        }
     }
 
     /// Converte a representação fechada persistida de volta para [`CorrelatedAuditRecord`],
     /// falhando fechado em caso de campo hexadecimal inválido e preservando `acal_attestation`.
-    pub fn to_proto(&self, _line_num: usize) -> Result<CorrelatedAuditRecord, String> {
-        let _ = std::marker::PhantomData::<AcalEpistemicAttestation>;
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub fn to_proto(&self, line_num: usize) -> Result<CorrelatedAuditRecord, String> {
+        let decode_hex = |field: &str, value: &str| -> Result<Vec<u8>, String> {
+            hex::decode(value).map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: invalid hex field '{field}' in audit log line {line_num}: {e}"
+                )
+            })
+        };
+        let acal_attestation = match self.acal_attestation.as_ref() {
+            Some(att) => Some(AcalEpistemicAttestation {
+                tau_label: att.tau_label.clone(),
+                provenance: att.provenance.clone(),
+                ablation_integrity_ok: att.ablation_integrity_ok,
+                calibration_error_e6: att.calibration_error_e6,
+                attestation_digest: decode_hex(
+                    "acal_attestation.attestation_digest_hex",
+                    &att.attestation_digest_hex,
+                )?,
+            }),
+            None => None,
+        };
+        Ok(CorrelatedAuditRecord {
+            protocol_version: self.protocol_version.clone(),
+            instance_id: self.instance_id.clone(),
+            region_id: self.region_id.clone(),
+            correlation_id: self.correlation_id.clone(),
+            logical_clock: self.logical_clock,
+            source_component: self.source_component.clone(),
+            stage: self.stage.clone(),
+            intent_digest: decode_hex("intent_digest_hex", &self.intent_digest_hex)?,
+            error_code: self.error_code.clone(),
+            payload_digest: decode_hex("payload_digest_hex", &self.payload_digest_hex)?,
+            prev_hash: decode_hex("prev_hash_hex", &self.prev_hash_hex)?,
+            canonical_digest: decode_hex("canonical_digest_hex", &self.canonical_digest_hex)?,
+            signer_public_key: decode_hex("signer_public_key_hex", &self.signer_public_key_hex)?,
+            signature: decode_hex("signature_hex", &self.signature_hex)?,
+            acal_attestation,
+        })
     }
 
     /// Converte a representação fechada persistida em [`CorrelatedAuditLogEntry`],
     /// preservando tanto `acal_attestation` quanto `quarantine_order` quando presentes.
-    pub fn to_entry(&self, _line_num: usize) -> Result<CorrelatedAuditLogEntry, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+    pub fn to_entry(&self, line_num: usize) -> Result<CorrelatedAuditLogEntry, String> {
+        let record = self.to_proto(line_num)?;
+        let quarantine_order = match self.quarantine_order.as_ref() {
+            Some(order) => {
+                Some(order.to_proto(&format!("audit log line {line_num}.quarantine_order"))?)
+            }
+            None => None,
+        };
+        Ok(CorrelatedAuditLogEntry {
+            record,
+            quarantine_order,
+        })
     }
 }
 
 /// Escritor durável em NDJSON encadeado por BLAKE3 e assinado em Ed25519 para `CorrelatedAuditRecord`.
 #[derive(Debug)]
-#[allow(dead_code)]
 pub struct NdjsonCorrelatedAuditWriter {
     pub(crate) path: PathBuf,
     pub(crate) file: File,
@@ -275,48 +449,173 @@ impl NdjsonCorrelatedAuditWriter {
     /// Abre ou cria o arquivo NDJSON de auditoria correlacionada, retomando `logical_clock` e `prev_hash`
     /// e mantendo o descritor `File` aberto para reutilização entre registros.
     pub fn open(
-        _path: PathBuf,
-        _hub_id: String,
-        _region_id: String,
-        _signing_key: SigningKey,
+        path: PathBuf,
+        hub_id: String,
+        region_id: String,
+        signing_key: SigningKey,
     ) -> Result<Self, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        let (writer, _entries) = Self::open_with_entries(path, hub_id, region_id, signing_key)?;
+        Ok(writer)
     }
 
     pub(crate) fn open_with_entries(
-        _path: PathBuf,
-        _hub_id: String,
-        _region_id: String,
-        _signing_key: SigningKey,
+        path: PathBuf,
+        hub_id: String,
+        region_id: String,
+        signing_key: SigningKey,
     ) -> Result<(Self, Vec<CorrelatedAuditLogEntry>), String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    format!(
+                        "FAIL_CLOSED: failed to create correlated audit directory '{}': {e}",
+                        parent.display()
+                    )
+                })?;
+            }
+        }
+        let entries = read_correlated_audit_entries(&path)?;
+        let expected_key = signing_key.verifying_key();
+        let mut sequence = 0u64;
+        let mut prev_hash = [0u8; 32];
+        for (idx, entry) in entries.iter().enumerate() {
+            let rec = &entry.record;
+            if rec.instance_id == hub_id {
+                let digest = verify_correlated_audit_record(rec, &expected_key).map_err(|e| {
+                    format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' failed cryptographic verification: {e}",
+                        idx + 1,
+                        hub_id
+                    )
+                })?;
+                if rec.logical_clock <= sequence {
+                    return Err(format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' has non-monotonic logical_clock {} (previous {})",
+                        idx + 1,
+                        hub_id,
+                        rec.logical_clock,
+                        sequence
+                    ));
+                }
+                if rec.prev_hash.as_slice() != prev_hash.as_slice() {
+                    return Err(format!(
+                        "FAIL_CLOSED: correlated audit log line {} for instance '{}' has broken BLAKE3 prev_hash chain",
+                        idx + 1,
+                        hub_id
+                    ));
+                }
+                sequence = rec.logical_clock;
+                prev_hash = digest;
+            }
+        }
+
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: failed to open correlated audit log '{}': {e}",
+                    path.display()
+                )
+            })?;
+
+        let writer = Self {
+            path,
+            file,
+            hub_id,
+            region_id,
+            signing_key,
+            sequence,
+            prev_hash: prev_hash.to_vec(),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+            test_sync_delay: None,
+        };
+        Ok((writer, entries))
     }
 
     /// Persiste um registro correlacionado assinado com `sync_data` e retorna o registro emitido.
     pub fn append_event(
         &mut self,
-        _service_name: &str,
-        _event_kind: &str,
-        _trace_id: &str,
-        _subject_digest: Vec<u8>,
-        _detail: &str,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
     ) -> Result<CorrelatedAuditRecord, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        self.append_event_with_order(
+            service_name,
+            event_kind,
+            trace_id,
+            subject_digest,
+            detail,
+            None,
+        )
     }
 
     /// Persiste um registro correlacionado assinado com `sync_data`, anexando opcionalmente a
     /// [`NetworkQuarantineOrder`] assinada para permitir reidratação durável via replay NDJSON.
-    #[allow(dead_code)]
     pub(crate) fn append_event_with_order(
         &mut self,
-        _service_name: &str,
-        _event_kind: &str,
-        _trace_id: &str,
-        _subject_digest: Vec<u8>,
-        _detail: &str,
-        _quarantine_order: Option<&NetworkQuarantineOrder>,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+        quarantine_order: Option<&NetworkQuarantineOrder>,
     ) -> Result<CorrelatedAuditRecord, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        let next_clock = self.sequence.saturating_add(1);
+        let payload_digest = blake3::hash(detail.as_bytes()).as_bytes().to_vec();
+        let error_code = if event_kind.contains("quarantined") || event_kind.contains("rejected") {
+            detail.to_string()
+        } else {
+            String::new()
+        };
+
+        let mut record = CorrelatedAuditRecord {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            instance_id: self.hub_id.clone(),
+            region_id: self.region_id.clone(),
+            correlation_id: trace_id.to_string(),
+            logical_clock: next_clock,
+            source_component: service_name.to_string(),
+            stage: event_kind.to_string(),
+            intent_digest: subject_digest,
+            error_code,
+            payload_digest,
+            prev_hash: self.prev_hash.clone(),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+            acal_attestation: None,
+        };
+        let digest = sign_correlated_audit_record(&mut record, &self.signing_key);
+
+        let line = PersistedCorrelatedAuditLine::from_proto_with_order(&record, quarantine_order);
+        let mut serialized = serde_json::to_string(&line)
+            .map_err(|e| format!("FAIL_CLOSED: failed to serialize CorrelatedAuditRecord: {e}"))?;
+        serialized.push('\n');
+
+        self.file.write_all(serialized.as_bytes()).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to write correlated audit log '{}': {e}",
+                self.path.display()
+            )
+        })?;
+        self.file.sync_data().map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to fsync correlated audit log '{}': {e}",
+                self.path.display()
+            )
+        })?;
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        if let Some(delay) = self.test_sync_delay {
+            std::thread::sleep(delay);
+        }
+
+        self.sequence = next_clock;
+        self.prev_hash = digest.to_vec();
+        Ok(record)
     }
 
     /// Caminho do arquivo NDJSON durável.
@@ -338,76 +637,223 @@ pub struct CorrelatedAuditLogEntry {
 
 /// Lê todas as entradas [`CorrelatedAuditLogEntry`] de um arquivo NDJSON compatível com L10,
 /// preservando `acal_attestation` e o payload assinado de [`NetworkQuarantineOrder`] quando presentes.
-pub fn read_correlated_audit_entries(_path: &Path) -> Result<Vec<CorrelatedAuditLogEntry>, String> {
-    todo!("implementado no commit de migração da camada de auditoria")
+pub fn read_correlated_audit_entries(path: &Path) -> Result<Vec<CorrelatedAuditLogEntry>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: failed to read correlated audit log '{}': {e}",
+            path.display()
+        )
+    })?;
+    let mut entries = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed: PersistedCorrelatedAuditLine = serde_json::from_str(trimmed).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: invalid JSON in correlated audit log line {}: {e}",
+                idx + 1
+            )
+        })?;
+        entries.push(parsed.to_entry(idx + 1)?);
+    }
+    Ok(entries)
 }
 
 /// Lê todos os registros [`CorrelatedAuditRecord`] de um arquivo NDJSON compatível com L10.
-pub fn read_correlated_audit_log(_path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
-    todo!("implementado no commit de migração da camada de auditoria")
+pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
+    Ok(read_correlated_audit_entries(path)?
+        .into_iter()
+        .map(|entry| entry.record)
+        .collect())
+}
+
+enum AuditWriteReply {
+    Async(tokio::sync::oneshot::Sender<Result<(), String>>),
+    Sync(std::sync::mpsc::SyncSender<Result<(), String>>),
+}
+
+impl AuditWriteReply {
+    fn send(self, result: Result<(), String>) {
+        match self {
+            Self::Async(tx) => {
+                let _ = tx.send(result);
+            }
+            Self::Sync(tx) => {
+                let _ = tx.send(result);
+            }
+        }
+    }
+}
+
+struct AuditWriteCommand {
+    service_name: String,
+    event_kind: String,
+    trace_id: String,
+    subject_digest: Vec<u8>,
+    detail: String,
+    quarantine_order: Option<NetworkQuarantineOrder>,
+    reply: AuditWriteReply,
 }
 
 /// Handle clonável para o actor dedicado de escrita de auditoria em thread OS isolada.
 #[derive(Debug)]
 pub(crate) struct AsyncAuditWriterHandle {
-    _marker: (),
+    sender: tokio::sync::mpsc::Sender<AuditWriteCommand>,
+    capacity: usize,
 }
 
 impl AsyncAuditWriterHandle {
     pub(super) fn spawn(
-        _writer: NdjsonCorrelatedAuditWriter,
-        _config: AuditWriterQueueConfig,
+        #[allow(unused_mut)] mut writer: NdjsonCorrelatedAuditWriter,
+        config: AuditWriterQueueConfig,
     ) -> Result<Self, String> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        config.validate()?;
+        #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+        {
+            writer.test_sync_delay = config.test_sync_delay;
+        }
+        let (sender, mut receiver) =
+            tokio::sync::mpsc::channel::<AuditWriteCommand>(config.capacity);
+        std::thread::Builder::new()
+            .name("arkhe-audit-writer".to_string())
+            .spawn(move || {
+                let mut writer = writer;
+                while let Some(cmd) = receiver.blocking_recv() {
+                    let result = writer
+                        .append_event_with_order(
+                            &cmd.service_name,
+                            &cmd.event_kind,
+                            &cmd.trace_id,
+                            cmd.subject_digest,
+                            &cmd.detail,
+                            cmd.quarantine_order.as_ref(),
+                        )
+                        .map(|_| ());
+                    cmd.reply.send(result);
+                }
+            })
+            .map_err(|e| format!("FAIL_CLOSED: failed to spawn audit writer actor thread: {e}"))?;
+
+        Ok(Self {
+            sender,
+            capacity: config.capacity,
+        })
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn map_try_send_error(&self, err: TrySendError<AuditWriteCommand>) -> Status {
+        match err {
+            TrySendError::Full(_) => Status::resource_exhausted(format!(
+                "FAIL_CLOSED: {AUDIT_SINK_OVERLOADED_CODE}: bounded audit writer queue (capacity={}) is full",
+                self.capacity
+            )),
+            TrySendError::Closed(_) => {
+                Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer actor channel closed")
+            }
+        }
     }
 
     #[allow(clippy::result_large_err)]
     pub(super) async fn emit_async(
         &self,
-        _service_name: &str,
-        _event_kind: &str,
-        _trace_id: &str,
-        _subject_digest: Vec<u8>,
-        _detail: &str,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
     ) -> Result<(), Status> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        self.emit_with_order_async(
+            service_name,
+            event_kind,
+            trace_id,
+            subject_digest,
+            detail,
+            None,
+        )
+        .await
     }
 
     #[allow(clippy::result_large_err)]
     pub(super) async fn emit_with_order_async(
         &self,
-        _service_name: &str,
-        _event_kind: &str,
-        _trace_id: &str,
-        _subject_digest: Vec<u8>,
-        _detail: &str,
-        _quarantine_order: Option<NetworkQuarantineOrder>,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+        quarantine_order: Option<NetworkQuarantineOrder>,
     ) -> Result<(), Status> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let cmd = AuditWriteCommand {
+            service_name: service_name.to_string(),
+            event_kind: event_kind.to_string(),
+            trace_id: trace_id.to_string(),
+            subject_digest,
+            detail: detail.to_string(),
+            quarantine_order,
+            reply: AuditWriteReply::Async(reply_tx),
+        };
+        self.sender
+            .try_send(cmd)
+            .map_err(|err| self.map_try_send_error(err))?;
+        let write_result = reply_rx.await.map_err(|_| {
+            Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer actor terminated")
+        })?;
+        write_result
+            .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))
     }
 
     #[allow(clippy::result_large_err)]
     pub(super) fn emit_sync(
         &self,
-        _service_name: &str,
-        _event_kind: &str,
-        _trace_id: &str,
-        _subject_digest: Vec<u8>,
-        _detail: &str,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
     ) -> Result<(), Status> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        self.emit_with_order_sync(
+            service_name,
+            event_kind,
+            trace_id,
+            subject_digest,
+            detail,
+            None,
+        )
     }
 
     #[allow(clippy::result_large_err)]
     pub(super) fn emit_with_order_sync(
         &self,
-        _service_name: &str,
-        _event_kind: &str,
-        _trace_id: &str,
-        _subject_digest: Vec<u8>,
-        _detail: &str,
-        _quarantine_order: Option<NetworkQuarantineOrder>,
+        service_name: &str,
+        event_kind: &str,
+        trace_id: &str,
+        subject_digest: Vec<u8>,
+        detail: &str,
+        quarantine_order: Option<NetworkQuarantineOrder>,
     ) -> Result<(), Status> {
-        todo!("implementado no commit de migração da camada de auditoria")
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        let cmd = AuditWriteCommand {
+            service_name: service_name.to_string(),
+            event_kind: event_kind.to_string(),
+            trace_id: trace_id.to_string(),
+            subject_digest,
+            detail: detail.to_string(),
+            quarantine_order,
+            reply: AuditWriteReply::Sync(reply_tx),
+        };
+        self.sender
+            .try_send(cmd)
+            .map_err(|err| self.map_try_send_error(err))?;
+        let write_result = reply_rx.recv().map_err(|_| {
+            Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer actor terminated")
+        })?;
+        write_result
+            .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))
     }
 }
