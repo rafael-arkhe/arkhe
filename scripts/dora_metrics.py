@@ -90,6 +90,23 @@ DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _is_strict_int(value: Any) -> bool:
+    """Retorna True somente para `int` estrito (rejeitando `bool`)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Retorna True somente para `int`/`float` finito (rejeitando `bool`, `NaN` e `±Inf`)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
+
+
+def _is_optional_finite_number(value: Any) -> bool:
+    """Retorna True para `None` ou número finito (`int`/`float` não booleano)."""
+    return value is None or _is_finite_number(value)
+
+
 def _validate_closed_keys(
     mapping: dict[str, Any],
     allowed: frozenset[str],
@@ -384,6 +401,13 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
         errors.append("Campo 'summary' deve ser um objeto.")
 
     return errors
+
+
+def validate_report_file(report_path: Path) -> list[str]:
+    """Lê e valida um arquivo `dora-report.v1.json` em modo fail-closed (F0.1)."""
+    raise NotImplementedError(
+        f"Validação CLI --validate-report ainda não implementada para {report_path}."
+    )
 
 
 def _parse_iso_utc(raw: str) -> datetime:
@@ -1185,6 +1209,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=100,
         help="Máximo de consultas de jobs por repositório para classificação de falhas (padrão: 100).",
     )
+    parser.add_argument(
+        "--validate-report",
+        type=Path,
+        default=None,
+        help=(
+            "Valida um arquivo JSON dora-report.v1 existente em modo fail-closed "
+            "(sem coletar métricas) e encerra com código != 0 em qualquer erro."
+        ),
+    )
     return parser
 
 
@@ -1192,6 +1225,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Ponto de entrada CLI do coletor DORA."""
     parser = _build_arg_parser()
     args = parser.parse_args(argv)
+
+    if args.validate_report is not None:
+        try:
+            schema_errors = validate_report_file(args.validate_report)
+        except (OSError, ValueError, NotImplementedError) as exc:
+            print(f"::error::Falha ao validar {args.validate_report}: {exc}", file=sys.stderr)
+            return 1
+        if schema_errors:
+            print(
+                f"::error::Falha de contrato dora-report.v1 em {args.validate_report}:",
+                file=sys.stderr,
+            )
+            for err in schema_errors:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+        print(f"OK: relatório dora-report.v1 válido em {args.validate_report}.")
+        return 0
 
     as_of = _parse_iso_utc(args.as_of) if args.as_of else datetime.now(timezone.utc)
     windows = tuple(sorted({int(w) for w in args.windows if int(w) > 0}))
