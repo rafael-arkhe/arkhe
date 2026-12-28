@@ -27,12 +27,15 @@ interface ICookieJar {
 ///         `totalAllocated` and shrank `availableBalance` forever. Here a claim
 ///         only RECORDS a request; the pool is touched exclusively on approval,
 ///         so pending/rejected grants strand nothing.
-contract CookieJar is AccessControl, ReentrancyGuard {
+contract CookieJar is AccessControl, ReentrancyGuard, ICookieJar {
     bytes32 public constant TRUSTED_ROLE = keccak256("TRUSTED_ROLE");
 
     IAlloPool public immutable pool;
+    uint256 public immutable override windowDuration;
     uint256 public maxGrant;
     uint256 public cooldown;
+    uint256 public override windowBudget;
+    uint256 public override grantExpiry;
 
     struct Grant {
         address contributor;
@@ -45,15 +48,31 @@ contract CookieJar is AccessControl, ReentrancyGuard {
 
     mapping(address => Grant[]) public grants;
     mapping(address => uint256) public lastClaim;
+    mapping(uint256 => uint256) public override windowSpent;
 
     event GrantClaimed(address indexed contributor, uint256 indexed index, uint256 amount);
     event GrantApproved(address indexed contributor, uint256 indexed index, uint256 amount);
     event GrantRejected(address indexed contributor, uint256 indexed index);
 
-    constructor(address _pool, uint256 _maxGrant, uint256 _cooldown) {
+    constructor(
+        address _pool,
+        uint256 _maxGrant,
+        uint256 _cooldown,
+        uint256 _windowDuration,
+        uint256 _windowBudget,
+        uint256 _grantExpiry
+    ) {
+        require(_pool != address(0), "zero pool");
+        require(_maxGrant > 0, "maxGrant");
+        require(_windowDuration > 0, "windowDuration");
+        require(_windowBudget >= _maxGrant, "windowBudget");
+        require(_grantExpiry > 0, "grantExpiry");
         pool = IAlloPool(_pool);
         maxGrant = _maxGrant;
         cooldown = _cooldown;
+        windowDuration = _windowDuration;
+        windowBudget = _windowBudget;
+        grantExpiry = _grantExpiry;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
         _grantRole(TRUSTED_ROLE, msg.sender);
     }
@@ -73,12 +92,32 @@ contract CookieJar is AccessControl, ReentrancyGuard {
         Grant storage g = grants[contributor][index];
         require(!g.approved, "approved");
         require(g.amount > 0, "empty");
+        require(block.timestamp <= g.timestamp + grantExpiry, "expired");
+        uint256 currentEpoch = block.timestamp / windowDuration;
+        require(windowSpent[currentEpoch] + g.amount <= windowBudget, "window budget exceeded");
         require(g.amount <= pool.availableBalance(), "pool underfunded");
         g.approved = true;
         g.distributed = true;
+        windowSpent[currentEpoch] += g.amount;
         pool.allocate(contributor, g.amount);
         pool.distribute(contributor, g.amount);
         emit GrantApproved(contributor, index, g.amount);
+    }
+
+    /// @notice Updates grant policy parameters under DEFAULT_ADMIN_ROLE with fail-closed checks.
+    function setPolicy(uint256 newMaxGrant, uint256 newCooldown, uint256 newWindowBudget, uint256 newGrantExpiry)
+        external
+        override
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        require(newMaxGrant > 0, "maxGrant");
+        require(newWindowBudget >= newMaxGrant, "windowBudget");
+        require(newGrantExpiry > 0, "grantExpiry");
+        maxGrant = newMaxGrant;
+        cooldown = newCooldown;
+        windowBudget = newWindowBudget;
+        grantExpiry = newGrantExpiry;
+        emit PolicyUpdated(newMaxGrant, newCooldown, newWindowBudget, newGrantExpiry);
     }
 
     /// @notice Rejecting a pending grant strands nothing — the pool was never touched.

@@ -2,13 +2,15 @@
 pragma solidity ^0.8.24;
 
 import {AlloPool} from "../src/AlloPool.sol";
-import {CookieJar} from "../src/CookieJar.sol";
+import {CookieJar, ICookieJar} from "../src/CookieJar.sol";
 
 interface Vm {
     function deal(address, uint256) external;
     function prank(address) external;
     function warp(uint256) external;
+    function expectRevert() external;
     function expectRevert(bytes calldata) external;
+    function expectEmit(bool, bool, bool, bool, address) external;
 }
 
 contract CookieJarTest {
@@ -17,11 +19,14 @@ contract CookieJarTest {
     AlloPool pool;
     CookieJar jar;
     address constant ALICE = address(0xA11CE);
+    address constant BOB = address(0xB0B);
+
+    event PolicyUpdated(uint256 maxGrant, uint256 cooldown, uint256 windowBudget, uint256 grantExpiry);
 
     function setUp() public {
         vm.warp(1_700_000_000); // realistic epoch so cooldown math isn't near t=0
         pool = new AlloPool(address(this));
-        jar = new CookieJar(address(pool), 50 ether, 1 days);
+        jar = new CookieJar(address(pool), 50 ether, 1 days, 1 days, 60 ether, 3 days);
         pool.setStrategy(address(jar));
         vm.deal(address(this), 1000 ether);
         pool.deposit{value: 100 ether}();
@@ -84,5 +89,88 @@ contract CookieJarTest {
         vm.prank(ALICE);
         vm.expectRevert(bytes("amount"));
         jar.claimGrant("greedy", 51 ether); // > 50 maxGrant
+    }
+
+    /// Guardrail #1: orçamento agregado por janela impede dreno Sybil no mesmo bloco.
+    function testAggregateWindowBudgetBlocksSybilDrain() public {
+        ICookieJar policy = ICookieJar(address(jar));
+        uint256 epoch0 = block.timestamp / policy.windowDuration();
+        uint256 idxA = _claim(ALICE, 40 ether);
+        uint256 idxB = _claim(BOB, 40 ether);
+
+        jar.approveAndDistribute(ALICE, idxA);
+        _req(policy.windowSpent(epoch0) == 40 ether, "windowSpent not updated");
+        _req(pool.availableBalance() == 60 ether, "pool balance mismatch after first approval");
+
+        // 40 + 40 = 80 > windowBudget (60), embora pool tenha 60 disponiveis
+        vm.expectRevert(bytes("window budget exceeded"));
+        jar.approveAndDistribute(BOB, idxB);
+        _req(BOB.balance == 0, "sybil drain should not pay");
+        _req(pool.availableBalance() == 60 ether, "pool balance should remain intact");
+
+        // Na proxima janela (ainda dentro de grantExpiry = 3 days), aprovacao volta a funcionar
+        vm.warp(block.timestamp + policy.windowDuration());
+        uint256 epoch1 = block.timestamp / policy.windowDuration();
+        jar.approveAndDistribute(BOB, idxB);
+        _req(BOB.balance == 40 ether, "second window approval failed");
+        _req(policy.windowSpent(epoch1) == 40 ether, "next epoch windowSpent wrong");
+    }
+
+    /// Guardrail #1: solicitacao pendente expirada nao pode ser aprovada retroativamente.
+    function testExpiredGrantCannotBeApproved() public {
+        ICookieJar policy = ICookieJar(address(jar));
+        uint256 idx = _claim(ALICE, 40 ether);
+
+        vm.warp(block.timestamp + policy.grantExpiry() + 1);
+        vm.expectRevert(bytes("expired"));
+        jar.approveAndDistribute(ALICE, idx);
+
+        _req(ALICE.balance == 0, "expired grant should not pay");
+        _req(pool.availableBalance() == 100 ether, "expired grant should not touch pool");
+        uint256 currentEpoch = block.timestamp / policy.windowDuration();
+        _req(policy.windowSpent(currentEpoch) == 0, "expired grant should not consume window budget");
+    }
+
+    function testConstructorFailClosedValidation() public {
+        vm.expectRevert(bytes("zero pool"));
+        new CookieJar(address(0), 50 ether, 1 days, 1 days, 60 ether, 3 days);
+
+        vm.expectRevert(bytes("maxGrant"));
+        new CookieJar(address(pool), 0, 1 days, 1 days, 60 ether, 3 days);
+
+        vm.expectRevert(bytes("windowDuration"));
+        new CookieJar(address(pool), 50 ether, 1 days, 0, 60 ether, 3 days);
+
+        vm.expectRevert(bytes("windowBudget"));
+        new CookieJar(address(pool), 50 ether, 1 days, 1 days, 49 ether, 3 days);
+
+        vm.expectRevert(bytes("grantExpiry"));
+        new CookieJar(address(pool), 50 ether, 1 days, 1 days, 60 ether, 0);
+    }
+
+    function testSetPolicyAdminOnlyAndAuditEvent() public {
+        ICookieJar policy = ICookieJar(address(jar));
+
+        vm.prank(ALICE);
+        vm.expectRevert();
+        policy.setPolicy(25 ether, 2 days, 75 ether, 5 days);
+
+        vm.expectRevert(bytes("maxGrant"));
+        policy.setPolicy(0, 2 days, 75 ether, 5 days);
+
+        vm.expectRevert(bytes("windowBudget"));
+        policy.setPolicy(50 ether, 2 days, 40 ether, 5 days);
+
+        vm.expectRevert(bytes("grantExpiry"));
+        policy.setPolicy(25 ether, 2 days, 75 ether, 0);
+
+        vm.expectEmit(true, true, true, true, address(jar));
+        emit PolicyUpdated(25 ether, 2 days, 75 ether, 5 days);
+        policy.setPolicy(25 ether, 2 days, 75 ether, 5 days);
+
+        _req(jar.maxGrant() == 25 ether, "maxGrant not updated");
+        _req(jar.cooldown() == 2 days, "cooldown not updated");
+        _req(policy.windowBudget() == 75 ether, "windowBudget not updated");
+        _req(policy.grantExpiry() == 5 days, "grantExpiry not updated");
     }
 }
