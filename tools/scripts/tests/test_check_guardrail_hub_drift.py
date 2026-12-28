@@ -2055,7 +2055,11 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 self.assertNotIn(older_sha, dora_text)
 
             # 4) Unknown or empty --workflow values must fail closed.
-            for bad_wf in ("", ".github/workflows/unknown.yml", ".github/workflows/dora-metrics.yml,"):
+            for bad_wf in (
+                "",
+                ".github/workflows/unknown.yml",
+                ".github/workflows/dora-metrics.yml,",
+            ):
                 rc_bad = drift.main(
                     [
                         "--repo-root",

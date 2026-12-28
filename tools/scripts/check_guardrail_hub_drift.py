@@ -915,6 +915,10 @@ def main(argv: list[str] | None = None) -> int:
 
     workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
     is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
+    workflow_specs, workflow_err = _select_workflows(workflow_specs, args.workflow)
+    if workflow_err is not None:
+        print(f"::error::{workflow_err}")
+        return 1
     max_lag = (
         args.max_lag_commits
         if args.max_lag_commits is not None
@@ -1014,7 +1018,19 @@ def main(argv: list[str] | None = None) -> int:
                         }
                         for f in pre_findings
                     )
-                    if needs_pin_sync:
+                    target_below_min = (
+                        wf_path == DORA_WORKFLOW_PATH
+                        and min_supported_dora_sha is not None
+                        and bool(
+                            audit_dora_min_supported_sha(
+                                {repo_full: spec_required_sha},
+                                min_supported_dora_sha,
+                                hub_repo_root=hub_repo_root,
+                                workflow_path=wf_path,
+                            )
+                        )
+                    )
+                    if needs_pin_sync and not target_below_min:
                         updated_text, changed = sync_workflow_text(
                             text=current_text,
                             reusable_workflow=spec.reusable_workflow,
@@ -1077,13 +1093,16 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if not (effective_source == "github" and repo_fetch_failed):
-            all_workflows, list_err = _load_all_repo_workflows(
-                repo_entry=repo_entry,
-                workspace_root=workspace_root,
-                source=effective_source,
-                token=token,
-                cached_workflows=cached_workflows,
-            )
+            if args.workflow is not None:
+                all_workflows, list_err = dict(cached_workflows), None
+            else:
+                all_workflows, list_err = _load_all_repo_workflows(
+                    repo_entry=repo_entry,
+                    workspace_root=workspace_root,
+                    source=effective_source,
+                    token=token,
+                    cached_workflows=cached_workflows,
+                )
             if list_err is not None:
                 findings.append(
                     DriftFinding(
