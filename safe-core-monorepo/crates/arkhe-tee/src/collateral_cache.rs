@@ -213,6 +213,23 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> TeeResult<()> {
         });
     }
 
+    #[cfg(unix)]
+    {
+        let sync_dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        let dir = File::open(sync_dir).map_err(|e| TeeError::CacheIo {
+            path: sync_dir.to_path_buf(),
+            source: e,
+        })?;
+        dir.sync_all().map_err(|e| TeeError::CacheIo {
+            path: sync_dir.to_path_buf(),
+            source: e,
+        })?;
+    }
+
     Ok(())
 }
 

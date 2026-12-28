@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
@@ -48,130 +48,32 @@ INFRA_FAILURE_MAX_DURATION_SECONDS = 45.0
 
 # Contratos de chaves fechadas para parsing estrito F0.1 de fixtures e relatório
 ALLOWED_FIXTURE_ROOT_KEYS: frozenset[str] = frozenset({"repositories"})
-ALLOWED_SNAPSHOT_KEYS: frozenset[str] = frozenset(
-    {
-        "repository",
-        "default_branch",
-        "pull_requests",
-        "releases",
-        "workflow_runs",
-    }
-)
 FIXTURE_ROOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_FIXTURE_ROOT_KEYS
-FIXTURE_SNAPSHOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_SNAPSHOT_KEYS
-FIXTURE_PR_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"number", "created_at", "merged_at", "first_commit_at", "merge_commit_sha", "base_ref"}
-)
-FIXTURE_RELEASE_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"tag_name", "published_at", "created_at", "is_prerelease", "prerelease", "is_draft", "draft"}
-)
-FIXTURE_RUN_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "id",
-        "name",
-        "head_branch",
-        "head_sha",
-        "conclusion",
-        "created_at",
-        "updated_at",
-        "run_started_at",
-        "jobs",
-        "steps",
-    }
-)
-FIXTURE_JOB_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"id", "name", "conclusion", "started_at", "completed_at", "steps"}
-)
 FIXTURE_STEP_ALLOWED_KEYS: frozenset[str] = frozenset(
     {"name", "status", "conclusion", "started_at", "completed_at", "number"}
 )
-DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"schema_version", "generated_at", "windows_days", "repositories", "summary"}
-)
-REPO_ENTRY_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"repository", "default_branch", "windows", "classified_runs"}
-)
-WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "window_days",
-        "window_start",
-        "window_end",
-        "deployment_frequency",
-        "lead_time",
-        "change_failure_rate",
-        "mttr",
-    }
-)
-DF_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "releases_count",
-        "green_main_merges_count",
-        "deployments_count",
-        "deployments_per_day",
-    }
-)
-LEAD_TIME_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"sample_size", "median_minutes", "p95_minutes", "max_minutes"}
-)
-CFR_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "total_runs",
-        "success_runs",
-        "code_regression_runs",
-        "infra_failure_runs",
-        "cancelled_runs",
-        "other_runs",
-        "effective_runs",
-        "rate",
-        "raw_failure_rate",
-    }
-)
-MTTR_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "incidents_count",
-        "recovered_incidents_count",
-        "unrecovered_incidents_count",
-        "unrecovered_workflows",
-        "median_minutes",
-        "p95_minutes",
-        "mean_minutes",
-    }
-)
-CLASSIFIED_RUN_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "run_id",
-        "name",
-        "head_branch",
-        "head_sha",
-        "conclusion",
-        "classification",
-        "duration_seconds",
-        "executed_steps_count",
-        "total_steps_count",
-    }
-)
-SUMMARY_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories_count", "windows"})
-SUMMARY_WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
-    {
-        "deployments_count",
-        "releases_count",
-        "green_main_merges_count",
-        "code_regression_runs",
-        "infra_failure_runs",
-        "effective_runs",
-        "aggregate_cfr_rate",
-    }
-)
 
 
-def _is_strict_int(v: Any) -> bool:
-    """Retorna True apenas para inteiros estritos (exclui `bool`)."""
-    return isinstance(v, int) and not isinstance(v, bool)
+def _dataclass_field_names(cls: type[Any]) -> frozenset[str]:
+    """Deriva o conjunto imutável de nomes de campos de um dataclass (zero drift)."""
+    return frozenset(f.name for f in fields(cls))
 
 
-def _is_finite_number(v: Any) -> bool:
-    """Retorna True apenas para números finitos (exclui `bool`, `NaN` e `Inf`)."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+def _is_strict_int(value: Any) -> bool:
+    """Retorna True somente para `int` estrito (rejeitando `bool`)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Retorna True somente para `int`/`float` finito (rejeitando `bool`, `NaN` e `±Inf`)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
+
+
+def _is_optional_finite_number(value: Any) -> bool:
+    """Retorna True para `None` ou número finito (`int`/`float` não booleano)."""
+    return value is None or _is_finite_number(value)
 
 
 def _validate_closed_keys(
@@ -255,6 +157,17 @@ class RepositorySnapshot:
     pull_requests: tuple[PullRequestRecord, ...] = ()
     releases: tuple[ReleaseRecord, ...] = ()
     workflow_runs: tuple[WorkflowRunRecord, ...] = ()
+
+
+# Chaves permitidas de fixture derivadas em tempo de import via dataclasses.fields(...)
+ALLOWED_SNAPSHOT_KEYS: frozenset[str] = _dataclass_field_names(RepositorySnapshot)
+FIXTURE_SNAPSHOT_ALLOWED_KEYS: frozenset[str] = ALLOWED_SNAPSHOT_KEYS
+FIXTURE_PR_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(PullRequestRecord)
+FIXTURE_RELEASE_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ReleaseRecord) | frozenset(
+    {"created_at", "prerelease", "draft"}
+)
+FIXTURE_RUN_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(WorkflowRunRecord)
+FIXTURE_JOB_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(WorkflowJobRecord)
 
 
 @dataclass(frozen=True)
@@ -368,25 +281,77 @@ class DoraReport:
         )
 
 
+# Conjuntos de chaves fechadas do relatório derivados uma única vez em tempo de import (zero drift)
+DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(DoraReport)
+REPOSITORY_METRICS_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(RepositoryDoraMetrics)
+WINDOW_METRICS_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(WindowMetrics)
+DEPLOYMENT_FREQUENCY_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(
+    DeploymentFrequencyMetric
+)
+LEAD_TIME_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(LeadTimeMetric)
+CHANGE_FAILURE_RATE_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ChangeFailureRateMetric)
+MTTR_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(MttrMetric)
+MTTR_OPTIONAL_KEYS: frozenset[str] = frozenset({"unrecovered_workflows"})
+CLASSIFIED_RUN_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ClassifiedRunRecord)
+SUMMARY_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories_count", "windows"})
+SUMMARY_WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "deployments_count",
+        "releases_count",
+        "green_main_merges_count",
+        "code_regression_runs",
+        "infra_failure_runs",
+        "effective_runs",
+        "aggregate_cfr_rate",
+    }
+)
+
+
+def _check_dataclass_keys(
+    mapping: dict[str, Any],
+    allowed: frozenset[str],
+    *,
+    optional: frozenset[str] = frozenset(),
+    context: str,
+    errors: list[str],
+) -> None:
+    """Verifica chaves desconhecidas e ausentes contra o conjunto derivado de um dataclass."""
+    keys = set(mapping.keys())
+    unknown = sorted(keys - (allowed | optional))
+    if unknown:
+        errors.append(f"Chave(s) desconhecida(s) em {context}: {unknown}.")
+    missing = sorted(allowed - keys)
+    if missing:
+        errors.append(f"Chave(s) obrigatória(s) ausente(s) em {context}: {missing}.")
+
+
 def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
     """Valida se um dicionário cumpre o contrato estrutural `dora-report.v1`."""
     errors: list[str] = []
     if not isinstance(payload, dict):
         return ["Relatório raiz deve ser um objeto JSON."]
 
-    def _check_closed_keys(mapping: dict[str, Any], allowed: frozenset[str], context: str) -> None:
-        unknown = sorted(set(mapping.keys()) - allowed)
-        if unknown:
-            errors.append(f"{context} contém chave(s) desconhecida(s): {unknown}.")
-
-    _check_closed_keys(payload, DORA_REPORT_ROOT_ALLOWED_KEYS, "Raiz do relatório")
+    _check_dataclass_keys(
+        payload,
+        DORA_REPORT_ROOT_ALLOWED_KEYS,
+        context="raiz do relatório",
+        errors=errors,
+    )
 
     if payload.get("schema_version") != SCHEMA_VERSION:
         errors.append(
             f"schema_version inválido: esperado '{SCHEMA_VERSION}', obtido {payload.get('schema_version')!r}."
         )
-    if not isinstance(payload.get("generated_at"), str) or not payload["generated_at"]:
+    generated_at = payload.get("generated_at")
+    if not isinstance(generated_at, str) or not generated_at.strip():
         errors.append("Campo 'generated_at' deve ser string ISO-8601 não vazia.")
+    else:
+        try:
+            _parse_iso_utc(generated_at)
+        except ValueError:
+            errors.append(
+                f"Campo 'generated_at' não é timestamp ISO-8601 válido: {generated_at!r}."
+            )
 
     windows_days = payload.get("windows_days")
     if (
@@ -394,7 +359,9 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
         or not windows_days
         or not all(_is_strict_int(w) and w > 0 for w in windows_days)
     ):
-        errors.append("Campo 'windows_days' deve ser lista não vazia de inteiros positivos.")
+        errors.append(
+            "Campo 'windows_days' deve ser lista não vazia de inteiros positivos (não booleanos)."
+        )
 
     repositories = payload.get("repositories")
     if not isinstance(repositories, list):
@@ -413,7 +380,12 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
         if not isinstance(repo_entry, dict):
             errors.append(f"{prefix} deve ser um objeto.")
             continue
-        _check_closed_keys(repo_entry, REPO_ENTRY_ALLOWED_KEYS, prefix)
+        _check_dataclass_keys(
+            repo_entry,
+            REPOSITORY_METRICS_ALLOWED_KEYS,
+            context=prefix,
+            errors=errors,
+        )
         if not isinstance(repo_entry.get("repository"), str) or not repo_entry["repository"]:
             errors.append(f"{prefix}.repository deve ser string não vazia.")
         if (
@@ -429,54 +401,89 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
             missing_windows = sorted(expected_window_keys - set(windows.keys()))
             if missing_windows:
                 errors.append(f"{prefix}.windows ausente(s): {missing_windows}.")
+            extra_windows = sorted(set(windows.keys()) - expected_window_keys)
+            if extra_windows:
+                errors.append(f"{prefix}.windows desconhecida(s): {extra_windows}.")
             for win_key, win_data in windows.items():
                 w_prefix = f"{prefix}.windows['{win_key}']"
                 if not isinstance(win_data, dict):
                     errors.append(f"{w_prefix} deve ser um objeto.")
                     continue
-                _check_closed_keys(win_data, WINDOW_ALLOWED_KEYS, w_prefix)
-                if not _is_strict_int(win_data.get("window_days")) or win_data["window_days"] <= 0:
-                    errors.append(f"{w_prefix}.window_days deve ser inteiro positivo.")
+                _check_dataclass_keys(
+                    win_data,
+                    WINDOW_METRICS_ALLOWED_KEYS,
+                    context=w_prefix,
+                    errors=errors,
+                )
+                w_days = win_data.get("window_days")
+                if not (_is_strict_int(w_days) and w_days > 0):
+                    errors.append(f"{w_prefix}.window_days deve ser inteiro positivo não booleano.")
                 for ts_key in ("window_start", "window_end"):
-                    if not isinstance(win_data.get(ts_key), str) or not win_data[ts_key]:
+                    ts_val = win_data.get(ts_key)
+                    if not isinstance(ts_val, str) or not ts_val.strip():
                         errors.append(f"{w_prefix}.{ts_key} deve ser string ISO-8601 não vazia.")
-                for required_section in (
-                    "deployment_frequency",
-                    "lead_time",
-                    "change_failure_rate",
-                    "mttr",
-                ):
-                    if not isinstance(win_data.get(required_section), dict):
-                        errors.append(f"{w_prefix}.{required_section} deve ser um objeto.")
 
+                # 1. deployment_frequency
                 df = win_data.get("deployment_frequency")
-                if isinstance(df, dict):
-                    _check_closed_keys(df, DF_ALLOWED_KEYS, f"{w_prefix}.deployment_frequency")
-                    for key in ("releases_count", "green_main_merges_count", "deployments_count"):
-                        if not _is_strict_int(df.get(key)):
+                if not isinstance(df, dict):
+                    errors.append(f"{w_prefix}.deployment_frequency deve ser um objeto.")
+                else:
+                    _check_dataclass_keys(
+                        df,
+                        DEPLOYMENT_FREQUENCY_ALLOWED_KEYS,
+                        context=f"{w_prefix}.deployment_frequency",
+                        errors=errors,
+                    )
+                    for key in (
+                        "releases_count",
+                        "green_main_merges_count",
+                        "deployments_count",
+                    ):
+                        val = df.get(key)
+                        if not (_is_strict_int(val) and val >= 0):
                             errors.append(
-                                f"{w_prefix}.deployment_frequency.{key} deve ser inteiro."
+                                f"{w_prefix}.deployment_frequency.{key} deve ser inteiro >= 0 não booleano."
                             )
-                    if not _is_finite_number(df.get("deployments_per_day")):
+                    dpd = df.get("deployments_per_day")
+                    if not (_is_finite_number(dpd) and dpd >= 0.0):
                         errors.append(
-                            f"{w_prefix}.deployment_frequency.deployments_per_day deve ser número finito."
+                            f"{w_prefix}.deployment_frequency.deployments_per_day deve ser número finito >= 0."
                         )
 
+                # 2. lead_time
                 lt = win_data.get("lead_time")
-                if isinstance(lt, dict):
-                    _check_closed_keys(lt, LEAD_TIME_ALLOWED_KEYS, f"{w_prefix}.lead_time")
-                    if not _is_strict_int(lt.get("sample_size")):
-                        errors.append(f"{w_prefix}.lead_time.sample_size deve ser inteiro.")
+                if not isinstance(lt, dict):
+                    errors.append(f"{w_prefix}.lead_time deve ser um objeto.")
+                else:
+                    _check_dataclass_keys(
+                        lt,
+                        LEAD_TIME_ALLOWED_KEYS,
+                        context=f"{w_prefix}.lead_time",
+                        errors=errors,
+                    )
+                    sample_size = lt.get("sample_size")
+                    if not (_is_strict_int(sample_size) and sample_size >= 0):
+                        errors.append(
+                            f"{w_prefix}.lead_time.sample_size deve ser inteiro >= 0 não booleano."
+                        )
                     for key in ("median_minutes", "p95_minutes", "max_minutes"):
                         val = lt.get(key)
-                        if val is not None and not _is_finite_number(val):
+                        if not _is_optional_finite_number(val) or (val is not None and val < 0.0):
                             errors.append(
-                                f"{w_prefix}.lead_time.{key} deve ser número finito ou nulo."
+                                f"{w_prefix}.lead_time.{key} deve ser None ou número finito >= 0."
                             )
 
+                # 3. change_failure_rate
                 cfr = win_data.get("change_failure_rate")
-                if isinstance(cfr, dict):
-                    _check_closed_keys(cfr, CFR_ALLOWED_KEYS, f"{w_prefix}.change_failure_rate")
+                if not isinstance(cfr, dict):
+                    errors.append(f"{w_prefix}.change_failure_rate deve ser um objeto.")
+                else:
+                    _check_dataclass_keys(
+                        cfr,
+                        CHANGE_FAILURE_RATE_ALLOWED_KEYS,
+                        context=f"{w_prefix}.change_failure_rate",
+                        errors=errors,
+                    )
                     for key in (
                         "total_runs",
                         "success_runs",
@@ -486,29 +493,48 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                         "other_runs",
                         "effective_runs",
                     ):
-                        if not _is_strict_int(cfr.get(key)):
-                            errors.append(f"{w_prefix}.change_failure_rate.{key} deve ser inteiro.")
+                        val = cfr.get(key)
+                        if not (_is_strict_int(val) and val >= 0):
+                            errors.append(
+                                f"{w_prefix}.change_failure_rate.{key} deve ser inteiro >= 0 não booleano."
+                            )
                     for key in ("rate", "raw_failure_rate"):
                         val = cfr.get(key)
-                        if val is not None and not _is_finite_number(val):
+                        if not _is_optional_finite_number(val) or (
+                            val is not None and not (0.0 <= val <= 1.0)
+                        ):
                             errors.append(
-                                f"{w_prefix}.change_failure_rate.{key} deve ser número finito ou nulo."
+                                f"{w_prefix}.change_failure_rate.{key} deve ser None ou número finito em [0, 1]."
                             )
 
+                # 4. mttr
                 mttr = win_data.get("mttr")
-                if isinstance(mttr, dict):
-                    _check_closed_keys(mttr, MTTR_ALLOWED_KEYS, f"{w_prefix}.mttr")
+                if not isinstance(mttr, dict):
+                    errors.append(f"{w_prefix}.mttr deve ser um objeto.")
+                else:
+                    _check_dataclass_keys(
+                        mttr,
+                        MTTR_ALLOWED_KEYS,
+                        optional=MTTR_OPTIONAL_KEYS,
+                        context=f"{w_prefix}.mttr",
+                        errors=errors,
+                    )
                     for key in (
                         "incidents_count",
                         "recovered_incidents_count",
                         "unrecovered_incidents_count",
                     ):
-                        if not _is_strict_int(mttr.get(key)):
-                            errors.append(f"{w_prefix}.mttr.{key} deve ser inteiro.")
+                        val = mttr.get(key)
+                        if not (_is_strict_int(val) and val >= 0):
+                            errors.append(
+                                f"{w_prefix}.mttr.{key} deve ser inteiro >= 0 não booleano."
+                            )
                     for key in ("median_minutes", "p95_minutes", "mean_minutes"):
                         val = mttr.get(key)
-                        if val is not None and not _is_finite_number(val):
-                            errors.append(f"{w_prefix}.mttr.{key} deve ser número finito ou nulo.")
+                        if not _is_optional_finite_number(val) or (val is not None and val < 0.0):
+                            errors.append(
+                                f"{w_prefix}.mttr.{key} deve ser None ou número finito >= 0."
+                            )
                     if "unrecovered_workflows" in mttr:
                         unrecovered_wfs = mttr.get("unrecovered_workflows")
                         if not isinstance(unrecovered_wfs, list) or not all(
@@ -527,48 +553,87 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                 if not isinstance(run_entry, dict):
                     errors.append(f"{r_prefix} deve ser um objeto.")
                     continue
-                _check_closed_keys(run_entry, CLASSIFIED_RUN_ALLOWED_KEYS, r_prefix)
+                _check_dataclass_keys(
+                    run_entry,
+                    CLASSIFIED_RUN_ALLOWED_KEYS,
+                    context=r_prefix,
+                    errors=errors,
+                )
+                run_id = run_entry.get("run_id")
+                if not (_is_strict_int(run_id) and run_id >= 0):
+                    errors.append(f"{r_prefix}.run_id deve ser inteiro >= 0 não booleano.")
+                for str_key in ("name", "head_branch", "head_sha"):
+                    if not isinstance(run_entry.get(str_key), str):
+                        errors.append(f"{r_prefix}.{str_key} deve ser string.")
+                conclusion = run_entry.get("conclusion")
+                if conclusion is not None and not isinstance(conclusion, str):
+                    errors.append(f"{r_prefix}.conclusion deve ser string ou None.")
                 cls_val = run_entry.get("classification")
                 if cls_val not in valid_classes:
                     errors.append(f"{r_prefix}.classification inválido: {cls_val!r}.")
-                for key in ("run_id", "executed_steps_count", "total_steps_count"):
-                    if not _is_strict_int(run_entry.get(key)):
-                        errors.append(f"{r_prefix}.{key} deve ser inteiro.")
-                if not _is_finite_number(run_entry.get("duration_seconds")):
-                    errors.append(f"{r_prefix}.duration_seconds deve ser número finito.")
+                dur = run_entry.get("duration_seconds")
+                if not (_is_finite_number(dur) and dur >= 0.0):
+                    errors.append(f"{r_prefix}.duration_seconds deve ser número finito >= 0.")
+                for step_key in ("executed_steps_count", "total_steps_count"):
+                    s_val = run_entry.get(step_key)
+                    if not (_is_strict_int(s_val) and s_val >= 0):
+                        errors.append(f"{r_prefix}.{step_key} deve ser inteiro >= 0 não booleano.")
 
     summary = payload.get("summary")
     if not isinstance(summary, dict):
         errors.append("Campo 'summary' deve ser um objeto.")
     else:
-        _check_closed_keys(summary, SUMMARY_ALLOWED_KEYS, "summary")
-        if not _is_strict_int(summary.get("repositories_count")):
-            errors.append("summary.repositories_count deve ser inteiro.")
-        summary_windows = summary.get("windows")
-        if not isinstance(summary_windows, dict):
-            errors.append("summary.windows deve ser um objeto.")
-        else:
-            for s_win_key, s_win_data in summary_windows.items():
-                sw_prefix = f"summary.windows['{s_win_key}']"
-                if not isinstance(s_win_data, dict):
-                    errors.append(f"{sw_prefix} deve ser um objeto.")
-                    continue
-                _check_closed_keys(s_win_data, SUMMARY_WINDOW_ALLOWED_KEYS, sw_prefix)
-                for key in (
-                    "deployments_count",
-                    "releases_count",
-                    "green_main_merges_count",
-                    "code_regression_runs",
-                    "infra_failure_runs",
-                    "effective_runs",
-                ):
-                    if not _is_strict_int(s_win_data.get(key)):
-                        errors.append(f"{sw_prefix}.{key} deve ser inteiro.")
-                agg_cfr = s_win_data.get("aggregate_cfr_rate")
-                if agg_cfr is not None and not _is_finite_number(agg_cfr):
-                    errors.append(f"{sw_prefix}.aggregate_cfr_rate deve ser número finito ou nulo.")
+        unknown_summary = sorted(set(summary.keys()) - SUMMARY_ALLOWED_KEYS)
+        if unknown_summary:
+            errors.append(f"Chave(s) desconhecida(s) em summary: {unknown_summary}.")
+        if "repositories_count" in summary:
+            rc = summary["repositories_count"]
+            if not (_is_strict_int(rc) and rc >= 0):
+                errors.append("summary.repositories_count deve ser inteiro >= 0 não booleano.")
+        if "windows" in summary:
+            sum_windows = summary["windows"]
+            if not isinstance(sum_windows, dict):
+                errors.append("summary.windows deve ser um objeto.")
+            else:
+                for win_key, sw in sum_windows.items():
+                    sw_prefix = f"summary.windows['{win_key}']"
+                    if not isinstance(sw, dict):
+                        errors.append(f"{sw_prefix} deve ser um objeto.")
+                        continue
+                    _check_dataclass_keys(
+                        sw,
+                        SUMMARY_WINDOW_ALLOWED_KEYS,
+                        context=sw_prefix,
+                        errors=errors,
+                    )
+                    for key in (
+                        "deployments_count",
+                        "releases_count",
+                        "green_main_merges_count",
+                        "code_regression_runs",
+                        "infra_failure_runs",
+                        "effective_runs",
+                    ):
+                        val = sw.get(key)
+                        if not (_is_strict_int(val) and val >= 0):
+                            errors.append(f"{sw_prefix}.{key} deve ser inteiro >= 0 não booleano.")
+                    agg_cfr = sw.get("aggregate_cfr_rate")
+                    if not _is_optional_finite_number(agg_cfr) or (
+                        agg_cfr is not None and not (0.0 <= agg_cfr <= 1.0)
+                    ):
+                        errors.append(
+                            f"{sw_prefix}.aggregate_cfr_rate deve ser None ou número finito em [0, 1]."
+                        )
 
     return errors
+
+
+def validate_report_file(report_path: Path) -> list[str]:
+    """Lê e valida um arquivo `dora-report.v1.json` em modo fail-closed (F0.1)."""
+    payload = parse_strict_json(report_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        return ["Relatório raiz deve ser um objeto JSON."]
+    return validate_dora_report_schema(payload)
 
 
 def _parse_iso_utc(raw: str) -> datetime:
@@ -790,7 +855,7 @@ def _compute_window_metrics(
         if cls == RunFailureClass.CODE_REGRESSION:
             if window_start <= created_dt <= window_end:
                 open_incidents_by_workflow.setdefault(workflow_key, updated_dt)
-        elif cls == RunFailureClass.SUCCESS:
+        elif cls == RunFailureClass.SUCCESS and updated_dt <= window_end:
             start_dt = open_incidents_by_workflow.pop(workflow_key, None)
             if start_dt is not None:
                 recovery = max(0.0, (updated_dt - start_dt).total_seconds() / 60.0)
@@ -1374,6 +1439,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=100,
         help="Máximo de consultas de jobs por repositório para classificação de falhas (padrão: 100).",
     )
+    parser.add_argument(
+        "--validate-report",
+        type=Path,
+        default=None,
+        help=(
+            "Valida um arquivo JSON dora-report.v1 existente em modo fail-closed "
+            "(sem coletar métricas) e encerra com código != 0 em qualquer erro."
+        ),
+    )
     return parser
 
 
@@ -1381,6 +1455,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Ponto de entrada CLI do coletor DORA."""
     parser = _build_arg_parser()
     args = parser.parse_args(argv)
+
+    if args.validate_report is not None:
+        try:
+            schema_errors = validate_report_file(args.validate_report)
+        except (OSError, ValueError) as exc:
+            print(f"::error::Falha ao validar {args.validate_report}: {exc}", file=sys.stderr)
+            return 1
+        if schema_errors:
+            print(
+                f"::error::Falha de contrato dora-report.v1 em {args.validate_report}:",
+                file=sys.stderr,
+            )
+            for err in schema_errors:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+        print(f"OK: relatório dora-report.v1 válido em {args.validate_report}.")
+        return 0
 
     as_of = _parse_iso_utc(args.as_of) if args.as_of else datetime.now(timezone.utc)
     windows = tuple(sorted({int(w) for w in args.windows if int(w) > 0}))

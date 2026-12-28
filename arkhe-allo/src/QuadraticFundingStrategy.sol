@@ -145,8 +145,10 @@ contract QuadraticFundingStrategy is AccessControl, ReentrancyGuard {
             RecipientData storage d = data[recipients[i]];
             if (totalRaw > 0 && raw[i] > 0) {
                 uint256 m = (matchingPool * raw[i]) / totalRaw; // scale to real pool
-                d.matchingAllocated = m;
-                pool.allocate(recipients[i], m);
+                if (m > 0) {
+                    d.matchingAllocated = m;
+                    pool.allocate(recipients[i], m);
+                }
                 emit MatchingCalculated(recipients[i], raw[i], m);
             }
             if (d.totalContributions > 0) {

@@ -9,6 +9,8 @@ import { UsfStudioView } from '../UsfStudioView';
 import {
   buildUsfStudioAuditBundle,
   canonicalizeRfc8785Jcs,
+  computeUsfAcMatrixTelemetryJcsSha256,
+  evaluateUsfAcMatrixTelemetry,
   exportUsfBundleRfc8785Jcs,
   filterNegativeVectors,
   filterXcfFindings,
@@ -16,11 +18,75 @@ import {
   INITIAL_NEGATIVE_VECTORS,
   resolveNegativeVectorDetail,
   resolveXcfFindingDetail,
+  USF_AC_MATRIX_TELEMETRY_SCHEMA,
   USF_AUTHORITY_BANNER,
+  USF_CANONICAL_AC_MATRIX_IDS,
+  USF_CANONICAL_LAB_CATALOG,
   USF_JCS_EXPORTER,
+  USF_TELEMETRY_AUTHORITY_NOTICE,
+  USF_TELEMETRY_FREEZE_GATE_STATUS,
+  USF_TELEMETRY_POLICY_AUTHORITY_REF,
+  USF_TELEMETRY_RC4_SOURCE_STATUS,
   USF_XCF_FINDINGS,
+  type UsfAcGateTelemetryEntry,
+  type UsfAcMatrixTelemetryV1,
+  type UsfLabTelemetryEntry,
   type UsfStudioAuditBundle,
 } from '../usf-studio-model';
+import { sha256Hex } from '../ovb-export';
+
+const TELEMETRY_MEASURED_UTC = '2026-12-27T12:00:00Z';
+const TELEMETRY_FRESH_NOW_UTC = '2026-12-27T12:00:45Z';
+
+function makeValidAcMatrixTelemetry(
+  overrides: { measured_at_utc?: string; max_age_seconds?: number } = {},
+): UsfAcMatrixTelemetryV1 {
+  const acGates: UsfAcGateTelemetryEntry[] = USF_CANONICAL_AC_MATRIX_IDS.map((acId) => ({
+    ac_id: acId,
+    criterion: `Critério arquitetural ${acId}`,
+    expected_evidence: `Evidência verificável ${acId}`,
+    test_symbol: `ac_probe_${acId.toLowerCase().replace('-', '_')}`,
+    verdict: 'PASS',
+    evidence_digest: `sha256:${sha256Hex(`evidence:${acId}`)}`,
+    summary_pt_br: `Sonda executável ${acId} verificada em modo determinístico.`,
+  }));
+
+  const pendingLabs = new Set(['LAB-08', 'LAB-19']);
+  const labs: UsfLabTelemetryEntry[] = USF_CANONICAL_LAB_CATALOG.map((spec) => {
+    const implemented = !pendingLabs.has(spec.lab_id);
+    return {
+      lab_id: spec.lab_id,
+      domain: spec.domain,
+      implemented,
+      epistemic_claim: implemented ? 'VERIFIED' : 'DECLARED',
+      verdict: implemented ? 'PASS' : 'NOT_RUN',
+      probe_digest: `sha256:${sha256Hex(`lab:${spec.lab_id}:${spec.domain}`)}`,
+      summary_pt_br: implemented
+        ? `Laboratório ${spec.lab_id} (${spec.domain}) validado com UCC/LabManifest fechados.`
+        : `Laboratório ${spec.lab_id} (${spec.domain}) declarado no catálogo canônico (pendente F9b).`,
+    };
+  });
+
+  const base: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
+    schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
+    measured_at_utc: overrides.measured_at_utc ?? TELEMETRY_MEASURED_UTC,
+    max_age_seconds: overrides.max_age_seconds ?? 120,
+    status: 'VERIFIED',
+    normative_gates: {
+      freeze_gate: USF_TELEMETRY_FREEZE_GATE_STATUS,
+      authority_notice: USF_TELEMETRY_AUTHORITY_NOTICE,
+      policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+      original_rc4_source_127ed848: USF_TELEMETRY_RC4_SOURCE_STATUS,
+    },
+    ac_gates: acGates,
+    labs,
+  };
+
+  return {
+    ...base,
+    jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(base),
+  };
+}
 
 function makeValidAuditBundle(): UsfStudioAuditBundle {
   return buildUsfStudioAuditBundle({
@@ -369,6 +435,213 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
       });
       const xcfAxe = await axe.run(xcfRender.container);
       expect(xcfAxe.violations).toEqual([]);
+      cleanupAll();
+    }
+  });
+
+  it('renderiza telemetria viva AC-01..AC-16 VERIFIED com 23 labs implementados e 2 DECLARED/NOT_RUN (LAB-08 e LAB-19)', () => {
+    const validTelemetry = makeValidAcMatrixTelemetry();
+    const evalResult = evaluateUsfAcMatrixTelemetry(validTelemetry, TELEMETRY_FRESH_NOW_UTC);
+    expect(evalResult.status).toBe('VERIFIED');
+    expect(evalResult.ageSeconds).toBe(45);
+    expect(evalResult.snapshot?.jcs_sha256).toBe(validTelemetry.jcs_sha256);
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      acMatrixTelemetryOverride: validTelemetry,
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+
+    expect(container.querySelector('[data-testid="usf-ac-telemetry-alert"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-status-badge"]')?.textContent,
+    ).toBe('VERIFICADO');
+    expect(container.querySelector('[data-testid="usf-ac-telemetry-ac-count"]')?.textContent).toBe(
+      '16/16 AC PASS',
+    );
+    expect(
+      container.querySelector('[data-testid="usf-ac-telemetry-lab-count"]')?.textContent,
+    ).toContain('23/25 implementados · 2 declarados (NOT_RUN)');
+    expect(container.querySelector('[data-testid="usf-ac-telemetry-age"]')?.textContent).toContain(
+      '45s / 120s',
+    );
+    expect(container.querySelector('[data-testid="usf-ac-telemetry-digest"]')?.textContent).toBe(
+      validTelemetry.jcs_sha256,
+    );
+    expect(container.querySelector('[data-testid="usf-workspace-ac-kpi"]')?.textContent).toBe(
+      '16/16 AC PASS',
+    );
+
+    // Honestidade epistêmica: LAB-08 e LAB-19 permanecem DECLARED / NOT_RUN
+    for (const pendingLab of ['LAB-08', 'LAB-19']) {
+      const row = container.querySelector(`[data-testid="usf-telemetry-lab-${pendingLab}"]`);
+      expect(row?.textContent).toContain('DECLARED');
+      expect(row?.textContent).toContain('NOT_RUN');
+      expect(row?.textContent).not.toContain('VERIFIED');
+    }
+  });
+
+  it('bloqueia em modo FAIL_CLOSED_MISSING quando telemetria AC-01..AC-16 está ausente sem fabricar estado verde', () => {
+    const evalMissing = evaluateUsfAcMatrixTelemetry(undefined, TELEMETRY_FRESH_NOW_UTC);
+    expect(evalMissing.status).toBe('FAIL_CLOSED_MISSING');
+    expect(evalMissing.snapshot).toBeNull();
+    expect(evalMissing.ageSeconds).toBeNull();
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+
+    const alert = container.querySelector<HTMLElement>('[data-testid="usf-ac-telemetry-alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toContain('INDISPONIVEL_FAIL_CLOSED');
+    expect(alert?.textContent).toContain('FAIL_CLOSED_MISSING');
+    expect(container.querySelector('[data-testid="usf-ac-telemetry-verified"]')).toBeNull();
+    expect(container.querySelector('[data-testid="usf-workspace-ac-kpi"]')?.textContent).toBe(
+      'INDISPONIVEL_FAIL_CLOSED',
+    );
+    expect(container.textContent).not.toContain('16/16 AC PASS');
+  });
+
+  it('bloqueia em modo FAIL_CLOSED_EXPIRED quando snapshot excede o TTL (max_age_seconds)', () => {
+    const telemetry = makeValidAcMatrixTelemetry({ max_age_seconds: 60 });
+
+    // Fronteira exata (60s) -> VERIFIED; +1ms e +1s -> FAIL_CLOSED_EXPIRED
+    expect(evaluateUsfAcMatrixTelemetry(telemetry, '2026-12-27T12:01:00Z').status).toBe('VERIFIED');
+    const expiredMs = evaluateUsfAcMatrixTelemetry(telemetry, '2026-12-27T12:01:00.001Z');
+    expect(expiredMs.status).toBe('FAIL_CLOSED_EXPIRED');
+    expect(expiredMs.snapshot).toBeNull();
+
+    const expiredNow = '2026-12-27T12:01:05Z';
+    const expiredSec = evaluateUsfAcMatrixTelemetry(telemetry, expiredNow);
+    expect(expiredSec.status).toBe('FAIL_CLOSED_EXPIRED');
+    expect(expiredSec.ageSeconds).toBe(65);
+    expect(expiredSec.snapshot).toBeNull();
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      acMatrixTelemetryOverride: telemetry,
+      telemetryNowUtcOverride: expiredNow,
+    });
+
+    const alert = container.querySelector<HTMLElement>('[data-testid="usf-ac-telemetry-alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toContain('INDISPONIVEL_FAIL_CLOSED');
+    expect(alert?.textContent).toContain('FAIL_CLOSED_EXPIRED');
+    expect(container.querySelector('[data-testid="usf-ac-telemetry-verified"]')).toBeNull();
+  });
+
+  it('bloqueia em modo FAIL_CLOSED_INVALID para digest jcs_sha256 adulterado, portão normativo violado, timestamp futuro ou lab desonesto', () => {
+    const valid = makeValidAcMatrixTelemetry();
+
+    // 1. Digest jcs_sha256 adulterado
+    const tamperedDigest: UsfAcMatrixTelemetryV1 = {
+      ...valid,
+      jcs_sha256: `sha256:${sha256Hex('digest-adulterado')}`,
+    };
+    const digestEval = evaluateUsfAcMatrixTelemetry(tamperedDigest, TELEMETRY_FRESH_NOW_UTC);
+    expect(digestEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(digestEval.snapshot).toBeNull();
+
+    const digestRender = renderUsfStudio({
+      initialView: 'workspace',
+      acMatrixTelemetryOverride: tamperedDigest,
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+    const digestAlert = digestRender.container.querySelector<HTMLElement>(
+      '[data-testid="usf-ac-telemetry-alert"]',
+    );
+    expect(digestAlert?.getAttribute('role')).toBe('alert');
+    expect(digestAlert?.textContent).toContain('INDISPONIVEL_FAIL_CLOSED');
+    expect(digestAlert?.textContent).toContain('FAIL_CLOSED_INVALID');
+    expect(
+      digestRender.container.querySelector('[data-testid="usf-ac-telemetry-verified"]'),
+    ).toBeNull();
+    cleanupAll();
+
+    // 2. Portão normativo adulterado (mesmo recalculando jcs_sha256)
+    const tamperedGateBase: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
+      ...valid,
+      normative_gates: {
+        ...valid.normative_gates,
+        freeze_gate: 'Freeze Gate: AUTHORIZED',
+      },
+    };
+    const tamperedGate: UsfAcMatrixTelemetryV1 = {
+      ...tamperedGateBase,
+      jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(tamperedGateBase),
+    };
+    const gateEval = evaluateUsfAcMatrixTelemetry(tamperedGate, TELEMETRY_FRESH_NOW_UTC);
+    expect(gateEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(gateEval.snapshot).toBeNull();
+
+    const gateRender = renderUsfStudio({
+      initialView: 'workspace',
+      acMatrixTelemetryOverride: tamperedGate,
+      telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+    const gateAlert = gateRender.container.querySelector<HTMLElement>(
+      '[data-testid="usf-ac-telemetry-alert"]',
+    );
+    expect(gateAlert?.getAttribute('role')).toBe('alert');
+    expect(gateAlert?.textContent).toContain('FAIL_CLOSED_INVALID');
+    expect(gateAlert?.textContent).toContain('freeze_gate');
+    cleanupAll();
+
+    // 3. Timestamp no futuro (clock skew)
+    const futureEval = evaluateUsfAcMatrixTelemetry(valid, '2026-12-27T11:59:59Z');
+    expect(futureEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(futureEval.snapshot).toBeNull();
+
+    // 4. Disciplina epistêmica: LAB-08 não implementado declarando VERIFIED/PASS
+    const dishonestLabs = valid.labs.map((lab) =>
+      lab.lab_id === 'LAB-08'
+        ? {
+            ...lab,
+            implemented: false,
+            epistemic_claim: 'VERIFIED' as const,
+            verdict: 'PASS' as const,
+          }
+        : lab,
+    );
+    const dishonestBase: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
+      ...valid,
+      labs: dishonestLabs,
+    };
+    const dishonestSnap: UsfAcMatrixTelemetryV1 = {
+      ...dishonestBase,
+      jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(dishonestBase),
+    };
+    const dishonestEval = evaluateUsfAcMatrixTelemetry(dishonestSnap, TELEMETRY_FRESH_NOW_UTC);
+    expect(dishonestEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(dishonestEval.snapshot).toBeNull();
+  });
+
+  it('cumpre WCAG 2.2 AA (axe-core zero violações) no painel de telemetria viva VERIFIED e alerta FAIL_CLOSED nos temas claro e escuro', async () => {
+    const validTelemetry = makeValidAcMatrixTelemetry();
+
+    for (const theme of ['dark', 'light'] as const) {
+      document.documentElement.setAttribute('data-theme', theme);
+
+      // Estado VERIFIED
+      const verifiedRender = renderUsfStudio({
+        initialView: 'workspace',
+        acMatrixTelemetryOverride: validTelemetry,
+        telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+      });
+      const verifiedAxe = await axe.run(verifiedRender.container);
+      expect(verifiedAxe.violations).toEqual([]);
+      cleanupAll();
+
+      // Estado FAIL_CLOSED_MISSING
+      const missingRender = renderUsfStudio({
+        initialView: 'workspace',
+        telemetryNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+      });
+      const missingAxe = await axe.run(missingRender.container);
+      expect(missingAxe.violations).toEqual([]);
       cleanupAll();
     }
   });

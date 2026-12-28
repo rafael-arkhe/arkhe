@@ -18,6 +18,8 @@ interface IFutarchyStrategy {
     function withdrawLpSurplus(bytes32 id, address to) external;
     function twapYesPrice(bytes32 id) external view returns (uint256);
     function outcome(bytes32 id) external view returns (bool resolved, bool outcomeYes);
+    function RESOLVE_GRACE_PERIOD() external view returns (uint256);
+    function minTradeAmount() external view returns (uint256);
 }
 
 /// @title FutarchyStrategy — binary decision market with a constant-product AMM.
@@ -33,6 +35,10 @@ interface IFutarchyStrategy {
 /// Instantaneous YES price = reserveNo / (reserveYes + reserveNo).
 contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
     bytes32 public constant MARKET_MAKER_ROLE = keccak256("MARKET_MAKER_ROLE");
+    /// @notice Janela de graça após `resolutionTime` após a qual qualquer endereço pode resolver o mercado.
+    uint256 public constant override RESOLVE_GRACE_PERIOD = 1 days;
+    /// @notice Valor mínimo de ETH exigido por ordem em `buy()` para bloquear manipulação dust.
+    uint256 public constant override minTradeAmount = 0.01 ether;
 
     struct Market {
         uint256 reserveYes; // AMM reserve (also = YES tokens held by the pool)
@@ -105,6 +111,7 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         require(block.timestamp <= deadline, "expired");
         require(block.timestamp < m.resolutionTime, "closed");
         require(ethIn > 0 && msg.value == ethIn, "bad value");
+        require(ethIn >= minTradeAmount, "below min trade");
 
         _updateTwap(m);
 
@@ -131,10 +138,14 @@ contract FutarchyStrategy is IFutarchyStrategy, AccessControl, ReentrancyGuard {
         emit Bought(id, msg.sender, yes, ethIn, sharesOut);
     }
 
-    function resolve(bytes32 id) external onlyRole(MARKET_MAKER_ROLE) {
+    /// @notice Resolve o mercado via TWAP; restrito a MARKET_MAKER_ROLE durante a janela de graça e permissionless após `resolutionTime + RESOLVE_GRACE_PERIOD`.
+    function resolve(bytes32 id) external {
         Market storage m = markets[id];
         require(m.exists && !m.resolved, "bad state");
         require(block.timestamp >= m.resolutionTime, "too early");
+        if (!hasRole(MARKET_MAKER_ROLE, msg.sender)) {
+            require(block.timestamp >= m.resolutionTime + RESOLVE_GRACE_PERIOD, "grace period");
+        }
         _updateTwap(m);
         bool outcomeYes = twapYesPrice(id) > 0.5e18;
         m.resolved = true;

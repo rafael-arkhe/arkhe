@@ -192,6 +192,8 @@ export function assertSafeArtifactFileName(fileName) {
   }
 }
 
+export const validateSafeArtifactFileName = assertSafeArtifactFileName;
+
 /**
  * Faz parse estrito de um objeto JSON em O(N), rejeitando chaves duplicadas
  * (inclusive com escapes Unicode) e chaves reservadas de protótipo.
@@ -409,7 +411,7 @@ export function validateUnifiedManifestContract(
   const presentTargets = new Set();
 
   for (const entry of manifest.artifacts) {
-    if (!entry || typeof entry.file !== 'string' || entry.file.trim().length === 0) {
+    if (!entry || typeof entry !== 'object') {
       throw new Error('Entrada de artefato sem nome de arquivo válido.');
     }
     assertSafeArtifactFileName(entry.file);

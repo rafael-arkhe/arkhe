@@ -103,6 +103,33 @@ contract FutarchyGovernorTest {
         _req(address(fut).balance == fut.collateralOf(M), "market collateral drift");
     }
 
+    /// PROTEÇÃO CONTRA DUST: compras abaixo de `minTradeAmount` (ex.: 1 wei) revertem
+    /// e não conseguem capturar o TWAP para liberar fundos do `FutarchyGovernor`.
+    function testDustBuyRevertsBelowMinTradeAmount() public {
+        address attacker = address(0xBAD1);
+        uint256 minAmt = fut.minTradeAmount();
+        _req(minAmt == 0.01 ether, "unexpected minTradeAmount");
+
+        // Compra de 1 wei em YES deve reverter.
+        vm.deal(attacker, minAmt);
+        vm.prank(attacker);
+        vm.expectRevert(bytes("below min trade"));
+        fut.buy{value: 1}(M, true, 1, 0, block.timestamp + 1 hours);
+
+        // Compra de minTradeAmount - 1 também deve reverter.
+        vm.prank(attacker);
+        vm.expectRevert(bytes("below min trade"));
+        fut.buy{value: minAmt - 1}(M, true, minAmt - 1, 0, block.timestamp + 1 hours);
+
+        // Sem compras válidas, o mercado resolve para NO após a janela de graça e o cofre permanece intacto.
+        vm.warp(block.timestamp + 1 days + fut.RESOLVE_GRACE_PERIOD());
+        vm.prank(attacker);
+        fut.resolve(M);
+        gov.execute(M);
+        _req(BEN.balance == 0, "beneficiary must not be funded after rejected dust buys");
+        _req(pool.availableBalance() == 50 ether, "pool must remain untouched");
+    }
+
     /// Guardrail #1 consumer test: propose reserves pool budget against sweepAvailable and
     /// concurrent over-commitment, and NO verdict releases the reservation back to availableBalance.
     function testProposeReservesBudgetAgainstSweepAndOvercommit() public {

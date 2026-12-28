@@ -267,12 +267,26 @@ class SpikingWormholeEdge(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         syn = syn + self.dt * (-syn / self.tau_syn + x @ self.weight.T + self.bias)
         mem = mem + self.dt * (-mem / self.tau_mem + syn)
-        spike = (mem >= self.threshold).to(mem.dtype)
+        hard = (mem >= self.threshold).to(mem.dtype)
+        soft = torch.sigmoid(mem - self.threshold)
+        spike = hard - soft.detach() + soft
         mem = mem * (1 - spike)
         return spike, mem, syn
 
 
 class NeuromorphicMesh(nn.Module):
+    """Malha neuromórfica de arestas spiking entre domínios.
+
+    Contrato de estado interno (`mem_states` e `syn_states`):
+    - Cada aresta mantém tensores com formato `(B, self.config.dim)`, no mesmo
+      `device` e `dtype` de `src_emb`.
+    - Quando `key` está ausente ou o formato `(B, self.config.dim)` muda, os
+      estados devem ser realocados zerados no `device` e `dtype` de `src_emb`.
+    - Quando apenas `device` ou `dtype` muda preservando o formato, os estados
+      existentes são convertidos via `.to(device=src_emb.device, dtype=src_emb.dtype)`.
+    - `reset_states()` limpa todos os estados acumulados entre episódios ou sessões.
+    """
+
     def __init__(self, config: WormGraphConfig):
         super().__init__()
         self.config = config
@@ -289,27 +303,40 @@ class NeuromorphicMesh(nn.Module):
         self.mem_states: dict[str, torch.Tensor] = {}
         self.syn_states: dict[str, torch.Tensor] = {}
 
+    def reset_states(self) -> None:
+        """Limpa os estados internos de membrana (`mem_states`) e sinapse (`syn_states`)."""
+        self.mem_states.clear()
+        self.syn_states.clear()
+
     def forward(
         self, src_emb: torch.Tensor, tgt_emb: torch.Tensor, src: Domain, tgt: Domain
     ) -> torch.Tensor:
+        """Propaga um passo neuromórfico respeitando o contrato de shape, device e dtype."""
         key = f"{src.value}_{tgt.value}"
         edge = self.nodes[key]
         B = src_emb.shape[0]
         device = src_emb.device
+        dtype = src_emb.dtype
+        expected_shape = (B, self.config.dim)
+        mem = self.mem_states.get(key)
+        syn = self.syn_states.get(key)
         if (
-            key not in self.mem_states
-            or self.mem_states[key].shape != (B, self.config.dim)
-            or self.mem_states[key].device != device
-            or self.mem_states[key].dtype != src_emb.dtype
+            mem is None
+            or syn is None
+            or mem.shape != expected_shape
+            or syn.shape != expected_shape
+            or mem.is_meta
+            or syn.is_meta
         ):
-            self.mem_states[key] = torch.zeros(
-                B, self.config.dim, device=device, dtype=src_emb.dtype
-            )
-            self.syn_states[key] = torch.zeros(
-                B, self.config.dim, device=device, dtype=src_emb.dtype
-            )
-        mem = self.mem_states[key]
-        syn = self.syn_states[key]
+            mem = torch.zeros(expected_shape, device=device, dtype=dtype)
+            syn = torch.zeros(expected_shape, device=device, dtype=dtype)
+        elif (
+            mem.device != device or mem.dtype != dtype or syn.device != device or syn.dtype != dtype
+        ):
+            mem = mem.to(device=device, dtype=dtype)
+            syn = syn.to(device=device, dtype=dtype)
+        self.mem_states[key] = mem
+        self.syn_states[key] = syn
         x = src_emb + tgt_emb
         spike, mem, syn = edge(x, mem, syn)
         self.mem_states[key] = mem.detach()

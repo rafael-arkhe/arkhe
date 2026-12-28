@@ -669,6 +669,7 @@ test('consumidor fail-closed: bloqueia path traversal e nomes reservados no mani
 
     const badNames = [
       '../escaped.msi',
+      '../outside.apk',
       'subdir/Arkhe_0.2.3_x64_pt-BR.msi',
       '/tmp/Arkhe_0.2.3_x64_pt-BR.msi',
       '..\\escaped.msi',
@@ -745,8 +746,17 @@ test('consumidor fail-closed: rejeita arquivos extras, subdiretórios, symlinks 
     );
     rmSync(subDir, { recursive: true, force: true });
 
-    // 3. Arquivo sensível/segredo (.env e .pem)
-    for (const secretName of ['.env', 'signing-key.pem', 'android-release.keystore']) {
+    // 3. Arquivo sensível/segredo (.env, .pem, credenciais, bancos locais)
+    for (const secretName of [
+      '.env',
+      '.env.local',
+      'signing-key.pem',
+      'key.private.pem',
+      'android-release.keystore',
+      'credentials.json',
+      'accounts.json',
+      'intra.sqlite',
+    ]) {
       const secretPath = path.join(outDir, secretName);
       writeFileSync(secretPath, 'SECRET=1\n', 'utf8');
       assert.throws(
