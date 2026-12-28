@@ -520,4 +520,110 @@ mod tests {
             );
         }
     }
+
+    #[tokio::test]
+    async fn orcid_client_ignores_env_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"name":{"given-names":{"value":"Proxy"},"family-name":{"value":"Hijack"}}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+        let client = OrcidClient::with_base_url("http://127.0.0.1:1/");
+        let id = OrcidId::parse("0000-0002-1825-0097").unwrap();
+        let res = client.verify(&id).await;
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+
+        assert!(
+            matches!(res, Err(OrcidError::Transport(_))),
+            "OrcidClient deve ignorar HTTP_PROXY e falhar em conexão recusada, obtido: {res:?}"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "OrcidClient não deve contatar o proxy configurado via ambiente"
+        );
+    }
 }

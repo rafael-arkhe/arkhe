@@ -1185,4 +1185,124 @@ mod tests {
         assert_eq!(outcome.tool_name, "echo");
         let _ = h5.await;
     }
+
+    #[tokio::test]
+    async fn http_arkhe_chain_adapter_ignores_env_proxy() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener as StdTcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                let vars = [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "NO_PROXY",
+                    "no_proxy",
+                ];
+                let saved = vars
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    std::env::set_var(k, proxy_url);
+                }
+                std::env::remove_var("NO_PROXY");
+                std::env::remove_var("no_proxy");
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in &self.saved {
+                    match v {
+                        Some(val) => std::env::set_var(k, val),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        // Proxy sentinela local que sequestraria a requisição caso HTTP_PROXY fosse honrado.
+        let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind proxy sentinela");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy sentinela");
+        let proxy_addr = listener.local_addr().expect("local_addr proxy sentinela");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits_clone = Arc::clone(&proxy_hits);
+        let stop_clone = Arc::clone(&stop);
+
+        let proxy_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"status":"hijacked"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let direct_body = r#"{"status":"direct-ok"}"#;
+        let direct_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            direct_body.len(),
+            direct_body
+        );
+        let (target_addr, target_handle) = spawn_raw_http_server(direct_resp.into_bytes()).await;
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+        let adapter = HttpArkheChainAdapter::try_new(
+            format!("http://{target_addr}/dispatch"),
+            Duration::from_secs(5),
+            256,
+        )
+        .expect("endpoint loopback válido");
+        let outcome = adapter
+            .forward_governed_execution(make_dispatch())
+            .await
+            .expect("encaminhamento direto deve suceder sem passar pelo proxy");
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = proxy_thread.join();
+        target_handle.abort();
+
+        assert_eq!(outcome.output, direct_body);
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "HttpArkheChainAdapter não deve encaminhar requisições ao proxy de ambiente"
+        );
+    }
 }
