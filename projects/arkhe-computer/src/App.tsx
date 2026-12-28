@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiExplorer } from "./components/ApiExplorer";
+import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel } from "./components/EcosystemPanel";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
@@ -173,6 +174,7 @@ export function App() {
               "Inspeção de Artefatos e Verificação Solana Devnet",
               "Validação determinística via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
             )}
+            <DevnetVerifyForm />
             <ApiExplorer />
           </>
         );
