@@ -187,7 +187,11 @@ class TestLeanGovernanceValidators(unittest.TestCase):
     @contextmanager
     def _local_http_server(handler_cls: type[BaseHTTPRequestHandler]) -> Any:
         server = HTTPServer(("127.0.0.1", 0), handler_cls)
-        host, port = server.server_address
+        raw_host = server.server_address[0]
+        host = (
+            raw_host.decode("ascii") if isinstance(raw_host, (bytes, bytearray)) else str(raw_host)
+        )
+        port = int(server.server_address[1])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -236,7 +240,9 @@ class TestLeanGovernanceValidators(unittest.TestCase):
         # allow_loopback=True libera apenas loopback; IMDS, RFC1918, userinfo e HTTP público seguem bloqueados
         cfg_loop = local_cc.ClusterConfig(base_url="http://127.0.0.1:8080/", allow_loopback=True)
         self.assertEqual(cfg_loop.base_url, "http://127.0.0.1:8080")
-        cfg_localhost = local_cc.ClusterConfig(base_url="http://localhost:8080/", allow_loopback=True)
+        cfg_localhost = local_cc.ClusterConfig(
+            base_url="http://localhost:8080/", allow_loopback=True
+        )
         self.assertEqual(cfg_localhost.base_url, "http://localhost:8080")
 
         for still_blocked in (
