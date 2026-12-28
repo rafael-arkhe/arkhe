@@ -1,4 +1,5 @@
 use crate::error::InferenceError;
+use crate::types::InferenceRequest;
 use crate::InferenceResult;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -390,6 +391,29 @@ pub fn verify_open_weight_bundle_on_load(
         )));
     }
     spec.verify_weights_file(path)
+}
+
+/// Verificação canônica em tempo de inferência (OW-G2) em complexidade **O(1)**.
+///
+/// Rejeita em modo fail-closed qualquer [`InferenceRequest`] com `tools` não vazio
+/// quando o [`OpenWeightBundleSpec`] restringe a interface ao modo consultivo
+/// (`AdvisoryOnly` ou `ReadOnlyQuery`).
+pub fn enforce_inference_request_agency(
+    bundle: &OpenWeightBundleSpec,
+    request: &InferenceRequest,
+) -> InferenceResult<()> {
+    if !request.tools.is_empty()
+        && !bundle
+            .allowed_interface
+            .permits(AgencyThreshold::GatedExecution)
+    {
+        return Err(InferenceError::AdvisoryOnlyViolation(format!(
+            "interface {:?} não permite envio de tools ({} ferramenta(s) solicitada(s)) em requisição de inferência",
+            bundle.allowed_interface,
+            request.tools.len()
+        )));
+    }
+    Ok(())
 }
 
 /// Registro de modelos disponíveis.

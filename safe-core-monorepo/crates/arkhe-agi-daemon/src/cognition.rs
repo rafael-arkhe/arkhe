@@ -130,14 +130,18 @@ pub fn default_rsi_registry_path() -> PathBuf {
 /// Configuração explícita do motor de inferência da camada cognitiva.
 ///
 /// Em produção, a resolução é estritamente fail-closed: exige a feature
-/// `mistralrs-backend` habilitada em tempo de compilação e um caminho de pesos
-/// existente em disco (`ARKHE_INFERENCE_MODEL_PATH`).
+/// `mistralrs-backend` habilitada em tempo de compilação e um manifesto de
+/// catálogo de modelos (`ARKHE_INFERENCE_REGISTRY_MANIFEST`) contendo uma
+/// entrada validada do [`arkhe_inference::ModelRegistry`] com
+/// [`arkhe_inference::OpenWeightBundleSpec`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InferenceEngineConfig {
     /// Identificador canônico do modelo (`familia/nome`).
     pub model_id: ModelId,
-    /// Caminho para o arquivo ou diretório de pesos do modelo em disco.
+    /// Caminho opcional para o arquivo ou diretório de pesos do modelo em disco.
     pub model_path: Option<PathBuf>,
+    /// Caminho para o manifesto JSON/TOML do [`arkhe_inference::ModelRegistry`].
+    pub registry_manifest_path: Option<PathBuf>,
 }
 
 impl InferenceEngineConfig {
@@ -170,7 +174,8 @@ impl InferenceEngineConfig {
     }
 
     /// Constrói a configuração a partir das variáveis de ambiente
-    /// `ARKHE_INFERENCE_MODEL_PATH` e `ARKHE_INFERENCE_MODEL_ID`.
+    /// `ARKHE_INFERENCE_REGISTRY_MANIFEST`, `ARKHE_INFERENCE_MODEL_PATH` e
+    /// `ARKHE_INFERENCE_MODEL_ID`.
     pub fn from_env() -> Result<Self, DaemonError> {
         let model_id = match std::env::var("ARKHE_INFERENCE_MODEL_ID") {
             Ok(raw) if !raw.trim().is_empty() => Self::parse_model_id(&raw)?,
@@ -179,17 +184,22 @@ impl InferenceEngineConfig {
         let model_path = std::env::var_os("ARKHE_INFERENCE_MODEL_PATH")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
+        let registry_manifest_path = std::env::var_os("ARKHE_INFERENCE_REGISTRY_MANIFEST")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
         Ok(Self {
             model_id,
             model_path,
+            registry_manifest_path,
         })
     }
 
-    /// Cria uma configuração sem pesos informados (falha fechado na resolução).
+    /// Cria uma configuração sem pesos nem manifesto informados (falha fechado na resolução).
     pub fn unconfigured() -> Self {
         Self {
             model_id: Self::default_model_id(),
             model_path: None,
+            registry_manifest_path: None,
         }
     }
 
@@ -198,6 +208,19 @@ impl InferenceEngineConfig {
         Self {
             model_id,
             model_path: Some(model_path.into()),
+            registry_manifest_path: None,
+        }
+    }
+
+    /// Cria uma configuração apontando para um manifesto JSON/TOML de [`arkhe_inference::ModelRegistry`].
+    pub fn with_registry_manifest(
+        model_id: ModelId,
+        registry_manifest_path: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            model_id,
+            model_path: None,
+            registry_manifest_path: Some(registry_manifest_path.into()),
         }
     }
 }
@@ -237,27 +260,10 @@ impl DaemonInferenceEngine {
     pub fn resolve(config: &InferenceEngineConfig) -> Result<Self, DaemonError> {
         #[cfg(feature = "mistralrs-backend")]
         {
-            let Some(path) = &config.model_path else {
-                return Err(DaemonError::Cognition(
-                    "motor de inferência real não configurado (fail-closed): informe --inference-model-path ou ARKHE_INFERENCE_MODEL_PATH com pesos válidos".to_string(),
-                ));
-            };
-            if path.as_os_str().is_empty() {
-                return Err(DaemonError::Cognition(
-                    "caminho de pesos do modelo não pode ser vazio (fail-closed)".to_string(),
-                ));
-            }
-            if !path.exists() {
-                return Err(DaemonError::Cognition(format!(
-                    "caminho de pesos do modelo não encontrado em disco (fail-closed): '{}'",
-                    path.display()
-                )));
-            }
-            let engine = arkhe_inference::mistralrs_backend::MistralRsEngine::new(
-                config.model_id.clone(),
-                path.to_string_lossy().into_owned(),
-            );
-            Ok(Self::MistralRs(engine))
+            let _ = config;
+            Err(DaemonError::Cognition(
+                "resolução via ModelRegistry ainda não implementada neste commit de contrato (fail-closed)".to_string(),
+            ))
         }
 
         #[cfg(not(feature = "mistralrs-backend"))]
