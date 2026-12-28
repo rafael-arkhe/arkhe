@@ -215,6 +215,7 @@ class MttrMetric:
     median_minutes: float | None
     p95_minutes: float | None
     mean_minutes: float | None
+    unrecovered_workflows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -291,7 +292,6 @@ DEPLOYMENT_FREQUENCY_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(
 LEAD_TIME_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(LeadTimeMetric)
 CHANGE_FAILURE_RATE_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ChangeFailureRateMetric)
 MTTR_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(MttrMetric)
-MTTR_OPTIONAL_KEYS: frozenset[str] = frozenset({"unrecovered_workflows"})
 CLASSIFIED_RUN_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(ClassifiedRunRecord)
 SUMMARY_ALLOWED_KEYS: frozenset[str] = frozenset({"repositories_count", "windows"})
 SUMMARY_WINDOW_ALLOWED_KEYS: frozenset[str] = frozenset(
@@ -515,7 +515,6 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                     _check_dataclass_keys(
                         mttr,
                         MTTR_ALLOWED_KEYS,
-                        optional=MTTR_OPTIONAL_KEYS,
                         context=f"{w_prefix}.mttr",
                         errors=errors,
                     )
@@ -535,13 +534,23 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                             errors.append(
                                 f"{w_prefix}.mttr.{key} deve ser None ou número finito >= 0."
                             )
-                    if "unrecovered_workflows" in mttr:
-                        unrecovered_wfs = mttr.get("unrecovered_workflows")
-                        if not isinstance(unrecovered_wfs, list) or not all(
-                            isinstance(wf, str) and bool(wf.strip()) for wf in unrecovered_wfs
-                        ):
+                    unrecovered_wfs = mttr.get("unrecovered_workflows")
+                    if not isinstance(unrecovered_wfs, list) or not all(
+                        isinstance(wf, str) and bool(wf.strip()) for wf in unrecovered_wfs
+                    ):
+                        errors.append(
+                            f"{w_prefix}.mttr.unrecovered_workflows deve ser lista de strings não vazias."
+                        )
+                    else:
+                        if unrecovered_wfs != sorted(set(unrecovered_wfs)):
                             errors.append(
-                                f"{w_prefix}.mttr.unrecovered_workflows deve ser lista de strings não vazias."
+                                f"{w_prefix}.mttr.unrecovered_workflows deve estar ordenado sem duplicatas."
+                            )
+                        unrec_count = mttr.get("unrecovered_incidents_count")
+                        if _is_strict_int(unrec_count) and len(unrecovered_wfs) != unrec_count:
+                            errors.append(
+                                f"{w_prefix}.mttr.unrecovered_workflows deve ter o mesmo tamanho "
+                                "que unrecovered_incidents_count."
                             )
 
         classified_runs = repo_entry.get("classified_runs")
@@ -842,7 +851,8 @@ def _compute_window_metrics(
         raw_failure_rate=raw_failure_rate,
     )
 
-    # 4. MTTR: apenas incidentes `code_regression` na branch principal particionados por workflow
+    # 4. MTTR: particionado por workflow na branch principal; apenas `code_regression`
+    # abre incidente e apenas `success` do mesmo workflow fecha o incidente.
     chronological_runs = sorted(
         runs_up_to_end,
         key=lambda item: (item[2], item[0].id),
@@ -851,7 +861,7 @@ def _compute_window_metrics(
     open_incidents_by_workflow: dict[str, datetime] = {}
 
     for run, cls, created_dt, updated_dt in chronological_runs:
-        workflow_key = run.name.strip() or f"workflow:{run.id}"
+        workflow_key = run.name.strip() or "<unnamed>"
         if cls == RunFailureClass.CODE_REGRESSION:
             if window_start <= created_dt <= window_end:
                 open_incidents_by_workflow.setdefault(workflow_key, updated_dt)
@@ -862,7 +872,8 @@ def _compute_window_metrics(
                 recovery_minutes.append(recovery)
         # `infra_failure`, `cancelled` e `other` nunca abrem nem fecham incidentes de MTTR.
 
-    unrecovered_incidents = len(open_incidents_by_workflow)
+    unrecovered_workflows = tuple(sorted(open_incidents_by_workflow.keys()))
+    unrecovered_incidents = len(unrecovered_workflows)
 
     incidents_count = len(recovery_minutes) + unrecovered_incidents
     mttr = MttrMetric(
@@ -876,6 +887,7 @@ def _compute_window_metrics(
             if recovery_minutes
             else None
         ),
+        unrecovered_workflows=unrecovered_workflows,
     )
 
     return WindowMetrics(
@@ -1026,24 +1038,38 @@ def render_markdown_summary(report: DoraReport) -> str:
             [
                 f"### Janela de {w_days} dias (`{key}`)",
                 "",
-                "| Repositório | Releases | Merges verdes | Entregas/dia | Lead Time p50 | Lead Time p95 | CFR (real) | Regressões | Falhas Infra | MTTR p50 |",
-                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+                "| Repositório | Releases | Merges verdes | Entregas/dia | Lead Time p50 | Lead Time p95 | CFR (real) | Regressões | Falhas Infra | MTTR p50 | Workflows degradados |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
             ]
         )
+        degraded_entries: list[str] = []
         for repo in report.repositories:
             win = repo.windows[key]
             df = win.deployment_frequency
             lt = win.lead_time
             cfr = win.change_failure_rate
             mttr = win.mttr
+            degraded_cell = (
+                ", ".join(f"`{wf}`" for wf in mttr.unrecovered_workflows)
+                if mttr.unrecovered_workflows
+                else "nenhum"
+            )
+            if mttr.unrecovered_workflows:
+                degraded_entries.append(
+                    f"- `{repo.repository}` (`{repo.default_branch}`): {degraded_cell}"
+                )
             lines.append(
                 f"| `{repo.repository}` | {df.releases_count} | {df.green_main_merges_count} | "
                 f"{df.deployments_per_day:.2f} | {_fmt_opt_minutes(lt.median_minutes)} | "
                 f"{_fmt_opt_minutes(lt.p95_minutes)} | {_fmt_opt_pct(cfr.rate)} | "
                 f"{cfr.code_regression_runs} | {cfr.infra_failure_runs} | "
-                f"{_fmt_opt_minutes(mttr.median_minutes)} |"
+                f"{_fmt_opt_minutes(mttr.median_minutes)} | {degraded_cell} |"
             )
         lines.append("")
+        if degraded_entries:
+            lines.append(f"**Workflows degradados na branch principal (`{key}`):**")
+            lines.extend(degraded_entries)
+            lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 
