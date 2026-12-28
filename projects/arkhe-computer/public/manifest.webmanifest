@@ -1,0 +1,18 @@
+{
+  "name": "Arkhe Computer",
+  "short_name": "Arkhe",
+  "description": "Portal oficial arkhe.computer: ecossistema verificável de IA constitucional, provas formais Lean 4, AGIEVM, PQC e RBB.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
