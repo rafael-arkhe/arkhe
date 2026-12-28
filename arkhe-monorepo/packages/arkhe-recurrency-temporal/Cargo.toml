@@ -10,6 +10,7 @@ arkhe-recurrency = { path = "../arkhe-recurrency" }
 nalgebra = { version = "0.32", features = ["serde-serialize"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true }
 tracing = "0.1"
 thiserror = "1"
 async-trait = "0.1"

@@ -40,6 +40,8 @@ const DEFAULT_WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const WEBHOOK_CLIENT_CACHE_CAPACITY: usize = 16;
 /// Time-to-live for cached `reqwest::Client` instances.
 const WEBHOOK_CLIENT_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Maximum response body size accepted from an iGuard webhook endpoint (64 KiB).
+pub const MAX_WEBHOOK_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// Configuration for iGuard webhook authentication and outbound SSRF protection.
 ///
@@ -329,7 +331,7 @@ impl WebhookClientCache {
         F: FnOnce(&WebhookClientKey) -> Result<reqwest::Client, RecurrencyError>,
     {
         {
-            let mut guard = self.lock_entries();
+            let mut guard = self.lock_entries()?;
             if let Some((inserted_at, client)) = guard.get(&key) {
                 if now.saturating_duration_since(*inserted_at) < self.ttl {
                     return Ok(client.clone());
@@ -340,7 +342,7 @@ impl WebhookClientCache {
 
         let client = build(&key)?;
 
-        let mut guard = self.lock_entries();
+        let mut guard = self.lock_entries()?;
         guard.retain(|_, (inserted_at, _)| now.saturating_duration_since(*inserted_at) < self.ttl);
 
         if let Some((_, existing)) = guard.get(&key) {
@@ -368,20 +370,38 @@ impl WebhookClientCache {
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.lock_entries().len()
+        self.lock_entries()
+            .expect("webhook client cache mutex poisoned in test")
+            .len()
     }
 
     fn lock_entries(
         &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<WebhookClientKey, (Instant, reqwest::Client)>> {
+    ) -> Result<
+        std::sync::MutexGuard<'_, HashMap<WebhookClientKey, (Instant, reqwest::Client)>>,
+        RecurrencyError,
+    > {
         match self.entries.lock() {
-            Ok(guard) => guard,
+            Ok(guard) => Ok(guard),
             Err(poisoned) => {
                 tracing::error!("iguard webhook client cache mutex poisoned; recovering");
-                poisoned.into_inner()
+                Ok(poisoned.into_inner())
             }
         }
     }
+}
+
+#[allow(dead_code)]
+async fn read_bounded_webhook_body(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, RecurrencyError> {
+    let _ = max_bytes;
+    response
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .map_err(|e| RecurrencyError::Transport(e.to_string()))
 }
 
 fn build_webhook_client(key: &WebhookClientKey) -> Result<reqwest::Client, RecurrencyError> {
@@ -841,7 +861,10 @@ mod tests {
             .await
             .expect("bind");
         let url = format!("http://{}/iguard", listener.addr());
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test client");
 
         // Missing Authorization header (even with malformed JSON -> auth runs before JSON parsing).
         let missing = client
@@ -1350,5 +1373,212 @@ mod tests {
         assert!(matches!(err, RecurrencyError::Transport(msg) if msg.contains("302")));
 
         handle.abort();
+    }
+
+    struct EnvProxyGuard {
+        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvProxyGuard {
+        fn set(proxy_url: &str) -> Self {
+            const KEYS: [&str; 8] = [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+            ];
+            let saved = KEYS
+                .iter()
+                .map(|&key| (key, std::env::var_os(key)))
+                .collect();
+            for key in [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+            ] {
+                std::env::set_var(key, proxy_url);
+            }
+            for key in ["NO_PROXY", "no_proxy"] {
+                std::env::remove_var(key);
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvProxyGuard {
+        fn drop(&mut self) {
+            for (key, value) in &self.saved {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn notify_webhook_ignores_env_proxy_and_enforces_bounded_body() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy captor");
+        let proxy_addr = proxy_listener.local_addr().expect("proxy addr");
+        let proxy_hits_task = proxy_hits.clone();
+        let proxy_handle = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = proxy_listener.accept().await {
+                proxy_hits_task.fetch_add(1, Ordering::SeqCst);
+                let _ = socket
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let _env_guard = EnvProxyGuard::set(&format!("http://{proxy_addr}"));
+
+        let config = loopback_config("proxy-test-secret");
+        let listener = IguardWebhookListener::bind("127.0.0.1:0".parse().unwrap(), config.clone())
+            .await
+            .expect("bind iguard listener");
+        let d = Arc::new(TemporalStateDaemon::new(ArousalRegime::Alert));
+        let k = MissionSafetyKernel::new(d);
+
+        // 1. Valid loopback target must succeed directly without touching HTTP_PROXY.
+        let valid_url = format!("http://{}/iguard", listener.addr());
+        let resp = k
+            .notify_webhook(&valid_url, sample_alert(), &config)
+            .await
+            .expect("valid webhook must ignore HTTP_PROXY and succeed");
+        assert!(resp.accepted);
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "build_webhook_client must ignore HTTP_PROXY/HTTPS_PROXY/ALL_PROXY"
+        );
+
+        // 2. Blocked SSRF target must fail in SsrfSafeDnsResolver without touching HTTP_PROXY.
+        let strict_config = IguardWebhookConfig::new("proxy-test-secret").expect("valid secret");
+        let ssrf_err = k
+            .notify_webhook("https://localhost/iguard", sample_alert(), &strict_config)
+            .await
+            .expect_err("localhost must remain blocked under PublicOnly");
+        assert!(matches!(ssrf_err, RecurrencyError::Transport(_)));
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "SSRF-blocked request must never reach env proxy"
+        );
+
+        // 3. Oversized Content-Length response (> MAX_WEBHOOK_RESPONSE_BYTES) must fail closed.
+        let oversized_json = format!(
+            "{{\"accepted\":true,\"confidence\":1.0,\"regime\":\"Coma\"{}{}",
+            " ".repeat(MAX_WEBHOOK_RESPONSE_BYTES + 1024),
+            "}"
+        );
+        let oversized_body = oversized_json.clone();
+        let oversized_app = Router::new().route(
+            "/oversized",
+            post(move || {
+                let body = oversized_body.clone();
+                async move {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        body,
+                    )
+                }
+            }),
+        );
+        let oversized_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind oversized server");
+        let oversized_addr = oversized_listener.local_addr().expect("oversized addr");
+        let oversized_handle = tokio::spawn(async move {
+            let _ = axum::serve(oversized_listener, oversized_app).await;
+        });
+
+        let oversized_url = format!("http://{oversized_addr}/oversized");
+        let err = k
+            .notify_webhook(&oversized_url, sample_alert(), &config)
+            .await
+            .expect_err("oversized Content-Length webhook body must fail closed");
+        assert!(
+            matches!(err, RecurrencyError::Transport(ref msg) if msg.contains("limit") || msg.contains("exceeds")),
+            "expected bounded body Transport error, got: {err:?}"
+        );
+
+        // 4. Oversized chunked response (no Content-Length) must also fail closed.
+        let chunked_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind chunked server");
+        let chunked_addr = chunked_listener.local_addr().expect("chunked addr");
+        let chunked_payload = oversized_json.into_bytes();
+        let chunked_handle = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = chunked_listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = socket.read(&mut req_buf).await;
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n",
+                    )
+                    .await;
+                for chunk in chunked_payload.chunks(8192) {
+                    let header = format!("{:x}\r\n", chunk.len());
+                    if socket.write_all(header.as_bytes()).await.is_err()
+                        || socket.write_all(chunk).await.is_err()
+                        || socket.write_all(b"\r\n").await.is_err()
+                    {
+                        break;
+                    }
+                }
+                let _ = socket.write_all(b"0\r\n\r\n").await;
+            }
+        });
+
+        let chunked_url = format!("http://{chunked_addr}/chunked");
+        let chunked_err = k
+            .notify_webhook(&chunked_url, sample_alert(), &config)
+            .await
+            .expect_err("oversized chunked webhook body must fail closed");
+        assert!(
+            matches!(chunked_err, RecurrencyError::Transport(ref msg) if msg.contains("limit") || msg.contains("exceeds")),
+            "expected bounded chunked body Transport error, got: {chunked_err:?}"
+        );
+
+        chunked_handle.abort();
+        oversized_handle.abort();
+        proxy_handle.abort();
+    }
+
+    #[test]
+    fn webhook_client_cache_fails_closed_on_poisoned_mutex() {
+        let cache = Arc::new(WebhookClientCache::new());
+        let cache_for_panic = cache.clone();
+        let join = std::thread::spawn(move || {
+            let _guard = cache_for_panic.entries.lock().expect("lock before poison");
+            panic!("intentional poison for fail-closed test");
+        });
+        assert!(join.join().is_err(), "poisoning thread must panic");
+
+        let key = WebhookClientKey {
+            policy: DnsAccessPolicy::PublicOnly,
+            connect_timeout: Duration::from_secs(5),
+        };
+        let err = cache
+            .get_or_try_insert(key, build_webhook_client)
+            .expect_err("poisoned webhook client cache mutex must fail closed");
+        assert!(
+            matches!(err, RecurrencyError::Transport(ref msg) if msg.contains("FAIL_CLOSED") && msg.contains("poisoned")),
+            "expected FAIL_CLOSED poisoned Transport error, got: {err:?}"
+        );
     }
 }

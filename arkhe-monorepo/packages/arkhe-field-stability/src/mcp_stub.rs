@@ -391,4 +391,101 @@ mod tests {
             "esperado McpError::ResponseTooLarge, obtido: {handover_err:?}"
         );
     }
+
+    struct EnvProxyGuard {
+        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvProxyGuard {
+        fn set(proxy_url: &str) -> Self {
+            const KEYS: [&str; 8] = [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+            ];
+            let saved = KEYS
+                .iter()
+                .map(|&key| (key, std::env::var_os(key)))
+                .collect();
+            for key in [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+            ] {
+                std::env::set_var(key, proxy_url);
+            }
+            for key in ["NO_PROXY", "no_proxy"] {
+                std::env::remove_var(key);
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvProxyGuard {
+        fn drop(&mut self) {
+            for (key, value) in &self.saved {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_mcp_client_ignores_env_proxy() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::AsyncWriteExt;
+
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy captor");
+        let proxy_addr = proxy_listener.local_addr().expect("proxy addr");
+        let proxy_hits_task = proxy_hits.clone();
+        let proxy_handle = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = proxy_listener.accept().await {
+                proxy_hits_task.fetch_add(1, Ordering::SeqCst);
+                let _ = socket
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let _env_guard = EnvProxyGuard::set(&format!("http://{proxy_addr}"));
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/quality"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(QualityReport {
+                overall: 0.92,
+                stability: 0.88,
+                success_rate: 0.96,
+            }))
+            .mount(&mock_server)
+            .await;
+
+        let client = McpClient::try_new(&mock_server.uri()).expect("cliente MCP válido");
+        let report = client
+            .get_quality()
+            .await
+            .expect("McpClient deve ignorar HTTP_PROXY e alcançar o servidor diretamente");
+        assert_eq!(report.overall, 0.92);
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "McpClient::try_new deve configurar .no_proxy() e nunca encaminhar para proxy de ambiente"
+        );
+
+        proxy_handle.abort();
+    }
 }
