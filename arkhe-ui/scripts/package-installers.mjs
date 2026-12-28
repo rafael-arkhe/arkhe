@@ -23,45 +23,59 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  closeSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { createDeterministicTarGz } from './package-wasm-artifact.mjs';
 import {
+  assertSafeArtifactFileName,
   classifyArtifact,
   classifyReleaseArtifact,
   getArtifactExtension,
   getNormalizedExtension,
   INTERFACE_FAMILIES,
+  MAGIC_PREFIXES_BY_EXT,
+  MAX_MAGIC_PREFIX_BYTES,
   normalizeExtension,
   normalizeRequiredTargets,
+  parseStrictJsonObject,
   RELEASE_MANIFEST_SCHEMA_VERSION,
   RELEASE_TARGETS,
   SUPPORTED_EXTENSIONS,
   TARGET_SPECS,
   UNIFIED_MANIFEST_SCHEMA,
+  validateArtifactMagicBytes,
   validateUnifiedManifestContract,
   validateUnifiedReleaseManifest,
   WEB_UI_ARCHIVE_PREFIX,
 } from './release-manifest-contract.mjs';
 
 export {
+  assertSafeArtifactFileName,
   classifyArtifact,
   classifyReleaseArtifact,
   getArtifactExtension,
   getNormalizedExtension,
   INTERFACE_FAMILIES,
+  MAGIC_PREFIXES_BY_EXT,
+  MAX_MAGIC_PREFIX_BYTES,
+  parseStrictJsonObject,
   RELEASE_MANIFEST_SCHEMA_VERSION,
   RELEASE_TARGETS,
   SUPPORTED_EXTENSIONS,
   TARGET_SPECS,
   UNIFIED_MANIFEST_SCHEMA,
+  validateArtifactMagicBytes,
   validateUnifiedManifestContract,
   validateUnifiedReleaseManifest,
 };
@@ -251,17 +265,35 @@ export function packageWebUiBundle({ webUiDir, outDir, version }) {
   return bundlePath;
 }
 
+const SECRET_FILE_PATTERNS = [
+  /^\.env(?:\..+)?$/i,
+  /\.(?:pem|key|pfx|p12|keystore|jks|kdbx|p8)$/i,
+  /^(?:id_rsa|id_ed25519|id_ecdsa|credentials\.json|secrets?\..+)$/i,
+];
+
+function isForbiddenSecretFileName(fileName) {
+  return SECRET_FILE_PATTERNS.some((pattern) => pattern.test(fileName));
+}
+
+function readFileHeaderBytes(filePath, maxBytes = MAX_MAGIC_PREFIX_BYTES) {
+  const fd = openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const bytesRead = readSync(fd, buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function buildSmokeTests(artifacts, outDir) {
   const countsByFamily = new Map();
   for (const item of artifacts) {
     const filePath = path.join(outDir, item.file);
-    const buf = readFileSync(filePath);
-    if (buf.length === 0) {
+    if (statSync(filePath).size === 0) {
       throw new Error(`Smoke test falhou: artefato vazio (${item.file}).`);
     }
-    if (item.extension === '.tar.gz' && !(buf[0] === 0x1f && buf[1] === 0x8b)) {
-      throw new Error(`Smoke test falhou: cabeçalho gzip inválido em ${item.file}.`);
-    }
+    validateArtifactMagicBytes(item.file, readFileHeaderBytes(filePath));
     countsByFamily.set(item.family, (countsByFamily.get(item.family) ?? 0) + 1);
   }
 
@@ -389,8 +421,13 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
     : (optionsOrTargets ?? {});
   const { requireTargets = [], requireFamilies = [], requireSmokeTests = false } = options;
 
-  const jsonPath = path.join(targetDir, 'SHA256SUMS.json');
-  const sumsPath = path.join(targetDir, 'SHA256SUMS');
+  if (!existsSync(targetDir) || !statSync(targetDir).isDirectory()) {
+    throw new Error(`Diretório de release ausente ou inválido: ${targetDir}`);
+  }
+
+  const resolvedTargetDir = path.resolve(targetDir);
+  const jsonPath = path.join(resolvedTargetDir, 'SHA256SUMS.json');
+  const sumsPath = path.join(resolvedTargetDir, 'SHA256SUMS');
 
   if (!existsSync(jsonPath)) {
     throw new Error(`Manifesto ausente: ${jsonPath}`);
@@ -399,7 +436,16 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
     throw new Error(`Arquivo de checksums ausente: ${sumsPath}`);
   }
 
-  const manifest = JSON.parse(readFileSync(jsonPath, 'utf8'));
+  const jsonStat = lstatSync(jsonPath);
+  if (jsonStat.isSymbolicLink() || !jsonStat.isFile()) {
+    throw new Error('Symlink ou entrada inválida não permitida em SHA256SUMS.json.');
+  }
+  const sumsStat = lstatSync(sumsPath);
+  if (sumsStat.isSymbolicLink() || !sumsStat.isFile()) {
+    throw new Error('Symlink ou entrada inválida não permitida em SHA256SUMS.');
+  }
+
+  const manifest = parseStrictJsonObject(readFileSync(jsonPath, 'utf8'), 'SHA256SUMS.json');
   validateUnifiedManifestContract(manifest, {
     requireExtensions,
     requireFamilies,
@@ -410,11 +456,22 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
   const expectedByFile = new Map();
 
   for (const entry of manifest.artifacts) {
-    const filePath = path.join(targetDir, entry.file);
+    assertSafeArtifactFileName(entry.file);
+    const filePath = path.resolve(resolvedTargetDir, entry.file);
+    if (path.dirname(filePath) !== resolvedTargetDir) {
+      throw new Error(`Caminho inválido (path traversal não permitido) para ${entry.file}.`);
+    }
     if (!existsSync(filePath)) {
       throw new Error(`Artefato listado não encontrado: ${entry.file}`);
     }
-    const actualBytes = statSync(filePath).size;
+    const fileStat = lstatSync(filePath);
+    if (fileStat.isSymbolicLink()) {
+      throw new Error(`Symlink não permitido no diretório de release: ${entry.file}`);
+    }
+    if (!fileStat.isFile()) {
+      throw new Error(`Artefato listado não é arquivo regular: ${entry.file}`);
+    }
+    const actualBytes = fileStat.size;
     if (actualBytes !== entry.bytes) {
       throw new Error(
         `Tamanho divergente para ${entry.file}: esperado ${entry.bytes}, obtido ${actualBytes}`,
@@ -426,9 +483,36 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
         `SHA-256 divergente para ${entry.file}: esperado ${entry.sha256}, obtido ${actualSha}`,
       );
     }
+    validateArtifactMagicBytes(entry.file, readFileHeaderBytes(filePath));
     expectedByFile.set(entry.file, entry.sha256);
   }
   expectedByFile.set('SHA256SUMS.json', sha256FileHex(jsonPath));
+
+  const allowedFiles = new Set(['SHA256SUMS', 'SHA256SUMS.json', ...expectedByFile.keys()]);
+  const dirEntries = readdirSync(resolvedTargetDir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  for (const dirEntry of dirEntries) {
+    const entryPath = path.join(resolvedTargetDir, dirEntry.name);
+    if (dirEntry.isSymbolicLink() || lstatSync(entryPath).isSymbolicLink()) {
+      throw new Error(`Symlink não permitido no diretório de release: ${dirEntry.name}`);
+    }
+    if (isForbiddenSecretFileName(dirEntry.name)) {
+      throw new Error(
+        `Arquivo sensível/segredo não permitido no diretório de release: ${dirEntry.name}`,
+      );
+    }
+    if (!dirEntry.isFile()) {
+      throw new Error(
+        `Entrada inesperada (não é arquivo regular) no diretório de release: ${dirEntry.name}`,
+      );
+    }
+    if (!allowedFiles.has(dirEntry.name)) {
+      throw new Error(
+        `Arquivo extra não listado no manifesto detectado no diretório de release: ${dirEntry.name}`,
+      );
+    }
+  }
 
   const sumsLines = readFileSync(sumsPath, 'utf8')
     .split(/\r?\n/)
@@ -441,15 +525,26 @@ export function verifyManifestDir(targetDir, requireExtensions = [], optionsOrTa
     );
   }
 
+  const seenSumsFiles = new Set();
   for (const line of sumsLines) {
     const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
     if (!match) {
       throw new Error(`Linha inválida em SHA256SUMS: ${line}`);
     }
     const [, sha, fileName] = match;
-    if (expectedByFile.get(fileName) !== sha) {
+    if (seenSumsFiles.has(fileName)) {
+      throw new Error(`Arquivo duplicado em SHA256SUMS: ${fileName}`);
+    }
+    if (!expectedByFile.has(fileName) || expectedByFile.get(fileName) !== sha) {
       throw new Error(`Divergência em SHA256SUMS para ${fileName}.`);
     }
+    seenSumsFiles.add(fileName);
+  }
+
+  if (seenSumsFiles.size !== expectedByFile.size) {
+    throw new Error(
+      `SHA256SUMS cobriu ${seenSumsFiles.size} arquivo(s) único(s), esperado ${expectedByFile.size}.`,
+    );
   }
 
   return manifest;

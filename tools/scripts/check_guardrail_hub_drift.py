@@ -35,6 +35,7 @@ HUB_REF_RE = re.compile(r"^\s*hub_ref\s*:\s*([^#\n]+)")
 VALIDATE_CI_PARITY_RE = re.compile(r"^\s*validate_ci_parity\s*:\s*([^#\n]+)")
 
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "guardrail-hub-manifest.json"
+DORA_WORKFLOW_PATH = ".github/workflows/dora-metrics.yml"
 DEFAULT_HUB_PATHS: tuple[str, ...] = (
     ".github/workflows/reusable-guardrail-audit.yml",
     "tools/scripts/audit_guardrails.py",
@@ -162,6 +163,72 @@ def _resolve_required_hub_sha(
     if SHA40_RE.match(sha):
         return sha, True
     return hub_sha, False
+
+
+def _extract_uses_sha(text: str, reusable_workflow: str) -> tuple[str | None, int]:
+    """Extract `(uses_ref, line_no)` for `reusable_workflow` from a workflow YAML string."""
+    for idx, line in enumerate(text.splitlines(), start=1):
+        uses_match = USES_RE.match(line)
+        if uses_match and uses_match.group(1) == reusable_workflow:
+            return _strip_scalar(uses_match.group(2)), idx
+    return None, 1
+
+
+def _is_git_ancestor(repo_root: Path, ancestor_sha: str, descendant_sha: str) -> bool:
+    """Return True when `ancestor_sha` is an ancestor of `descendant_sha` in `repo_root`."""
+    if ancestor_sha == descendant_sha:
+        return True
+    proc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor_sha, descendant_sha],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def audit_dora_min_supported_sha(
+    dora_pins_by_repo: dict[str, str],
+    min_supported_sha: str,
+    hub_repo_root: Path | None = None,
+    workflow_path: str = DORA_WORKFLOW_PATH,
+    pin_lines: dict[str, int] | None = None,
+) -> list[DriftFinding]:
+    """Audit extracted `repo -> pinned_sha` DORA pins against `min_supported_dora_hub_sha` in O(R).
+
+    Fails closed whenever a satellite pin is older than `min_supported_sha` (or is not a
+    descendant in local git history), regardless of `max_lag_commits`.
+    """
+    if not SHA40_RE.match(min_supported_sha):
+        raise ValueError(
+            f"Invalid min_supported_dora_hub_sha '{min_supported_sha}': expected 40-char hex SHA."
+        )
+
+    findings: list[DriftFinding] = []
+    for repo, pinned_sha in sorted(dora_pins_by_repo.items()):
+        if not SHA40_RE.match(pinned_sha):
+            continue
+        if pinned_sha == min_supported_sha:
+            continue
+        if hub_repo_root is not None and _is_git_ancestor(
+            hub_repo_root, min_supported_sha, pinned_sha
+        ):
+            continue
+        line_no = (pin_lines or {}).get(repo, 1)
+        findings.append(
+            DriftFinding(
+                repo=repo,
+                category="dora-below-min-sha",
+                file=workflow_path,
+                line=line_no,
+                message=(
+                    f"Repository '{repo}' pins DORA collector to '{pinned_sha}', "
+                    f"which is below min_supported_dora_hub_sha '{min_supported_sha}'."
+                ),
+            )
+        )
+    return findings
 
 
 def _commit_lag(
@@ -787,6 +854,17 @@ def main(argv: list[str] | None = None) -> int:
         else int(manifest.get("max_lag_commits", 0))
     )
 
+    raw_min_dora = manifest.get("min_supported_dora_hub_sha")
+    min_supported_dora_sha: str | None = None
+    if raw_min_dora is not None:
+        min_supported_dora_sha = str(raw_min_dora).strip()
+        if not SHA40_RE.match(min_supported_dora_sha):
+            print(
+                f"::error::Invalid min_supported_dora_hub_sha '{min_supported_dora_sha}': "
+                "expected 40-char hex SHA."
+            )
+            return 1
+
     if args.hub_sha:
         hub_sha = args.hub_sha.strip()
         if not SHA40_RE.match(hub_sha):
@@ -816,6 +894,8 @@ def main(argv: list[str] | None = None) -> int:
     findings: list[DriftFinding] = []
     checked_repos: list[str] = []
     synced_files: list[dict[str, str]] = []
+    dora_pins_by_repo: dict[str, str] = {}
+    dora_pin_lines: dict[str, int] = {}
 
     for repo_entry in selected_repos:
         repo_full = repo_entry["repo"]
@@ -845,8 +925,26 @@ def main(argv: list[str] | None = None) -> int:
                         ref_input=spec.ref_input,
                         check_ci_parity=spec.check_ci_parity,
                     )
+                    if wf_path == DORA_WORKFLOW_PATH and min_supported_dora_sha is not None:
+                        pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
+                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                            pre_findings.extend(
+                                audit_dora_min_supported_sha(
+                                    {repo_full: pre_sha},
+                                    min_supported_dora_sha,
+                                    hub_repo_root=hub_repo_root,
+                                    workflow_path=wf_path,
+                                    pin_lines={repo_full: pre_line},
+                                )
+                            )
                     needs_pin_sync = any(
-                        f.category in {"hub-sha-drift", "non-sha-pin", "hub-ref-mismatch"}
+                        f.category
+                        in {
+                            "hub-sha-drift",
+                            "non-sha-pin",
+                            "hub-ref-mismatch",
+                            "dora-below-min-sha",
+                        }
                         for f in pre_findings
                     )
                     if needs_pin_sync:
@@ -890,6 +988,11 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             cached_workflows[wf_path] = text
+            if wf_path == DORA_WORKFLOW_PATH:
+                dora_uses_sha, dora_uses_line = _extract_uses_sha(text, spec.reusable_workflow)
+                if dora_uses_sha is not None and SHA40_RE.match(dora_uses_sha):
+                    dora_pins_by_repo[repo_full] = dora_uses_sha
+                    dora_pin_lines[repo_full] = dora_uses_line
             findings.extend(
                 inspect_workflow_text(
                     repo=repo_full,
@@ -935,9 +1038,22 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
 
+    if min_supported_dora_sha is not None and dora_pins_by_repo:
+        findings.extend(
+            audit_dora_min_supported_sha(
+                dora_pins_by_repo,
+                min_supported_dora_sha,
+                hub_repo_root=hub_repo_root,
+                workflow_path=DORA_WORKFLOW_PATH,
+                pin_lines=dora_pin_lines,
+            )
+        )
+
     report = {
         "hub_sha": hub_sha,
         "required_hub_sha": required_hub_sha,
+        "min_supported_dora_hub_sha": min_supported_dora_sha,
+        "dora_pins_by_repo": dora_pins_by_repo,
         "hub_paths": combined_hub_paths,
         "workflows": [
             {

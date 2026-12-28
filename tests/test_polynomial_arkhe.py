@@ -152,6 +152,7 @@ def test_build_canonical_polynomial_does_not_mutate_global_rng():
 
     # Determinismo preservado para o mesmo seed
     pa2 = build_canonical_polynomial(max_substrate=20, cross_link_density=0.2, seed=42)
+    assert np.array_equal(pa1.A, pa2.A)
     assert np.array_equal(pa1.eigenvalues, pa2.eigenvalues)
 
 

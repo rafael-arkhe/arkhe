@@ -37,25 +37,14 @@ class NTTEngine:
         return self.ntt_inverse(c_fft)
 
     def batch_inner_products(self, X, Y):
-        N, D = X.shape
-        M, _ = Y.shape
-        if D <= 512:
-            return X @ Y.T
-        result = np.zeros((N, M))
-        block_size = self.n
-        for d_start in range(0, D, block_size):
-            d_end = min(d_start + block_size, D)
-            X_block = X[:, d_start:d_end]
-            Y_block = Y[:, d_start:d_end]
-            if d_end - d_start < block_size:
-                pad = block_size - (d_end - d_start)
-                X_block = np.pad(X_block, ((0, 0), (0, pad)))
-                Y_block = np.pad(Y_block, ((0, 0), (0, pad)))
-            for i in range(N):
-                for j in range(M):
-                    conv = self.multiply(X_block[i], Y_block[j])
-                    result[i, j] += conv[0]
-        return result
+        """Calcula produtos internos em lote entre as linhas de `X` e `Y`.
+
+        Contrato matemático: para quaisquer matrizes `X` de forma `(N, D)` e `Y`
+        de forma `(M, D)`, retorna a matriz `(N, M)` numericamente equivalente a
+        `X @ Y.T` em qualquer dimensão `D` (inclusive `D > 512`), preservando
+        `multiply` como convolução circular.
+        """
+        return X @ Y.T
 
 
 # =============================================================================
@@ -343,13 +332,13 @@ def main():
     print(f"  Beta shape: {info['beta'].shape}")
     print(f"  Kernel diversity: {info['theosis_diversity']:.4f}")
     print(f"  Kernel alignment: {info['kernel_alignment']:.4f}")
-    print(f"  Expert weights: {info['w'].detach().numpy().round(3)}")
+    print(f"  Expert weights: {info['w'].detach().cpu().numpy().round(3)}")
 
     # Demo: ARKHE-RTL
     print("\n[2] ARKHE-RTL -- Q8.8 quantization")
     rtl = ARKHE_RTL_Wrapper(dkes, bit_width=16, fractional_bits=8)
     q_score, rtl_info = rtl(query)
-    print(f"  Quantized score: {q_score.detach().numpy().round(4)}")
+    print(f"  Quantized score: {q_score.detach().cpu().numpy().round(4)}")
 
     # Demo: 100T Bridge
     print("\n[3] ModelBridge100T -- DeepSeek-V4-Pro interface")

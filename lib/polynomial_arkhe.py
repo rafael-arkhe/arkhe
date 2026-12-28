@@ -64,11 +64,14 @@ class PolynomialArkhe:
         self.eigenvalues = np.linalg.eigvalsh(self.A)
         self.eigenvalues.sort()
 
-        # Mapeamento invariante à permutação: IDs ordenados -> autovalores ordenados
-        sorted_ids = sorted(self.ids)
+        # Parear cada substrato ao autovalor correspondente à ordem da diagonal (ID como desempate),
+        # preservando invariância sob permutação P A P^T
+        sorted_indices = sorted(
+            range(self.N),
+            key=lambda i: (float(self.A[i, i]), self.ids[i]),
+        )
         self._id_to_eigenvalue: dict[int, float] = {
-            substrate_id: float(ev)
-            for substrate_id, ev in zip(sorted_ids, self.eigenvalues, strict=True)
+            self.ids[idx]: float(self.eigenvalues[rank]) for rank, idx in enumerate(sorted_indices)
         }
 
         # Expansão monomial calculada sob demanda em Decimal para evitar ±inf em float64
@@ -138,13 +141,14 @@ class PolynomialArkhe:
                     terms.append(f"{formatted}·x")
                 else:
                     terms.append(f"{formatted}·x^{i}")
+        if not terms:
+            return "0 = 0"
         return " + ".join(terms) + " = 0"
 
     def factored_form(self, limit: int | None = None) -> str:
         """Return the factored form of the polynomial."""
         if limit is not None and limit < 0:
             raise ValueError("limit deve ser >= 0")
-
         eigenvalues = self.eigenvalues if limit is None else self.eigenvalues[:limit]
         factors = []
         for ev in eigenvalues:

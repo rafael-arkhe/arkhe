@@ -584,14 +584,17 @@ dependencies = [
 [[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
- "arkhe-mmr 0.3.0 (git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc)",
+ "arkhe-mmr",
  "async-trait",
  "blake3",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -736,7 +739,7 @@ dependencies = [
 name = "arkhe-evidence-verify"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr 0.3.0",
+ "arkhe-mmr",
  "arkhe-pqc-core",
  "arkhe-tee",
  "blake3",
@@ -984,7 +987,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=230d672c33345c74e6629334532247ffc350f3b6#230d672c33345c74e6629334532247ffc350f3b6"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 
 [[package]]
 name = "arkhe-lean-bridge"
@@ -1058,16 +1061,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "arkhe-mmr"
-version = "0.3.0"
-source = "git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc#19278761d4f84f319fc48601d936894675e31edc"
-dependencies = [
- "blake3",
- "hex",
- "serde",
 ]
 
 [[package]]
@@ -1352,7 +1345,7 @@ dependencies = [
 [[package]]
 name = "arkhe-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
  "arkhe-core",
  "arkhe-telemetry",
@@ -1442,7 +1435,7 @@ name = "arkhe-safe-verify-wasm"
 version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
- "arkhe-mmr 0.3.0",
+ "arkhe-mmr",
  "arkhe-pqc-core",
  "arkhe-verify-primitives",
  "base64 0.22.1",
@@ -1581,7 +1574,7 @@ dependencies = [
 [[package]]
 name = "arkhe-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=233faf80c5cb27573519b7e07a8a6c13c92377ca#233faf80c5cb27573519b7e07a8a6c13c92377ca"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=d792d8093628cef84e9e736d8f5b7ddffd7f0ed8#d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -1701,7 +1694,7 @@ dependencies = [
 name = "arkhe-verify-primitives"
 version = "0.2.0"
 dependencies = [
- "arkhe-mmr 0.3.0",
+ "arkhe-mmr",
  "arkhe-pqc-core",
  "blake3",
  "ed25519-dalek",
