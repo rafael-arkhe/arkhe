@@ -196,7 +196,11 @@ export type UsfViewId =
   | 'conformance'
   | 'xcf-review'
   | 'trust-identity'
-  | 'ipc-rpc';
+  | 'ipc-rpc'
+  | 'agi-cognition'
+  | 'agi-execution'
+  | 'agi-evaluation'
+  | 'agi-governance';
 
 export type UsfLabFamily = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
@@ -666,6 +670,34 @@ export const USF_VIEWS: readonly UsfViewMeta[] = [
     label: 'Protocolo IPC/RPC (USF-RPC/1)',
     shortLabel: '9. Protocolo RPC/1',
     specRef: 'RPC-001..016 · 8 Etapas',
+  },
+  {
+    id: 'agi-cognition',
+    index: 10,
+    label: 'AGI · Cognição & Memória',
+    shortLabel: '10. Cognição & Memória',
+    specRef: 'ASM B1–B7 · Dream-RSI · ACAL',
+  },
+  {
+    id: 'agi-execution',
+    index: 11,
+    label: 'AGI · Execução & Contenção Fail-Closed',
+    shortLabel: '11. Execução & Contenção',
+    specRef: 'G1–G4 · SafetyPlane · Kill-Switch',
+  },
+  {
+    id: 'agi-evaluation',
+    index: 12,
+    label: 'AGI · Avaliação F1–F6 & Provas Formais',
+    shortLabel: '12. Avaliação & Provas',
+    specRef: 'AGI-DEF-01 · Lean 4 · WASM',
+  },
+  {
+    id: 'agi-governance',
+    index: 13,
+    label: 'AGI · Governança ASI L7–L10 & Federação',
+    shortLabel: '13. Governança ASI & Juno',
+    specRef: 'ModelRegistry · AGIEVM · Seam S6–S7',
   },
 ];
 

@@ -5,6 +5,10 @@ import {
   DigestField,
   EpistemicTauBadge,
   registerArkheElements,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
@@ -12,6 +16,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  Brain,
   CheckCircle2,
   Copy,
   Download,
@@ -19,10 +24,12 @@ import {
   FileCode2,
   GitBranch,
   KeyRound,
+  Landmark,
   Layers,
   Link2,
   Network,
   Play,
+  Scale,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -38,7 +45,7 @@ import {
   useState,
 } from 'react';
 import { cn } from '../lib/cn';
-import { downloadTextFile } from './browser-io';
+import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { DOCS_URLS } from './docs-links';
 import { EmptyTableRow, useClipboardFeedback } from './usf-studio-feedback';
 import {
@@ -111,6 +118,8 @@ import {
   type UsfXcfSeverity,
   validateUsfRpcEnvelopeContract,
 } from './usf-studio-model';
+import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
+import { isUsfAgiViewId } from './usf-agi-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 import type { VerifierMode } from './verifier-mode';
 
@@ -125,6 +134,10 @@ export interface UsfStudioViewProps {
   acMatrixTelemetryOverride?: unknown;
   /** Timestamp UTC opcional (`nowUtc`) para avaliação determinística de TTL da telemetria viva. */
   telemetryNowUtcOverride?: string;
+  /** Snapshot externo opcional da AGI (`UsfAgiSnapshotV1`) validado em modo fail-closed. */
+  agiSnapshotOverride?: unknown;
+  /** Timestamp UTC opcional (`nowUtc`) para avaliação determinística de TTL do snapshot AGI. */
+  agiNowUtcOverride?: string;
 }
 
 interface UsfModalProps {
@@ -228,6 +241,14 @@ function getViewIcon(id: UsfViewId) {
       return <KeyRound size={15} aria-hidden="true" />;
     case 'ipc-rpc':
       return <Network size={15} aria-hidden="true" />;
+    case 'agi-cognition':
+      return <Brain size={15} aria-hidden="true" />;
+    case 'agi-execution':
+      return <ShieldAlert size={15} aria-hidden="true" />;
+    case 'agi-evaluation':
+      return <Scale size={15} aria-hidden="true" />;
+    case 'agi-governance':
+      return <Landmark size={15} aria-hidden="true" />;
   }
 }
 
@@ -237,6 +258,8 @@ export function UsfStudioView({
   auditBundleOverride,
   acMatrixTelemetryOverride,
   telemetryNowUtcOverride,
+  agiSnapshotOverride,
+  agiNowUtcOverride,
 }: UsfStudioViewProps = {}) {
   const { announce } = useLiveAnnouncer();
   const { catalog } = useLocale();
@@ -1312,6 +1335,13 @@ export function UsfStudioView({
 
         {/* Área principal da visão ativa */}
         <div className="usf-stage">
+          {isUsfAgiViewId(activeView) && (
+            <UsfAgiStudioPanel
+              activeView={activeView}
+              agiSnapshotOverride={agiSnapshotOverride}
+              agiNowUtcOverride={agiNowUtcOverride}
+            />
+          )}
           {/* ================================================================
               1. UNIFIED STUDIO WORKSPACE (25 LABORATÓRIOS A–F)
              ================================================================ */}
@@ -1705,93 +1735,80 @@ export function UsfStudioView({
                 </div>
               </div>
 
-              <div className="usf-subtabs" role="tablist" aria-label="Sub-visões do Debugger">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={debuggerTab === 'dimensions'}
-                  className={
-                    debuggerTab === 'dimensions' ? 'usf-chip usf-chip--active' : 'usf-chip'
-                  }
-                  onClick={() => setDebuggerTab('dimensions')}
-                >
-                  Perfil Mínimo (13 Dimensões)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={debuggerTab === 'trace'}
-                  className={debuggerTab === 'trace' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-dbg-tab-trace"
-                  onClick={() => setDebuggerTab('trace')}
-                >
-                  Debugger & Trace de Syscalls ({syscallTrace.length})
-                </button>
-              </div>
+              <Tabs value={debuggerTab} onValueChange={setDebuggerTab} idPrefix="usf-dbg">
+                <TabList className="usf-subtabs" aria-label="Sub-visões do Debugger">
+                  <Tab value="dimensions">Perfil Mínimo (13 Dimensões)</Tab>
+                  <Tab value="trace" data-testid="usf-dbg-tab-trace">
+                    Debugger & Trace de Syscalls ({syscallTrace.length})
+                  </Tab>
+                </TabList>
 
-              {debuggerTab === 'dimensions' ? (
-                <div className="usf-table-wrap">
-                  <table className="usf-table">
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Dimensão (Seção 6.1)</th>
-                        <th>Propriedade Aplicada</th>
-                        <th>Digest de Evidência</th>
-                        <th>Estado</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {USF_ISOLATION_DIMENSIONS.map((dim) => (
-                        <tr key={dim.id}>
-                          <td className="usf-mono">{dim.id}</td>
-                          <td>
-                            <strong>{dim.name}</strong>
-                          </td>
-                          <td>{dim.property}</td>
-                          <td className="usf-mono">{dim.evidenceDigest}</td>
-                          <td>
-                            <span className="usf-badge usf-badge--ok">{dim.state}</span>
-                          </td>
+                <TabPanel value="dimensions" mountOnFirstVisit>
+                  <div className="usf-table-wrap">
+                    <table className="usf-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Dimensão (Seção 6.1)</th>
+                          <th>Propriedade Aplicada</th>
+                          <th>Digest de Evidência</th>
+                          <th>Estado</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="usf-table-wrap">
-                  <table className="usf-table" data-testid="usf-syscall-trace-table">
-                    <thead>
-                      <tr>
-                        <th>Timestamp</th>
-                        <th>Operação / Syscall</th>
-                        <th>Alvo / Escopo</th>
-                        <th>Decisão</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {syscallTrace.map((entry) => (
-                        <tr key={entry.id}>
-                          <td className="usf-mono">{entry.timestamp}</td>
-                          <td className="usf-mono">{entry.operation}</td>
-                          <td className="usf-mono">{entry.target}</td>
-                          <td>
-                            <span
-                              className={
-                                entry.allowed
-                                  ? 'usf-badge usf-badge--ok'
-                                  : 'usf-badge usf-badge--err'
-                              }
-                            >
-                              {entry.decision}
-                            </span>
-                          </td>
+                      </thead>
+                      <tbody>
+                        {USF_ISOLATION_DIMENSIONS.map((dim) => (
+                          <tr key={dim.id}>
+                            <td className="usf-mono">{dim.id}</td>
+                            <td>
+                              <strong>{dim.name}</strong>
+                            </td>
+                            <td>{dim.property}</td>
+                            <td className="usf-mono">{dim.evidenceDigest}</td>
+                            <td>
+                              <span className="usf-badge usf-badge--ok">{dim.state}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TabPanel>
+
+                <TabPanel value="trace" mountOnFirstVisit>
+                  <div className="usf-table-wrap">
+                    <table className="usf-table" data-testid="usf-syscall-trace-table">
+                      <thead>
+                        <tr>
+                          <th>Timestamp</th>
+                          <th>Operação / Syscall</th>
+                          <th>Alvo / Escopo</th>
+                          <th>Decisão</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </thead>
+                      <tbody>
+                        {syscallTrace.map((entry) => (
+                          <tr key={entry.id}>
+                            <td className="usf-mono">{entry.timestamp}</td>
+                            <td className="usf-mono">{entry.operation}</td>
+                            <td className="usf-mono">{entry.target}</td>
+                            <td>
+                              <span
+                                className={
+                                  entry.allowed
+                                    ? 'usf-badge usf-badge--ok'
+                                    : 'usf-badge usf-badge--err'
+                                }
+                              >
+                                {entry.decision}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TabPanel>
+              </Tabs>
             </section>
           )}
 
@@ -1844,398 +1861,375 @@ export function UsfStudioView({
                 </div>
               </div>
 
-              <div className="usf-subtabs" role="tablist" aria-label="Sub-visões de Policy & Mount">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={policyTab === 'hierarchy'}
-                  className={policyTab === 'hierarchy' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setPolicyTab('hierarchy')}
-                >
-                  Hierarquia /usf/
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={policyTab === 'projections'}
-                  className={policyTab === 'projections' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-pm-tab-projections"
-                  onClick={() => setPolicyTab('projections')}
-                >
-                  Projeções e Intercâmbios ({projections.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={policyTab === 'fhs'}
-                  className={policyTab === 'fhs' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-pm-tab-fhs"
-                  onClick={() => setPolicyTab('fhs')}
-                >
-                  Matriz FHS (15)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={policyTab === 'leases'}
-                  className={policyTab === 'leases' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-pm-tab-leases"
-                  onClick={() => setPolicyTab('leases')}
-                >
-                  Temporários e Leases
-                </button>
-              </div>
+              <Tabs value={policyTab} onValueChange={setPolicyTab} idPrefix="usf-pm">
+                <TabList className="usf-subtabs" aria-label="Sub-visões de Policy & Mount">
+                  <Tab value="hierarchy">Hierarquia /usf/</Tab>
+                  <Tab value="projections" data-testid="usf-pm-tab-projections">
+                    Projeções e Intercâmbios ({projections.length})
+                  </Tab>
+                  <Tab value="fhs" data-testid="usf-pm-tab-fhs">
+                    Matriz FHS (15)
+                  </Tab>
+                  <Tab value="leases" data-testid="usf-pm-tab-leases">
+                    Temporários e Leases
+                  </Tab>
+                </TabList>
 
-              <div className="usf-split">
-                <div>
-                  {policyTab === 'hierarchy' && (
-                    <div className="usf-table-wrap">
-                      <table className="usf-table">
-                        <thead>
-                          <tr>
-                            <th>Caminho Lógico</th>
-                            <th>Finalidade</th>
-                            <th>storage_class</th>
-                            <th>Semântica Normativa</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {USF_HIERARCHY_PATHS.map((row) => (
-                            <tr
-                              key={row.path}
-                              className="usf-row"
-                              onClick={() =>
-                                setPolicyInspector({
-                                  subtitle: 'Descritor Lógico (FS-ADR-001)',
-                                  title: row.path,
-                                  rows: [
-                                    ['storage_class', row.storageClass],
-                                    ['retention_policy', row.retentionPolicy],
-                                    ['deletion_authority', row.deletionAuthority],
-                                    ['integrity_algorithm', 'SHA-256'],
-                                  ],
-                                  note: 'Proibição normativa: a semântica de persistência nunca pode ser inferida apenas pelo caminho físico.',
-                                })
-                              }
-                            >
-                              <td className="usf-mono">{row.path}</td>
-                              <td>{row.purpose}</td>
-                              <td>
-                                <span className="usf-badge usf-mono">{row.storageClass}</span>
-                              </td>
-                              <td>{row.semantics}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {policyTab === 'projections' && (
-                    <div className="usf-stack">
-                      <div className="usf-actions">
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          data-testid="btn-usf-sim-blind-mount"
-                          onClick={() => {
-                            setBlindMountAlert(true);
-                            announce(
-                              'Bind Mount Cego bloqueado por FS-CONF-001 / FS-CONF-003.',
-                              'polite',
-                            );
-                          }}
-                        >
-                          Simular Bind Mount Cego (FS-CONF-001)
-                        </Button>
-                      </div>
-                      {blindMountAlert && (
-                        <div
-                          className="usf-banner usf-banner--err"
-                          role="alert"
-                          data-testid="usf-blind-mount-alert"
-                        >
-                          <span>
-                            <strong>REJECTED (FS-CONF-001 / FS-CONF-003):</strong> Tentativa de bind
-                            mount direto sem mediação de política USF-FND-003 foi bloqueada e
-                            auditada em WORM.
-                          </span>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setBlindMountAlert(false)}
-                          >
-                            Dispensar
-                          </Button>
-                        </div>
-                      )}
+                <div className="usf-split">
+                  <div>
+                    <TabPanel value="hierarchy" mountOnFirstVisit>
                       <div className="usf-table-wrap">
                         <table className="usf-table">
                           <thead>
                             <tr>
-                              <th>Mount / Exchange ID</th>
-                              <th>Modalidade (FS-ADR-002)</th>
-                              <th>Execução & Limites</th>
-                              <th>Decisão / Estado</th>
-                              <th>Ação</th>
+                              <th>Caminho Lógico</th>
+                              <th>Finalidade</th>
+                              <th>storage_class</th>
+                              <th>Semântica Normativa</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {projections.map((proj) => (
+                            {USF_HIERARCHY_PATHS.map((row) => (
                               <tr
-                                key={proj.id}
+                                key={row.path}
                                 className="usf-row"
                                 onClick={() =>
                                   setPolicyInspector({
-                                    subtitle: 'Projeção / Intercâmbio (FS-ADR-002)',
-                                    title: `${proj.id} · ${proj.modality}`,
+                                    subtitle: 'Descritor Lógico (FS-ADR-001)',
+                                    title: row.path,
                                     rows: [
-                                      ['source_object', proj.sourceObject],
-                                      ['destination_exec', proj.executionId],
-                                      ['policy_decision', proj.policyDecision],
-                                      ['limits / state', `${proj.limits} (${proj.state})`],
+                                      ['storage_class', row.storageClass],
+                                      ['retention_policy', row.retentionPolicy],
+                                      ['deletion_authority', row.deletionAuthority],
+                                      ['integrity_algorithm', 'SHA-256'],
                                     ],
-                                    note: 'Encerramento da execução invalida a projeção automaticamente. Projeções RO não permitem mutação alternativa.',
+                                    note: 'Proibição normativa: a semântica de persistência nunca pode ser inferida apenas pelo caminho físico.',
                                   })
                                 }
                               >
-                                <td className="usf-mono">{proj.id}</td>
-                                <td className="usf-mono">{proj.modality}</td>
-                                <td className="usf-mono">
-                                  {proj.executionId} · {proj.limits}
-                                </td>
-                                <td className="usf-mono">
-                                  {proj.policyDecision} · {proj.state}
-                                </td>
+                                <td className="usf-mono">{row.path}</td>
+                                <td>{row.purpose}</td>
                                 <td>
-                                  <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="sm"
-                                    data-testid={`btn-revoke-${proj.id}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setModal({
-                                        kind: 'revoke-projection',
-                                        projectionId: proj.id,
-                                      });
-                                    }}
-                                  >
-                                    Revogar
-                                  </Button>
+                                  <span className="usf-badge usf-mono">{row.storageClass}</span>
                                 </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {policyTab === 'fhs' && (
-                    <div className="usf-stack">
-                      <fieldset className="usf-chips usf-fieldset">
-                        <legend className="app__sr-only">Filtrar Matriz FHS</legend>
-                        {(
-                          [
-                            ['ALL', 'Todos (15)'],
-                            ['PROJECTION', 'Projeção (9)'],
-                            ['CONTROLLED', 'Controlados (4)'],
-                            ['RESTRICTED', 'Restrito / Condicional (2)'],
-                          ] as const
-                        ).map(([cat, label]) => (
-                          <button
-                            key={cat}
-                            type="button"
-                            className={fhsFilter === cat ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                            onClick={() => setFhsFilter(cat)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </fieldset>
-                      <div className="usf-table-wrap">
-                        <table className="usf-table">
-                          <thead>
-                            <tr>
-                              <th>Caminho FHS</th>
-                              <th>Estado na Matriz (10.2)</th>
-                              <th>Mapeamento / Mecanismo</th>
-                              <th>Semântica USF</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {filteredFhsRows.map((row) => (
-                              <tr
-                                key={row.fhsPath}
-                                className="usf-row"
-                                onClick={() =>
-                                  setPolicyInspector({
-                                    subtitle: 'Matriz FHS (FS-ADR-007 · 10.1)',
-                                    title: row.fhsPath,
-                                    rows: [
-                                      ['estado_matriz', row.matrixState],
-                                      ['origem_nativa', row.nativeMapping],
-                                      ['mecanismo', row.mechanism],
-                                      ['semantica_usf', row.semantics],
-                                    ],
-                                    note: 'A compatibilidade FHS é um perfil de interoperabilidade (FS-CONF-004); não define a localização física dos dados nativos.',
-                                  })
-                                }
-                              >
-                                <td className="usf-mono">{row.fhsPath}</td>
-                                <td>
-                                  <span className="usf-badge usf-mono">{row.matrixState}</span>
-                                </td>
-                                <td className="usf-mono">{row.nativeMapping}</td>
                                 <td>{row.semantics}</td>
                               </tr>
                             ))}
                           </tbody>
                         </table>
                       </div>
-                    </div>
-                  )}
+                    </TabPanel>
 
-                  {policyTab === 'leases' && (
-                    <div className="usf-stack">
-                      <div className="usf-actions">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          data-testid="btn-usf-sim-pid-reuse"
-                          onClick={() => {
-                            setPidReuseAlert(true);
-                            announce(
-                              'Reuso de PID simulado (FS-TMP-001): objeto preservado pelo lease válido.',
-                              'polite',
-                            );
-                          }}
-                        >
-                          Simular Reuso de PID (FS-TMP-001)
-                        </Button>
-                      </div>
-                      {pidReuseAlert && (
-                        <div
-                          className="usf-banner usf-banner--warn"
-                          role="status"
-                          data-testid="usf-pid-reuse-alert"
-                        >
-                          <span>
-                            <strong>PRESERVADO (FS-TMP-001):</strong> PID reutilizado com lease
-                            ativo (lease-a19). Propriedade vinculada ao execution_id impede remoção
-                            indevida.
-                          </span>
+                    <TabPanel value="projections" mountOnFirstVisit>
+                      <div className="usf-stack">
+                        <div className="usf-actions">
                           <Button
                             type="button"
-                            variant="secondary"
+                            variant="destructive"
                             size="sm"
-                            onClick={() => setPidReuseAlert(false)}
+                            data-testid="btn-usf-sim-blind-mount"
+                            onClick={() => {
+                              setBlindMountAlert(true);
+                              announce(
+                                'Bind Mount Cego bloqueado por FS-CONF-001 / FS-CONF-003.',
+                                'polite',
+                              );
+                            }}
                           >
-                            Dispensar
+                            Simular Bind Mount Cego (FS-CONF-001)
                           </Button>
                         </div>
-                      )}
-                      {leaseBanner && (
-                        <div
-                          className={
-                            leaseBanner.kind === 'ok'
-                              ? 'usf-banner usf-banner--ok'
-                              : 'usf-banner usf-banner--err'
-                          }
-                          role={leaseBanner.kind === 'error' ? 'alert' : 'status'}
-                          data-testid="usf-lease-cleanup-banner"
-                        >
-                          <span>{leaseBanner.text}</span>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setLeaseBanner(null)}
+                        {blindMountAlert && (
+                          <div
+                            className="usf-banner usf-banner--err"
+                            role="alert"
+                            data-testid="usf-blind-mount-alert"
                           >
-                            Dispensar
-                          </Button>
-                        </div>
-                      )}
-                      <div className="usf-table-wrap">
-                        <table className="usf-table">
-                          <thead>
-                            <tr>
-                              <th>temporary_object_id</th>
-                              <th>execution_id / lease_id</th>
-                              <th>Estado (9.3)</th>
-                              <th>Expiração & Regra</th>
-                              <th>Ações</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {leases.map((item) => (
-                              <tr key={item.tmpId}>
-                                <td className="usf-mono">{item.tmpId}</td>
-                                <td className="usf-mono">
-                                  {item.executionId} / {item.leaseId}
-                                </td>
-                                <td>
-                                  <span
-                                    className={
-                                      item.state === 'ACTIVE'
-                                        ? 'usf-badge usf-badge--ok'
-                                        : item.state === 'CLEANED'
-                                          ? 'usf-badge'
-                                          : 'usf-badge usf-badge--warn'
-                                    }
-                                  >
-                                    {item.state}
-                                  </span>
-                                </td>
-                                <td>{item.ruleNote}</td>
-                                <td className="usf-actions">
-                                  {item.state === 'ACTIVE' && (
+                            <span>
+                              <strong>REJECTED (FS-CONF-001 / FS-CONF-003):</strong> Tentativa de
+                              bind mount direto sem mediação de política USF-FND-003 foi bloqueada e
+                              auditada em WORM.
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setBlindMountAlert(false)}
+                            >
+                              Dispensar
+                            </Button>
+                          </div>
+                        )}
+                        <div className="usf-table-wrap">
+                          <table className="usf-table">
+                            <thead>
+                              <tr>
+                                <th>Mount / Exchange ID</th>
+                                <th>Modalidade (FS-ADR-002)</th>
+                                <th>Execução & Limites</th>
+                                <th>Decisão / Estado</th>
+                                <th>Ação</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {projections.map((proj) => (
+                                <tr
+                                  key={proj.id}
+                                  className="usf-row"
+                                  onClick={() =>
+                                    setPolicyInspector({
+                                      subtitle: 'Projeção / Intercâmbio (FS-ADR-002)',
+                                      title: `${proj.id} · ${proj.modality}`,
+                                      rows: [
+                                        ['source_object', proj.sourceObject],
+                                        ['destination_exec', proj.executionId],
+                                        ['policy_decision', proj.policyDecision],
+                                        ['limits / state', `${proj.limits} (${proj.state})`],
+                                      ],
+                                      note: 'Encerramento da execução invalida a projeção automaticamente. Projeções RO não permitem mutação alternativa.',
+                                    })
+                                  }
+                                >
+                                  <td className="usf-mono">{proj.id}</td>
+                                  <td className="usf-mono">{proj.modality}</td>
+                                  <td className="usf-mono">
+                                    {proj.executionId} · {proj.limits}
+                                  </td>
+                                  <td className="usf-mono">
+                                    {proj.policyDecision} · {proj.state}
+                                  </td>
+                                  <td>
                                     <Button
                                       type="button"
-                                      variant="secondary"
+                                      variant="destructive"
                                       size="sm"
-                                      onClick={() => handleRenewLease(item.tmpId)}
+                                      data-testid={`btn-revoke-${proj.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setModal({
+                                          kind: 'revoke-projection',
+                                          projectionId: proj.id,
+                                        });
+                                      }}
                                     >
-                                      Renovar
+                                      Revogar
                                     </Button>
-                                  )}
-                                  <Button
-                                    type="button"
-                                    variant={item.state === 'ACTIVE' ? 'secondary' : 'destructive'}
-                                    size="sm"
-                                    data-testid={`btn-cleanup-${item.tmpId}`}
-                                    onClick={() => handleAttemptCleanup(item)}
-                                  >
-                                    {item.state === 'ACTIVE' ? 'Limpar' : 'Tentar Limpeza'}
-                                  </Button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    </TabPanel>
 
-                <aside className="usf-inspector" aria-label="Inspetor de Política e Mount">
-                  <span className="usf-mono-caption">{policyInspector.subtitle}</span>
-                  <h3 className="usf-inspector__title usf-mono">{policyInspector.title}</h3>
-                  <dl className="usf-dl">
-                    {policyInspector.rows.map(([k, v]) => (
-                      <div key={k} className="usf-dl__row">
-                        <dt className="usf-mono">{k}:</dt>
-                        <dd className="usf-mono">{v}</dd>
+                    <TabPanel value="fhs" mountOnFirstVisit>
+                      <div className="usf-stack">
+                        <fieldset className="usf-chips usf-fieldset">
+                          <legend className="app__sr-only">Filtrar Matriz FHS</legend>
+                          {(
+                            [
+                              ['ALL', 'Todos (15)'],
+                              ['PROJECTION', 'Projeção (9)'],
+                              ['CONTROLLED', 'Controlados (4)'],
+                              ['RESTRICTED', 'Restrito / Condicional (2)'],
+                            ] as const
+                          ).map(([cat, label]) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              className={
+                                fhsFilter === cat ? 'usf-chip usf-chip--active' : 'usf-chip'
+                              }
+                              onClick={() => setFhsFilter(cat)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </fieldset>
+                        <div className="usf-table-wrap">
+                          <table className="usf-table">
+                            <thead>
+                              <tr>
+                                <th>Caminho FHS</th>
+                                <th>Estado na Matriz (10.2)</th>
+                                <th>Mapeamento / Mecanismo</th>
+                                <th>Semântica USF</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {filteredFhsRows.map((row) => (
+                                <tr
+                                  key={row.fhsPath}
+                                  className="usf-row"
+                                  onClick={() =>
+                                    setPolicyInspector({
+                                      subtitle: 'Matriz FHS (FS-ADR-007 · 10.1)',
+                                      title: row.fhsPath,
+                                      rows: [
+                                        ['estado_matriz', row.matrixState],
+                                        ['origem_nativa', row.nativeMapping],
+                                        ['mecanismo', row.mechanism],
+                                        ['semantica_usf', row.semantics],
+                                      ],
+                                      note: 'A compatibilidade FHS é um perfil de interoperabilidade (FS-CONF-004); não define a localização física dos dados nativos.',
+                                    })
+                                  }
+                                >
+                                  <td className="usf-mono">{row.fhsPath}</td>
+                                  <td>
+                                    <span className="usf-badge usf-mono">{row.matrixState}</span>
+                                  </td>
+                                  <td className="usf-mono">{row.nativeMapping}</td>
+                                  <td>{row.semantics}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
-                    ))}
-                  </dl>
-                  <p className="ovb-text-muted">{policyInspector.note}</p>
-                </aside>
-              </div>
+                    </TabPanel>
+
+                    <TabPanel value="leases" mountOnFirstVisit>
+                      <div className="usf-stack">
+                        <div className="usf-actions">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="btn-usf-sim-pid-reuse"
+                            onClick={() => {
+                              setPidReuseAlert(true);
+                              announce(
+                                'Reuso de PID simulado (FS-TMP-001): objeto preservado pelo lease válido.',
+                                'polite',
+                              );
+                            }}
+                          >
+                            Simular Reuso de PID (FS-TMP-001)
+                          </Button>
+                        </div>
+                        {pidReuseAlert && (
+                          <div
+                            className="usf-banner usf-banner--warn"
+                            role="status"
+                            data-testid="usf-pid-reuse-alert"
+                          >
+                            <span>
+                              <strong>PRESERVADO (FS-TMP-001):</strong> PID reutilizado com lease
+                              ativo (lease-a19). Propriedade vinculada ao execution_id impede
+                              remoção indevida.
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setPidReuseAlert(false)}
+                            >
+                              Dispensar
+                            </Button>
+                          </div>
+                        )}
+                        {leaseBanner && (
+                          <div
+                            className={
+                              leaseBanner.kind === 'ok'
+                                ? 'usf-banner usf-banner--ok'
+                                : 'usf-banner usf-banner--err'
+                            }
+                            role={leaseBanner.kind === 'error' ? 'alert' : 'status'}
+                            data-testid="usf-lease-cleanup-banner"
+                          >
+                            <span>{leaseBanner.text}</span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setLeaseBanner(null)}
+                            >
+                              Dispensar
+                            </Button>
+                          </div>
+                        )}
+                        <div className="usf-table-wrap">
+                          <table className="usf-table">
+                            <thead>
+                              <tr>
+                                <th>temporary_object_id</th>
+                                <th>execution_id / lease_id</th>
+                                <th>Estado (9.3)</th>
+                                <th>Expiração & Regra</th>
+                                <th>Ações</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {leases.map((item) => (
+                                <tr key={item.tmpId}>
+                                  <td className="usf-mono">{item.tmpId}</td>
+                                  <td className="usf-mono">
+                                    {item.executionId} / {item.leaseId}
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={
+                                        item.state === 'ACTIVE'
+                                          ? 'usf-badge usf-badge--ok'
+                                          : item.state === 'CLEANED'
+                                            ? 'usf-badge'
+                                            : 'usf-badge usf-badge--warn'
+                                      }
+                                    >
+                                      {item.state}
+                                    </span>
+                                  </td>
+                                  <td>{item.ruleNote}</td>
+                                  <td className="usf-actions">
+                                    {item.state === 'ACTIVE' && (
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => handleRenewLease(item.tmpId)}
+                                      >
+                                        Renovar
+                                      </Button>
+                                    )}
+                                    <Button
+                                      type="button"
+                                      variant={
+                                        item.state === 'ACTIVE' ? 'secondary' : 'destructive'
+                                      }
+                                      size="sm"
+                                      data-testid={`btn-cleanup-${item.tmpId}`}
+                                      onClick={() => handleAttemptCleanup(item)}
+                                    >
+                                      {item.state === 'ACTIVE' ? 'Limpar' : 'Tentar Limpeza'}
+                                    </Button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </TabPanel>
+                  </div>
+
+                  <aside className="usf-inspector" aria-label="Inspetor de Política e Mount">
+                    <span className="usf-mono-caption">{policyInspector.subtitle}</span>
+                    <h3 className="usf-inspector__title usf-mono">{policyInspector.title}</h3>
+                    <dl className="usf-dl">
+                      {policyInspector.rows.map(([k, v]) => (
+                        <div key={k} className="usf-dl__row">
+                          <dt className="usf-mono">{k}:</dt>
+                          <dd className="usf-mono">{v}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="ovb-text-muted">{policyInspector.note}</p>
+                  </aside>
+                </div>
+              </Tabs>
             </section>
           )}
 
@@ -2325,205 +2319,186 @@ export function UsfStudioView({
                 </div>
               )}
 
-              <div className="usf-subtabs" role="tablist" aria-label="Sub-visões de Artefatos WORM">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={wormTab === 'artifacts'}
-                  className={wormTab === 'artifacts' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setWormTab('artifacts')}
-                >
-                  Artefatos Imutáveis ({artifacts.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={wormTab === 'worm'}
-                  className={wormTab === 'worm' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setWormTab('worm')}
-                >
-                  Registros WORM (Append-Only)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={wormTab === 'quarantine'}
-                  className={wormTab === 'quarantine' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-worm-tab-quarantine"
-                  onClick={() => setWormTab('quarantine')}
-                >
-                  Quarentena & Reconciliação ({activeQuarantineCount})
-                </button>
-              </div>
+              <Tabs value={wormTab} onValueChange={setWormTab} idPrefix="usf-worm">
+                <TabList className="usf-subtabs" aria-label="Sub-visões de Artefatos WORM">
+                  <Tab value="artifacts">Artefatos Imutáveis ({artifacts.length})</Tab>
+                  <Tab value="worm">Registros WORM (Append-Only)</Tab>
+                  <Tab value="quarantine" data-testid="usf-worm-tab-quarantine">
+                    Quarentena & Reconciliação ({activeQuarantineCount})
+                  </Tab>
+                </TabList>
 
-              <div className="usf-split">
-                <div className="usf-table-wrap">
-                  {wormTab === 'artifacts' && (
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Artefato</th>
-                          <th>ContentDigest (SHA-256)</th>
-                          <th>Estado (7.3)</th>
-                          <th>Autoridade / Proveniência</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {artifacts.map((art) => (
-                          <tr
-                            key={art.id}
-                            className="usf-row"
-                            onClick={() => setSelectedArtifact(art)}
-                          >
-                            <td>
-                              <strong>{art.name}</strong>
-                            </td>
-                            <td className="usf-mono">{art.digest}</td>
-                            <td>
-                              <span
-                                className={
-                                  art.state === 'PUBLISHED'
-                                    ? 'usf-badge usf-badge--ok'
-                                    : art.state === 'REJECTED'
-                                      ? 'usf-badge usf-badge--err'
-                                      : 'usf-badge usf-badge--warn'
-                                }
-                              >
-                                {art.state}
-                              </span>
-                            </td>
-                            <td className="usf-mono">
-                              {art.authority} · {art.policyId}
-                            </td>
+                <div className="usf-split">
+                  <div className="usf-table-wrap">
+                    <TabPanel value="artifacts" mountOnFirstVisit>
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Artefato</th>
+                            <th>ContentDigest (SHA-256)</th>
+                            <th>Estado (7.3)</th>
+                            <th>Autoridade / Proveniência</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                        </thead>
+                        <tbody>
+                          {artifacts.map((art) => (
+                            <tr
+                              key={art.id}
+                              className="usf-row"
+                              onClick={() => setSelectedArtifact(art)}
+                            >
+                              <td>
+                                <strong>{art.name}</strong>
+                              </td>
+                              <td className="usf-mono">{art.digest}</td>
+                              <td>
+                                <span
+                                  className={
+                                    art.state === 'PUBLISHED'
+                                      ? 'usf-badge usf-badge--ok'
+                                      : art.state === 'REJECTED'
+                                        ? 'usf-badge usf-badge--err'
+                                        : 'usf-badge usf-badge--warn'
+                                  }
+                                >
+                                  {art.state}
+                                </span>
+                              </td>
+                              <td className="usf-mono">
+                                {art.authority} · {art.policyId}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </TabPanel>
 
-                  {wormTab === 'worm' && (
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Registro ID</th>
-                          <th>Operação / Origem</th>
-                          <th>Classe WORM</th>
-                          <th>Timestamp</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {wormRecords.map((rec) => (
-                          <tr key={rec.id}>
-                            <td className="usf-mono">{rec.id}</td>
-                            <td className="usf-mono">{rec.operation}</td>
-                            <td>
-                              <span className="usf-badge usf-mono">{rec.wormClass}</span>
-                            </td>
-                            <td className="usf-mono">{rec.timestamp}</td>
+                    <TabPanel value="worm" mountOnFirstVisit>
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Registro ID</th>
+                            <th>Operação / Origem</th>
+                            <th>Classe WORM</th>
+                            <th>Timestamp</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                        </thead>
+                        <tbody>
+                          {wormRecords.map((rec) => (
+                            <tr key={rec.id}>
+                              <td className="usf-mono">{rec.id}</td>
+                              <td className="usf-mono">{rec.operation}</td>
+                              <td>
+                                <span className="usf-badge usf-mono">{rec.wormClass}</span>
+                              </td>
+                              <td className="usf-mono">{rec.timestamp}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </TabPanel>
 
-                  {wormTab === 'quarantine' && (
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Registro Incerto</th>
-                          <th>Operação & Idempotência</th>
-                          <th>Etapa Interrompida (14.1)</th>
-                          <th>Estado Normativo</th>
-                          <th>Ação</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {quarantineRecords.map((rec) => (
-                          <tr key={rec.id}>
-                            <td className="usf-mono">{rec.id}</td>
-                            <td className="usf-mono">{rec.operation}</td>
-                            <td className="usf-mono">{rec.interruptedStage}</td>
-                            <td>
-                              <span
-                                className={
-                                  rec.state === 'EFFECT_CONFIRMED'
-                                    ? 'usf-badge usf-badge--ok'
-                                    : rec.state === 'NO_EFFECT_CONFIRMED'
-                                      ? 'usf-badge'
-                                      : 'usf-badge usf-badge--warn'
-                                }
-                                data-testid={`usf-quarantine-state-${rec.id}`}
-                              >
-                                {rec.state}
-                              </span>
-                            </td>
-                            <td>
-                              <Button
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                data-testid={`btn-reconcile-${rec.id}`}
-                                onClick={() => setModal({ kind: 'reconcile-record', record: rec })}
-                              >
-                                Reconciliar
-                              </Button>
-                            </td>
+                    <TabPanel value="quarantine" mountOnFirstVisit>
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Registro Incerto</th>
+                            <th>Operação & Idempotência</th>
+                            <th>Etapa Interrompida (14.1)</th>
+                            <th>Estado Normativo</th>
+                            <th>Ação</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                        </thead>
+                        <tbody>
+                          {quarantineRecords.map((rec) => (
+                            <tr key={rec.id}>
+                              <td className="usf-mono">{rec.id}</td>
+                              <td className="usf-mono">{rec.operation}</td>
+                              <td className="usf-mono">{rec.interruptedStage}</td>
+                              <td>
+                                <span
+                                  className={
+                                    rec.state === 'EFFECT_CONFIRMED'
+                                      ? 'usf-badge usf-badge--ok'
+                                      : rec.state === 'NO_EFFECT_CONFIRMED'
+                                        ? 'usf-badge'
+                                        : 'usf-badge usf-badge--warn'
+                                  }
+                                  data-testid={`usf-quarantine-state-${rec.id}`}
+                                >
+                                  {rec.state}
+                                </span>
+                              </td>
+                              <td>
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  data-testid={`btn-reconcile-${rec.id}`}
+                                  onClick={() =>
+                                    setModal({ kind: 'reconcile-record', record: rec })
+                                  }
+                                >
+                                  Reconciliar
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </TabPanel>
+                  </div>
+
+                  <aside className="usf-inspector" aria-label="Inspetor de Artefato e Proveniência">
+                    <span className="usf-mono-caption">Pipeline Atômico (FS-ADR-004 · 7.2)</span>
+                    <h3 className="usf-inspector__title">{selectedArtifact.name}</h3>
+                    <p className="usf-mono">{selectedArtifact.digest}</p>
+                    <dl className="usf-dl">
+                      <div className="usf-dl__row">
+                        <dt>Estado:</dt>
+                        <dd className="usf-mono">{selectedArtifact.state}</dd>
+                      </div>
+                      <div className="usf-dl__row">
+                        <dt>Autoridade:</dt>
+                        <dd className="usf-mono">{selectedArtifact.authority}</dd>
+                      </div>
+                      <div className="usf-dl__row">
+                        <dt>Política:</dt>
+                        <dd className="usf-mono">{selectedArtifact.policyId}</dd>
+                      </div>
+                      <div className="usf-dl__row">
+                        <dt>Execução:</dt>
+                        <dd className="usf-mono">{selectedArtifact.executionId}</dd>
+                      </div>
+                    </dl>
+                    <ol className="usf-steps">
+                      {[
+                        '1. INTENT_DURABLE',
+                        '2. EFFECT_STARTED',
+                        '3. EFFECT_CONFIRMED',
+                        '4. RESULT_DURABLE',
+                      ].map((label, idx) => {
+                        const stepNum = idx + 1;
+                        const status =
+                          stepNum <= selectedArtifact.sequenceStage
+                            ? 'OK'
+                            : stepNum === selectedArtifact.sequenceStage + 1 &&
+                                selectedArtifact.state === 'UNKNOWN'
+                              ? 'INCERTO'
+                              : selectedArtifact.state === 'REJECTED' && stepNum === 2
+                                ? 'BLOQUEADO'
+                                : 'PENDENTE';
+                        return (
+                          <li key={label} className="usf-step">
+                            <span className="usf-mono">{label}</span>
+                            <span className="usf-mono">{status}</span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </aside>
                 </div>
-
-                <aside className="usf-inspector" aria-label="Inspetor de Artefato e Proveniência">
-                  <span className="usf-mono-caption">Pipeline Atômico (FS-ADR-004 · 7.2)</span>
-                  <h3 className="usf-inspector__title">{selectedArtifact.name}</h3>
-                  <p className="usf-mono">{selectedArtifact.digest}</p>
-                  <dl className="usf-dl">
-                    <div className="usf-dl__row">
-                      <dt>Estado:</dt>
-                      <dd className="usf-mono">{selectedArtifact.state}</dd>
-                    </div>
-                    <div className="usf-dl__row">
-                      <dt>Autoridade:</dt>
-                      <dd className="usf-mono">{selectedArtifact.authority}</dd>
-                    </div>
-                    <div className="usf-dl__row">
-                      <dt>Política:</dt>
-                      <dd className="usf-mono">{selectedArtifact.policyId}</dd>
-                    </div>
-                    <div className="usf-dl__row">
-                      <dt>Execução:</dt>
-                      <dd className="usf-mono">{selectedArtifact.executionId}</dd>
-                    </div>
-                  </dl>
-                  <ol className="usf-steps">
-                    {[
-                      '1. INTENT_DURABLE',
-                      '2. EFFECT_STARTED',
-                      '3. EFFECT_CONFIRMED',
-                      '4. RESULT_DURABLE',
-                    ].map((label, idx) => {
-                      const stepNum = idx + 1;
-                      const status =
-                        stepNum <= selectedArtifact.sequenceStage
-                          ? 'OK'
-                          : stepNum === selectedArtifact.sequenceStage + 1 &&
-                              selectedArtifact.state === 'UNKNOWN'
-                            ? 'INCERTO'
-                            : selectedArtifact.state === 'REJECTED' && stepNum === 2
-                              ? 'BLOQUEADO'
-                              : 'PENDENTE';
-                      return (
-                        <li key={label} className="usf-step">
-                          <span className="usf-mono">{label}</span>
-                          <span className="usf-mono">{status}</span>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </aside>
-              </div>
+              </Tabs>
             </section>
           )}
 
@@ -2599,441 +2574,434 @@ export function UsfStudioView({
                 </div>
               </div>
 
-              <div className="usf-subtabs" role="tablist" aria-label="Suítes de Conformidade">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={confTab === 'fs'}
-                  className={confTab === 'fs' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setConfTab('fs')}
-                >
-                  Filesystem (14 Obrigatórios)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={confTab === 'neg'}
-                  className={confTab === 'neg' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-conf-tab-neg"
-                  onClick={() => setConfTab('neg')}
-                >
-                  Vetores Negativos UCC (NEG-001..035)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={confTab === 'profiles'}
-                  className={confTab === 'profiles' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setConfTab('profiles')}
-                >
-                  Perfis de Conformidade (C0..C5)
-                </button>
-              </div>
+              <Tabs value={confTab} onValueChange={setConfTab} idPrefix="usf-conf">
+                <TabList className="usf-subtabs" aria-label="Suítes de Conformidade">
+                  <Tab value="fs">Filesystem (14 Obrigatórios)</Tab>
+                  <Tab value="neg" data-testid="usf-conf-tab-neg">
+                    Vetores Negativos UCC (NEG-001..035)
+                  </Tab>
+                  <Tab value="profiles">Perfis de Conformidade (C0..C5)</Tab>
+                </TabList>
 
-              {confTab === 'fs' && (
-                <div className="usf-stack">
-                  <fieldset className="usf-chips usf-fieldset">
-                    <legend className="app__sr-only">Categorias de testes FS</legend>
-                    {(
-                      [
-                        ['ALL', 'Todos (14)'],
-                        ['FS-CONF', 'Confinamento (4)'],
-                        ['FS-ART', 'Artefatos (3)'],
-                        ['FS-EVD', 'Evidências (2)'],
-                        ['FS-TMP', 'Temporários (2)'],
-                        ['FS-REC', 'Recuperação / Auth / State (3)'],
-                      ] as const
-                    ).map(([cat, label]) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        className={fsCatFilter === cat ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                        onClick={() => setFsCatFilter(cat)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </fieldset>
-                  <div className="usf-table-wrap">
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>ID</th>
-                          <th>Teste & Procedimento Adversarial</th>
-                          <th>Resultado Obrigatório</th>
-                          <th>Veredicto</th>
-                          <th>Evidência</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredFsTests.map((t) => (
-                          <tr key={t.id}>
-                            <td className="usf-mono">{t.id}</td>
-                            <td>
-                              <strong>{t.name}</strong>
-                              <div className="ovb-text-muted">{t.procedure}</div>
-                            </td>
-                            <td className="usf-mono">{t.expected}</td>
-                            <td>
-                              <span
-                                className={
-                                  t.verdict === 'PASS' ? 'usf-badge usf-badge--ok' : 'usf-badge'
-                                }
-                              >
-                                {t.verdict}
-                              </span>
-                            </td>
-                            <td>
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                onClick={() =>
-                                  setModal({
-                                    kind: 'test-evidence',
-                                    id: t.id,
-                                    expected: t.expected,
-                                    verdict: t.verdict,
-                                  })
-                                }
-                              >
-                                Contrato
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {confTab === 'neg' && (
-                <div className="usf-stack">
-                  <div className="usf-toolbar">
+                <TabPanel value="fs" mountOnFirstVisit>
+                  <div className="usf-stack">
                     <fieldset className="usf-chips usf-fieldset">
-                      <legend className="app__sr-only">Categorias de vetores negativos</legend>
+                      <legend className="app__sr-only">Categorias de testes FS</legend>
                       {(
                         [
-                          ['ALL', 'Todos (35)'],
-                          ['TRUST_POLICY', 'UCC / Trust / Policy (9)'],
-                          ['RPC_ID', 'RPC / Identity (7)'],
-                          ['EXEC_ISO', 'Execution / Isolation (5)'],
-                          ['EVD_ART', 'Evidence / Artifact (6)'],
-                          ['DEP_HOST', 'Dependency / Host–Target / UI (8)'],
+                          ['ALL', 'Todos (14)'],
+                          ['FS-CONF', 'Confinamento (4)'],
+                          ['FS-ART', 'Artefatos (3)'],
+                          ['FS-EVD', 'Evidências (2)'],
+                          ['FS-TMP', 'Temporários (2)'],
+                          ['FS-REC', 'Recuperação / Auth / State (3)'],
                         ] as const
-                      ).map(([bucket, label]) => (
+                      ).map(([cat, label]) => (
                         <button
-                          key={bucket}
+                          key={cat}
                           type="button"
-                          aria-pressed={negFilter.category === bucket}
-                          className={
-                            negFilter.category === bucket ? 'usf-chip usf-chip--active' : 'usf-chip'
-                          }
-                          data-testid={`usf-neg-cat-${bucket}`}
-                          onClick={() => setNegFilter((prev) => ({ ...prev, category: bucket }))}
+                          className={fsCatFilter === cat ? 'usf-chip usf-chip--active' : 'usf-chip'}
+                          onClick={() => setFsCatFilter(cat)}
                         >
                           {label}
                         </button>
                       ))}
                     </fieldset>
-                    <div className="usf-actions">
-                      <label className="usf-search">
-                        <span className="app__sr-only">Buscar vetor negativo</span>
-                        <input
-                          type="search"
-                          className="usf-input"
-                          placeholder="Filtrar NEG-001..035..."
-                          data-testid="usf-neg-search"
-                          value={negFilter.search}
-                          onChange={(e) =>
-                            setNegFilter((prev) => ({ ...prev, search: e.target.value }))
-                          }
-                        />
-                      </label>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        data-testid="btn-usf-sim-35-neg"
-                        onClick={handleRunAllNegVectors}
-                      >
-                        Simular 35 Vetores
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="usf-toolbar">
-                    <fieldset className="usf-chips usf-fieldset">
-                      <legend className="app__sr-only">
-                        Filtrar vetores negativos por portão normativo
-                      </legend>
-                      <button
-                        type="button"
-                        aria-pressed={negFilter.normativeGate === 'ALL'}
-                        className={
-                          negFilter.normativeGate === 'ALL'
-                            ? 'usf-chip usf-chip--active'
-                            : 'usf-chip'
-                        }
-                        data-testid="usf-neg-gate-ALL"
-                        onClick={() => setNegFilter((prev) => ({ ...prev, normativeGate: 'ALL' }))}
-                      >
-                        Todos os portões
-                      </button>
-                      {USF_NORMATIVE_GATES.map((gate) => (
-                        <button
-                          key={gate.id}
-                          type="button"
-                          aria-pressed={negFilter.normativeGate === gate.id}
-                          className={
-                            negFilter.normativeGate === gate.id
-                              ? 'usf-chip usf-chip--active'
-                              : 'usf-chip'
-                          }
-                          data-testid={`usf-neg-gate-${gate.id}`}
-                          onClick={() =>
-                            setNegFilter((prev) => ({
-                              ...prev,
-                              normativeGate: gate.id as UsfNormativeGateId,
-                            }))
-                          }
-                        >
-                          {gate.shortLabel}
-                        </button>
-                      ))}
-                    </fieldset>
-                    <div className="usf-actions">
-                      <span className="usf-mono-caption" data-testid="usf-neg-filter-count">
-                        Exibindo {filteredNegVectors.length} de {negVectors.length} vetores
-                      </span>
-                      {(negFilter.category !== 'ALL' ||
-                        negFilter.normativeGate !== 'ALL' ||
-                        negFilter.search.trim().length > 0) && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          data-testid="btn-usf-neg-clear-filters"
-                          onClick={() =>
-                            setNegFilter({ category: 'ALL', normativeGate: 'ALL', search: '' })
-                          }
-                        >
-                          Limpar filtros
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="usf-split">
                     <div className="usf-table-wrap">
                       <table className="usf-table">
                         <thead>
                           <tr>
-                            <th>Teste</th>
-                            <th>Grupo</th>
-                            <th>Cenário Adversarial (Seção 4.4)</th>
-                            <th>Resultado Esperado</th>
+                            <th>ID</th>
+                            <th>Teste & Procedimento Adversarial</th>
+                            <th>Resultado Obrigatório</th>
                             <th>Veredicto</th>
-                            <th>Inspeção</th>
+                            <th>Evidência</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredNegVectors.length === 0 ? (
-                            <EmptyTableRow
-                              colSpan={6}
-                              message="Nenhum vetor negativo corresponde aos filtros ativos."
-                              onClearFilters={() =>
-                                setNegFilter({ category: 'ALL', normativeGate: 'ALL', search: '' })
-                              }
-                              rowTestId="usf-neg-empty-state"
-                              clearButtonTestId="btn-usf-neg-empty-clear"
-                            />
-                          ) : (
-                            filteredNegVectors.map((v) => (
-                              <tr
-                                key={v.id}
-                                className={
-                                  selectedNegDetail?.id === v.id
-                                    ? 'usf-row usf-row--selected'
-                                    : 'usf-row'
-                                }
-                              >
-                                <td className="usf-mono">{v.id}</td>
-                                <td className="usf-mono">{v.group}</td>
-                                <td>{v.description}</td>
-                                <td className="usf-mono">{v.expected}</td>
-                                <td>
-                                  <span
-                                    className={
-                                      v.verdict === 'PASS' ? 'usf-badge usf-badge--ok' : 'usf-badge'
-                                    }
-                                  >
-                                    {v.verdict}
-                                  </span>
-                                </td>
-                                <td>
-                                  <div className="usf-actions">
-                                    <Button
-                                      type="button"
-                                      variant="secondary"
-                                      size="sm"
-                                      data-testid={`btn-inspect-${v.id}`}
-                                      onClick={() => {
-                                        setSelectedNegId(v.id);
-                                        announce(
-                                          `Inspecionando vetor negativo ${v.id}: ${v.description}.`,
-                                          'polite',
-                                        );
-                                      }}
-                                    >
-                                      Inspecionar
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      variant="secondary"
-                                      size="sm"
-                                      onClick={() =>
-                                        setModal({
-                                          kind: 'test-evidence',
-                                          id: v.id,
-                                          expected: v.expected,
-                                          verdict: v.verdict,
-                                        })
-                                      }
-                                    >
-                                      Contrato
-                                    </Button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))
-                          )}
+                          {filteredFsTests.map((t) => (
+                            <tr key={t.id}>
+                              <td className="usf-mono">{t.id}</td>
+                              <td>
+                                <strong>{t.name}</strong>
+                                <div className="ovb-text-muted">{t.procedure}</div>
+                              </td>
+                              <td className="usf-mono">{t.expected}</td>
+                              <td>
+                                <span
+                                  className={
+                                    t.verdict === 'PASS' ? 'usf-badge usf-badge--ok' : 'usf-badge'
+                                  }
+                                >
+                                  {t.verdict}
+                                </span>
+                              </td>
+                              <td>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() =>
+                                    setModal({
+                                      kind: 'test-evidence',
+                                      id: t.id,
+                                      expected: t.expected,
+                                      verdict: t.verdict,
+                                    })
+                                  }
+                                >
+                                  Contrato
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
+                  </div>
+                </TabPanel>
 
-                    {selectedNegDetail && (
-                      <aside
-                        className="usf-inspector"
-                        aria-label={`Inspeção detalhada do vetor ${selectedNegDetail.id}`}
-                        data-testid="usf-neg-inspector"
-                      >
-                        <div className="usf-panel__header">
-                          <span className="usf-mono-caption">
-                            {selectedNegDetail.id} · {selectedNegDetail.bucket}
-                          </span>
+                <TabPanel value="neg" mountOnFirstVisit>
+                  <div className="usf-stack">
+                    <div className="usf-toolbar">
+                      <fieldset className="usf-chips usf-fieldset">
+                        <legend className="app__sr-only">Categorias de vetores negativos</legend>
+                        {(
+                          [
+                            ['ALL', 'Todos (35)'],
+                            ['TRUST_POLICY', 'UCC / Trust / Policy (9)'],
+                            ['RPC_ID', 'RPC / Identity (7)'],
+                            ['EXEC_ISO', 'Execution / Isolation (5)'],
+                            ['EVD_ART', 'Evidence / Artifact (6)'],
+                            ['DEP_HOST', 'Dependency / Host–Target / UI (8)'],
+                          ] as const
+                        ).map(([bucket, label]) => (
+                          <button
+                            key={bucket}
+                            type="button"
+                            aria-pressed={negFilter.category === bucket}
+                            className={
+                              negFilter.category === bucket
+                                ? 'usf-chip usf-chip--active'
+                                : 'usf-chip'
+                            }
+                            data-testid={`usf-neg-cat-${bucket}`}
+                            onClick={() => setNegFilter((prev) => ({ ...prev, category: bucket }))}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </fieldset>
+                      <div className="usf-actions">
+                        <label className="usf-search">
+                          <span className="app__sr-only">Buscar vetor negativo</span>
+                          <input
+                            type="search"
+                            className="usf-input"
+                            placeholder="Filtrar NEG-001..035..."
+                            data-testid="usf-neg-search"
+                            value={negFilter.search}
+                            onChange={(e) =>
+                              setNegFilter((prev) => ({ ...prev, search: e.target.value }))
+                            }
+                          />
+                        </label>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          data-testid="btn-usf-sim-35-neg"
+                          onClick={handleRunAllNegVectors}
+                        >
+                          Simular 35 Vetores
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="usf-toolbar">
+                      <fieldset className="usf-chips usf-fieldset">
+                        <legend className="app__sr-only">
+                          Filtrar vetores negativos por portão normativo
+                        </legend>
+                        <button
+                          type="button"
+                          aria-pressed={negFilter.normativeGate === 'ALL'}
+                          className={
+                            negFilter.normativeGate === 'ALL'
+                              ? 'usf-chip usf-chip--active'
+                              : 'usf-chip'
+                          }
+                          data-testid="usf-neg-gate-ALL"
+                          onClick={() =>
+                            setNegFilter((prev) => ({ ...prev, normativeGate: 'ALL' }))
+                          }
+                        >
+                          Todos os portões
+                        </button>
+                        {USF_NORMATIVE_GATES.map((gate) => (
+                          <button
+                            key={gate.id}
+                            type="button"
+                            aria-pressed={negFilter.normativeGate === gate.id}
+                            className={
+                              negFilter.normativeGate === gate.id
+                                ? 'usf-chip usf-chip--active'
+                                : 'usf-chip'
+                            }
+                            data-testid={`usf-neg-gate-${gate.id}`}
+                            onClick={() =>
+                              setNegFilter((prev) => ({
+                                ...prev,
+                                normativeGate: gate.id as UsfNormativeGateId,
+                              }))
+                            }
+                          >
+                            {gate.shortLabel}
+                          </button>
+                        ))}
+                      </fieldset>
+                      <div className="usf-actions">
+                        <span className="usf-mono-caption" data-testid="usf-neg-filter-count">
+                          Exibindo {filteredNegVectors.length} de {negVectors.length} vetores
+                        </span>
+                        {(negFilter.category !== 'ALL' ||
+                          negFilter.normativeGate !== 'ALL' ||
+                          negFilter.search.trim().length > 0) && (
                           <Button
                             type="button"
                             variant="secondary"
                             size="sm"
-                            data-testid="btn-close-neg-inspector"
-                            onClick={() => setSelectedNegId(null)}
+                            data-testid="btn-usf-neg-clear-filters"
+                            onClick={() =>
+                              setNegFilter({ category: 'ALL', normativeGate: 'ALL', search: '' })
+                            }
                           >
-                            Fechar
+                            Limpar filtros
                           </Button>
-                        </div>
-                        <h3 className="usf-inspector__title">{selectedNegDetail.description}</h3>
-                        <dl className="usf-dl">
-                          <div className="usf-dl__row">
-                            <dt>Grupo normativo</dt>
-                            <dd className="usf-mono">{selectedNegDetail.group}</dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>Resultado esperado</dt>
-                            <dd className="usf-mono">{selectedNegDetail.expected}</dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>Veredicto atual</dt>
-                            <dd className="usf-mono">{selectedNegDetail.verdict}</dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>Impacto no Freeze</dt>
-                            <dd className="usf-mono">{selectedNegDetail.freezeGateImpact}</dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>Autoridade de política</dt>
-                            <dd className="usf-mono">{selectedNegDetail.policyAuthorityId}</dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>Freeze Gate</dt>
-                            <dd className="usf-mono">{selectedNegDetail.freezeGateStatus}</dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>ORIGINAL_RC4_SOURCE_127ED848</dt>
-                            <dd className="usf-mono">
-                              {selectedNegDetail.originalRc4SourceStatus}
-                            </dd>
-                          </div>
-                          <div className="usf-dl__row">
-                            <dt>Especificação</dt>
-                            <dd className="usf-mono">{selectedNegDetail.canonicalSpecRef}</dd>
-                          </div>
-                        </dl>
-                        <div className="usf-inspector__section">
-                          <span className="usf-kpi-card__label">Portões normativos vinculados</span>
-                          <div className="usf-chips">
-                            {selectedNegDetail.normativeGates.map((gateId) => {
-                              const gateMeta = USF_NORMATIVE_GATES.find((g) => g.id === gateId);
-                              return (
-                                <span key={gateId} className="usf-badge usf-badge--warn">
-                                  {gateMeta?.invariantText ?? gateId}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-                        <div className="usf-inspector__section">
-                          <span className="usf-kpi-card__label">Orientação de contenção</span>
-                          <p className="ovb-text-muted">{selectedNegDetail.remediationGuidance}</p>
-                        </div>
-                        {selectedNegDetail.relatedXcfIds.length > 0 && (
-                          <div className="usf-inspector__section">
-                            <span className="usf-kpi-card__label">Achados XCF relacionados</span>
-                            <div className="usf-actions">
-                              {selectedNegDetail.relatedXcfIds.map((xcfId) => (
-                                <Button
-                                  key={xcfId}
-                                  type="button"
-                                  variant="secondary"
-                                  size="sm"
-                                  data-testid={`btn-neg-jump-${xcfId}`}
-                                  onClick={() => handleJumpToXcf(xcfId)}
+                        )}
+                      </div>
+                    </div>
+                    <div className="usf-split">
+                      <div className="usf-table-wrap">
+                        <table className="usf-table">
+                          <thead>
+                            <tr>
+                              <th>Teste</th>
+                              <th>Grupo</th>
+                              <th>Cenário Adversarial (Seção 4.4)</th>
+                              <th>Resultado Esperado</th>
+                              <th>Veredicto</th>
+                              <th>Inspeção</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredNegVectors.length === 0 ? (
+                              <EmptyTableRow
+                                colSpan={6}
+                                message="Nenhum vetor negativo corresponde aos filtros ativos."
+                                onClearFilters={() =>
+                                  setNegFilter({
+                                    category: 'ALL',
+                                    normativeGate: 'ALL',
+                                    search: '',
+                                  })
+                                }
+                                rowTestId="usf-neg-empty-state"
+                                clearButtonTestId="btn-usf-neg-empty-clear"
+                              />
+                            ) : (
+                              filteredNegVectors.map((v) => (
+                                <tr
+                                  key={v.id}
+                                  className={
+                                    selectedNegDetail?.id === v.id
+                                      ? 'usf-row usf-row--selected'
+                                      : 'usf-row'
+                                  }
                                 >
-                                  Abrir {xcfId}
-                                </Button>
-                              ))}
+                                  <td className="usf-mono">{v.id}</td>
+                                  <td className="usf-mono">{v.group}</td>
+                                  <td>{v.description}</td>
+                                  <td className="usf-mono">{v.expected}</td>
+                                  <td>
+                                    <span
+                                      className={
+                                        v.verdict === 'PASS'
+                                          ? 'usf-badge usf-badge--ok'
+                                          : 'usf-badge'
+                                      }
+                                    >
+                                      {v.verdict}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <div className="usf-actions">
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        data-testid={`btn-inspect-${v.id}`}
+                                        onClick={() => {
+                                          setSelectedNegId(v.id);
+                                          announce(
+                                            `Inspecionando vetor negativo ${v.id}: ${v.description}.`,
+                                            'polite',
+                                          );
+                                        }}
+                                      >
+                                        Inspecionar
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() =>
+                                          setModal({
+                                            kind: 'test-evidence',
+                                            id: v.id,
+                                            expected: v.expected,
+                                            verdict: v.verdict,
+                                          })
+                                        }
+                                      >
+                                        Contrato
+                                      </Button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {selectedNegDetail && (
+                        <aside
+                          className="usf-inspector"
+                          aria-label={`Inspeção detalhada do vetor ${selectedNegDetail.id}`}
+                          data-testid="usf-neg-inspector"
+                        >
+                          <div className="usf-panel__header">
+                            <span className="usf-mono-caption">
+                              {selectedNegDetail.id} · {selectedNegDetail.bucket}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="btn-close-neg-inspector"
+                              onClick={() => setSelectedNegId(null)}
+                            >
+                              Fechar
+                            </Button>
+                          </div>
+                          <h3 className="usf-inspector__title">{selectedNegDetail.description}</h3>
+                          <dl className="usf-dl">
+                            <div className="usf-dl__row">
+                              <dt>Grupo normativo</dt>
+                              <dd className="usf-mono">{selectedNegDetail.group}</dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>Resultado esperado</dt>
+                              <dd className="usf-mono">{selectedNegDetail.expected}</dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>Veredicto atual</dt>
+                              <dd className="usf-mono">{selectedNegDetail.verdict}</dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>Impacto no Freeze</dt>
+                              <dd className="usf-mono">{selectedNegDetail.freezeGateImpact}</dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>Autoridade de política</dt>
+                              <dd className="usf-mono">{selectedNegDetail.policyAuthorityId}</dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>Freeze Gate</dt>
+                              <dd className="usf-mono">{selectedNegDetail.freezeGateStatus}</dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>ORIGINAL_RC4_SOURCE_127ED848</dt>
+                              <dd className="usf-mono">
+                                {selectedNegDetail.originalRc4SourceStatus}
+                              </dd>
+                            </div>
+                            <div className="usf-dl__row">
+                              <dt>Especificação</dt>
+                              <dd className="usf-mono">{selectedNegDetail.canonicalSpecRef}</dd>
+                            </div>
+                          </dl>
+                          <div className="usf-inspector__section">
+                            <span className="usf-kpi-card__label">
+                              Portões normativos vinculados
+                            </span>
+                            <div className="usf-chips">
+                              {selectedNegDetail.normativeGates.map((gateId) => {
+                                const gateMeta = USF_NORMATIVE_GATES.find((g) => g.id === gateId);
+                                return (
+                                  <span key={gateId} className="usf-badge usf-badge--warn">
+                                    {gateMeta?.invariantText ?? gateId}
+                                  </span>
+                                );
+                              })}
                             </div>
                           </div>
-                        )}
-                      </aside>
-                    )}
+                          <div className="usf-inspector__section">
+                            <span className="usf-kpi-card__label">Orientação de contenção</span>
+                            <p className="ovb-text-muted">
+                              {selectedNegDetail.remediationGuidance}
+                            </p>
+                          </div>
+                          {selectedNegDetail.relatedXcfIds.length > 0 && (
+                            <div className="usf-inspector__section">
+                              <span className="usf-kpi-card__label">Achados XCF relacionados</span>
+                              <div className="usf-actions">
+                                {selectedNegDetail.relatedXcfIds.map((xcfId) => (
+                                  <Button
+                                    key={xcfId}
+                                    type="button"
+                                    variant="secondary"
+                                    size="sm"
+                                    data-testid={`btn-neg-jump-${xcfId}`}
+                                    onClick={() => handleJumpToXcf(xcfId)}
+                                  >
+                                    Abrir {xcfId}
+                                  </Button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </aside>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                </TabPanel>
 
-              {confTab === 'profiles' && (
-                <div className="usf-table-wrap">
-                  <table className="usf-table">
-                    <thead>
-                      <tr>
-                        <th>Perfil</th>
-                        <th>Requisitos Obrigatórios</th>
-                        <th>Limite Normativo (O que NÃO prova)</th>
-                        <th>Verificador</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {USF_CONFORMANCE_PROFILES.map((prof) => (
-                        <tr key={prof.id}>
-                          <td className="usf-mono">{prof.id}</td>
-                          <td>{prof.requirements}</td>
-                          <td>{prof.normativeLimit}</td>
-                          <td className="usf-mono">{prof.verifierRequirement}</td>
+                <TabPanel value="profiles" mountOnFirstVisit>
+                  <div className="usf-table-wrap">
+                    <table className="usf-table">
+                      <thead>
+                        <tr>
+                          <th>Perfil</th>
+                          <th>Requisitos Obrigatórios</th>
+                          <th>Limite Normativo (O que NÃO prova)</th>
+                          <th>Verificador</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </thead>
+                      <tbody>
+                        {USF_CONFORMANCE_PROFILES.map((prof) => (
+                          <tr key={prof.id}>
+                            <td className="usf-mono">{prof.id}</td>
+                            <td>{prof.requirements}</td>
+                            <td>{prof.normativeLimit}</td>
+                            <td className="usf-mono">{prof.verifierRequirement}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TabPanel>
+              </Tabs>
             </section>
           )}
 
@@ -3417,148 +3385,127 @@ export function UsfStudioView({
                 </div>
               </div>
 
-              <div className="usf-subtabs" role="tablist" aria-label="Sub-visões de Trust">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={trustTab === 'principals'}
-                  className={trustTab === 'principals' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setTrustTab('principals')}
-                >
-                  Principals (8) & Domínios (4)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={trustTab === 'roots'}
-                  className={trustTab === 'roots' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setTrustTab('roots')}
-                >
-                  Rotação & Revogação
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={trustTab === 'tests'}
-                  className={trustTab === 'tests' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  data-testid="usf-trust-tab-tests"
-                  onClick={() => setTrustTab('tests')}
-                >
-                  Critérios Verificáveis (TRUST-001..012)
-                </button>
-              </div>
+              <Tabs value={trustTab} onValueChange={setTrustTab} idPrefix="usf-trust">
+                <TabList className="usf-subtabs" aria-label="Sub-visões de Trust">
+                  <Tab value="principals">Principals (8) & Domínios (4)</Tab>
+                  <Tab value="roots">Rotação & Revogação</Tab>
+                  <Tab value="tests" data-testid="usf-trust-tab-tests">
+                    Critérios Verificáveis (TRUST-001..012)
+                  </Tab>
+                </TabList>
 
-              {trustTab === 'principals' && (
-                <div className="usf-stack">
-                  <div className="usf-table-wrap">
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Tipo</th>
-                          <th>Solicitar</th>
-                          <th>Executar</th>
-                          <th>Autorizar</th>
-                          <th>Verificar</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {USF_PRINCIPALS_MATRIX.map((row) => (
-                          <tr key={row.type}>
-                            <td className="usf-mono">{row.type}</td>
-                            <td>{row.canRequest}</td>
-                            <td>{row.canExecute}</td>
-                            <td>{row.canAuthorize}</td>
-                            <td>{row.canVerify}</td>
+                <TabPanel value="principals" mountOnFirstVisit>
+                  <div className="usf-stack">
+                    <div className="usf-table-wrap">
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Tipo</th>
+                            <th>Solicitar</th>
+                            <th>Executar</th>
+                            <th>Autorizar</th>
+                            <th>Verificar</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="usf-kpi-grid">
-                    {USF_TRUST_DOMAINS.map((dom) => (
-                      <div key={dom.id} className="usf-kpi-card">
-                        <span className="usf-mono">{dom.uriPrefix}</span>
-                        <strong>{dom.scope}</strong>
-                        <span className="ovb-text-muted">{dom.isolationRule}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {trustTab === 'roots' && (
-                <div className="usf-split">
-                  <div className="usf-table-wrap">
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Credencial</th>
-                          <th>Validade Máx.</th>
-                          <th>Política de Rotação</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {USF_CREDENTIAL_POLICIES.map((row) => (
-                          <tr key={row.credential}>
-                            <td>
-                              <strong>{row.credential}</strong>
-                            </td>
-                            <td className="usf-mono">{row.maxValidity}</td>
-                            <td>{row.rotationPolicy}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="usf-table-wrap">
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Objeto Revogado</th>
-                          <th>Efeito em Operações Ativas</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {USF_REVOCATION_EFFECTS.map((row) => (
-                          <tr key={row.revokedObject}>
-                            <td>
-                              <strong>{row.revokedObject}</strong>
-                            </td>
-                            <td>{row.activeOperationsEffect}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {trustTab === 'tests' && (
-                <div className="usf-table-wrap">
-                  <table className="usf-table">
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Cenário de Teste</th>
-                        <th>Resultado Obrigatório</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {USF_TRUST_TESTS.map((t) => (
-                        <tr key={t.id}>
-                          <td className="usf-mono">{t.id}</td>
-                          <td>{t.scenario}</td>
-                          <td className="usf-mono">{t.expected}</td>
-                          <td>
-                            <span className="usf-badge usf-badge--warn">{t.status}</span>
-                          </td>
-                        </tr>
+                        </thead>
+                        <tbody>
+                          {USF_PRINCIPALS_MATRIX.map((row) => (
+                            <tr key={row.type}>
+                              <td className="usf-mono">{row.type}</td>
+                              <td>{row.canRequest}</td>
+                              <td>{row.canExecute}</td>
+                              <td>{row.canAuthorize}</td>
+                              <td>{row.canVerify}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="usf-kpi-grid">
+                      {USF_TRUST_DOMAINS.map((dom) => (
+                        <div key={dom.id} className="usf-kpi-card">
+                          <span className="usf-mono">{dom.uriPrefix}</span>
+                          <strong>{dom.scope}</strong>
+                          <span className="ovb-text-muted">{dom.isolationRule}</span>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                    </div>
+                  </div>
+                </TabPanel>
+
+                <TabPanel value="roots" mountOnFirstVisit>
+                  <div className="usf-split">
+                    <div className="usf-table-wrap">
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Credencial</th>
+                            <th>Validade Máx.</th>
+                            <th>Política de Rotação</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {USF_CREDENTIAL_POLICIES.map((row) => (
+                            <tr key={row.credential}>
+                              <td>
+                                <strong>{row.credential}</strong>
+                              </td>
+                              <td className="usf-mono">{row.maxValidity}</td>
+                              <td>{row.rotationPolicy}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="usf-table-wrap">
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Objeto Revogado</th>
+                            <th>Efeito em Operações Ativas</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {USF_REVOCATION_EFFECTS.map((row) => (
+                            <tr key={row.revokedObject}>
+                              <td>
+                                <strong>{row.revokedObject}</strong>
+                              </td>
+                              <td>{row.activeOperationsEffect}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </TabPanel>
+
+                <TabPanel value="tests" mountOnFirstVisit>
+                  <div className="usf-table-wrap">
+                    <table className="usf-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Cenário de Teste</th>
+                          <th>Resultado Obrigatório</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {USF_TRUST_TESTS.map((t) => (
+                          <tr key={t.id}>
+                            <td className="usf-mono">{t.id}</td>
+                            <td>{t.scenario}</td>
+                            <td className="usf-mono">{t.expected}</td>
+                            <td>
+                              <span className="usf-badge usf-badge--warn">{t.status}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </TabPanel>
+              </Tabs>
             </section>
           )}
 
@@ -3599,212 +3546,193 @@ export function UsfStudioView({
                 </div>
               </div>
 
-              <div className="usf-subtabs" role="tablist" aria-label="Sub-visões do Protocolo RPC">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rpcTab === 'envelope'}
-                  className={rpcTab === 'envelope' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setRpcTab('envelope')}
-                >
-                  Inspetor de Envelope (17 Campos) & Idempotência
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rpcTab === 'transfer'}
-                  className={rpcTab === 'transfer' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setRpcTab('transfer')}
-                >
-                  Data Plane (rpc.artifact.transfer.*) & Catálogo
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rpcTab === 'limits'}
-                  className={rpcTab === 'limits' ? 'usf-chip usf-chip--active' : 'usf-chip'}
-                  onClick={() => setRpcTab('limits')}
-                >
-                  Limites, Host–Target & Critérios (RPC-001..016)
-                </button>
-              </div>
+              <Tabs value={rpcTab} onValueChange={setRpcTab} idPrefix="usf-rpc">
+                <TabList className="usf-subtabs" aria-label="Sub-visões do Protocolo RPC">
+                  <Tab value="envelope">Inspetor de Envelope (17 Campos) & Idempotência</Tab>
+                  <Tab value="transfer">Data Plane (rpc.artifact.transfer.*) & Catálogo</Tab>
+                  <Tab value="limits">Limites, Host–Target & Critérios (RPC-001..016)</Tab>
+                </TabList>
 
-              {rpcTab === 'envelope' && (
-                <div className="usf-split">
-                  <div className="usf-stack">
-                    <label className="app-form__field">
-                      <span className="app-form__label">
-                        Preset do Envelope Normativo (17 campos)
-                      </span>
-                      <select
-                        className="usf-input"
-                        value={rpcPresetId}
-                        onChange={(e) => setRpcPresetId(e.target.value as UsfRpcEnvelopePresetId)}
-                        data-testid="usf-rpc-preset-select"
+                <TabPanel value="envelope" mountOnFirstVisit>
+                  <div className="usf-split">
+                    <div className="usf-stack">
+                      <label className="app-form__field">
+                        <span className="app-form__label">
+                          Preset do Envelope Normativo (17 campos)
+                        </span>
+                        <select
+                          className="usf-input"
+                          value={rpcPresetId}
+                          onChange={(e) => setRpcPresetId(e.target.value as UsfRpcEnvelopePresetId)}
+                          data-testid="usf-rpc-preset-select"
+                        >
+                          {USF_RPC_ENVELOPE_PRESETS.map((preset) => (
+                            <option key={preset.id} value={preset.id}>
+                              {preset.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="usf-kpi-grid">
+                        <div className="usf-kpi-card">
+                          <span className="usf-kpi-card__label">Envelope (máx. 1 MiB)</span>
+                          <strong className="usf-mono">{activeRpcPreset.envBytes}</strong>
+                        </div>
+                        <div className="usf-kpi-card">
+                          <span className="usf-kpi-card__label">Payload (máx. 768 KiB)</span>
+                          <strong className="usf-mono">{activeRpcPreset.payBytes}</strong>
+                        </div>
+                      </div>
+                      <div
+                        className={cn(
+                          'usf-banner',
+                          activeRpcContractCheck.accepted ? 'usf-banner--ok' : 'usf-banner--warn',
+                        )}
+                        data-testid="usf-rpc-contract-status"
                       >
-                        {USF_RPC_ENVELOPE_PRESETS.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        <span className="usf-mono">{activeRpcContractCheck.message}</span>
+                      </div>
+                      <pre className="usf-pre">
+                        {JSON.stringify(activeRpcPreset.envelope, null, 2)}
+                      </pre>
+                    </div>
+
+                    <aside
+                      className="usf-inspector"
+                      aria-label="Máquina de Idempotência em 8 Etapas"
+                    >
+                      <div className="usf-panel__header">
+                        <h3 className="usf-inspector__title">Máquina de Idempotência (8 Etapas)</h3>
+                        <span className="usf-badge usf-mono" data-testid="usf-idem-badge">
+                          {idemCrashedUnknown ? 'UNKNOWN (Reconciliar)' : `Etapa ${idemStep} / 8`}
+                        </span>
+                      </div>
+                      <ol className="usf-steps">
+                        {USF_IDEMPOTENCY_STAGES.map((label, idx) => {
+                          const stepNum = idx + 1;
+                          let statusText = 'AGUARDANDO';
+                          let stepClass = 'usf-step';
+                          if (idemCrashedUnknown && stepNum === idemStep) {
+                            statusText = 'UNKNOWN · RECONCILIAR';
+                            stepClass = 'usf-step usf-step--warn';
+                          } else if (stepNum < idemStep) {
+                            statusText = 'DURÁVEL';
+                            stepClass = 'usf-step usf-step--ok';
+                          } else if (stepNum === idemStep) {
+                            statusText = 'ATIVO';
+                            stepClass = 'usf-step usf-step--active';
+                          }
+                          return (
+                            <li key={label} className={stepClass}>
+                              <span className="usf-mono">{label}</span>
+                              <span className="usf-mono">{statusText}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                      <div className="usf-actions">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          data-testid="btn-usf-idem-advance"
+                          onClick={handleAdvanceIdemStep}
+                        >
+                          Avançar Etapa
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          data-testid="btn-usf-idem-crash"
+                          onClick={handleSimulateCrashUnknown}
+                        >
+                          Simular Queda & UNKNOWN
+                        </Button>
+                      </div>
+                    </aside>
+                  </div>
+                </TabPanel>
+
+                <TabPanel value="transfer" mountOnFirstVisit>
+                  <div className="usf-stack">
+                    <div className="usf-banner usf-banner--ok">
+                      <span>
+                        <strong>Data Plane (XCF-003):</strong>{' '}
+                        <span className="usf-mono">
+                          rpc.artifact.transfer.begin | chunk | commit | abort | status
+                        </span>{' '}
+                        — Commit exige received_size == expected_size e SHA-256 verificado.
+                      </span>
+                    </div>
+                    <div className="usf-table-wrap">
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Operação (Seção 3.4)</th>
+                            <th>Serviço</th>
+                            <th>Efeito</th>
+                            <th>Idempotência</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {USF_RPC_OPERATIONS.map((row) => (
+                            <tr key={row.operation}>
+                              <td className="usf-mono">{row.operation}</td>
+                              <td>{row.service}</td>
+                              <td>{row.effect}</td>
+                              <td className="usf-mono">{row.idempotency}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </TabPanel>
+
+                <TabPanel value="limits" mountOnFirstVisit>
+                  <div className="usf-stack">
                     <div className="usf-kpi-grid">
                       <div className="usf-kpi-card">
-                        <span className="usf-kpi-card__label">Envelope (máx. 1 MiB)</span>
-                        <strong className="usf-mono">{activeRpcPreset.envBytes}</strong>
+                        <span className="usf-kpi-card__label">Envelope / Payload</span>
+                        <strong className="usf-mono">1 MiB / 768 KiB</strong>
                       </div>
                       <div className="usf-kpi-card">
-                        <span className="usf-kpi-card__label">Payload (máx. 768 KiB)</span>
-                        <strong className="usf-mono">{activeRpcPreset.payBytes}</strong>
+                        <span className="usf-kpi-card__label">Em voo (Cliente / Serviço)</span>
+                        <strong className="usf-mono">16 / 256 msgs</strong>
+                      </div>
+                      <div className="usf-kpi-card">
+                        <span className="usf-kpi-card__label">Janela Anti-Replay</span>
+                        <strong className="usf-mono">±5s · TTL 30s · 24h idem</strong>
+                      </div>
+                      <div className="usf-kpi-card">
+                        <span className="usf-kpi-card__label">Host–Target (3.11)</span>
+                        <strong className="usf-mono">Target sem privilégio host</strong>
                       </div>
                     </div>
-                    <div
-                      className={cn(
-                        'usf-banner',
-                        activeRpcContractCheck.accepted ? 'usf-banner--ok' : 'usf-banner--warn',
-                      )}
-                      data-testid="usf-rpc-contract-status"
-                    >
-                      <span className="usf-mono">{activeRpcContractCheck.message}</span>
-                    </div>
-                    <pre className="usf-pre">
-                      {JSON.stringify(activeRpcPreset.envelope, null, 2)}
-                    </pre>
-                  </div>
-
-                  <aside className="usf-inspector" aria-label="Máquina de Idempotência em 8 Etapas">
-                    <div className="usf-panel__header">
-                      <h3 className="usf-inspector__title">Máquina de Idempotência (8 Etapas)</h3>
-                      <span className="usf-badge usf-mono" data-testid="usf-idem-badge">
-                        {idemCrashedUnknown ? 'UNKNOWN (Reconciliar)' : `Etapa ${idemStep} / 8`}
-                      </span>
-                    </div>
-                    <ol className="usf-steps">
-                      {USF_IDEMPOTENCY_STAGES.map((label, idx) => {
-                        const stepNum = idx + 1;
-                        let statusText = 'AGUARDANDO';
-                        let stepClass = 'usf-step';
-                        if (idemCrashedUnknown && stepNum === idemStep) {
-                          statusText = 'UNKNOWN · RECONCILIAR';
-                          stepClass = 'usf-step usf-step--warn';
-                        } else if (stepNum < idemStep) {
-                          statusText = 'DURÁVEL';
-                          stepClass = 'usf-step usf-step--ok';
-                        } else if (stepNum === idemStep) {
-                          statusText = 'ATIVO';
-                          stepClass = 'usf-step usf-step--active';
-                        }
-                        return (
-                          <li key={label} className={stepClass}>
-                            <span className="usf-mono">{label}</span>
-                            <span className="usf-mono">{statusText}</span>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                    <div className="usf-actions">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        data-testid="btn-usf-idem-advance"
-                        onClick={handleAdvanceIdemStep}
-                      >
-                        Avançar Etapa
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        data-testid="btn-usf-idem-crash"
-                        onClick={handleSimulateCrashUnknown}
-                      >
-                        Simular Queda & UNKNOWN
-                      </Button>
-                    </div>
-                  </aside>
-                </div>
-              )}
-
-              {rpcTab === 'transfer' && (
-                <div className="usf-stack">
-                  <div className="usf-banner usf-banner--ok">
-                    <span>
-                      <strong>Data Plane (XCF-003):</strong>{' '}
-                      <span className="usf-mono">
-                        rpc.artifact.transfer.begin | chunk | commit | abort | status
-                      </span>{' '}
-                      — Commit exige received_size == expected_size e SHA-256 verificado.
-                    </span>
-                  </div>
-                  <div className="usf-table-wrap">
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Operação (Seção 3.4)</th>
-                          <th>Serviço</th>
-                          <th>Efeito</th>
-                          <th>Idempotência</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {USF_RPC_OPERATIONS.map((row) => (
-                          <tr key={row.operation}>
-                            <td className="usf-mono">{row.operation}</td>
-                            <td>{row.service}</td>
-                            <td>{row.effect}</td>
-                            <td className="usf-mono">{row.idempotency}</td>
+                    <div className="usf-table-wrap">
+                      <table className="usf-table">
+                        <thead>
+                          <tr>
+                            <th>Critério</th>
+                            <th>Cenário</th>
+                            <th>Resultado Obrigatório</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {rpcTab === 'limits' && (
-                <div className="usf-stack">
-                  <div className="usf-kpi-grid">
-                    <div className="usf-kpi-card">
-                      <span className="usf-kpi-card__label">Envelope / Payload</span>
-                      <strong className="usf-mono">1 MiB / 768 KiB</strong>
-                    </div>
-                    <div className="usf-kpi-card">
-                      <span className="usf-kpi-card__label">Em voo (Cliente / Serviço)</span>
-                      <strong className="usf-mono">16 / 256 msgs</strong>
-                    </div>
-                    <div className="usf-kpi-card">
-                      <span className="usf-kpi-card__label">Janela Anti-Replay</span>
-                      <strong className="usf-mono">±5s · TTL 30s · 24h idem</strong>
-                    </div>
-                    <div className="usf-kpi-card">
-                      <span className="usf-kpi-card__label">Host–Target (3.11)</span>
-                      <strong className="usf-mono">Target sem privilégio host</strong>
+                        </thead>
+                        <tbody>
+                          {USF_RPC_CRITERIA.map((c) => (
+                            <tr key={c.id}>
+                              <td className="usf-mono">{c.id}</td>
+                              <td>{c.scenario}</td>
+                              <td className="usf-mono">{c.expected}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
-                  <div className="usf-table-wrap">
-                    <table className="usf-table">
-                      <thead>
-                        <tr>
-                          <th>Critério</th>
-                          <th>Cenário</th>
-                          <th>Resultado Obrigatório</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {USF_RPC_CRITERIA.map((c) => (
-                          <tr key={c.id}>
-                            <td className="usf-mono">{c.id}</td>
-                            <td>{c.scenario}</td>
-                            <td className="usf-mono">{c.expected}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+                </TabPanel>
+              </Tabs>
             </section>
           )}
         </div>

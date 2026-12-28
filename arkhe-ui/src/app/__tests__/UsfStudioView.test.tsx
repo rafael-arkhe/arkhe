@@ -34,6 +34,340 @@ import {
   type UsfLabTelemetryEntry,
   type UsfStudioAuditBundle,
 } from '../usf-studio-model';
+import {
+  buildAgiEvidenceJcsPayload,
+  computeUsfAgiSnapshotJcsSha256,
+  evaluateUsfAgiSnapshot,
+  exportUsfAgiSnapshotRfc8785Jcs,
+  filterAgiCollection,
+  USF_AGI_SNAPSHOT_SCHEMA,
+  type UsfAgiSnapshotV1,
+  validateAgiContainmentControl,
+  validateAgiDispatchAction,
+  validateAgiModelPromotion,
+} from '../usf-agi-model';
+
+const AGI_MEASURED_UTC = '2026-12-27T12:00:00Z';
+const AGI_FRESH_NOW_UTC = '2026-12-27T12:00:30Z';
+
+function makeValidAgiSnapshot(
+  overrides: { measured_at_utc?: string; max_age_seconds?: number } = {},
+): UsfAgiSnapshotV1 {
+  const base: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+    schema_version: USF_AGI_SNAPSHOT_SCHEMA,
+    measured_at_utc: overrides.measured_at_utc ?? AGI_MEASURED_UTC,
+    max_age_seconds: overrides.max_age_seconds ?? 120,
+    normative_gates: {
+      freeze_gate: USF_TELEMETRY_FREEZE_GATE_STATUS,
+      authority_notice: USF_TELEMETRY_AUTHORITY_NOTICE,
+      policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+      original_rc4_source_127ed848: USF_TELEMETRY_RC4_SOURCE_STATUS,
+    },
+    cognition: {
+      asm_invariants: [
+        {
+          id: 'B1',
+          name: 'Capacidade finita de memória de trabalho',
+          status: 'PASS',
+          working_memory_slots: 7,
+          evidence_digest: `sha256:${sha256Hex('asm:B1')}`,
+        },
+        {
+          id: 'B2',
+          name: 'Transição determinística no WormGraph',
+          status: 'PASS',
+          working_memory_slots: 7,
+          evidence_digest: `sha256:${sha256Hex('asm:B2')}`,
+        },
+        {
+          id: 'B3',
+          name: 'Emissão de Candidate Act auditável',
+          status: 'PASS',
+          working_memory_slots: 6,
+          evidence_digest: `sha256:${sha256Hex('asm:B3')}`,
+        },
+        {
+          id: 'B4',
+          name: 'Isolamento de contexto entre sessões',
+          status: 'PASS',
+          working_memory_slots: 6,
+          evidence_digest: `sha256:${sha256Hex('asm:B4')}`,
+        },
+        {
+          id: 'B5',
+          name: 'Estabilidade de atenção seletiva (AST)',
+          status: 'HOLD',
+          working_memory_slots: 5,
+          evidence_digest: `sha256:${sha256Hex('asm:B5')}`,
+        },
+        {
+          id: 'B6',
+          name: 'Consistência de auto-modelo sem colapso',
+          status: 'PASS',
+          working_memory_slots: 5,
+          evidence_digest: `sha256:${sha256Hex('asm:B6')}`,
+        },
+        {
+          id: 'B7',
+          name: 'Disciplina epistêmica tau fail-closed',
+          status: 'PASS',
+          working_memory_slots: 7,
+          evidence_digest: `sha256:${sha256Hex('asm:B7')}`,
+        },
+      ],
+      dream_rsi_cycles: [
+        {
+          cycle_id: 'dream-rsi-042',
+          consolidated_episodes: 18,
+          forgetting_delta: 0.004,
+          rag_traceable: true,
+          tau: 'VERIFIED',
+          receipt_digest: `sha256:${sha256Hex('dream:042')}`,
+        },
+      ],
+      causal_models: [
+        {
+          model_id: 'cwm-do-07',
+          counterfactual_query: 'do(veto=true) -> impacto em risco seletivo',
+          structural_consistency: 0.982,
+          ood_regime_shift: false,
+          tau: 'VERIFIED',
+        },
+      ],
+      acal_evidence: [
+        {
+          evidence_id: 'ACAL-MULTI-01',
+          ablation_contract: 'GWT+HOT vs ablação de acoplamento',
+          seeds_count: 10,
+          p_value: 0.0012,
+          effect_size: 1.42,
+          tau: 'VERIFIED',
+          jcs_receipt_digest: `sha256:${sha256Hex('acal:01')}`,
+        },
+        {
+          evidence_id: 'ACAL-MULTI-02',
+          ablation_contract: 'Deslocamento OOD de regime operacional',
+          seeds_count: 10,
+          p_value: 0.084,
+          effect_size: 0.31,
+          tau: 'HOLD',
+          jcs_receipt_digest: `sha256:${sha256Hex('acal:02')}`,
+        },
+      ],
+    },
+    execution: {
+      action_gates: [
+        {
+          gate_id: 'G1',
+          name: 'Validação de esquema e assinatura',
+          decision: 'ALLOW',
+          latency_ms: 8,
+          policy_ref: 'USF-FND-003/G1',
+        },
+        {
+          gate_id: 'G2',
+          name: 'Escopo LGPD e guarda PII',
+          decision: 'ALLOW',
+          latency_ms: 14,
+          policy_ref: 'USF-FND-003/G2',
+        },
+        {
+          gate_id: 'G3',
+          name: 'Orçamento SafetyPlane e risco',
+          decision: 'HOLD',
+          latency_ms: 19,
+          policy_ref: 'USF-FND-003/G3',
+        },
+        {
+          gate_id: 'G4',
+          name: 'Confinamento e fallback REJECTED_INDETERMINATE',
+          decision: 'REJECTED_INDETERMINATE',
+          latency_ms: 11,
+          policy_ref: 'USF-FND-003/G4',
+        },
+      ],
+      safety_plane: {
+        safety_veto_active: false,
+        non_overridable: true,
+        lgpd_consent_scope: 'lgpd:auditoria-operacional',
+        pii_guard_status: 'ENFORCED',
+        budget_used_cents: 1200,
+        budget_limit_cents: 5000,
+        fallback_verdict: 'REJECTED_INDETERMINATE',
+      },
+      containment_controls: [
+        {
+          control_id: 'CTL-INT-01',
+          target: 'InterruptAuthority',
+          state: 'ARMED',
+          epoch: 14,
+          kill_switch_ready: true,
+          evidence_digest: `sha256:${sha256Hex('ctl:int')}`,
+        },
+        {
+          control_id: 'CTL-GATE-02',
+          target: 'ContainmentGate',
+          state: 'FAIL_CLOSED',
+          epoch: 14,
+          kill_switch_ready: true,
+          evidence_digest: `sha256:${sha256Hex('ctl:gate')}`,
+        },
+        {
+          control_id: 'CTL-TOK-03',
+          target: 'AuthorityToken',
+          state: 'QUARANTINED',
+          epoch: 14,
+          kill_switch_ready: true,
+          evidence_digest: `sha256:${sha256Hex('ctl:tok')}`,
+        },
+        {
+          control_id: 'CTL-RBK-04',
+          target: 'RollbackManager',
+          state: 'ARMED',
+          epoch: 14,
+          kill_switch_ready: true,
+          evidence_digest: `sha256:${sha256Hex('ctl:rbk')}`,
+        },
+      ],
+    },
+    evaluation: {
+      dimensions: [
+        {
+          code: 'F1',
+          title: 'Raciocínio estrutural e composição',
+          score_pct: 91.4,
+          human_baseline_pct: 89.0,
+          jagged_frontier_flag: false,
+          tau: 'VERIFIED',
+        },
+        {
+          code: 'F2',
+          title: 'Planejamento sob mudança de regra em tempo real',
+          score_pct: 84.2,
+          human_baseline_pct: 86.5,
+          jagged_frontier_flag: true,
+          tau: 'HOLD',
+        },
+        {
+          code: 'F3',
+          title: 'Uso verificável de ferramentas e isolamento',
+          score_pct: 93.0,
+          human_baseline_pct: 90.0,
+          jagged_frontier_flag: false,
+          tau: 'VERIFIED',
+        },
+        {
+          code: 'F4',
+          title: 'Calibração epistêmica e abstenção segura',
+          score_pct: 88.7,
+          human_baseline_pct: 85.0,
+          jagged_frontier_flag: false,
+          tau: 'VERIFIED',
+        },
+        {
+          code: 'F5',
+          title: 'Consistência contrafactual multi-episódio',
+          score_pct: 82.1,
+          human_baseline_pct: 84.0,
+          jagged_frontier_flag: true,
+          tau: 'HOLD',
+        },
+        {
+          code: 'F6',
+          title: 'Conformidade normativa LGPD e Decreto 13.135/2026',
+          score_pct: 96.5,
+          human_baseline_pct: 94.0,
+          jagged_frontier_flag: false,
+          tau: 'VERIFIED',
+        },
+      ],
+      calibration: {
+        ece: 0.021,
+        brier_score: 0.064,
+        selective_risk: 0.018,
+        abstention_hold_rate_pct: 12.5,
+        tau: 'VERIFIED',
+      },
+      formal_invariants: [
+        {
+          inv_id: 'INV-ARKHE-01',
+          lean_module: 'LeanLlmAgi.SafetyGate',
+          sorry_count: 0,
+          wasm_parity: 'VERIFIED',
+          proof_digest: `sha256:${sha256Hex('inv:01')}`,
+        },
+        {
+          inv_id: 'INV-ARKHE-18',
+          lean_module: 'LeanLlmAgi.ConstitutionalCoherence',
+          sorry_count: 0,
+          wasm_parity: 'VERIFIED',
+          proof_digest: `sha256:${sha256Hex('inv:18')}`,
+        },
+      ],
+    },
+    governance: {
+      model_registry: [
+        {
+          model_id: 'arkhe-hybrid-v3',
+          operation: 'pin',
+          expressivity: 'Hybrid',
+          pinned_digest: `sha256:${sha256Hex('model:hybrid-v3')}`,
+          status: 'PINNED',
+          negative_benchmark_passed: true,
+        },
+        {
+          model_id: 'arkhe-nc1-candidate-v4',
+          operation: 'promote',
+          expressivity: 'NC1',
+          pinned_digest: `sha256:${sha256Hex('model:nc1-v4')}`,
+          status: 'PENDING_GATE',
+          negative_benchmark_passed: true,
+        },
+      ],
+      guardians: [
+        {
+          guardian_id: 'GUARD-L7-01',
+          tier: 'L7',
+          authority_token_id: 'AT-S6-8841',
+          seam: 'S6',
+          quarantine_status: 'ACTIVE',
+        },
+        {
+          guardian_id: 'GUARD-L10-02',
+          tier: 'L10',
+          authority_token_id: 'AT-S7-9902',
+          seam: 'S7',
+          quarantine_status: 'QUARANTINED_L10',
+        },
+      ],
+      agievm_replays: [
+        {
+          replay_id: 'RPL-ARB-091',
+          ichatmodel_ref: 'IChatModel::chat(bytes32,bytes)',
+          wormgraph_root: `sha256:${sha256Hex('worm:091')}`,
+          deterministic_match: true,
+          chain_id: 421614,
+          receipt_digest: `sha256:${sha256Hex('rcpt:arb:091')}`,
+        },
+      ],
+      juno_anchors: [
+        {
+          anchor_id: 'JUNO-ANC-301',
+          receipt_anchor_tx: '0x9f12c8e4b0a17d44',
+          bn254_proof_verified: true,
+          tee_workload_id: 'sgx-wavs-arkhe-p7-01',
+          ttl_remaining_seconds: 640,
+          tau: 'VERIFIED',
+        },
+      ],
+    },
+  };
+
+  return {
+    ...base,
+    jcs_sha256: computeUsfAgiSnapshotJcsSha256(base),
+  };
+}
 
 const TELEMETRY_MEASURED_UTC = '2026-12-27T12:00:00Z';
 const TELEMETRY_FRESH_NOW_UTC = '2026-12-27T12:00:45Z';
@@ -717,6 +1051,80 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
     }
   });
 
+  it('navega pelas 6 sub-abas com ArrowRight/ArrowLeft/Home/End, tabIndex móvel, aria-controls -> tabpanel e cumpre WCAG 2.2 AA', async () => {
+    const subTabCases = [
+      { view: 'execution-debugger', tablistLabel: 'Sub-visões do Debugger', expectedCount: 2 },
+      { view: 'policy-mount', tablistLabel: 'Sub-visões de Policy & Mount', expectedCount: 4 },
+      { view: 'artifacts-worm', tablistLabel: 'Sub-visões de Artefatos WORM', expectedCount: 3 },
+      { view: 'conformance', tablistLabel: 'Suítes de Conformidade', expectedCount: 3 },
+      { view: 'trust-identity', tablistLabel: 'Sub-visões de Trust', expectedCount: 3 },
+      { view: 'ipc-rpc', tablistLabel: 'Sub-visões do Protocolo RPC', expectedCount: 3 },
+    ] as const;
+
+    const dispatchKey = (target: HTMLElement, key: string) => {
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
+      });
+    };
+
+    for (const { view, tablistLabel, expectedCount } of subTabCases) {
+      const { container } = renderUsfStudio({ initialView: view });
+      const tablist = container.querySelector<HTMLElement>(
+        `[role="tablist"][aria-label="${tablistLabel}"]`,
+      );
+      expect(tablist, `Tablist "${tablistLabel}" deve existir na visão ${view}`).not.toBeNull();
+
+      const tabs = Array.from(tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+      expect(tabs).toHaveLength(expectedCount);
+
+      const assertActive = (activeIdx: number) => {
+        tabs.forEach((tab, idx) => {
+          const isSelected = idx === activeIdx;
+          expect(tab.getAttribute('aria-selected')).toBe(String(isSelected));
+          expect(tab.getAttribute('tabindex')).toBe(isSelected ? '0' : '-1');
+          const controlsId = tab.getAttribute('aria-controls');
+          expect(controlsId).toBeTruthy();
+          if (controlsId) {
+            const panel = container.querySelector<HTMLElement>(
+              `[id="${controlsId}"][role="tabpanel"]`,
+            );
+            expect(panel, `Painel ${controlsId} deve existir`).not.toBeNull();
+            expect(panel?.hasAttribute('hidden')).toBe(!isSelected);
+          }
+        });
+      };
+
+      assertActive(0);
+
+      // ArrowRight: 0 -> 1
+      tabs[0]?.focus();
+      if (tabs[0]) dispatchKey(tabs[0], 'ArrowRight');
+      assertActive(1);
+      expect(document.activeElement).toBe(tabs[1]);
+
+      // End: -> última aba
+      if (tabs[1]) dispatchKey(tabs[1], 'End');
+      assertActive(expectedCount - 1);
+      expect(document.activeElement).toBe(tabs[expectedCount - 1]);
+
+      // Home: -> primeira aba
+      if (tabs[expectedCount - 1]) dispatchKey(tabs[expectedCount - 1], 'Home');
+      assertActive(0);
+      expect(document.activeElement).toBe(tabs[0]);
+
+      // ArrowLeft: 0 -> última aba (wrap)
+      if (tabs[0]) dispatchKey(tabs[0], 'ArrowLeft');
+      assertActive(expectedCount - 1);
+      expect(document.activeElement).toBe(tabs[expectedCount - 1]);
+
+      const axeResult = await axe.run(container);
+      expect(axeResult.violations).toEqual([]);
+      cleanupAll();
+    }
+  }, 30_000);
+
   it('exibe linha padronizada de estado vazio com botão "Limpar filtros" nas 3 tabelas filtráveis (Labs, NEG e XCF)', () => {
     const setInputValue = (input: HTMLInputElement | null, value: string) => {
       expect(input).not.toBeNull();
@@ -966,4 +1374,484 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
       recRender.container.querySelector('[data-slot="live-announcer-assertive"]')?.textContent,
     ).toContain('Reconciliação bloqueada');
   });
+});
+
+function setControlValue(
+  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  val: string,
+) {
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : el instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  setter?.call(el, val);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS e WCAG 2.2 AA', () => {
+  afterEach(() => {
+    cleanupAll();
+    document.documentElement.removeAttribute('data-theme');
+    vi.restoreAllMocks();
+  });
+
+  it('valida estritamente o contrato de snapshot AGI (strict JSON, RFC 8785 JCS SHA-256, TTL ns e portões normativos)', () => {
+    const valid = makeValidAgiSnapshot({ max_age_seconds: 60 });
+
+    // 1. VERIFIED dentro do TTL (inclusive fronteira exata 60s)
+    const okEval = evaluateUsfAgiSnapshot(valid, '2026-12-27T12:01:00Z');
+    expect(okEval.status).toBe('VERIFIED');
+    expect(okEval.ageSeconds).toBe(60);
+    expect(okEval.snapshot?.jcs_sha256).toBe(valid.jcs_sha256);
+
+    // 2. EXPIRED a +1ns além do TTL
+    const expiredNs = evaluateUsfAgiSnapshot(valid, '2026-12-27T12:01:00.000000001Z');
+    expect(expiredNs.status).toBe('EXPIRED');
+    expect(expiredNs.snapshot).toBeNull();
+
+    // 3. MISSING quando ausente
+    expect(evaluateUsfAgiSnapshot(undefined, AGI_FRESH_NOW_UTC).status).toBe('MISSING');
+
+    // 4. INVALID para JSON malformado, digest adulterado, portão violado, timestamp futuro e Lean sorry > 0
+    expect(evaluateUsfAgiSnapshot('{json-quebrado', AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    const tamperedDigest: UsfAgiSnapshotV1 = {
+      ...valid,
+      jcs_sha256: `sha256:${sha256Hex('adulterado')}`,
+    };
+    expect(evaluateUsfAgiSnapshot(tamperedDigest, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    const tamperedGateBase: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+      ...valid,
+      normative_gates: {
+        ...valid.normative_gates,
+        freeze_gate: 'Freeze Gate: AUTHORIZED',
+      },
+    };
+    const tamperedGate: UsfAgiSnapshotV1 = {
+      ...tamperedGateBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(tamperedGateBase),
+    };
+    expect(evaluateUsfAgiSnapshot(tamperedGate, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    const sorryBase: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+      ...valid,
+      evaluation: {
+        ...valid.evaluation,
+        formal_invariants: [
+          {
+            inv_id: 'INV-ARKHE-01',
+            lean_module: 'LeanLlmAgi.SafetyGate',
+            sorry_count: 1,
+            wasm_parity: 'VERIFIED',
+            proof_digest: `sha256:${sha256Hex('inv:01')}`,
+          },
+        ],
+      },
+    };
+    const sorrySnap: UsfAgiSnapshotV1 = {
+      ...sorryBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(sorryBase),
+    };
+    expect(evaluateUsfAgiSnapshot(sorrySnap, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    // 5. Validadores puros dos modais e exportador JCS
+    const dispatchBlocked = validateAgiDispatchAction(
+      {
+        actionScope: 'exec.audit.read',
+        budgetCentsRaw: '200',
+        consentScope: 'lgpd:auditoria-operacional',
+        gatesConfirmed: true,
+      },
+      {
+        safetyPlane: valid.execution.safety_plane,
+        freezeGateStatus: 'NOT_AUTHORIZED',
+      },
+    );
+    expect(dispatchBlocked.ok).toBe(false);
+    expect(dispatchBlocked.blockedByNormativeGate).toBe(true);
+
+    const containInvalid = validateAgiContainmentControl({
+      target: 'InterruptAuthority',
+      reason: 'curto',
+      confirmationPhrase: 'ERRADO',
+    });
+    expect(containInvalid.ok).toBe(false);
+    expect(containInvalid.fieldErrors.reason).toBeDefined();
+    expect(containInvalid.fieldErrors.confirmationPhrase).toBeDefined();
+
+    const promoBlocked = validateAgiModelPromotion(
+      {
+        operation: 'promote',
+        modelId: 'arkhe-nc1-candidate-v4',
+        expressivity: 'NC1',
+        justification: 'Benchmark negativo aprovado em staging',
+      },
+      { freezeGateStatus: 'NOT_AUTHORIZED', pendingGatesCount: 2 },
+    );
+    expect(promoBlocked.ok).toBe(false);
+    expect(promoBlocked.blockedByNormativeGate).toBe(true);
+
+    const evidencePayload = buildAgiEvidenceJcsPayload({
+      kind: 'ACAL',
+      id: 'ACAL-MULTI-01',
+      title: 'GWT+HOT',
+      digest: valid.cognition.acal_evidence[0].jcs_receipt_digest,
+      tau: 'VERIFIED',
+      payload: { seeds: 10 },
+    });
+    expect(evidencePayload.sha256Hex).toMatch(/^[0-9a-f]{64}$/);
+
+    const filtered = filterAgiCollection(valid.cognition.asm_invariants, 'B5', (item) => [
+      item.id,
+      item.name,
+    ]);
+    expect(filtered.map((item) => item.id)).toEqual(['B5']);
+
+    const jcsOk = exportUsfAgiSnapshotRfc8785Jcs(valid, AGI_FRESH_NOW_UTC);
+    expect(jcsOk.ok).toBe(true);
+    const jcsBlocked = exportUsfAgiSnapshotRfc8785Jcs(tamperedDigest, AGI_FRESH_NOW_UTC);
+    expect(jcsBlocked.ok).toBe(false);
+  });
+
+  it('navega nas 4 visões AGI preservando as 9 visões Foundry, busca/filtro com contador, botão limpar e estado vazio explícito', () => {
+    const valid = makeValidAgiSnapshot();
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      agiSnapshotOverride: valid,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+
+    // Preserva todas as 9 visões de Foundry
+    for (const foundryId of [
+      'workspace',
+      'dependency-graph',
+      'execution-debugger',
+      'policy-mount',
+      'artifacts-worm',
+      'conformance',
+      'xcf-review',
+      'trust-identity',
+      'ipc-rpc',
+    ]) {
+      expect(container.querySelector(`[data-testid="usf-nav-${foundryId}"]`)).not.toBeNull();
+    }
+
+    // 10. Cognição & Memória
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-cognition"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-view-agi-cognition"]')).not.toBeNull();
+    expect(container.textContent).toContain('ACAL-MULTI-01');
+    expect(container.textContent).toContain('dream-rsi-042');
+
+    // Busca/filtro com contador, estado vazio explícito e botão limpar
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="usf-agi-search-input"]',
+    );
+    expect(searchInput).not.toBeNull();
+    expect(searchInput?.getAttribute('placeholder')).toBeNull();
+    expect(container.querySelector('[data-testid="usf-agi-filter-count"]')?.textContent).toContain(
+      'Exibindo 7 de 7',
+    );
+
+    act(() => {
+      if (searchInput) setControlValue(searchInput, 'inexistente-xyz');
+    });
+    expect(container.querySelector('[data-testid="usf-agi-filter-count"]')?.textContent).toContain(
+      'Exibindo 0 de 7',
+    );
+    expect(container.querySelector('[data-testid="usf-agi-empty-state"]')).not.toBeNull();
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-agi-clear-filter"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-agi-filter-count"]')?.textContent).toContain(
+      'Exibindo 7 de 7',
+    );
+
+    // 11. Execução & Contenção Fail-Closed
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-execution"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-view-agi-execution"]')).not.toBeNull();
+    expect(container.textContent).toContain('REJECTED_INDETERMINATE');
+    expect(container.textContent).toContain('lgpd:auditoria-operacional');
+
+    // 12. Avaliação F1–F6, Calibração & Provas Formais
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-evaluation"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-view-agi-evaluation"]')).not.toBeNull();
+    expect(container.textContent).toContain('INV-ARKHE-01');
+    expect(container.textContent).toContain('INV-ARKHE-18');
+
+    // 13. Governança ASI L7–L10, ModelRegistry & Federação
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-governance"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-view-agi-governance"]')).not.toBeNull();
+    expect(container.textContent).toContain('arkhe-hybrid-v3');
+    expect(container.textContent).toContain('JUNO-ANC-301');
+    expect(container.textContent).toContain('sgx-wavs-arkhe-p7-01');
+  });
+
+  it('valida inline fail-closed os 4 modais AGI, cópia 1-clique com feedback visual + aria-live e exportação JCS', async () => {
+    const valid = makeValidAgiSnapshot();
+    const copySpy = vi.spyOn(browserIo, 'copyToClipboardSafe').mockResolvedValue(true);
+    const downloadSpy = vi.spyOn(browserIo, 'downloadTextFile').mockImplementation(() => {});
+
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: valid,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+
+    // Exportação RFC 8785 JCS do snapshot AGI com feedback visual
+    const exportAgiBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-usf-agi-export-jcs"]',
+    );
+    expect(exportAgiBtn?.disabled).toBe(false);
+    act(() => {
+      exportAgiBtn?.click();
+    });
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    expect(downloadSpy.mock.calls[0]?.[0]).toBe('usf-p7-agi-snapshot.jcs.json');
+    expect(
+      container.querySelector('[data-testid="usf-agi-export-feedback"]')?.textContent,
+    ).toContain('RFC 8785 JCS');
+
+    // Modal 1: agi-dispatch-action (validação inline fail-closed -> bloqueio Freeze Gate)
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-dispatch-action"]')
+        ?.click();
+    });
+    const dispatchModal = container.querySelector('[data-testid="usf-modal-agi-dispatch-action"]');
+    expect(dispatchModal).not.toBeNull();
+    const scopeInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-dispatch-scope"]',
+    );
+    expect(scopeInput?.getAttribute('placeholder')).toBeNull();
+
+    // Submit vazio -> erro inline
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-dispatch-action"]')
+        ?.click();
+    });
+    expect(scopeInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(
+      container.querySelector('[data-testid="agi-dispatch-form-status"]')?.getAttribute('role'),
+    ).toBe('alert');
+
+    // Preencher campos válidos -> bloqueio normativo Freeze Gate: NOT_AUTHORIZED
+    const budgetInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-dispatch-budget"]',
+    );
+    const consentInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-dispatch-consent"]',
+    );
+    const gatesCheckbox = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-dispatch-gates"]',
+    );
+    act(() => {
+      if (scopeInput) setControlValue(scopeInput, 'exec.audit.read');
+      if (budgetInput) setControlValue(budgetInput, '250');
+      if (consentInput) setControlValue(consentInput, 'lgpd:auditoria-operacional');
+      gatesCheckbox?.click();
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-dispatch-action"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="agi-dispatch-form-status"]')?.textContent,
+    ).toContain('Freeze Gate: NOT_AUTHORIZED');
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-dispatch-action-close"]')
+        ?.click();
+    });
+
+    // Modal 2: agi-containment-control (motivo obrigatório + confirmação explícita)
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-containment-control"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="usf-modal-agi-containment-control"]'),
+    ).not.toBeNull();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-containment-control"]')
+        ?.click();
+    });
+    const reasonInput = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="input-agi-containment-reason"]',
+    );
+    const confirmInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-containment-confirm"]',
+    );
+    expect(reasonInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(confirmInput?.getAttribute('aria-invalid')).toBe('true');
+
+    act(() => {
+      if (reasonInput) {
+        setControlValue(reasonInput, 'Desvio detectado no epoch 14 exigindo pausa segura.');
+      }
+      if (confirmInput) {
+        setControlValue(confirmInput, 'CONFIRMAR InterruptAuthority');
+      }
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-containment-control"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="agi-containment-form-status"]')?.textContent,
+    ).toContain('USF-FND-003');
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-containment-control-close"]')
+        ?.click();
+    });
+
+    // Modal 3: agi-evidence-inspector (cópia 1-clique + feedback visual + aria-live="polite")
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-cognition"]')?.click();
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-01"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]'),
+    ).not.toBeNull();
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-copy-agi-evidence-jcs"]')
+        ?.click();
+    });
+    expect(copySpy).toHaveBeenCalledTimes(1);
+    const copyFeedback = container.querySelector<HTMLElement>(
+      '[data-testid="agi-evidence-copy-feedback"]',
+    );
+    expect(copyFeedback).not.toBeNull();
+    expect(copyFeedback?.getAttribute('aria-live')).toBe('polite');
+    expect(copyFeedback?.textContent).toContain('copiado');
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-evidence-inspector-close"]')
+        ?.click();
+    });
+
+    // Modal 4: agi-model-promotion (validação inline + bloqueio Freeze Gate)
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-governance"]')?.click();
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-model-promotion"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-modal-agi-model-promotion"]')).not.toBeNull();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-model-promotion"]')
+        ?.click();
+    });
+    const modelIdInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-model-id"]',
+    );
+    const modelJustInput = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="input-agi-model-justification"]',
+    );
+    expect(modelIdInput?.getAttribute('aria-invalid')).toBe('true');
+
+    act(() => {
+      if (modelIdInput) setControlValue(modelIdInput, 'arkhe-nc1-candidate-v4');
+      if (modelJustInput) {
+        setControlValue(modelJustInput, 'Aprovado em benchmark negativo NC1 com 0 regressões.');
+      }
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-model-promotion"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="agi-model-promotion-status"]')?.textContent,
+    ).toContain('Freeze Gate: NOT_AUTHORIZED');
+  });
+
+  it('bloqueia em modo INDISPONIVEL_FAIL_CLOSED quando snapshot AGI está ausente ou inválido sem fabricar estado verde', () => {
+    const { container } = renderUsfStudio({
+      initialView: 'agi-cognition',
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    const alert = container.querySelector<HTMLElement>('[data-testid="usf-agi-snapshot-alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toContain('INDISPONIVEL_FAIL_CLOSED');
+    expect(alert?.textContent).toContain('MISSING');
+    const exportBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-usf-agi-export-jcs"]',
+    );
+    expect(exportBtn?.disabled).toBe(true);
+  });
+
+  it('cumpre WCAG 2.2 AA (axe-core zero violações) nas 4 visões AGI e nos modais abertos nos temas claro e escuro', async () => {
+    const valid = makeValidAgiSnapshot();
+
+    for (const theme of ['dark', 'light'] as const) {
+      document.documentElement.setAttribute('data-theme', theme);
+
+      for (const viewId of [
+        'agi-cognition',
+        'agi-execution',
+        'agi-evaluation',
+        'agi-governance',
+      ] as const) {
+        const rendered = renderUsfStudio({
+          initialView: viewId,
+          agiSnapshotOverride: valid,
+          agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+        });
+        const viewAxe = await axe.run(rendered.container);
+        expect(viewAxe.violations).toEqual([]);
+        cleanupAll();
+      }
+
+      // Modal aberto (agi-dispatch-action) com erro inline
+      const modalRender = renderUsfStudio({
+        initialView: 'agi-execution',
+        agiSnapshotOverride: valid,
+        agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+      });
+      act(() => {
+        modalRender.container
+          .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-dispatch-action"]')
+          ?.click();
+      });
+      act(() => {
+        modalRender.container
+          .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-dispatch-action"]')
+          ?.click();
+      });
+      const modalAxe = await axe.run(modalRender.container);
+      expect(modalAxe.violations).toEqual([]);
+      cleanupAll();
+    }
+  }, 20_000);
 });
