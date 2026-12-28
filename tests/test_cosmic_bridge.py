@@ -71,3 +71,19 @@ def test_active_bridge_status(bridge):
 def test_mars_boost(bridge):
     a = bridge.full_cosmic_awakening()
     assert a["mars_boost"] >= 0
+
+
+def test_cosmic_resonance_rejects_unknown_non_mars_substrate(bridge):
+    with pytest.raises(ValueError):
+        bridge._resolve_mars_mode(9999)
+    with pytest.raises(ValueError):
+        bridge.cosmic_resonance([1, 2], [9631, 9999])
+    with pytest.raises(ValueError):
+        bridge.cosmic_resonance([9631], [9632])
+
+
+def test_transmit_thought_default_substrates_respects_poly_domain(bridge):
+    t = bridge.transmit_thought({})
+    expected_mode = bridge.umf.poly.Arkhe(bridge.umf.poly.ids[-1])
+    assert t["transmitted_mode"] == pytest.approx(expected_mode)
+    assert t["status"] in ("transmitted", "degraded")
