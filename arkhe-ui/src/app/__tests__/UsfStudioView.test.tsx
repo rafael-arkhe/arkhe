@@ -2405,7 +2405,10 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
 
   it('nunca promove snapshots AGI EXPIRED, INVALID ou MISSING para VERIFIED ao alternar eventos offline/online', () => {
     const validAgi = makeValidAgiSnapshot({ max_age_seconds: 60 });
-    const invalidAgi = { ...validAgi, jcs_sha256: 'sha256:0000000000000000000000000000000000000000000000000000000000000000' };
+    const invalidAgi = {
+      ...validAgi,
+      jcs_sha256: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    };
     const cases: ReadonlyArray<{
       readonly label: 'EXPIRED' | 'INVALID' | 'MISSING';
       readonly snapshot: unknown;

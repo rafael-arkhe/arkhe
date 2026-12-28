@@ -1478,6 +1478,7 @@ export function UsfStudioView({
               activeView={activeView}
               agiSnapshotOverride={agiSnapshotOverride}
               agiNowUtcOverride={agiNowUtcOverride}
+              isOnline={isOnline}
             />
           )}
           {/* ================================================================

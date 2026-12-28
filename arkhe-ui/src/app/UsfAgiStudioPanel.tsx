@@ -34,7 +34,7 @@ import {
   UsfBusyFieldset,
   useClipboardFeedback,
 } from './usf-studio-feedback';
-import { USF_AUTHORITY_BANNER } from './usf-studio-model';
+import { resolveUsfConnectivityTauState, USF_AUTHORITY_BANNER } from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface UsfAgiStudioPanelProps {
@@ -138,7 +138,6 @@ export function UsfAgiStudioPanel({
   agiBusyModalOverride,
   isOnline = true,
 }: UsfAgiStudioPanelProps) {
-  void isOnline;
   const { announce } = useLiveAnnouncer();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -197,6 +196,11 @@ export function UsfAgiStudioPanel({
   const evaluation = useMemo(
     () => evaluateUsfAgiSnapshot(agiSnapshotOverride, agiNowUtcOverride),
     [agiSnapshotOverride, agiNowUtcOverride],
+  );
+
+  const agiConnectivityTau = useMemo(
+    () => resolveUsfConnectivityTauState(isOnline, evaluation.status),
+    [isOnline, evaluation.status],
   );
 
   const snapshot = evaluation.status === 'VERIFIED' ? evaluation.snapshot : null;
@@ -590,13 +594,17 @@ export function UsfAgiStudioPanel({
           <div className="usf-actions">
             <span
               className={
-                evaluation.status === 'VERIFIED'
-                  ? 'usf-badge usf-badge--ok'
-                  : 'usf-badge usf-badge--err'
+                agiConnectivityTau.degradedToHold
+                  ? 'usf-badge usf-badge--warn'
+                  : evaluation.status === 'VERIFIED'
+                    ? 'usf-badge usf-badge--ok'
+                    : 'usf-badge usf-badge--err'
               }
               data-testid="usf-agi-freshness-badge"
             >
-              {evaluation.status}
+              {agiConnectivityTau.degradedToHold
+                ? `HOLD (${agiConnectivityTau.reasonCode})`
+                : evaluation.status}
             </span>
             <Button
               type="button"
@@ -613,6 +621,28 @@ export function UsfAgiStudioPanel({
         </div>
 
         <UsfActionBanner feedback={exportFeedback} testId="usf-agi-export-feedback" />
+
+        {!agiConnectivityTau.isOnline && (
+          <div
+            className="usf-banner usf-banner--warn"
+            role="status"
+            aria-live="polite"
+            data-testid="usf-agi-connectivity-status"
+          >
+            <div>
+              <strong>
+                {agiConnectivityTau.degradedToHold
+                  ? `HOLD (${agiConnectivityTau.reasonCode})`
+                  : `Modo offline (${agiConnectivityTau.status})`}
+              </strong>
+              <p>
+                {agiConnectivityTau.degradedToHold
+                  ? 'Conexão offline detectada: snapshot AGI em cache degradado de VERIFIED para HOLD em modo fail-closed.'
+                  : 'Conexão offline detectada: estado não verificado do snapshot AGI preservado em modo fail-closed sem promoção para VERIFIED.'}
+              </p>
+            </div>
+          </div>
+        )}
 
         {!snapshot ? (
           <div
