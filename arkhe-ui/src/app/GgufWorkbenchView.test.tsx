@@ -480,15 +480,31 @@ describe('OvbAuditConsole ACAL TauBadge', () => {
     } as unknown as OvbVerificationReport;
   }
 
-  it('mapeia verified -> CONFIRMADO, untrusted_signer -> REPORTADO e integrity_violation -> NÃO ENCONTRADO degradado', () => {
+  it('mapeia verified -> CONFIRMADO, untrusted_signer -> HIPÓTESE e integrity_violation -> NÃO ENCONTRADO em emblema canônico único', () => {
     const cases: Array<{
       kind: OvbVerificationReport['verdictKind'];
+      expectedState: string;
       expectedTau: string;
-      expectedDegraded: boolean;
+      expectedPromotionBlocked: boolean;
     }> = [
-      { kind: 'verified', expectedTau: 'CONFIRMADO', expectedDegraded: false },
-      { kind: 'untrusted_signer', expectedTau: 'REPORTADO', expectedDegraded: false },
-      { kind: 'integrity_violation', expectedTau: 'NÃO ENCONTRADO', expectedDegraded: true },
+      {
+        kind: 'verified',
+        expectedState: 'VERIFICADO',
+        expectedTau: 'CONFIRMADO',
+        expectedPromotionBlocked: false,
+      },
+      {
+        kind: 'untrusted_signer',
+        expectedState: 'INDETERMINATE',
+        expectedTau: 'HIPÓTESE',
+        expectedPromotionBlocked: true,
+      },
+      {
+        kind: 'integrity_violation',
+        expectedState: 'NAO_DEMONSTRADO',
+        expectedTau: 'NÃO ENCONTRADO',
+        expectedPromotionBlocked: true,
+      },
     ];
 
     for (const c of cases) {
@@ -508,15 +524,14 @@ describe('OvbAuditConsole ACAL TauBadge', () => {
           </LiveAnnouncerProvider>
         </LocaleProvider>,
       );
-      const badge = container.querySelector('[data-testid="ovb-tau-badge"]');
+      expect(container.querySelector('[data-testid="ovb-tau-badge"]')).toBeNull();
+      const badge = container.querySelector('[data-testid="ovb-epistemic-tau-badge"]');
+      expect(badge?.getAttribute('data-epistemic-tau')).toBe(c.expectedState);
       expect(badge?.getAttribute('data-tau')).toBe(c.expectedTau);
-      expect(badge?.textContent).toContain(`τ: ${c.expectedTau}`);
-      if (c.expectedDegraded) {
-        expect(badge?.getAttribute('data-degraded')).toBe('true');
-        expect(badge?.textContent).toContain('ACAL degradado');
-      } else {
-        expect(badge?.getAttribute('data-degraded')).toBeNull();
-      }
+      expect(badge?.getAttribute('data-promotion-blocked')).toBe(
+        c.expectedPromotionBlocked ? 'true' : 'false',
+      );
+      expect(badge?.textContent).toContain(c.expectedTau);
       cleanupAll();
     }
   });

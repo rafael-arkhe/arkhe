@@ -23,15 +23,10 @@ use arkhe_evidence_service::{
     GrpcTransportConfig, KmsEnclaveSigner, KmsSessionConfig, KmsSignerConfig, MtlsServerConfig,
     RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService,
     WitnessQuorumAnchor, DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
-    DEFAULT_WITNESS_CONNECT_TIMEOUT, DEFAULT_WITNESS_RPC_TIMEOUT,
+    DEFAULT_WITNESS_CONNECT_TIMEOUT, DEFAULT_WITNESS_RPC_TIMEOUT, MAX_CONFIG_JSON_BYTES,
+    MAX_PEM_CERT_BUNDLE_BYTES,
 };
 use serde::{Deserialize, Serialize};
-
-/// Tamanho máximo (em bytes) aceito para certificados e bundles CA em PEM.
-const MAX_CERT_PEM_BYTES: usize = 512 * 1024;
-
-/// Tamanho máximo (em bytes) aceito para arquivos JSON de configuração e atestação.
-const MAX_JSON_CONFIG_BYTES: usize = 1024 * 1024;
 
 #[derive(Serialize)]
 struct ReadyMetadata {
@@ -142,7 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server_cert_path = required_env("ARKHE_EVIDENCE_SERVER_CERT_PEM")?;
     let server_cert_pem = read_file_bounded(
         Path::new(&server_cert_path),
-        MAX_CERT_PEM_BYTES,
+        MAX_PEM_CERT_BUNDLE_BYTES,
         "certificado do servidor",
     )
     .map_err(|e| format!("falha ao ler certificado do servidor: {e}"))?;
@@ -152,7 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client_ca_path = required_env("ARKHE_EVIDENCE_CLIENT_CA_PEM")?;
     let client_ca_pem = read_file_bounded(
         Path::new(&client_ca_path),
-        MAX_CERT_PEM_BYTES,
+        MAX_PEM_CERT_BUNDLE_BYTES,
         "CA de clientes",
     )
     .map_err(|e| format!("falha ao ler CA de clientes: {e}"))?;
@@ -181,7 +176,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let outbound_cert_pem = match std::env::var("ARKHE_EVIDENCE_OUTBOUND_CERT_PEM") {
         Ok(p) if !p.trim().is_empty() => read_file_bounded(
             Path::new(&p),
-            MAX_CERT_PEM_BYTES,
+            MAX_PEM_CERT_BUNDLE_BYTES,
             "certificado mTLS de saída",
         )
         .map_err(|e| format!("falha ao ler certificado mTLS de saída '{p}': {e}"))?,
@@ -194,7 +189,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let outbound_ca_pem = match std::env::var("ARKHE_EVIDENCE_OUTBOUND_CA_PEM") {
         Ok(p) if !p.trim().is_empty() => {
-            read_file_bounded(Path::new(&p), MAX_CERT_PEM_BYTES, "CA mTLS de saída")
+            read_file_bounded(Path::new(&p), MAX_PEM_CERT_BUNDLE_BYTES, "CA mTLS de saída")
                 .map_err(|e| format!("falha ao ler CA mTLS de saída '{p}': {e}"))?
         }
         _ => client_ca_pem.clone(),
@@ -223,7 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let att_bytes = read_file_bounded(
         Path::new(&kms_attestation_path),
-        MAX_JSON_CONFIG_BYTES,
+        MAX_CONFIG_JSON_BYTES,
         "pacote de atestação KMS",
     )
     .map_err(|e| format!("falha ao ler pacote de atestação KMS '{kms_attestation_path}': {e}"))?;
@@ -256,7 +251,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let witnesses_path = required_env("ARKHE_EVIDENCE_WITNESSES_JSON")?;
     let witnesses_raw = read_file_bounded(
         Path::new(&witnesses_path),
-        MAX_JSON_CONFIG_BYTES,
+        MAX_CONFIG_JSON_BYTES,
         "lista de testemunhas",
     )
     .map_err(|e| format!("falha ao ler lista de testemunhas '{witnesses_path}': {e}"))?;

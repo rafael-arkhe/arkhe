@@ -17,6 +17,8 @@ import {
   downloadTextFile,
   formatOvbSarif,
   formatReceiptsCsv,
+  isOvbEpistemicTauConsistent,
+  resolveOvbEpistemicTau,
   resolveOvbTau,
   type SarifLog,
   serializeBatchOvbReportToCliJson,
@@ -29,7 +31,7 @@ import {
   toOvbSarifLog,
   VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
 } from './ovb-export';
-import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
+import { type OvbVerdictKind, type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
 const SAMPLE_REPORT: OvbVerificationReport = {
   ok: false,
@@ -165,15 +167,56 @@ describe('ovb-export utilities', () => {
     expect(policyState.degraded).toBe(true);
     expect(policyState.reason.length).toBeGreaterThan(0);
 
-    // Untrusted signer maps to REPORTADO non-degraded state in pt-BR without anglicism
+    // Untrusted signer maps to HIPÓTESE degraded state (aligned with INDETERMINATE) in pt-BR without anglicism
     const untrustedState = resolveOvbTau(
       { ...SAMPLE_REPORT, ok: false, verdictKind: 'untrusted_signer', error: null },
       false,
     );
-    expect(untrustedState.tau).toBe('REPORTADO');
-    expect(untrustedState.degraded).toBe(false);
+    expect(untrustedState.tau).toBe('HIPÓTESE');
+    expect(untrustedState.degraded).toBe(true);
     expect(untrustedState.reason).toContain('raiz de confiança ativa');
     expect(untrustedState.reason.toLowerCase()).not.toContain('trust root');
+  });
+
+  it('resolveOvbTau_and_resolveOvbEpistemicTau_agree_on_untrusted_signer', () => {
+    const allVerdictKinds: readonly OvbVerdictKind[] = [
+      'verified',
+      'untrusted_signer',
+      'policy_violation',
+      'invalid_format',
+      'integrity_violation',
+    ];
+
+    const untrustedReport: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      ok: false,
+      verdictKind: 'untrusted_signer',
+      error: null,
+    };
+    const untrustedTau = resolveOvbTau(untrustedReport, false);
+    const untrustedEpistemic = resolveOvbEpistemicTau(untrustedReport, false);
+
+    expect(untrustedTau.tau).toBe('HIPÓTESE');
+    expect(untrustedTau.degraded).toBe(true);
+    expect(untrustedEpistemic.state).toBe('INDETERMINATE');
+    expect(untrustedEpistemic.canonicalTau).toBe('HIPÓTESE');
+    expect(untrustedTau.tau).toBe(untrustedEpistemic.canonicalTau);
+    expect(untrustedTau.tau).toBe(untrustedEpistemic.labelPtBr);
+
+    for (const verdictKind of allVerdictKinds) {
+      for (const isTampered of [false, true]) {
+        const report: OvbVerificationReport = {
+          ...SAMPLE_REPORT,
+          ok: verdictKind === 'verified' && !isTampered,
+          verdictKind,
+          error: verdictKind === 'verified' && !isTampered ? null : SAMPLE_REPORT.error,
+        };
+        const tauState = resolveOvbTau(report, isTampered);
+        const epistemicState = resolveOvbEpistemicTau(report, isTampered);
+        expect(tauState.tau).toBe(epistemicState.canonicalTau);
+        expect(tauState.tau).toBe(epistemicState.labelPtBr);
+      }
+    }
   });
 
   it('exports signer_public_key and signer_key_fingerprint in CLI JSON and SARIF metadata', () => {
@@ -1038,5 +1081,83 @@ describe('ovb-export utilities', () => {
       expect(revokeObjectURL).toHaveBeenCalledTimes(1);
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:async-revoke-custom');
     });
+  });
+
+  it('resolveOvbEpistemicTau matches resolveOvbTau canonicalTau across all verdictKinds including untrusted_signer', () => {
+    const cases: Array<{
+      label: string;
+      report: OvbVerificationReport;
+      isTampered: boolean;
+      expectedCanonicalTau: 'CONFIRMADO' | 'HIPÓTESE' | 'NÃO ENCONTRADO';
+      expectedDegraded: boolean;
+    }> = [
+      {
+        label: 'verified',
+        report: { ...SAMPLE_REPORT, ok: true, verdictKind: 'verified', error: null },
+        isTampered: false,
+        expectedCanonicalTau: 'CONFIRMADO',
+        expectedDegraded: false,
+      },
+      {
+        label: 'untrusted_signer',
+        report: { ...SAMPLE_REPORT, ok: false, verdictKind: 'untrusted_signer', error: null },
+        isTampered: false,
+        expectedCanonicalTau: 'HIPÓTESE',
+        expectedDegraded: true,
+      },
+      {
+        label: 'policy_violation',
+        report: {
+          ...SAMPLE_REPORT,
+          ok: false,
+          verdictKind: 'policy_violation',
+          error: 'Política violada.',
+        },
+        isTampered: false,
+        expectedCanonicalTau: 'HIPÓTESE',
+        expectedDegraded: true,
+      },
+      {
+        label: 'integrity_violation',
+        report: {
+          ...SAMPLE_REPORT,
+          ok: false,
+          verdictKind: 'integrity_violation',
+          error: 'Integridade violada.',
+        },
+        isTampered: false,
+        expectedCanonicalTau: 'NÃO ENCONTRADO',
+        expectedDegraded: true,
+      },
+      {
+        label: 'invalid_format',
+        report: {
+          ...SAMPLE_REPORT,
+          ok: false,
+          verdictKind: 'invalid_format',
+          error: 'Formato inválido.',
+        },
+        isTampered: false,
+        expectedCanonicalTau: 'NÃO ENCONTRADO',
+        expectedDegraded: true,
+      },
+      {
+        label: 'tampered',
+        report: { ...SAMPLE_REPORT, ok: true, verdictKind: 'verified', error: null },
+        isTampered: true,
+        expectedCanonicalTau: 'NÃO ENCONTRADO',
+        expectedDegraded: true,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const legacyTau = resolveOvbTau(testCase.report, testCase.isTampered);
+      const epistemicRecord = resolveOvbEpistemicTau(testCase.report, testCase.isTampered);
+
+      expect(epistemicRecord.canonicalTau, testCase.label).toBe(testCase.expectedCanonicalTau);
+      expect(legacyTau.tau, testCase.label).toBe(epistemicRecord.canonicalTau);
+      expect(legacyTau.degraded, testCase.label).toBe(testCase.expectedDegraded);
+      expect(isOvbEpistemicTauConsistent(legacyTau, epistemicRecord), testCase.label).toBe(true);
+    }
   });
 });

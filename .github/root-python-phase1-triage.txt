@@ -37,7 +37,6 @@ tests/test_orcid_onchain.py
 tests/test_orkut_2.py
 tests/test_orkut_2_ip_soberana.py
 tests/test_passport_gateway.py
-tests/test_polynomial_arkhe.py
 tests/test_post_cathedral_substrates.py
 tests/test_ptbr_guard.py
 tests/test_self_reflexive_cathedral.py

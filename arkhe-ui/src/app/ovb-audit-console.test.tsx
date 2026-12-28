@@ -755,4 +755,43 @@ describe('Tabbed OVB Audit Console', () => {
       }
     }
   });
+
+  it('renders a single consistent canonical tau label for untrusted_signer without REPORTADO/HIPÓTESE contradiction', () => {
+    const untrustedReport: OvbVerificationReport = {
+      ...buildReport(null),
+      ok: false,
+      verdictKind: 'untrusted_signer',
+      error: 'Signer key is not authorized in active trust root.',
+    };
+
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <OvbAuditConsole
+          report={untrustedReport}
+          bundleName="untrusted.ovb"
+          verifying={false}
+          tamperedReceiptIndex={null}
+          disabled={false}
+          catalog={EN}
+          onSimulateTamper={vi.fn()}
+          onRestoreOriginal={vi.fn()}
+        />
+      </LiveAnnouncerProvider>,
+    );
+
+    const statusBar = container.querySelector('.ovb-verdict-bar__status');
+    expect(statusBar).not.toBeNull();
+
+    // Deve existir apenas o emblema canônico único, sem o TauBadge duplicado.
+    expect(container.querySelector('[data-testid="ovb-tau-badge"]')).toBeNull();
+    const tauBadges = statusBar?.querySelectorAll('[data-tau]') ?? [];
+    expect(tauBadges).toHaveLength(1);
+
+    const epistemicBadge = container.querySelector('[data-testid="ovb-epistemic-tau-badge"]');
+    expect(epistemicBadge).not.toBeNull();
+    expect(epistemicBadge?.getAttribute('data-epistemic-tau')).toBe('INDETERMINATE');
+    expect(epistemicBadge?.getAttribute('data-tau')).toBe('HIPÓTESE');
+    expect(epistemicBadge?.textContent).toContain('HIPÓTESE');
+    expect(statusBar?.textContent).not.toContain('REPORTADO');
+  });
 });

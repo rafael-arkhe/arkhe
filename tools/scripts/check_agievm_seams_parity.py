@@ -45,7 +45,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+from strict_json_f01 import StrictJsonError, dumps_strict_json, parse_strict_json  # noqa: E402
 
 INDUCTIVE_REASON_CODE_RE = re.compile(
     r"^\s*inductive\s+ReasonCode\s+where\b(.*?)(?:^\s*deriving\b|^\s*(?:def|theorem|lemma|structure|inductive|end)\b|\Z)",
@@ -687,7 +687,8 @@ def check_live_arkhe_chain_parity(
         for required_symbol in (
             "archExpressivityDigest",
             "InvalidArchExpressivityDigest",
-            "ModelArchExpressivityDigestBound",
+            "ModelExpressivityBound",
+            "bindModelExpressivity",
             "modelArchExpressivityDigest",
         ):
             if required_symbol not in mr_sol_text:
@@ -1049,7 +1050,7 @@ def verify_seams_manifest_integrity(
     recorded_seams_sha = seams.get("seams_sha256")
     seams_body = {k: v for k, v in seams.items() if k != "seams_sha256"}
     computed_seams_sha = hashlib.sha256(
-        json.dumps(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        dumps_strict_json(seams_body, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()
     if not isinstance(recorded_seams_sha, str) or recorded_seams_sha != computed_seams_sha:
         errors.append(
@@ -1306,6 +1307,11 @@ def check_parity(
                 if not re.search(rf"\b{l7_field}\b", sp_struct_block):
                     errors.append(
                         f"{safety_plane_path}: campo L7 `{l7_field}` ausente em `structure SafetyPlane`"
+                    )
+            for gas_field in ("window_gas_used", "default_window_gas_budget"):
+                if not re.search(rf"\b{gas_field}\b", sp_struct_block):
+                    errors.append(
+                        f"{safety_plane_path}: campo de orçamento de gás `{gas_field}` ausente em `structure SafetyPlane`"
                     )
 
         guardian_role_block = _extract_top_level_block(sp_clean, r"^inductive\s+GuardianRole\b")
@@ -1644,6 +1650,36 @@ def check_parity(
                     f"{safety_plane_path}: `SafetyPlane.consumeActionBudget` deve incrementar "
                     "`window_action_count + 1`"
                 )
+
+        record_gas_block = _extract_top_level_block(
+            sp_clean, r"^def\s+SafetyPlane\.recordGasConsumption\b"
+        )
+        if record_gas_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição `def SafetyPlane.recordGasConsumption` não encontrada "
+                "(requerida para paridade de contabilização de gás com `SafetyPlane.sol`)"
+            )
+        else:
+            for required_token in ("window_gas_used", "window_gas_used + gasUsed"):
+                if required_token not in record_gas_block:
+                    errors.append(
+                        f"{safety_plane_path}: `def SafetyPlane.recordGasConsumption` deve referenciar `{required_token}`"
+                    )
+
+        record_gas_thm_block = _extract_top_level_block(
+            sp_clean, r"^theorem\s+SafetyPlane\.recordGasConsumption_accumulates_gas\b"
+        )
+        if record_gas_thm_block is None:
+            errors.append(
+                f"{safety_plane_path}: teorema `SafetyPlane.recordGasConsumption_accumulates_gas` não encontrado"
+            )
+        else:
+            for required_token in ("recordGasConsumption", "window_gas_used"):
+                if required_token not in record_gas_thm_block:
+                    errors.append(
+                        f"{safety_plane_path}: teorema `SafetyPlane.recordGasConsumption_accumulates_gas` "
+                        f"deve referenciar `{required_token}`"
+                    )
 
     if not action_gate_path.is_file():
         errors.append(f"módulo ausente: {action_gate_path}")
@@ -2360,10 +2396,10 @@ def check_parity(
                     f"{action_gate_path}: campo `gasRecorded : Nat` ausente em `structure GasGateReceipt`"
                 )
 
-        exec_gas_block = _extract_top_level_block(
+        exec_gas_outcome_block = _extract_top_level_block(
             ag_clean, r"^def\s+executeActionWithGasOutcome\b"
         )
-        if exec_gas_block is None:
+        if exec_gas_outcome_block is None:
             errors.append(
                 f"{action_gate_path}: definição `def executeActionWithGasOutcome` não encontrada"
             )
@@ -2375,7 +2411,7 @@ def check_parity(
                 "lastNonce := prevNonce",
                 "lastNonce := req.nonce",
             ):
-                if required_token not in exec_gas_block:
+                if required_token not in exec_gas_outcome_block:
                     errors.append(
                         f"{action_gate_path}: `def executeActionWithGasOutcome` deve referenciar `{required_token}`"
                     )
@@ -2435,6 +2471,94 @@ def check_parity(
                 f"{action_gate_path}: testemunha negativa de anti-vacuidade (`example`) ausente para "
                 "`.REJECTED_GAS_LIMIT_EXCEEDED` com nonce consumido e `gasRecorded`"
             )
+
+        # Verificações de paridade fail-closed para `maxGas` (`arkhe-chain#2877`) e
+        # anti-griefing pós-chamada `!chatOk` com `SafetyPlane.recordGasConsumption` (`arkhe-chain#2969`).
+        exec_gas_block = _extract_top_level_block(ag_clean, r"^def\s+executeActionWithGasBudget\b")
+        if exec_gas_block is None:
+            errors.append(
+                f"{action_gate_path}: definição `def executeActionWithGasBudget` não encontrada"
+            )
+        else:
+            for required_token in (
+                "recordGasConsumption",
+                ".REJECTED_MAX_GAS_UNSET",
+                ".REJECTED_GAS_LIMIT_EXCEEDED",
+            ):
+                if required_token not in exec_gas_block:
+                    errors.append(
+                        f"{action_gate_path}: `def executeActionWithGasBudget` deve referenciar `{required_token}`"
+                    )
+
+        gas_budget_theorems: tuple[tuple[str, tuple[str, ...]], ...] = (
+            (
+                "max_gas_budget_unset_blocks_chat_and_restores_nonce",
+                (
+                    "executeActionWithGasBudget",
+                    ".REJECTED_MAX_GAS_UNSET",
+                    "chat_calls = 0",
+                    "lastNonce = prevNonce",
+                    "windowGasUsed",
+                ),
+            ),
+            (
+                "chat_oom_records_gas_and_consumes_nonce",
+                (
+                    "executeActionWithGasBudget",
+                    ".REJECTED_GAS_LIMIT_EXCEEDED",
+                    "lastNonce = req.nonce",
+                    "windowGasUsed",
+                ),
+            ),
+        )
+        for thm_name, required_tokens in gas_budget_theorems:
+            thm_block = _extract_top_level_block(ag_clean, rf"^theorem\s+{thm_name}\b")
+            if thm_block is None:
+                errors.append(f"{action_gate_path}: teorema `{thm_name}` não encontrado")
+            else:
+                for token in required_tokens:
+                    if token not in thm_block:
+                        errors.append(
+                            f"{action_gate_path}: teorema `{thm_name}` deve referenciar `{token}`"
+                        )
+
+        gas_witness_specs: tuple[tuple[str, tuple[str, ...]], ...] = (
+            (
+                "REJECTED_MAX_GAS_UNSET",
+                (
+                    "executeActionWithGasBudget",
+                    ".REJECTED_MAX_GAS_UNSET",
+                    "chat_calls = 0",
+                    "decide",
+                ),
+            ),
+            (
+                "REJECTED_GAS_LIMIT_EXCEEDED",
+                (
+                    "executeActionWithGasBudget",
+                    ".REJECTED_GAS_LIMIT_EXCEEDED",
+                    "windowGasUsed",
+                    "decide",
+                ),
+            ),
+            (
+                "APPROVED (gasUsed > 0)",
+                (
+                    "executeActionWithGasBudget",
+                    ".APPROVED",
+                    "windowGasUsed",
+                    "decide",
+                ),
+            ),
+        )
+        for witness_label, required_tokens in gas_witness_specs:
+            if not any(
+                all(token in ex_block for token in required_tokens) for ex_block in example_blocks
+            ):
+                errors.append(
+                    f"{action_gate_path}: testemunha de anti-vacuidade (`example ... := by decide`) "
+                    f"ausente para `{witness_label}` em `executeActionWithGasBudget`"
+                )
 
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():

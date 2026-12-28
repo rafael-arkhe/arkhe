@@ -17,15 +17,9 @@ use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
     load_ed25519_signing_key_from_path, load_secret_bytes_strict, read_file_bounded,
     spawn_witness_mtls_server_with_config, sync_parent_dir, GrpcTransportConfig, MtlsServerConfig,
-    WitnessNodeService,
+    WitnessNodeService, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
 };
 use serde::Serialize;
-
-/// Tamanho máximo (em bytes) aceito para certificados e bundles CA em PEM.
-const MAX_CERT_PEM_BYTES: usize = 512 * 1024;
-
-/// Tamanho máximo (em bytes) aceito para arquivos JSON de configuração da testemunha.
-const MAX_JSON_CONFIG_BYTES: usize = 1024 * 1024;
 
 #[derive(Serialize)]
 struct WitnessReadyMetadata {
@@ -125,7 +119,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server_cert_path = required_env("ARKHE_WITNESS_SERVER_CERT_PEM")?;
     let server_cert_pem = read_file_bounded(
         Path::new(&server_cert_path),
-        MAX_CERT_PEM_BYTES,
+        MAX_PEM_CERT_BUNDLE_BYTES,
         "certificado mTLS da testemunha",
     )
     .map_err(|e| format!("falha ao ler certificado mTLS da testemunha: {e}"))?;
@@ -135,7 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client_ca_path = required_env("ARKHE_WITNESS_CLIENT_CA_PEM")?;
     let client_ca_pem = read_file_bounded(
         Path::new(&client_ca_path),
-        MAX_CERT_PEM_BYTES,
+        MAX_PEM_CERT_BUNDLE_BYTES,
         "CA de clientes da testemunha",
     )
     .map_err(|e| format!("falha ao ler CA de clientes da testemunha: {e}"))?;
@@ -161,7 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let trust_bytes = read_file_bounded(
         &pinned_trust_path,
-        MAX_JSON_CONFIG_BYTES,
+        MAX_CONFIG_JSON_BYTES,
         "PinnedEnclaveTrust",
     )
     .map_err(|e| {

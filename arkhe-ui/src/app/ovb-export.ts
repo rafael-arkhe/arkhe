@@ -1,4 +1,8 @@
-import { createEpistemicTauRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
+import {
+  type CanonicalTauLabel,
+  createEpistemicTauRecord,
+  type EpistemicTauRecord,
+} from '../cockpit/epistemic-tau';
 import type { Tau } from '../cockpit/rules';
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
@@ -85,11 +89,28 @@ export interface CliOvbVerificationReport {
 export const VERIFIABLE_DIAGNOSTIC_BUNDLE_SCHEMA_VERSION =
   'arkhe.ovb.diagnostic-bundle.v1' as const;
 
+/**
+ * Rótulo canônico `τ` compartilhado entre `OvbEpistemicState` (exportação)
+ * e `EpistemicTauRecord` (emblema canônico da interface).
+ */
+export type OvbCanonicalTauLabel = Extract<CanonicalTauLabel, Tau>;
+
 /** Estado epistêmico sincronizado com a disciplina tau da interface. */
 export interface OvbEpistemicState {
-  tau: Tau;
+  tau: OvbCanonicalTauLabel;
   degraded: boolean;
   reason: string;
+}
+
+/**
+ * Verifica o invariante de paridade entre `OvbEpistemicState` e `EpistemicTauRecord`:
+ * ambos devem projetar exatamente o mesmo rótulo canônico `τ`.
+ */
+export function isOvbEpistemicTauConsistent(
+  state: OvbEpistemicState,
+  record: EpistemicTauRecord,
+): boolean {
+  return record.canonicalTau === state.tau && record.labelPtBr === state.tau;
 }
 
 /**
@@ -253,7 +274,7 @@ function rotr(value: number, bits: number): number {
   return (value >>> bits) | (value << (32 - bits));
 }
 
-function sha256Hex(input: string): string {
+export function sha256Hex(input: string): string {
   const bytes = new TextEncoder().encode(input);
   const bitLen = bytes.length * 8;
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
@@ -353,62 +374,31 @@ export function canonicalizeJson(value: unknown): string {
   return `{${pairs.join(',')}}`;
 }
 
-/**
- * Resolve o estado epistêmico (`tau`, `degraded` e `reason`) de um relatório
- * OVB, mantendo fonte única sincronizada entre o `TauBadge` da interface e o
- * `VerifiableDiagnosticBundle` exportado.
- */
-export function resolveOvbTau(
-  report: OvbVerificationReport,
-  isTampered: boolean,
-): OvbEpistemicState {
+function resolveOvbEpistemicReason(report: OvbVerificationReport, isTampered: boolean): string {
   if (!isTampered && (report.ok || report.verdictKind === 'verified')) {
-    return {
-      tau: 'CONFIRMADO',
-      degraded: false,
-      reason: 'Todas as fases de verificação criptográfica foram confirmadas sem adulteração.',
-    };
+    return 'Todas as fases de verificação criptográfica foram confirmadas sem adulteração.';
   }
-  if (report.verdictKind === 'untrusted_signer' && !isTampered) {
-    return {
-      tau: 'REPORTADO',
-      degraded: false,
-      reason:
-        'Assinatura válida, mas a chave do signatário não está autorizada na raiz de confiança ativa.',
-    };
+  if (!isTampered && report.verdictKind === 'untrusted_signer') {
+    return 'Assinatura válida, mas a chave do signatário não está autorizada na raiz de confiança ativa.';
   }
-  if (report.verdictKind === 'policy_violation' && !isTampered) {
-    return {
-      tau: 'HIPÓTESE',
-      degraded: true,
-      reason:
-        report.error?.trim() ||
-        'Violação de política de execução detectada durante a verificação do pacote.',
-    };
+  if (!isTampered && report.verdictKind === 'policy_violation') {
+    return (
+      report.error?.trim() ||
+      'Violação de política de execução detectada durante a verificação do pacote.'
+    );
   }
   if (isTampered) {
-    return {
-      tau: 'NÃO ENCONTRADO',
-      degraded: true,
-      reason:
-        report.error?.trim() ||
-        'Adulteração detectada em recibo do pacote; integridade criptográfica comprometida.',
-    };
+    return (
+      report.error?.trim() ||
+      'Adulteração detectada em recibo do pacote; integridade criptográfica comprometida.'
+    );
   }
   if (report.verdictKind === 'invalid_format') {
-    return {
-      tau: 'NÃO ENCONTRADO',
-      degraded: true,
-      reason: report.error?.trim() || 'Formato de pacote .ovb inválido ou incompleto.',
-    };
+    return report.error?.trim() || 'Formato de pacote .ovb inválido ou incompleto.';
   }
-  return {
-    tau: 'NÃO ENCONTRADO',
-    degraded: true,
-    reason:
-      report.error?.trim() ||
-      'Violação de integridade criptográfica detectada durante a verificação.',
-  };
+  return (
+    report.error?.trim() || 'Violação de integridade criptográfica detectada durante a verificação.'
+  );
 }
 
 /**
@@ -419,13 +409,13 @@ export function resolveOvbEpistemicTau(
   report: OvbVerificationReport,
   isTampered: boolean,
 ): EpistemicTauRecord {
-  const base = resolveOvbTau(report, isTampered);
-  const receiptDigest = report.receipts[0]?.blake3Hex ?? null;
+  const justificationPtBr = resolveOvbEpistemicReason(report, isTampered);
+  const receiptDigest = report.receipts?.[0]?.blake3Hex ?? null;
 
   if (!isTampered && (report.ok || report.verdictKind === 'verified')) {
     return createEpistemicTauRecord({
       state: 'VERIFICADO',
-      justificationPtBr: base.reason,
+      justificationPtBr,
       provenance: {
         source: 'ovb-bundle',
         receiptDigest,
@@ -436,7 +426,7 @@ export function resolveOvbEpistemicTau(
   if (!isTampered && report.verdictKind === 'policy_violation') {
     return createEpistemicTauRecord({
       state: 'HOLD',
-      justificationPtBr: base.reason,
+      justificationPtBr,
       provenance: {
         source: 'ovb-bundle',
         receiptDigest,
@@ -447,7 +437,7 @@ export function resolveOvbEpistemicTau(
   if (!isTampered && report.verdictKind === 'untrusted_signer') {
     return createEpistemicTauRecord({
       state: 'INDETERMINATE',
-      justificationPtBr: base.reason,
+      justificationPtBr,
       provenance: {
         source: 'ovb-bundle',
         receiptDigest,
@@ -457,13 +447,31 @@ export function resolveOvbEpistemicTau(
   }
   return createEpistemicTauRecord({
     state: 'NAO_DEMONSTRADO',
-    justificationPtBr: base.reason,
+    justificationPtBr,
     provenance: {
       source: 'ovb-bundle',
       receiptDigest,
       cryptographicallyVerified: false,
     },
   });
+}
+
+/**
+ * Resolve o estado epistêmico (`tau`, `degraded` e `reason`) de um relatório
+ * OVB diretamente a partir de `resolveOvbEpistemicTau`, garantindo por
+ * construção que `resolveOvbTau(r, t).tau === resolveOvbEpistemicTau(r, t).canonicalTau`
+ * entre o emblema canônico da interface e o `VerifiableDiagnosticBundle` exportado.
+ */
+export function resolveOvbTau(
+  report: OvbVerificationReport,
+  isTampered: boolean,
+): OvbEpistemicState {
+  const record = resolveOvbEpistemicTau(report, isTampered);
+  return {
+    tau: record.canonicalTau,
+    degraded: record.state !== 'VERIFICADO',
+    reason: record.justificationPtBr,
+  };
 }
 
 /**

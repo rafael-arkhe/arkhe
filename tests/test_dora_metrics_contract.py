@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 import os
 import re
@@ -1444,3 +1446,655 @@ def test_cli_multi_workflow_green_sha_and_partitioned_mttr(tmp_path: Path) -> No
     assert "`CI`" in md_text
     assert "`Docs`" in md_text
     assert "`Security`" not in md_text.split("Workflows degradados na branch principal")[1]
+
+
+def test_cli_as_of_cutoff_prevents_future_runs_in_green_shas_and_mttr(tmp_path: Path) -> None:
+    """Consumidor CLI garante que workflow runs pós-`--as-of` não vazam em `green_shas` nem `MTTR`."""
+    as_of_str = "2026-12-21T02:00:00Z"
+    as_of_dt = datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc)
+
+    repo_raw: dict[str, Any] = {
+        "repository": "rafael-arkhe/as-of-cutoff-check",
+        "default_branch": "main",
+        "releases": [],
+        "pull_requests": [
+            {
+                "number": 301,
+                "created_at": "2026-12-20T09:00:00Z",
+                "merged_at": "2026-12-20T09:30:00Z",
+                "merge_commit_sha": "sha-future-green",
+                "base_ref": "main",
+            },
+            {
+                "number": 302,
+                "created_at": "2026-12-20T10:00:00Z",
+                "merged_at": "2026-12-20T10:30:00Z",
+                "merge_commit_sha": "sha-valid-green-until-as-of",
+                "base_ref": "main",
+            },
+            {
+                "number": 303,
+                "created_at": "2026-12-20T11:00:00Z",
+                "merged_at": "2026-12-20T11:30:00Z",
+                "merge_commit_sha": "sha-future-green-2",
+                "base_ref": "main",
+            },
+            {
+                "number": 304,
+                "created_at": "2026-12-20T12:00:00Z",
+                "merged_at": "2026-12-20T12:30:00Z",
+                "merge_commit_sha": "sha-in-progress-at-as-of",
+                "base_ref": "main",
+            },
+        ],
+        "workflow_runs": [
+            # Run verde ANTES de as_of para PR #302 -> deve contar como merge verde em as_of
+            {
+                "id": 9501,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-valid-green-until-as-of",
+                "conclusion": "success",
+                "created_at": "2026-12-20T10:31:00Z",
+                "run_started_at": "2026-12-20T10:31:05Z",
+                "updated_at": "2026-12-20T10:35:00Z",
+                "jobs": [],
+            },
+            # Incidente real ANTES de as_of no workflow CI -> sem recuperação até as_of
+            {
+                "id": 9502,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-broken-before-as-of",
+                "conclusion": "failure",
+                "created_at": "2026-12-21T01:00:00Z",
+                "run_started_at": "2026-12-21T01:00:05Z",
+                "updated_at": "2026-12-21T01:05:00Z",
+                "jobs": [
+                    {
+                        "id": 9601,
+                        "name": "pytest",
+                        "conclusion": "failure",
+                        "started_at": "2026-12-21T01:00:10Z",
+                        "completed_at": "2026-12-21T01:04:55Z",
+                        "steps": [
+                            {
+                                "name": "Run pytest",
+                                "status": "completed",
+                                "conclusion": "failure",
+                                "started_at": "2026-12-21T01:00:15Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+            # Run iniciado ANTES do corte mas concluído (updated_at) APÓS as_of -> NÃO pode vazar
+            {
+                "id": 9506,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-in-progress-at-as-of",
+                "conclusion": "success",
+                "created_at": "2026-12-21T01:58:00Z",
+                "run_started_at": "2026-12-21T01:58:05Z",
+                "updated_at": "2026-12-21T02:02:00Z",
+                "jobs": [],
+            },
+            # Run verde FUTURO (após as_of) para PR #301 -> NÃO pode entrar em green_shas nem fechar MTTR
+            {
+                "id": 9503,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-future-green",
+                "conclusion": "success",
+                "created_at": "2026-12-21T03:00:00Z",
+                "run_started_at": "2026-12-21T03:00:05Z",
+                "updated_at": "2026-12-21T03:05:00Z",
+                "jobs": [],
+            },
+            # Segundo run verde FUTURO (após as_of) para PR #303 -> evita cancelamento aritmético em green_shas
+            {
+                "id": 9505,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-future-green-2",
+                "conclusion": "success",
+                "created_at": "2026-12-21T03:30:00Z",
+                "run_started_at": "2026-12-21T03:30:05Z",
+                "updated_at": "2026-12-21T03:35:00Z",
+                "jobs": [],
+            },
+            # Regressão FUTURA (após as_of) no SHA do PR #302 -> NÃO pode invalidar green_shas em as_of
+            {
+                "id": 9504,
+                "name": "CI",
+                "head_branch": "main",
+                "head_sha": "sha-valid-green-until-as-of",
+                "conclusion": "failure",
+                "created_at": "2026-12-21T04:00:00Z",
+                "run_started_at": "2026-12-21T04:00:05Z",
+                "updated_at": "2026-12-21T04:05:00Z",
+                "jobs": [
+                    {
+                        "id": 9602,
+                        "name": "pytest",
+                        "conclusion": "failure",
+                        "started_at": "2026-12-21T04:00:10Z",
+                        "completed_at": "2026-12-21T04:04:55Z",
+                        "steps": [
+                            {
+                                "name": "Run pytest",
+                                "status": "completed",
+                                "conclusion": "failure",
+                                "started_at": "2026-12-21T04:00:15Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+
+    # 1) API direta
+    snap = dora_metrics._snapshot_from_dict(repo_raw)
+    metrics = dora_metrics.compute_repository_metrics(snap, as_of=as_of_dt, windows_days=(7,))
+    win_7d = metrics.windows["7d"]
+    assert win_7d.deployment_frequency.green_main_merges_count == 1
+    assert win_7d.mttr.incidents_count == 1
+    assert win_7d.mttr.recovered_incidents_count == 0
+    assert win_7d.mttr.unrecovered_incidents_count == 1
+    assert win_7d.mttr.median_minutes is None
+
+    # 2) Consumidor CLI ponta a ponta
+    fixture_file = tmp_path / "as_of_cutoff_fixture.json"
+    output_json = tmp_path / "as_of_cutoff_report.v1.json"
+    fixture_file.write_text(json.dumps({"repositories": [repo_raw]}), encoding="utf-8")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            as_of_str,
+            "--windows",
+            "7",
+            "--output-json",
+            str(output_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"CLI falhou: stdout={proc.stdout}\nstderr={proc.stderr}"
+    payload = json.loads(output_json.read_text(encoding="utf-8"))
+    assert dora_metrics.validate_dora_report_schema(payload) == []
+
+    cli_win_7d = payload["repositories"][0]["windows"]["7d"]
+    assert cli_win_7d["deployment_frequency"]["green_main_merges_count"] == 1
+    assert cli_win_7d["mttr"]["incidents_count"] == 1
+    assert cli_win_7d["mttr"]["recovered_incidents_count"] == 0
+    assert cli_win_7d["mttr"]["unrecovered_incidents_count"] == 1
+    assert cli_win_7d["mttr"]["median_minutes"] is None
+
+
+def test_validate_dora_report_schema_rejects_bool_nan_and_nested_unknown_keys() -> None:
+    """Garante rejeição AACA/F0.1 de bools, NaN/Inf e chaves extras em objetos aninhados."""
+    assert dora_metrics._is_strict_int(1) is True
+    assert dora_metrics._is_strict_int(True) is False
+    assert dora_metrics._is_finite_number(1.5) is True
+    assert dora_metrics._is_finite_number(False) is False
+    assert dora_metrics._is_finite_number(float("nan")) is False
+    assert dora_metrics._is_finite_number(float("inf")) is False
+
+    base_snap = dora_metrics._snapshot_from_dict(_build_realistic_fixture()["repositories"][0])
+    base_payload = dora_metrics.build_dora_report(
+        [base_snap],
+        as_of=datetime(2026, 12, 21, 2, 0, 0, tzinfo=timezone.utc),
+        windows_days=(7,),
+    ).to_dict()
+    assert dora_metrics.validate_dora_report_schema(base_payload) == []
+
+    # Compatibilidade aditiva com `unrecovered_workflows` em `mttr` (PR #1044)
+    compat_payload = copy.deepcopy(base_payload)
+    compat_payload["repositories"][0]["windows"]["7d"]["mttr"]["unrecovered_incidents_count"] = 1
+    compat_payload["repositories"][0]["windows"]["7d"]["mttr"]["unrecovered_workflows"] = ["CI"]
+    assert dora_metrics.validate_dora_report_schema(compat_payload) == []
+
+    # 1) bool em windows_days
+    bool_windows = copy.deepcopy(base_payload)
+    bool_windows["windows_days"] = [True]
+    errs = dora_metrics.validate_dora_report_schema(bool_windows)
+    assert any("windows_days" in err for err in errs), f"Esperado erro em windows_days: {errs}"
+
+    # 2) bool em cfr.total_runs
+    bool_cfr = copy.deepcopy(base_payload)
+    bool_cfr["repositories"][0]["windows"]["7d"]["change_failure_rate"]["total_runs"] = False
+    errs = dora_metrics.validate_dora_report_schema(bool_cfr)
+    assert any("total_runs" in err for err in errs), f"Esperado erro em total_runs: {errs}"
+
+    # 3) NaN em deployment_frequency.deployments_per_day
+    nan_df = copy.deepcopy(base_payload)
+    nan_df["repositories"][0]["windows"]["7d"]["deployment_frequency"]["deployments_per_day"] = (
+        float("nan")
+    )
+    errs = dora_metrics.validate_dora_report_schema(nan_df)
+    assert any("deployments_per_day" in err for err in errs), (
+        f"Esperado erro em deployments_per_day: {errs}"
+    )
+
+    # 4) Inf em mttr.median_minutes
+    inf_mttr = copy.deepcopy(base_payload)
+    inf_mttr["repositories"][0]["windows"]["7d"]["mttr"]["median_minutes"] = float("inf")
+    errs = dora_metrics.validate_dora_report_schema(inf_mttr)
+    assert any("median_minutes" in err for err in errs), f"Esperado erro em median_minutes: {errs}"
+
+    # 5) Chave extra em repositories[0]
+    extra_repo = copy.deepcopy(base_payload)
+    extra_repo["repositories"][0]["unexpected_repo_key"] = "forbidden"
+    errs = dora_metrics.validate_dora_report_schema(extra_repo)
+    assert any("unexpected_repo_key" in err for err in errs), (
+        f"Esperado erro para unexpected_repo_key: {errs}"
+    )
+
+    # 6) Chave extra em windows["7d"]
+    extra_win = copy.deepcopy(base_payload)
+    extra_win["repositories"][0]["windows"]["7d"]["unexpected_window_key"] = 123
+    errs = dora_metrics.validate_dora_report_schema(extra_win)
+    assert any("unexpected_window_key" in err for err in errs), (
+        f"Esperado erro para unexpected_window_key: {errs}"
+    )
+
+    # 7) Chave extra em seções aninhadas (df, lead_time, cfr, mttr, classified_runs[0])
+    for section_key, extra_key in (
+        ("deployment_frequency", "unexpected_df_key"),
+        ("lead_time", "unexpected_lt_key"),
+        ("change_failure_rate", "unexpected_cfr_key"),
+        ("mttr", "unexpected_mttr_key"),
+    ):
+        extra_sec = copy.deepcopy(base_payload)
+        extra_sec["repositories"][0]["windows"]["7d"][section_key][extra_key] = True
+        errs = dora_metrics.validate_dora_report_schema(extra_sec)
+        assert any(extra_key in err for err in errs), f"Esperado erro para {extra_key}: {errs}"
+
+    extra_classified = copy.deepcopy(base_payload)
+    extra_classified["repositories"][0]["classified_runs"][0]["unexpected_run_key"] = "x"
+    errs = dora_metrics.validate_dora_report_schema(extra_classified)
+    assert any("unexpected_run_key" in err for err in errs), (
+        f"Esperado erro para unexpected_run_key: {errs}"
+    )
+
+    # 8) Chave extra em summary
+    extra_summary = copy.deepcopy(base_payload)
+    extra_summary["summary"]["unexpected_summary_key"] = "forbidden"
+    errs = dora_metrics.validate_dora_report_schema(extra_summary)
+    assert any("unexpected_summary_key" in err for err in errs), (
+        f"Esperado erro para unexpected_summary_key: {errs}"
+    )
+
+
+def test_cli_validate_report_flag_fails_closed_on_bool_nan_and_extra_keys(tmp_path: Path) -> None:
+    """Consumidor CLI `--validate-report` valida schema derivado de dataclasses e falha fechado em `bool`, `NaN` e chaves extras."""
+    # 1) Paridade declarativa: chaves permitidas derivadas automaticamente de dataclasses.fields(...)
+    expected_dataclass_sets = {
+        "DORA_REPORT_ROOT_ALLOWED_KEYS": dora_metrics.DoraReport,
+        "REPOSITORY_METRICS_ALLOWED_KEYS": dora_metrics.RepositoryDoraMetrics,
+        "WINDOW_METRICS_ALLOWED_KEYS": dora_metrics.WindowMetrics,
+        "DEPLOYMENT_FREQUENCY_ALLOWED_KEYS": dora_metrics.DeploymentFrequencyMetric,
+        "LEAD_TIME_ALLOWED_KEYS": dora_metrics.LeadTimeMetric,
+        "CHANGE_FAILURE_RATE_ALLOWED_KEYS": dora_metrics.ChangeFailureRateMetric,
+        "MTTR_ALLOWED_KEYS": dora_metrics.MttrMetric,
+        "CLASSIFIED_RUN_ALLOWED_KEYS": dora_metrics.ClassifiedRunRecord,
+    }
+    for attr_name, cls in expected_dataclass_sets.items():
+        expected_keys = frozenset(f.name for f in dataclasses.fields(cls))
+        assert getattr(dora_metrics, attr_name) == expected_keys, (
+            f"{attr_name} deve corresponder exatamente aos campos de {cls.__name__}"
+        )
+
+    # 2) Gera relatório válido via CLI e confirma sucesso de `--validate-report`
+    fixture_file = tmp_path / "valid_fixture.json"
+    valid_report_file = tmp_path / "valid-report.v1.json"
+    fixture_file.write_text(json.dumps(_build_realistic_fixture()), encoding="utf-8")
+
+    gen_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            "2026-12-21T02:00:00Z",
+            "--windows",
+            "7",
+            "30",
+            "--output-json",
+            str(valid_report_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen_proc.returncode == 0, f"Geração falhou: stderr={gen_proc.stderr}"
+
+    ok_proc = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--validate-report", str(valid_report_file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, (
+        f"--validate-report falhou para relatório válido: stdout={ok_proc.stdout}\nstderr={ok_proc.stderr}"
+    )
+
+    base_payload = json.loads(valid_report_file.read_text(encoding="utf-8"))
+
+    # 3) Mutações JSON que devem falhar fechado na CLI (`returncode != 0`)
+    def _mutate_copy() -> dict[str, Any]:
+        return json.loads(json.dumps(base_payload))
+
+    bool_windows = _mutate_copy()
+    bool_windows["windows_days"] = [True, 30]
+
+    bool_cfr = _mutate_copy()
+    bool_cfr["repositories"][0]["windows"]["7d"]["change_failure_rate"]["total_runs"] = True
+
+    bool_mttr = _mutate_copy()
+    bool_mttr["repositories"][0]["windows"]["7d"]["mttr"]["incidents_count"] = False
+
+    bool_float = _mutate_copy()
+    bool_float["repositories"][0]["windows"]["7d"]["deployment_frequency"][
+        "deployments_per_day"
+    ] = True
+
+    extra_mttr_key = _mutate_copy()
+    extra_mttr_key["repositories"][0]["windows"]["7d"]["mttr"]["unexpected_mttr_field"] = 123
+
+    extra_window_key = _mutate_copy()
+    extra_window_key["repositories"][0]["windows"]["7d"]["unexpected_window_field"] = "nope"
+
+    extra_classified_key = _mutate_copy()
+    extra_classified_key["repositories"][0]["classified_runs"][0]["extra_run_field"] = "nope"
+
+    nan_raw = valid_report_file.read_text(encoding="utf-8").replace(
+        '"deployments_per_day": 0.5714',
+        '"deployments_per_day": NaN',
+        1,
+    )
+    assert "NaN" in nan_raw
+
+    inf_raw = valid_report_file.read_text(encoding="utf-8").replace(
+        '"median_minutes": 30.0',
+        '"median_minutes": Infinity',
+        1,
+    )
+    assert "Infinity" in inf_raw
+
+    dup_key_raw = valid_report_file.read_text(encoding="utf-8").replace(
+        '"schema_version": "dora-report.v1"',
+        '"schema_version": "dora-report.v1", "schema_version": "dora-report.v1"',
+        1,
+    )
+
+    mutated_files: list[tuple[str, str]] = [
+        ("bool_windows_days", json.dumps(bool_windows)),
+        ("bool_cfr_total_runs", json.dumps(bool_cfr)),
+        ("bool_mttr_incidents_count", json.dumps(bool_mttr)),
+        ("bool_deployments_per_day", json.dumps(bool_float)),
+        ("extra_mttr_key", json.dumps(extra_mttr_key)),
+        ("extra_window_key", json.dumps(extra_window_key)),
+        ("extra_classified_key", json.dumps(extra_classified_key)),
+        ("nan_deployments_per_day", nan_raw),
+        ("infinity_mttr_median", inf_raw),
+        ("duplicate_root_key", dup_key_raw),
+    ]
+
+    for case_name, raw_content in mutated_files:
+        mutated_path = tmp_path / f"mutated_{case_name}.json"
+        mutated_path.write_text(raw_content, encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "--validate-report", str(mutated_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, (
+            f"--validate-report deveria rejeitar '{case_name}' (rc=0, stdout={proc.stdout!r})"
+        )
+        assert proc.stderr.strip(), (
+            f"--validate-report deve emitir erro em stderr para '{case_name}'"
+        )
+
+    # 4) Validação direta em memória para NaN/Infinity em validate_dora_report_schema()
+    in_mem_nan = _mutate_copy()
+    in_mem_nan["repositories"][0]["windows"]["7d"]["lead_time"]["median_minutes"] = float("nan")
+    assert dora_metrics.validate_dora_report_schema(in_mem_nan), (
+        "validate_dora_report_schema deve rejeitar float('nan') em memória"
+    )
+
+    in_mem_inf = _mutate_copy()
+    in_mem_inf["repositories"][0]["windows"]["7d"]["change_failure_rate"]["rate"] = float("inf")
+    assert dora_metrics.validate_dora_report_schema(in_mem_inf), (
+        "validate_dora_report_schema deve rejeitar float('inf') em memória"
+    )
+
+
+def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path) -> None:
+    """Consumidor CLI garante auditoria fail-closed de paridade de pins DORA nos 4 satélites.
+
+    Contrato:
+    - O manifesto canônico `tools/scripts/guardrail-hub-manifest.json` declara
+      `min_supported_dora_hub_sha == "aa95bcbe907f760b990cd5e2db96addb2f72449b"`.
+    - Os 4 satélites alinhados ao corte mínimo passam (`returncode == 0`) e expõem
+      `dora_pins_by_repo` (`dict[str, str]`, O(R)) no relatório JSON.
+    - Falha fechada (`returncode != 0`) se qualquer satélite:
+      1) apontar para SHA anterior ao corte (`da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49`),
+         mesmo com `--max-lag-commits 100` (categoria `dora-below-min-sha`);
+      2) usar tag mutável (`@main`, categoria `non-sha-pin`);
+      3) divergir entre `uses@SHA` e `hub_ref` (categoria `hub-ref-mismatch`);
+      4) estiver ausente (workflow `.github/workflows/dora-metrics.yml` faltando).
+    """
+    drift_script = REPO_ROOT / "tools" / "scripts" / "check_guardrail_hub_drift.py"
+    canonical_manifest_path = REPO_ROOT / "tools" / "scripts" / "guardrail-hub-manifest.json"
+    canonical_manifest = json.loads(canonical_manifest_path.read_text(encoding="utf-8"))
+
+    expected_min_sha = "aa95bcbe907f760b990cd5e2db96addb2f72449b"
+    stale_dora_sha = "da5bb1e39158a8cec5cb6ea2aff2dd05344d6c49"
+
+    assert canonical_manifest.get("min_supported_dora_hub_sha") == expected_min_sha, (
+        f"Manifesto canônico deve declarar min_supported_dora_hub_sha igual a {expected_min_sha!r}."
+    )
+
+    dora_specs = [
+        wf
+        for wf in canonical_manifest.get("workflows", [])
+        if wf.get("workflow_path") == ".github/workflows/dora-metrics.yml"
+    ]
+    assert len(dora_specs) == 1, "Manifesto canônico deve registrar dora-metrics.yml."
+
+    dora_hub_paths = [str(p) for p in dora_specs[0].get("hub_paths", []) if str(p).strip()]
+    aligned_dora_sha = (
+        subprocess.run(
+            ["git", "log", "-n", "1", "--format=%H", "HEAD", "--", *dora_hub_paths],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        or expected_min_sha
+    )
+
+    satellites = (
+        "rafael-arkhe/arkhe-chain",
+        "rafael-arkhe/arkhe-os",
+        "rafael-arkhe/quadratic-agi",
+        "rafael-arkhe/rbb-arkhe",
+    )
+
+    test_manifest_path = tmp_path / "dora-only-manifest.json"
+    test_manifest_path.write_text(
+        json.dumps(
+            {
+                "hub_repo": "rafael-arkhe/arkhe",
+                "max_lag_commits": 0,
+                "min_supported_dora_hub_sha": canonical_manifest["min_supported_dora_hub_sha"],
+                "workflows": dora_specs,
+                "repositories": [{"repo": repo, "branch": "main"} for repo in satellites],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _render_dora_workflow(repo_full: str, uses_ref: str, hub_ref: str) -> str:
+        short = repo_full.split("/")[-1]
+        return (
+            "name: DORA Metrics\n"
+            "on:\n"
+            "  workflow_dispatch:\n"
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  dora-metrics:\n"
+            f"    name: Collect DORA Metrics ({short})\n"
+            f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml@{uses_ref} # main\n"
+            "    with:\n"
+            f"      repositories: {repo_full}\n"
+            f"      hub_ref: {hub_ref}\n"
+        )
+
+    def _run_audit(
+        ws_dir: Path,
+        report_path: Path,
+        *,
+        max_lag_commits: int = 0,
+        manifest_path: Path = test_manifest_path,
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(drift_script),
+                "--repo-root",
+                str(REPO_ROOT),
+                "--workspace-root",
+                str(ws_dir),
+                "--manifest",
+                str(manifest_path),
+                "--source",
+                "local",
+                "--max-lag-commits",
+                str(max_lag_commits),
+                "--report-out",
+                str(report_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        report = (
+            json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+        )
+        return proc, report
+
+    def _write_all_aligned(ws_dir: Path) -> None:
+        for repo_full in satellites:
+            short = repo_full.split("/")[-1]
+            wf_file = ws_dir / short / ".github" / "workflows" / "dora-metrics.yml"
+            wf_file.parent.mkdir(parents=True, exist_ok=True)
+            wf_file.write_text(
+                _render_dora_workflow(repo_full, aligned_dora_sha, aligned_dora_sha),
+                encoding="utf-8",
+            )
+
+    # 1) Todos os 4 satélites alinhados ao SHA atual do hub (>= corte mínimo) -> sucesso determinístico
+    ws_ok = tmp_path / "ws_ok"
+    _write_all_aligned(ws_ok)
+    proc_ok, report_ok = _run_audit(ws_ok, tmp_path / "report_ok.json")
+    assert proc_ok.returncode == 0, f"Auditoria deveria passar: {proc_ok.stdout}\n{proc_ok.stderr}"
+    assert report_ok.get("min_supported_dora_hub_sha") == expected_min_sha
+    assert report_ok.get("dora_pins_by_repo") == {repo: aligned_dora_sha for repo in satellites}
+
+    # 2) Satélite com SHA obsoleto (da5bb1e3...) falha mesmo com --max-lag-commits 100
+    ws_stale = tmp_path / "ws_stale"
+    _write_all_aligned(ws_stale)
+    (ws_stale / "arkhe-chain" / ".github" / "workflows" / "dora-metrics.yml").write_text(
+        _render_dora_workflow("rafael-arkhe/arkhe-chain", stale_dora_sha, stale_dora_sha),
+        encoding="utf-8",
+    )
+    proc_stale, report_stale = _run_audit(
+        ws_stale,
+        tmp_path / "report_stale.json",
+        max_lag_commits=100,
+    )
+    assert proc_stale.returncode != 0, (
+        "Satélite com SHA anterior a min_supported_dora_hub_sha deve falhar fechado "
+        "mesmo com --max-lag-commits 100."
+    )
+    assert any(
+        f["repo"] == "rafael-arkhe/arkhe-chain" and f["category"] == "dora-below-min-sha"
+        for f in report_stale.get("findings", [])
+    ), f"Esperado finding dora-below-min-sha, obtido: {report_stale.get('findings')}"
+
+    # 3) Satélite com tag mutável (@main) -> falha fechada (non-sha-pin)
+    ws_mutable = tmp_path / "ws_mutable"
+    _write_all_aligned(ws_mutable)
+    (ws_mutable / "arkhe-os" / ".github" / "workflows" / "dora-metrics.yml").write_text(
+        _render_dora_workflow("rafael-arkhe/arkhe-os", "main", "main"),
+        encoding="utf-8",
+    )
+    proc_mut, report_mut = _run_audit(ws_mutable, tmp_path / "report_mutable.json")
+    assert proc_mut.returncode != 0
+    assert any(
+        f["repo"] == "rafael-arkhe/arkhe-os" and f["category"] == "non-sha-pin"
+        for f in report_mut.get("findings", [])
+    )
+
+    # 4) Satélite com divergência entre uses@SHA e hub_ref -> falha fechada (hub-ref-mismatch)
+    ws_mismatch = tmp_path / "ws_mismatch"
+    _write_all_aligned(ws_mismatch)
+    (ws_mismatch / "quadratic-agi" / ".github" / "workflows" / "dora-metrics.yml").write_text(
+        _render_dora_workflow("rafael-arkhe/quadratic-agi", aligned_dora_sha, stale_dora_sha),
+        encoding="utf-8",
+    )
+    proc_mis, report_mis = _run_audit(ws_mismatch, tmp_path / "report_mismatch.json")
+    assert proc_mis.returncode != 0
+    assert any(
+        f["repo"] == "rafael-arkhe/quadratic-agi" and f["category"] == "hub-ref-mismatch"
+        for f in report_mis.get("findings", [])
+    )
+
+    # 5) Satélite ausente (workflow removido) -> falha fechada (fetch-error)
+    ws_missing = tmp_path / "ws_missing"
+    _write_all_aligned(ws_missing)
+    (ws_missing / "rbb-arkhe" / ".github" / "workflows" / "dora-metrics.yml").unlink()
+    proc_miss, report_miss = _run_audit(ws_missing, tmp_path / "report_missing.json")
+    assert proc_miss.returncode != 0
+    assert any(
+        f["repo"] == "rafael-arkhe/rbb-arkhe" and f["category"] == "fetch-error"
+        for f in report_miss.get("findings", [])
+    )
+
+    # 6) Manifesto com min_supported_dora_hub_sha inválido -> falha fechada (exit != 0)
+    bad_manifest_path = tmp_path / "bad-manifest.json"
+    bad_manifest_path.write_text(
+        json.dumps(
+            {
+                "hub_repo": "rafael-arkhe/arkhe",
+                "max_lag_commits": 0,
+                "min_supported_dora_hub_sha": "main",
+                "workflows": dora_specs,
+                "repositories": [{"repo": repo, "branch": "main"} for repo in satellites],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    proc_bad, _ = _run_audit(
+        ws_ok,
+        tmp_path / "report_bad_manifest.json",
+        manifest_path=bad_manifest_path,
+    )
+    assert proc_bad.returncode != 0

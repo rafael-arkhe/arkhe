@@ -521,4 +521,67 @@ mod tests {
         assert!(alloc.is_conserved());
         assert!(!alloc.is_concentration_safe());
     }
+
+    #[test]
+    fn concentration_boundary_at_max_is_barred() {
+        let at_max = IncentiveAllocation {
+            pool_minor: 1_000,
+            per_node: BTreeMap::new(),
+            remainder_minor: 1_000,
+            hhi_bps: MAX_CONCENTRATION_BPS,
+        };
+        assert!(!at_max.is_concentration_safe());
+
+        let just_below = IncentiveAllocation {
+            pool_minor: 1_000,
+            per_node: BTreeMap::new(),
+            remainder_minor: 1_000,
+            hhi_bps: MAX_CONCENTRATION_BPS - 1,
+        };
+        assert!(just_below.is_concentration_safe());
+    }
+
+    #[test]
+    fn sanction_zero_reward_and_ejection_combined_preserve_conservation() {
+        let five_nodes = vec![
+            contrib("a", 100, BPS_SCALE, BPS_SCALE),
+            contrib("b", 100, BPS_SCALE, BPS_SCALE),
+            contrib("c", 100, BPS_SCALE, BPS_SCALE),
+            contrib("z", 100, BPS_SCALE, BPS_SCALE),
+            contrib("e", 100, BPS_SCALE, BPS_SCALE),
+        ];
+        let mut sanctions = BTreeMap::new();
+        sanctions.insert("z".to_owned(), Sanction::ZeroReward);
+        sanctions.insert("e".to_owned(), Sanction::Ejection);
+
+        let alloc = allocate_rewards_with_sanctions(500, &five_nodes, &sanctions)
+            .expect("3 nós ativos após sanções permanecem abaixo do teto HHI");
+        assert_eq!(alloc.per_node["a"], 100);
+        assert_eq!(alloc.per_node["b"], 100);
+        assert_eq!(alloc.per_node["c"], 100);
+        assert_eq!(alloc.per_node["z"], 0);
+        assert!(!alloc.per_node.contains_key("e"));
+        assert_eq!(alloc.remainder_minor, 200);
+        assert!(alloc.is_conserved());
+        assert!(alloc.is_concentration_safe());
+    }
+
+    #[test]
+    fn zero_total_weight_and_empty_string_node_id_rejected() {
+        assert_eq!(
+            allocate_rewards(100, &[contrib("", 10, BPS_SCALE, BPS_SCALE)]),
+            Err(IncentivesError::EmptyNodeId)
+        );
+        let zero_weight_cases = [
+            vec![contrib("a", 0, BPS_SCALE, BPS_SCALE)],
+            vec![contrib("a", 100, 0, BPS_SCALE)],
+            vec![contrib("a", 100, BPS_SCALE, 0)],
+        ];
+        for case in zero_weight_cases {
+            assert_eq!(
+                allocate_rewards(100, &case),
+                Err(IncentivesError::NoContributions)
+            );
+        }
+    }
 }

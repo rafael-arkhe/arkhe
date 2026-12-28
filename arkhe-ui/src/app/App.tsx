@@ -39,6 +39,12 @@ const TrustRootsView = lazy(() =>
   })),
 );
 
+const UsfStudioView = lazy(() =>
+  import('./UsfStudioView').then((mod) => ({
+    default: mod.UsfStudioView,
+  })),
+);
+
 interface AppShellProps {
   wasm: WasmState;
   onRetryWasm: () => void;
@@ -113,7 +119,9 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           ? catalog.app.documentTitles.legacy
           : mode === 'trust-roots'
             ? catalog.app.documentTitles.trustRoots
-            : catalog.app.documentTitles.ovb;
+            : mode === 'usf-studio'
+              ? catalog.app.documentTitles.usfStudio
+              : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
@@ -126,12 +134,18 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         label: catalog.app.workflows.trustRoots.navLabel,
         testId: 'nav-tab-trust-roots',
       },
+      {
+        id: 'usf-studio',
+        label: catalog.app.workflows.usfStudio.navLabel,
+        testId: 'nav-tab-usf-studio',
+      },
     ],
     [
       catalog.app.ovb.navSwitchMode,
       catalog.app.ovb.navVerifier,
       catalog.app.workflows.gguf.navLabel,
       catalog.app.workflows.trustRoots.navLabel,
+      catalog.app.workflows.usfStudio.navLabel,
     ],
   );
 
@@ -152,6 +166,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
           title: catalog.app.workflows.trustRoots.title,
           subtitle: catalog.app.workflows.trustRoots.lede,
         };
+      case 'usf-studio':
+        return {
+          title: catalog.app.workflows.usfStudio.title,
+          subtitle: catalog.app.workflows.usfStudio.lede,
+        };
       default:
         return {
           title: catalog.app.ovb.title,
@@ -166,6 +185,8 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
     catalog.app.workflows.gguf.title,
     catalog.app.workflows.trustRoots.lede,
     catalog.app.workflows.trustRoots.title,
+    catalog.app.workflows.usfStudio.lede,
+    catalog.app.workflows.usfStudio.title,
     catalog.app.workflows.verify.lede,
     catalog.app.workflows.verify.title,
   ]);
@@ -280,6 +301,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         <TabPanel value="trust-roots" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+          </Suspense>
+        </TabPanel>
+        <TabPanel value="usf-studio" mountOnFirstVisit>
+          <Suspense fallback={tabLoadingFallback}>
+            <UsfStudioView onNavigateMode={handleModeChange} />
           </Suspense>
         </TabPanel>
       </VerifierShell>

@@ -38,7 +38,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import sync_agi_params  # noqa: E402
 import sync_zeno_params  # noqa: E402
-from strict_json_f01 import parse_strict_json  # noqa: E402
+from strict_json_f01 import dumps_strict_json, parse_strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -390,7 +390,7 @@ def update_build_manifest_hashes(root: Path, abi: dict[str, object] | None = Non
             changed = True
 
     if changed:
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        manifest_path.write_text(dumps_strict_json(manifest, indent=2) + "\n", encoding="utf-8")
     return changed
 
 

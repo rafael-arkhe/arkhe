@@ -1701,3 +1701,282 @@ describe('check-bundle-budget.mjs CI gate', () => {
     }
   });
 });
+
+describe('USF P7 · Unified Studio (?mode=usf-studio) integration & fail-closed contracts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'pt-BR');
+    window.history.replaceState(null, '', '/');
+    mockValidateTrustRoot.mockResolvedValue({
+      ok: true,
+      keyCount: 1,
+      fingerprints: ['aaaa…aaaa'],
+      error: null,
+    });
+    mockVerifyOvbBundle.mockResolvedValue(makeOvbReport(true));
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('parses and serializes ?mode=usf-studio in verifier-mode helpers', () => {
+    expect(parseVerifierMode('?mode=usf-studio')).toBe('usf-studio');
+    expect(buildVerifierModeSearch('', 'usf-studio')).toBe('?mode=usf-studio');
+    expect(buildVerifierModeSearch('?foo=1', 'usf-studio')).toBe('?foo=1&mode=usf-studio');
+  });
+
+  it('renders USF P7 Studio in Web App and DesktopApp preserving no-security-authority invariants and WCAG 2.2 a11y', async () => {
+    window.history.replaceState(null, '', '/?mode=usf-studio');
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="usf-studio-view"]') !== null,
+    );
+
+    expect(
+      container.querySelector('[data-testid="nav-tab-usf-studio"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-testid="usf-no-security-authority"]')?.textContent,
+    ).toContain('Sem autoridade de segurança');
+    expect(container.querySelector('[data-testid="usf-policy-authority"]')?.textContent).toContain(
+      'USF-FND-003',
+    );
+    expect(container.querySelector('[data-testid="usf-freeze-gate-badge"]')?.textContent).toContain(
+      'NOT_AUTHORIZED',
+    );
+
+    // Modal acessível: abre Nova execução isolada, verifica role="dialog"/aria-modal e fecha com Escape
+    click(container.querySelector('[data-testid="btn-usf-new-execution"]') as HTMLElement);
+    const modalBackdrop = container.querySelector(
+      '[data-testid="usf-modal-new-execution-backdrop"]',
+    );
+    expect(modalBackdrop?.getAttribute('role')).toBe('dialog');
+    expect(modalBackdrop?.getAttribute('aria-modal')).toBe('true');
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).toBeNull();
+
+    // Reabre e submete -> incrementa execuções confinadas
+    click(container.querySelector('[data-testid="btn-usf-new-execution"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-submit-new-execution"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '4 ativas',
+    );
+
+    // 2. Grafo de Dependências + Validação I5 + Modal Schema I5
+    click(container.querySelector('[data-testid="usf-nav-dependency-graph"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-cycle-count"]')?.textContent).toContain('0');
+    click(container.querySelector('[data-testid="btn-usf-validate-i5"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-i5-result"]')?.textContent).toContain(
+      'Contrato I5 válido',
+    );
+    click(container.querySelector('[data-testid="btn-usf-schema-i5"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-modal-contract-i5"]')).not.toBeNull();
+    click(container.querySelector('[data-testid="usf-modal-contract-i5-close"]') as HTMLElement);
+
+    // 3. Debugger USF-EXEC-002 + Simular Violação FS-CONF-001
+    click(container.querySelector('[data-testid="usf-nav-execution-debugger"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-dbg-blocked-count"]')?.textContent).toBe(
+      '2 eventos',
+    );
+    click(container.querySelector('[data-testid="btn-usf-simulate-escape"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-confirm-simulate-escape"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-dbg-blocked-count"]')?.textContent).toBe(
+      '3 eventos',
+    );
+
+    // 4. Policy & Mount Manager: Bind Mount Cego + Bloqueio fail-closed FS-TMP-002
+    click(container.querySelector('[data-testid="usf-nav-policy-mount"]') as HTMLElement);
+    click(container.querySelector('[data-testid="usf-pm-tab-projections"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-usf-sim-blind-mount"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-blind-mount-alert"]')?.textContent).toContain(
+      'FS-CONF-001',
+    );
+    click(container.querySelector('[data-testid="usf-pm-tab-leases"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-cleanup-tmp-obj-688"]') as HTMLElement);
+    expect(
+      container.querySelector('[data-testid="usf-lease-cleanup-banner"]')?.textContent,
+    ).toContain('REJECTED (FS-TMP-002 / 9.2)');
+
+    // 5. Artefatos e Evidências WORM: Simular GC FS-EVD-002 + Reconciliação
+    click(container.querySelector('[data-testid="usf-nav-artifacts-worm"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-usf-sim-gc"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-gc-alert-banner"]')?.textContent).toContain(
+      'FS-EVD-002',
+    );
+    click(container.querySelector('[data-testid="usf-worm-tab-quarantine"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-reconcile-rec-q-402"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-submit-reconcile"]') as HTMLElement);
+    expect(
+      container.querySelector('[data-testid="usf-quarantine-state-rec-q-402"]')?.textContent,
+    ).toBe('EFFECT_CONFIRMED');
+
+    // 6. Executor de Conformidade: 14 FS-* + 35 NEG + ConformanceReport 4.9
+    click(container.querySelector('[data-testid="usf-nav-conformance"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-usf-conformance-report"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-cr-json-preview"]')?.textContent).toContain(
+      'NOT_CONFORMANT',
+    );
+    click(
+      container.querySelector('[data-testid="usf-modal-conformance-report-close"]') as HTMLElement,
+    );
+    click(container.querySelector('[data-testid="btn-usf-run-fs-suite"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-kpi-fs-pass"]')?.textContent).toBe(
+      '14 / 14 PASS',
+    );
+    click(container.querySelector('[data-testid="usf-conf-tab-neg"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-usf-sim-35-neg"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-kpi-neg-pass"]')?.textContent).toBe(
+      '35 / 35 PASS',
+    );
+
+    // 7. Revisão XCF-001..009: filtro BLOCKER, drawer parecer e exportação JSON
+    click(container.querySelector('[data-testid="usf-nav-xcf-review"]') as HTMLElement);
+    click(container.querySelector('[data-testid="usf-xcf-filter-BLOCKER"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-inspect-XCF-001"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-xcf-drawer"]')).not.toBeNull();
+    click(container.querySelector('[data-testid="btn-usf-xcf-mark-reviewed"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-usf-xcf-export"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-xcf-export-json"]')?.textContent).toContain(
+      'USF-XCF-REVIEW-v0.1',
+    );
+
+    // 8. Trust & Identidade: TRUST-001..012 e simulação de rotação
+    click(container.querySelector('[data-testid="usf-nav-trust-identity"]') as HTMLElement);
+    click(container.querySelector('[data-testid="usf-trust-tab-tests"]') as HTMLElement);
+    expect(container.textContent).toContain('TRUST-012');
+    click(container.querySelector('[data-testid="btn-usf-trust-sim"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-run-trust-sim"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-trust-sim-output"]')?.textContent).toContain(
+      'TRUST-009',
+    );
+    click(container.querySelector('[data-testid="usf-modal-trust-sim-close"]') as HTMLElement);
+
+    // 9. Protocolo IPC/RPC: Avançar Etapa, Simular Queda & UNKNOWN e Validação RPC
+    click(container.querySelector('[data-testid="usf-nav-ipc-rpc"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-usf-idem-advance"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-idem-badge"]')?.textContent).toBe(
+      'Etapa 5 / 8',
+    );
+    click(container.querySelector('[data-testid="btn-usf-idem-crash"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-idem-badge"]')?.textContent).toContain(
+      'UNKNOWN',
+    );
+    click(container.querySelector('[data-testid="btn-usf-rpc-sim"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-run-rpc-sim"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="usf-rpc-sim-output"]')?.textContent).toContain(
+      'INTENT_DURABLE',
+    );
+    click(container.querySelector('[data-testid="usf-modal-rpc-sim-close"]') as HTMLElement);
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+
+    // Verifica aba USF P7 Studio também no DesktopApp
+    cleanupAll();
+    const desktop = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <DesktopApp />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await waitForCondition(
+      () => desktop.container.querySelector('[data-testid="nav-tab-usf-studio"]') !== null,
+    );
+    click(desktop.container.querySelector('[data-testid="nav-tab-usf-studio"]') as HTMLElement);
+    await waitForCondition(
+      () => desktop.container.querySelector('[data-testid="usf-studio-view"]') !== null,
+    );
+    expect(desktop.container.querySelector('[data-testid="usf-studio-view"]')).not.toBeNull();
+    expect(
+      desktop.container
+        .querySelector('[data-testid="usf-epistemic-tau-badge"]')
+        ?.getAttribute('data-epistemic-tau'),
+    ).toBe('INDETERMINATE');
+  });
+
+  it('connects cockpit epistemic tau, surfaces URL helpers, elements custom tag, public exports, and P7 audit export', async () => {
+    const publicApi = await import('../index');
+    expect(publicApi.USF_STUDIO_CONTRACT_VERSION).toBe('usf-p7-contract/v1');
+    expect(publicApi.USF_AUDIT_BUNDLE_SCHEMA).toBe('USF-P7-AUDIT-BUNDLE-v1');
+    expect(publicApi.USF_AUTHORITY_BANNER.freezeGateStatus).toBe('NOT_AUTHORIZED');
+    expect(publicApi.USF_AUTHORITY_BANNER.policyAuthorityId).toBe('USF-FND-003');
+    expect(publicApi.buildUsfStudioUrl('/studio', 'ipc-rpc')).toBe(
+      '/studio?mode=usf-studio&usfView=ipc-rpc',
+    );
+    expect(publicApi.isUsfStudioSearch('?mode=usf-studio')).toBe(true);
+    expect(publicApi.isUsfStudioSearch('?mode=ovb')).toBe(false);
+
+    // Contrato fail-closed de envelope RPC (1 MiB / 768 KiB)
+    const invalidRpc = publicApi.validateUsfRpcEnvelopeContract({ protocol: 'USF-RPC/1' });
+    expect(invalidRpc.accepted).toBe(false);
+    expect(invalidRpc.code).toBe('RPC_INVALID_MESSAGE');
+
+    // Contrato fail-closed do registro epistêmico τ (nunca promove para VERIFICADO)
+    const tauRecord = publicApi.createUsfStudioEpistemicRecord({
+      freezeGateStatus: 'NOT_AUTHORIZED',
+      policyAuthorityId: 'USF-FND-003',
+      activeView: 'workspace',
+      quarantinedCount: 0,
+    });
+    expect(tauRecord.state).toBe('HOLD');
+    expect(tauRecord.canonicalTau).toBe('HIPÓTESE');
+    expect(tauRecord.provenance.cryptographicallyVerified).toBe(false);
+
+    // Custom Element <arkhe-usf-authority-banner>
+    publicApi.registerArkheElements();
+    const bannerEl = document.createElement('arkhe-usf-authority-banner');
+    document.body.appendChild(bannerEl);
+    expect(bannerEl.shadowRoot?.textContent).toContain('Sem autoridade de segurança');
+    expect(bannerEl.shadowRoot?.textContent).toContain('USF-FND-003');
+    expect(bannerEl.shadowRoot?.textContent).toContain('Freeze Gate: NOT_AUTHORIZED');
+    bannerEl.remove();
+
+    // Atalho de navegação entre USF P7 Studio e verificador OVB no App
+    window.history.replaceState(null, '', '/?mode=usf-studio');
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await waitForCondition(
+      () => container.querySelector('[data-testid="usf-studio-view"]') !== null,
+    );
+    expect(container.querySelector('[data-testid="btn-usf-export-audit"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="usf-contract-docs-link"]')?.getAttribute('href'),
+    ).toContain('governance/usf-p7-contract.v1.json');
+    click(container.querySelector('[data-testid="btn-usf-goto-ovb"]') as HTMLElement);
+    expect(
+      container.querySelector('[data-testid="nav-tab-ovb"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+});

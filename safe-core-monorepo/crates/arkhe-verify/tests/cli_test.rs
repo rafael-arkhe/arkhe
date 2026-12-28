@@ -588,7 +588,78 @@ fn a_large_sparse_gguf_streams_sha256_with_bounded_memory() {
     }
 }
 
-// --- 9: endurecimento de chave ML-DSA-65, limites de CLI e F0.1 -----------
+// --- 9: trust root e manifesto acima do teto de leitura --------------------
+
+#[test]
+fn oversized_trust_root_is_rejected_fail_closed() {
+    let dir = TempDir::new("oversized-trust-root");
+    let model = std::fs::read(fixture()).expect("ler a fixture");
+    let (_manifest, trust_root) = attestation_over(&model);
+    let padded_trust_root = format!(
+        "{}{}",
+        " ".repeat(arkhe_verify::MAX_TRUST_ROOT_FILE_BYTES + 64),
+        trust_root
+    );
+    let trust_root_path = dir.write("trust-root-oversized.json", &padded_trust_root);
+    let path = fixture();
+
+    let out = run(&[
+        path.to_str().expect("caminho UTF-8"),
+        "--trust-root",
+        trust_root_path.to_str().expect("caminho UTF-8"),
+    ]);
+
+    assert_eq!(
+        code(&out),
+        2,
+        "trust root acima de MAX_TRUST_ROOT_FILE_BYTES deve retornar exit 2: stdout={}, stderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let err = stderr(&out);
+    assert!(
+        err.contains("limite máximo"),
+        "mensagem de erro deve apontar limite máximo excedido, obtido: {err}"
+    );
+}
+
+#[test]
+fn oversized_manifest_is_rejected_fail_closed() {
+    let dir = TempDir::new("oversized-manifest");
+    let model = std::fs::read(fixture()).expect("ler a fixture");
+    let (manifest, trust_root) = attestation_over(&model);
+    let padded_manifest = format!(
+        "{}{}",
+        " ".repeat(arkhe_verify::MAX_MANIFEST_FILE_BYTES + 64),
+        manifest
+    );
+    let manifest_path = dir.write("manifest-oversized.json", &padded_manifest);
+    let trust_root_path = dir.write("trust-root.json", &trust_root);
+    let path = fixture();
+
+    let out = run(&[
+        path.to_str().expect("caminho UTF-8"),
+        "--manifest",
+        manifest_path.to_str().expect("caminho UTF-8"),
+        "--trust-root",
+        trust_root_path.to_str().expect("caminho UTF-8"),
+    ]);
+
+    assert_eq!(
+        code(&out),
+        2,
+        "manifesto acima de MAX_MANIFEST_FILE_BYTES deve retornar exit 2: stdout={}, stderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let err = stderr(&out);
+    assert!(
+        err.contains("limite máximo"),
+        "mensagem de erro deve apontar limite máximo excedido, obtido: {err}"
+    );
+}
+
+// --- 10: endurecimento de chave ML-DSA-65, limites de CLI e F0.1 ----------
 
 #[test]
 fn verify_cli_rejects_permissive_mldsa65_key_oversized_manifest_and_unknown_report_fields() {

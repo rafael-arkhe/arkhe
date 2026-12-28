@@ -15,6 +15,7 @@ import {
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
+import { parseVerifierMode } from './verifier-mode';
 
 export type { OfflineReplicationVerificationResult } from './offline-replication-verifier';
 
@@ -53,10 +54,16 @@ const UpdatesView = lazy(() =>
     default: mod.UpdatesView,
   })),
 );
+
+const UsfStudioView = lazy(() =>
+  import('./UsfStudioView').then((mod) => ({
+    default: mod.UsfStudioView,
+  })),
+);
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
-export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates';
+export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates' | 'usf-studio';
 
 export interface DesktopAppProps {
   /** Metadados do manifesto pré-registrado exibidos no resumo do cabeçalho. */
@@ -80,7 +87,11 @@ function DesktopAppShell({
   const { activeProfile, createSessionProfile, previousProfileId, selectProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
 
-  const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
+  const [activeTab, setActiveTab] = useState<DesktopTab>(() =>
+    typeof window !== 'undefined' && parseVerifierMode(window.location.search) === 'usf-studio'
+      ? 'usf-studio'
+      : 'ovb',
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -121,6 +132,11 @@ function DesktopAppShell({
         testId: 'nav-tab-trust-roots',
       },
       { id: 'updates', label: catalog.app.workflows.updates.navLabel, testId: 'nav-tab-updates' },
+      {
+        id: 'usf-studio',
+        label: catalog.app.workflows.usfStudio.navLabel,
+        testId: 'nav-tab-usf-studio',
+      },
     ],
     [
       catalog.app.ovb.navSwitchMode,
@@ -128,6 +144,7 @@ function DesktopAppShell({
       catalog.app.workflows.gguf.navLabel,
       catalog.app.workflows.trustRoots.navLabel,
       catalog.app.workflows.updates.navLabel,
+      catalog.app.workflows.usfStudio.navLabel,
     ],
   );
 
@@ -147,6 +164,11 @@ function DesktopAppShell({
         return {
           title: catalog.app.workflows.updates.title,
           subtitle: catalog.app.workflows.updates.lede,
+        };
+      case 'usf-studio':
+        return {
+          title: catalog.app.workflows.usfStudio.title,
+          subtitle: catalog.app.workflows.usfStudio.lede,
         };
       case 'legacy-json':
         return {
@@ -169,6 +191,8 @@ function DesktopAppShell({
     catalog.app.workflows.trustRoots.title,
     catalog.app.workflows.updates.lede,
     catalog.app.workflows.updates.title,
+    catalog.app.workflows.usfStudio.lede,
+    catalog.app.workflows.usfStudio.title,
     catalog.app.workflows.verify.lede,
     catalog.app.workflows.verify.title,
   ]);
@@ -285,6 +309,12 @@ function DesktopAppShell({
         <TabPanel value="updates" mountOnFirstVisit>
           <Suspense fallback={tabLoadingFallback}>
             <UpdatesView />
+          </Suspense>
+        </TabPanel>
+
+        <TabPanel value="usf-studio" mountOnFirstVisit>
+          <Suspense fallback={tabLoadingFallback}>
+            <UsfStudioView onNavigateMode={setActiveTab} />
           </Suspense>
         </TabPanel>
       </VerifierShell>

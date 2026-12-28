@@ -37,6 +37,9 @@ pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 /// Tamanho máximo (em bytes) aceito ao carregar um arquivo de chave privada ML-DSA-65.
 pub const MAX_SECRET_KEY_FILE_BYTES: usize = 64 * 1024;
 
+/// Alias canônico para [`MAX_SECRET_KEY_FILE_BYTES`] (tamanho máximo em bytes de arquivo de chave privada ML-DSA-65).
+pub const MAX_SIGNING_KEY_FILE_BYTES: usize = MAX_SECRET_KEY_FILE_BYTES;
+
 /// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
 ///
 /// Qualquer backend que produza assinaturas ML-DSA-65 (FIPS 204) sobre os
@@ -191,6 +194,12 @@ impl LocalMlDsa65Signer {
         if raw.len() > MAX_SECRET_KEY_FILE_BYTES {
             return Err(VerifyError::InvalidOvb(format!(
                 "arquivo de chave privada '{}' excede o limite máximo de {MAX_SECRET_KEY_FILE_BYTES} bytes",
+                path.display()
+            )));
+        }
+        if raw.is_empty() {
+            return Err(VerifyError::InvalidOvb(format!(
+                "arquivo de chave privada '{}' está vazio",
                 path.display()
             )));
         }
@@ -783,5 +792,63 @@ mod tests {
             let mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "overwritten private key must keep mode 0600");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_from_file_rejects_permissive_0644_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let signer = LocalMlDsa65Signer::generate().expect("keygen");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("permissive.key");
+        let pub_path = dir.path().join("permissive.pub");
+
+        signer
+            .save_keypair_files(&key_path, &pub_path, false)
+            .expect("save keypair");
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644 on key");
+
+        let err = match LocalMlDsa65Signer::load_from_file(&key_path) {
+            Err(err) => err,
+            Ok(_) => panic!("chave privada ML-DSA-65 com modo 0644 deve ser rejeitada"),
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("0600") && msg.contains("0644"),
+            "mensagem de erro deve apontar permissão 0644 > 0600, obtido: {msg}"
+        );
+    }
+
+    #[test]
+    fn load_from_file_rejects_oversized_key_file() {
+        let signer = LocalMlDsa65Signer::generate().expect("keygen");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("oversized.key");
+        let padded_pem = format!(
+            "{}{}",
+            " ".repeat(MAX_SIGNING_KEY_FILE_BYTES + 64),
+            signer.to_pem()
+        );
+        fs::write(&key_path, padded_pem).expect("write oversized padded pem");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))
+                .expect("chmod 0600 on oversized key");
+        }
+
+        let err = match LocalMlDsa65Signer::load_from_file(&key_path) {
+            Err(err) => err,
+            Ok(_) => {
+                panic!("arquivo de chave acima de MAX_SIGNING_KEY_FILE_BYTES deve ser rejeitado")
+            }
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("limite máximo"),
+            "mensagem de erro deve indicar limite máximo excedido, obtido: {msg}"
+        );
     }
 }
