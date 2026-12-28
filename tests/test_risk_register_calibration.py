@@ -470,7 +470,8 @@ def test_production_risk_register_json_is_valid_and_calibrated() -> None:
     """Valida que `governance/risk-register.v1.json` contém R1..R13 calibrados, válidos e sem vencidos em aberto."""
     assert RISK_REGISTER_JSON_PATH.is_file(), "governance/risk-register.v1.json não encontrado"
     payload = _load_production_register()
-    assert validate_risk_register(payload, as_of=datetime.date(2026, 12, 27)) == []
+    assert validate_risk_register(payload, as_of=datetime.date(2026, 12, 28)) == []
+    assert validate_risk_register(payload, as_of=datetime.date(2027, 1, 1)) == []
 
     risk_ids = [entry["id"] for entry in payload["risks"]]
     expected_ids = [f"R{i}" for i in range(1, 14)]
@@ -479,8 +480,8 @@ def test_production_risk_register_json_is_valid_and_calibrated() -> None:
     assert payload["calibration_policy"]["verbal_probabilities_allowed"] is False
 
     resolved_risks = [entry for entry in payload["risks"] if entry["outcome"] is not None]
-    assert len(resolved_risks) >= 2
-    assert compute_mean_brier_score(payload["risks"]) == pytest.approx(0.2125, abs=1e-6)
+    assert len(resolved_risks) == 6
+    assert compute_mean_brier_score(payload["risks"]) == pytest.approx(1.49 / 6, abs=1e-6)
 
 
 def test_brier_score_computation_and_resolved_entries() -> None:
@@ -553,11 +554,12 @@ def test_schema_contract_closes_additional_properties() -> None:
 
 
 def test_real_risk_register_is_probabilistically_calibrated() -> None:
-    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação em 2026-12-27."""
-    report = validator.validate_file(REAL_REGISTER_PATH, as_of=datetime.date(2026, 12, 27))
+    """O registro real ARKHE-RISK-REGISTER-v1.1.md deve passar integralmente na validação em 2026-12-28 e 2027-01-01."""
+    report = validator.validate_file(REAL_REGISTER_PATH, as_of=datetime.date(2027, 1, 1))
 
     assert report.ok, f"Erros inesperados no registro real: {report.errors}"
     assert report.errors == []
+    assert report.expiring_soon == []
     assert report.total_risks == 13
     assert [risk.risk_id for risk in report.risks] == [f"R{i}" for i in range(1, 14)]
     for risk in report.risks:
@@ -565,9 +567,9 @@ def test_real_risk_register_is_probabilistically_calibrated() -> None:
         assert len(risk.resolution_criterion) >= validator.MIN_CRITERION_LENGTH
         assert risk.state in {"Aberto", "Ocorreu", "Não ocorreu"}
         assert risk.due_date is not None
-    assert report.open_count == 11
-    assert report.resolved_count == 2
-    assert report.brier_score == pytest.approx(0.2125, abs=1e-6)
+    assert report.open_count == 7
+    assert report.resolved_count == 6
+    assert report.brier_score == pytest.approx(1.49 / 6, abs=1e-6)
 
 
 def test_rejects_overdue_open_risk_without_outcome(tmp_path: Path) -> None:
@@ -777,7 +779,7 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
             sys.executable,
             str(VALIDATOR_SCRIPT),
             "--as-of",
-            "2026-12-27",
+            "2027-01-01",
             "--json",
             str(REAL_REGISTER_PATH),
         ],
@@ -786,11 +788,13 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
         check=False,
     )
     assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    assert ok_proc.stderr == ""
     payload = json.loads(ok_proc.stdout)
     assert payload["ok"] is True
     assert payload["total_risks"] == 13
-    assert payload["resolved_count"] == 2
-    assert payload["brier_score"] == pytest.approx(0.2125, abs=1e-6)
+    assert payload["resolved_count"] == 6
+    assert payload["expiring_soon"] == []
+    assert payload["brier_score"] == pytest.approx(1.49 / 6, abs=1e-6)
 
     bad_file = tmp_path / "bad_register.md"
     bad_file.write_text(
@@ -1136,4 +1140,3 @@ def test_warn_within_days_alerts_expiring_open_risks_without_blocking(tmp_path: 
     assert any("(R1)" in err and "vencido" in err for err in overdue_payload["errors"])
     assert any("(R2)" in err and "vencido" in err for err in overdue_payload["errors"])
     assert [item["risk_id"] for item in overdue_payload["expiring_soon"]] == ["R3", "R4"]
-
