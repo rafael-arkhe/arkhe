@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {PluralDeliberationAttestation} from "./DataCoalitionTreasury.sol";
+
 /// @title IDataCoalitionRoyaltyTreasury — Interface canônica de Data Coalitions (Domínio 7 — P-06).
 /// @notice Define eventos, structs e erros fail-closed para registro de datasets comunitários,
-///         aprovação de licenças por quórum comunitário ou bridging off-chain ancorado,
-///         revogação de consentimento e distribuição proporcional com conservação exata
-///         (`sum(shares) == netRevenue`).
+///         aprovação de licenças por quórum comunitário ou atestado criptográfico P-04 verificado
+///         via `IPluralDeliberationVerifier`, revogação de consentimento e distribuição
+///         proporcional com conservação exata (`sum(shares) == netRevenue`).
 interface IDataCoalitionRoyaltyTreasury {
     // -------------------------------------------------------------------------
     // Erros customizados (fail-closed)
@@ -30,6 +32,7 @@ interface IDataCoalitionRoyaltyTreasury {
     error UnauthorizedLicensee(uint256 licenseId, address caller);
     error InsufficientRoyalty(uint256 provided, uint256 required);
     error InvalidBridgingAttestation();
+    error AttestationAlreadyUsed(bytes32 attestationHash);
     error InvalidProtocolFee(uint256 feeBps);
     error ConservationViolation(uint256 distributedSum, uint256 netRevenue);
 
@@ -48,9 +51,10 @@ interface IDataCoalitionRoyaltyTreasury {
 
     struct BridgingAttestation {
         bytes32 attestationHash;
+        bytes32 dissentLogHash;
         uint256 bridgingScoreBps;
         uint256 distinctGroups;
-        uint256 dissentingGroups;
+        uint256 dissentCount;
         bool anchored;
     }
 
@@ -94,9 +98,10 @@ interface IDataCoalitionRoyaltyTreasury {
     event LicenseBridgingAnchored(
         uint256 indexed licenseId,
         bytes32 indexed attestationHash,
+        bytes32 indexed dissentLogHash,
         uint256 bridgingScoreBps,
         uint256 distinctGroups,
-        uint256 dissentingGroups
+        uint256 dissentCount
     );
 
     event RoyaltyDistributed(
@@ -130,10 +135,8 @@ interface IDataCoalitionRoyaltyTreasury {
 
     function anchorBridgingApproval(
         uint256 licenseId,
-        bytes32 attestationHash,
-        uint256 bridgingScoreBps,
-        uint256 distinctGroups,
-        uint256 dissentingGroups
+        PluralDeliberationAttestation calldata attestation,
+        bytes calldata signature
     ) external;
 
     function distributeRoyalty(uint256 licenseId) external payable;

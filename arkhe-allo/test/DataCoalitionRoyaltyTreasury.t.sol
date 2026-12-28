@@ -3,11 +3,15 @@ pragma solidity ^0.8.24;
 
 import {AlloPool} from "../src/AlloPool.sol";
 import {DataCoalitionRoyaltyTreasury} from "../src/DataCoalitionRoyaltyTreasury.sol";
+import {DataCoalitionTreasury, PluralDeliberationAttestation} from "../src/DataCoalitionTreasury.sol";
 import {IDataCoalitionRoyaltyTreasury} from "../src/IDataCoalitionRoyaltyTreasury.sol";
 
 interface Vm {
+    function addr(uint256 privateKey) external returns (address);
+    function sign(uint256 privateKey, bytes32 digest) external returns (uint8 v, bytes32 r, bytes32 s);
     function deal(address, uint256) external;
     function prank(address) external;
+    function warp(uint256) external;
     function expectRevert() external;
     function expectRevert(bytes4) external;
     function expectRevert(bytes calldata) external;
@@ -17,9 +21,15 @@ interface Vm {
 contract DataCoalitionRoyaltyTreasuryTest {
     Vm constant vm = Vm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
 
+    uint256 constant ATTESTER_PK = 0xA11CE01;
+    uint256 constant ROGUE_PK = 0xBAD01;
+
     AlloPool pool;
+    AlloPool verifierPool;
+    DataCoalitionTreasury verifier;
     DataCoalitionRoyaltyTreasury treasury;
 
+    address attester;
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
     address constant CAROL = address(0xCA201);
@@ -28,12 +38,45 @@ contract DataCoalitionRoyaltyTreasuryTest {
     address constant RESERVE = address(0x2E5E27E);
     address constant OUTSIDER = address(0xBAD);
 
+    bytes32 constant POLICY_DIGEST =
+        bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222));
+    bytes32 constant PROPOSAL_ID = keccak256("ROYALTY-BRIDGING-001");
+    bytes32 constant DISSENT_HASH = bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333));
+
     function setUp() public {
+        vm.warp(1_700_000_100);
+        attester = vm.addr(ATTESTER_PK);
+
+        verifierPool = new AlloPool(address(this));
+        verifier = new DataCoalitionTreasury(address(verifierPool), attester, POLICY_DIGEST, 5_000, 2, 3_000);
+        verifierPool.setStrategy(address(verifier));
+
         pool = new AlloPool(address(this));
-        treasury = new DataCoalitionRoyaltyTreasury(address(pool), 5_000, RESERVE);
+        treasury = new DataCoalitionRoyaltyTreasury(address(pool), address(verifier), 5_000, RESERVE);
         treasury.grantRole(treasury.BRIDGING_ORACLE_ROLE(), ORACLE);
         pool.setStrategy(address(treasury));
         vm.deal(LICENSEE, 100 ether);
+    }
+
+    function _validAttestation() internal pure returns (PluralDeliberationAttestation memory) {
+        return PluralDeliberationAttestation({
+            proposalId: PROPOSAL_ID,
+            policyDigest: POLICY_DIGEST,
+            bridgingScoreBps: 6_901,
+            groupCount: 2,
+            minGroupSupportBps: 6_667,
+            participantCount: 10,
+            dissentCount: 3,
+            dissentLogHash: DISSENT_HASH,
+            issuedAt: 1_700_000_000,
+            expiresAt: 1_700_086_400
+        });
+    }
+
+    function _sign(uint256 pk, PluralDeliberationAttestation memory att) internal returns (bytes memory) {
+        bytes32 digest = verifier.signingDigest(att);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
     }
 
     function _req(bool cond, string memory why) internal pure {
@@ -152,33 +195,98 @@ contract DataCoalitionRoyaltyTreasuryTest {
         treasury.proposeLicense(datasetId, LICENSEE, keccak256("termos-b"), 1 ether);
     }
 
-    /// Aprovação alternativa via bridging P-04 off-chain ancorado exige oráculo autorizado e limiar válido.
+    function _assertAnchoredAttestation(
+        uint256 licenseId,
+        PluralDeliberationAttestation memory att,
+        bytes32 expectedDigest
+    ) internal view {
+        (
+            bytes32 storedDigest,
+            bytes32 storedDissentHash,
+            uint256 storedScoreBps,
+            uint256 storedGroups,
+            uint256 storedDissentCount,
+            bool anchored
+        ) = treasury.bridgingAttestations(licenseId);
+        _req(anchored, "atestado deveria constar como ancorado");
+        _req(storedDigest == expectedDigest, "digest canonico do atestado divergente");
+        _req(storedDissentHash == DISSENT_HASH, "dissentLogHash nao persistido");
+        _req(storedScoreBps == att.bridgingScoreBps, "bridgingScoreBps divergente");
+        _req(storedGroups == att.groupCount, "groupCount divergente");
+        _req(storedDissentCount == att.dissentCount, "dissentCount divergente");
+    }
+
+    /// Guardrail #1 (P-04/P-06):
+    /// Aprovação alternativa via bridging P-04 exige assinatura criptográfica válida verificada
+    /// por `IPluralDeliberationVerifier`, persiste `dissentLogHash` e rejeita replay/polarização.
     function testBridgingAnchoredApprovalEnforcesThresholdAndRole() public {
         uint256 datasetId = _registerDefaultDataset(2);
         uint256 licenseId = treasury.proposeLicense(datasetId, LICENSEE, keccak256("termos-bridging"), 1 ether);
 
+        PluralDeliberationAttestation memory validAtt = _validAttestation();
+        bytes memory validSig = _sign(ATTESTER_PK, validAtt);
+
         // Chamador sem BRIDGING_ORACLE_ROLE reverte.
         vm.prank(OUTSIDER);
         vm.expectRevert();
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome"), 6_500, 3, 1);
+        treasury.anchorBridgingApproval(licenseId, validAtt, validSig);
 
-        // Bridging score abaixo do mínimo (4999 < 5000) ou grupo único (1 < 2) reverte fail-closed.
-        vm.prank(ORACLE);
-        vm.expectRevert(IDataCoalitionRoyaltyTreasury.InvalidBridgingAttestation.selector);
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome"), 4_999, 2, 1);
+        // Assinatura de chave não autorizada (ROGUE_PK) reverte fail-closed.
+        {
+            bytes memory rogueSig = _sign(ROGUE_PK, validAtt);
+            vm.prank(ORACLE);
+            vm.expectRevert(IDataCoalitionRoyaltyTreasury.InvalidBridgingAttestation.selector);
+            treasury.anchorBridgingApproval(licenseId, validAtt, rogueSig);
+        }
 
-        vm.prank(ORACLE);
-        vm.expectRevert(IDataCoalitionRoyaltyTreasury.InvalidBridgingAttestation.selector);
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome"), 8_000, 1, 0);
+        // Bridging score abaixo do mínimo (4999 < 5000) reverte fail-closed mesmo assinado.
+        {
+            PluralDeliberationAttestation memory lowScoreAtt = _validAttestation();
+            lowScoreAtt.bridgingScoreBps = 4_999;
+            bytes memory lowScoreSig = _sign(ATTESTER_PK, lowScoreAtt);
+            vm.prank(ORACLE);
+            vm.expectRevert(IDataCoalitionRoyaltyTreasury.InvalidBridgingAttestation.selector);
+            treasury.anchorBridgingApproval(licenseId, lowScoreAtt, lowScoreSig);
+        }
 
-        // Atestação P-04 válida aprova a licença preservando contagem de grupos dissidentes.
+        // Grupo único (1 < 2) reverte fail-closed mesmo assinado.
+        {
+            PluralDeliberationAttestation memory singleGroupAtt = _validAttestation();
+            singleGroupAtt.groupCount = 1;
+            bytes memory singleGroupSig = _sign(ATTESTER_PK, singleGroupAtt);
+            vm.prank(ORACLE);
+            vm.expectRevert(IDataCoalitionRoyaltyTreasury.InvalidBridgingAttestation.selector);
+            treasury.anchorBridgingApproval(licenseId, singleGroupAtt, singleGroupSig);
+        }
+
+        // Omissão de dissentLogHash (`bytes32(0)`) reverte fail-closed mesmo assinada.
+        {
+            PluralDeliberationAttestation memory noDissentAtt = _validAttestation();
+            noDissentAtt.dissentLogHash = bytes32(0);
+            bytes memory noDissentSig = _sign(ATTESTER_PK, noDissentAtt);
+            vm.prank(ORACLE);
+            vm.expectRevert(IDataCoalitionRoyaltyTreasury.InvalidBridgingAttestation.selector);
+            treasury.anchorBridgingApproval(licenseId, noDissentAtt, noDissentSig);
+        }
+
+        // Atestado P-04 válido e assinado pelo attester aprova a licença e persiste `dissentLogHash`.
+        bytes32 expectedDigest = verifier.attestationDigest(validAtt);
         vm.prank(ORACLE);
-        treasury.anchorBridgingApproval(licenseId, keccak256("p04-outcome-valido"), 6_667, 2, 2);
+        treasury.anchorBridgingApproval(licenseId, validAtt, validSig);
 
         (,,,,, bool approved) = treasury.licenseView(licenseId);
-        _req(approved, "licenca deveria ser aprovada por bridging ancorado");
+        _req(approved, "licenca deveria ser aprovada por atestado P-04 verificado");
+        _assertAnchoredAttestation(licenseId, validAtt, expectedDigest);
 
-        // Distribuição com 3 pesos iguais sobre valor primo (1 ether + 1 wei) conserva 100%.
+        // Replay do mesmo atestado assinado em uma segunda licença reverte fail-closed.
+        uint256 secondLicenseId = treasury.proposeLicense(datasetId, LICENSEE, keccak256("termos-replay"), 1 ether);
+        vm.prank(ORACLE);
+        vm.expectRevert(
+            abi.encodeWithSelector(IDataCoalitionRoyaltyTreasury.AttestationAlreadyUsed.selector, expectedDigest)
+        );
+        treasury.anchorBridgingApproval(secondLicenseId, validAtt, validSig);
+
+        // Distribuição com 3 pesos sobre valor primo (1 ether + 1 wei) conserva 100%.
         vm.prank(LICENSEE);
         treasury.distributeRoyalty{value: 1 ether + 1 wei}(licenseId);
         _req(ALICE.balance + BOB.balance + CAROL.balance == 1 ether + 1 wei, "conservacao falhou apos bridging");
