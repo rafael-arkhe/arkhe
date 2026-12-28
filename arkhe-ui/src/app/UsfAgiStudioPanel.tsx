@@ -4,6 +4,7 @@ import {
   type FormEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -34,7 +35,12 @@ import {
   UsfBusyFieldset,
   useClipboardFeedback,
 } from './usf-studio-feedback';
-import { resolveUsfConnectivityTauState, USF_AUTHORITY_BANNER } from './usf-studio-model';
+import {
+  resolveUsfConnectivityTauState,
+  USF_AUTHORITY_BANNER,
+  type UsfConnectivityEvaluatedStatus,
+  type UsfConnectivityTauState,
+} from './usf-studio-model';
 import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface UsfAgiStudioPanelProps {
@@ -131,12 +137,45 @@ function getTauBadgeClass(tau: UsfAgiTauLabel): string {
   return 'usf-badge usf-badge--err';
 }
 
+function useUsfConnectivityState(
+  evaluatedStatus: UsfConnectivityEvaluatedStatus,
+  isOnlineOverride?: boolean,
+): UsfConnectivityTauState {
+  const [browserIsOnline, setBrowserIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+
+  useEffect(() => {
+    if (isOnlineOverride !== undefined || typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setBrowserIsOnline(true);
+    };
+    const handleOffline = () => {
+      setBrowserIsOnline(false);
+    };
+    setBrowserIsOnline(window.navigator.onLine);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [isOnlineOverride]);
+
+  const effectiveIsOnline = isOnlineOverride ?? browserIsOnline;
+
+  return useMemo(
+    () => resolveUsfConnectivityTauState(effectiveIsOnline, evaluatedStatus),
+    [effectiveIsOnline, evaluatedStatus],
+  );
+}
+
 export function UsfAgiStudioPanel({
   activeView,
   agiSnapshotOverride,
   agiNowUtcOverride,
   agiBusyModalOverride,
-  isOnline = true,
+  isOnline,
 }: UsfAgiStudioPanelProps) {
   const { announce } = useLiveAnnouncer();
 
@@ -198,12 +237,11 @@ export function UsfAgiStudioPanel({
     [agiSnapshotOverride, agiNowUtcOverride],
   );
 
-  const agiConnectivityTau = useMemo(
-    () => resolveUsfConnectivityTauState(isOnline, evaluation.status),
-    [isOnline, evaluation.status],
-  );
-
   const snapshot = evaluation.status === 'VERIFIED' ? evaluation.snapshot : null;
+
+  const evaluatedConnectivityStatus: UsfConnectivityEvaluatedStatus =
+    evaluation.status === 'MISSING' ? 'FAIL_CLOSED_MISSING' : evaluation.status;
+  const connectivityTauState = useUsfConnectivityState(evaluatedConnectivityStatus, isOnline);
 
   const jcsExport = useMemo(
     () => exportUsfAgiSnapshotRfc8785Jcs(agiSnapshotOverride, agiNowUtcOverride),
@@ -594,7 +632,7 @@ export function UsfAgiStudioPanel({
           <div className="usf-actions">
             <span
               className={
-                agiConnectivityTau.degradedToHold
+                connectivityTauState.degradedToHold
                   ? 'usf-badge usf-badge--warn'
                   : evaluation.status === 'VERIFIED'
                     ? 'usf-badge usf-badge--ok'
@@ -602,8 +640,8 @@ export function UsfAgiStudioPanel({
               }
               data-testid="usf-agi-freshness-badge"
             >
-              {agiConnectivityTau.degradedToHold
-                ? `HOLD (${agiConnectivityTau.reasonCode})`
+              {connectivityTauState.degradedToHold
+                ? `HOLD (${connectivityTauState.reasonCode})`
                 : evaluation.status}
             </span>
             <Button
@@ -622,23 +660,23 @@ export function UsfAgiStudioPanel({
 
         <UsfActionBanner feedback={exportFeedback} testId="usf-agi-export-feedback" />
 
-        {!agiConnectivityTau.isOnline && (
+        {!connectivityTauState.isOnline && (
           <div
             className="usf-banner usf-banner--warn"
             role="status"
             aria-live="polite"
-            data-testid="usf-agi-connectivity-status"
+            data-testid="usf-agi-connectivity-status-banner"
           >
             <div>
               <strong>
-                {agiConnectivityTau.degradedToHold
-                  ? `HOLD (${agiConnectivityTau.reasonCode})`
-                  : `Modo offline (${agiConnectivityTau.status})`}
+                {connectivityTauState.degradedToHold
+                  ? `HOLD (${connectivityTauState.reasonCode})`
+                  : `Modo offline (${connectivityTauState.status})`}
               </strong>
               <p>
-                {agiConnectivityTau.degradedToHold
-                  ? 'Conexão offline detectada: snapshot AGI em cache degradado de VERIFIED para HOLD em modo fail-closed.'
-                  : 'Conexão offline detectada: estado não verificado do snapshot AGI preservado em modo fail-closed sem promoção para VERIFIED.'}
+                {connectivityTauState.degradedToHold
+                  ? 'Conexão offline detectada: telemetria AGI degradada em modo fail-closed de VERIFIED para HOLD enquanto os dados permanecerem em cache.'
+                  : 'Conexão offline detectada: estado não verificado da telemetria AGI preservado em modo fail-closed sem promoção para VERIFIED.'}
               </p>
             </div>
           </div>

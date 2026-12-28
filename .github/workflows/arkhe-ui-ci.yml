@@ -327,6 +327,11 @@ jobs:
           npm run slop:gate -- --strict
           node --test scripts/check-css-tokens.test.mjs
 
+      - name: Verificar SEO on-page e manifesto web
+        run: |
+          node --check scripts/check-seo-onpage.mjs
+          npm run check:seo
+
       - name: Verificar alcançabilidade e código morto (Knip)
         run: npm run check:reachability
 
