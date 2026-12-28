@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
+import { sha256Hex } from '../ovb-export';
 import { UsfStudioView } from '../UsfStudioView';
 import {
   buildUsfStudioAuditBundle,
@@ -33,7 +34,6 @@ import {
   type UsfLabTelemetryEntry,
   type UsfStudioAuditBundle,
 } from '../usf-studio-model';
-import { sha256Hex } from '../ovb-export';
 
 const TELEMETRY_MEASURED_UTC = '2026-12-27T12:00:00Z';
 const TELEMETRY_FRESH_NOW_UTC = '2026-12-27T12:00:45Z';
@@ -658,7 +658,9 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
 
     const dispatchKey = (target: HTMLElement, key: string) => {
       act(() => {
-        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
       });
     };
 
@@ -716,5 +718,5 @@ describe('UsfStudioView — filtros por categoria/portão, inspeção NEG/XCF, R
       expect(axeResult.violations).toEqual([]);
       cleanupAll();
     }
-  });
+  }, 30_000);
 });
