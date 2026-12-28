@@ -6,6 +6,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 interface IFutarchyOutcome {
     function outcome(bytes32 id) external view returns (bool resolved, bool outcomeYes);
+    function marketPolicy(bytes32 id) external view returns (uint256, uint256, uint256);
 }
 
 interface IAlloPool {
@@ -40,6 +41,7 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
 
     event Proposed(bytes32 indexed id, address beneficiary, uint256 fundingAmount);
     event Executed(bytes32 indexed id, bool funded, uint256 amount);
+    event ProposalCancelled(bytes32 indexed id, uint256 releasedAmount);
 
     constructor(address _market, address _pool) {
         market = IFutarchyOutcome(_market);
