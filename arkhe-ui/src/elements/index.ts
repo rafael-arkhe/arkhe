@@ -263,6 +263,113 @@ export class ArkheThemeToggleElement extends BaseHTMLElement {
   }
 }
 
+/**
+ * `<arkhe-usf-authority-banner>` — exibe os invariantes normativos fail-closed do
+ * **USF P7 · Unified Studio** (`Sem autoridade de segurança`, `USF-FND-003` e
+ * `Freeze Gate: NOT_AUTHORIZED`) para consumo agnóstico de framework.
+ */
+export class ArkheUsfAuthorityBannerElement extends BaseHTMLElement {
+  static get observedAttributes(): string[] {
+    return ['project-id', 'spec-version'];
+  }
+
+  connectedCallback(): void {
+    this.render();
+  }
+
+  attributeChangedCallback(): void {
+    this.render();
+  }
+
+  private render(): void {
+    const projectId = this.getAttribute('project-id') ?? 'proj-alpha-kernel';
+    const specVersion = this.getAttribute('spec-version') ?? 'USF-P7 Unified Studio v0.2-draft';
+    const doc = this.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+    const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = `
+      :host {
+        display: block;
+        background-color: var(--panel, #18181b);
+        color: var(--text-primary, #fafafa);
+        border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.12));
+        border-radius: var(--radius-control, 0.375rem);
+        font-family: var(--font-sans, system-ui, sans-serif);
+        padding: 0.5rem 0.75rem;
+      }
+      .banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .pills {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 9999px;
+        padding: 0.125rem 0.5rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border: 1px solid transparent;
+      }
+      .pill--error {
+        background-color: var(--status-error-bg, #2c1419);
+        color: var(--status-error-fg, #fb7185);
+        border-color: var(--status-error-border, #2c1419);
+      }
+      .pill--brand {
+        background-color: var(--status-verified-bg, #0d2b28);
+        color: var(--status-verified-fg, #2dd4bf);
+        border-color: var(--status-verified-border, #0d2b28);
+      }
+      .pill--pending {
+        background-color: var(--status-pending-bg, #232327);
+        color: var(--status-pending-fg, #d4d4d8);
+        border-color: var(--status-pending-border, #232327);
+      }
+      .meta {
+        font-size: 0.75rem;
+        color: var(--text-secondary, #a1a1aa);
+      }
+    `;
+    const container = doc.createElement('section');
+    container.className = 'banner';
+    container.setAttribute('aria-label', 'Invariantes normativos USF P7');
+
+    const pills = doc.createElement('div');
+    pills.className = 'pills';
+
+    const secPill = doc.createElement('span');
+    secPill.className = 'pill pill--error';
+    secPill.textContent = 'Sem autoridade de segurança';
+
+    const polPill = doc.createElement('span');
+    polPill.className = 'pill pill--brand';
+    polPill.textContent = 'Autoridade de política: USF-FND-003';
+
+    const freezePill = doc.createElement('span');
+    freezePill.className = 'pill pill--pending';
+    freezePill.textContent = 'Freeze Gate: NOT_AUTHORIZED';
+
+    pills.append(secPill, polPill, freezePill);
+
+    const meta = doc.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = `Projeto: ${projectId} · Spec: ${specVersion}`;
+
+    container.append(pills, meta);
+    root.replaceChildren(styleEl, container);
+  }
+}
+
 export function registerArkheElements(): void {
   if (typeof customElements === 'undefined') return;
   if (!customElements.get('arkhe-status-badge')) {
@@ -273,5 +380,8 @@ export function registerArkheElements(): void {
   }
   if (!customElements.get('arkhe-theme-toggle')) {
     customElements.define('arkhe-theme-toggle', ArkheThemeToggleElement);
+  }
+  if (!customElements.get('arkhe-usf-authority-banner')) {
+    customElements.define('arkhe-usf-authority-banner', ArkheUsfAuthorityBannerElement);
   }
 }

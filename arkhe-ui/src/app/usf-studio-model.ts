@@ -7,6 +7,27 @@
  * mantendo `Sem autoridade de segurança` e `Freeze Gate: NOT_AUTHORIZED`.
  */
 
+import { createUsfStudioEpistemicRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
+
+export const USF_STUDIO_CONTRACT_VERSION = 'usf-p7-contract/v1' as const;
+export const USF_AUDIT_BUNDLE_SCHEMA = 'USF-P7-AUDIT-BUNDLE-v1' as const;
+export const USF_RPC_MAX_ENVELOPE_BYTES = 1_048_576 as const;
+export const USF_RPC_MAX_PAYLOAD_BYTES = 786_432 as const;
+export const USF_RPC_REQUIRED_ENVELOPE_FIELDS = Object.freeze([
+  'protocol',
+  'message_id',
+  'correlation_id',
+  'operation',
+  'sender_principal',
+  'target_service',
+  'policy_decision_id',
+  'timestamp',
+  'expires_at',
+  'nonce',
+  'idempotency_key',
+  'payload_digest',
+] as const);
+
 export type UsfViewId =
   | 'workspace'
   | 'dependency-graph'
@@ -2441,4 +2462,132 @@ export function simulateRpcValidation(testCase: UsfRpcValidationCase): UsfRpcVal
           'REJECT · RPC_IDEMPOTENCY_CONFLICT (RPC-007): payload_digest diverge do registro durável.',
       };
   }
+}
+
+export interface UsfStudioAuditBundle {
+  readonly schema: typeof USF_AUDIT_BUNDLE_SCHEMA;
+  readonly contract_version: typeof USF_STUDIO_CONTRACT_VERSION;
+  readonly authority_banner: {
+    readonly security_authority_label: 'Sem autoridade de segurança';
+    readonly policy_authority_id: 'USF-FND-003';
+    readonly freeze_gate_status: 'NOT_AUTHORIZED';
+  };
+  readonly active_view: UsfViewId;
+  readonly epistemic_tau: EpistemicTauRecord;
+  readonly catalog_summary: {
+    readonly lab_count: number;
+    readonly family_count: number;
+    readonly acyclic: boolean;
+    readonly isolation_dimensions: number;
+  };
+  readonly quarantine_active_count: number;
+  readonly conformance_report: UsfConformanceReport;
+  readonly xcf_review: {
+    readonly schema: 'USF-XCF-REVIEW-v0.1';
+    readonly total: number;
+    readonly blockers: number;
+    readonly reviewed_ids: readonly string[];
+  };
+}
+
+/**
+ * Valida em modo fail-closed um envelope `USF-RPC/1` (campos obrigatórios e limites 1 MiB / 768 KiB).
+ */
+export function validateUsfRpcEnvelopeContract(
+  envelope: Readonly<Record<string, unknown>>,
+  payloadBytes?: number,
+): UsfRpcValidationResult {
+  for (const field of USF_RPC_REQUIRED_ENVELOPE_FIELDS) {
+    const value = envelope[field];
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      return {
+        accepted: false,
+        code: 'RPC_INVALID_MESSAGE',
+        message: `REJECT · RPC_INVALID_MESSAGE: campo obrigatório ausente ou vazio (${field}).`,
+      };
+    }
+  }
+  if (envelope.protocol !== 'USF-RPC/1') {
+    return {
+      accepted: false,
+      code: 'RPC_PROTOCOL_VERSION_UNSUPPORTED',
+      message: `REJECT · RPC_PROTOCOL_VERSION_UNSUPPORTED: protocolo inválido (${String(envelope.protocol)}).`,
+    };
+  }
+  const serializedBytes = new TextEncoder().encode(JSON.stringify(envelope)).byteLength;
+  if (serializedBytes > USF_RPC_MAX_ENVELOPE_BYTES) {
+    return {
+      accepted: false,
+      code: 'RPC_RESOURCE_LIMIT',
+      message: `REJECT · RPC_RESOURCE_LIMIT (RPC-002): envelope de ${serializedBytes} B excede 1 MiB.`,
+    };
+  }
+  if (
+    typeof payloadBytes === 'number' &&
+    (!Number.isFinite(payloadBytes) || payloadBytes < 0 || payloadBytes > USF_RPC_MAX_PAYLOAD_BYTES)
+  ) {
+    return {
+      accepted: false,
+      code: 'RPC_RESOURCE_LIMIT',
+      message: `REJECT · RPC_RESOURCE_LIMIT (RPC-003): payload de ${String(payloadBytes)} B fora do limite de 768 KiB.`,
+    };
+  }
+  return {
+    accepted: true,
+    code: 'ACCEPT',
+    message: `ACCEPT: envelope USF-RPC/1 válido (${serializedBytes} B) dentro dos limites normativos.`,
+  };
+}
+
+/**
+ * Monta o pacote canônico de auditoria exportável do **USF P7 · Unified Studio**,
+ * acoplando estado epistêmico `τ` fail-closed e os invariantes de `USF-FND-003`.
+ */
+export function buildUsfStudioAuditBundle(params: {
+  readonly activeView: UsfViewId;
+  readonly profile: UsfProfileId;
+  readonly fsTests: readonly UsfConformanceTest[];
+  readonly negVectors: readonly UsfNegativeVector[];
+  readonly reviewedXcfIds: ReadonlySet<string>;
+  readonly quarantineActiveCount: number;
+}): UsfStudioAuditBundle {
+  const conformanceReport = buildConformanceReport(
+    params.profile,
+    params.fsTests,
+    params.negVectors,
+  );
+  const cycleCheck = detectDependencyCycles(USF_LABS_CATALOG);
+  const epistemicTau = createUsfStudioEpistemicRecord({
+    freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
+    policyAuthorityId: USF_AUTHORITY_BANNER.policyAuthorityId,
+    activeView: params.activeView,
+    quarantinedCount: params.quarantineActiveCount,
+    reportDigest: conformanceReport.report_digest,
+  });
+
+  return {
+    schema: USF_AUDIT_BUNDLE_SCHEMA,
+    contract_version: USF_STUDIO_CONTRACT_VERSION,
+    authority_banner: {
+      security_authority_label: USF_AUTHORITY_BANNER.securityAuthorityLabel,
+      policy_authority_id: USF_AUTHORITY_BANNER.policyAuthorityId,
+      freeze_gate_status: USF_AUTHORITY_BANNER.freezeGateStatus,
+    },
+    active_view: params.activeView,
+    epistemic_tau: epistemicTau,
+    catalog_summary: {
+      lab_count: USF_LABS_CATALOG.length,
+      family_count: USF_LAB_FAMILIES.length,
+      acyclic: !cycleCheck.hasCycle,
+      isolation_dimensions: USF_ISOLATION_DIMENSIONS.length,
+    },
+    quarantine_active_count: params.quarantineActiveCount,
+    conformance_report: conformanceReport,
+    xcf_review: {
+      schema: 'USF-XCF-REVIEW-v0.1',
+      total: USF_XCF_FINDINGS.length,
+      blockers: USF_XCF_FINDINGS.filter((f) => f.severity === 'BLOCKER').length,
+      reviewed_ids: [...params.reviewedXcfIds].sort(),
+    },
+  };
 }
