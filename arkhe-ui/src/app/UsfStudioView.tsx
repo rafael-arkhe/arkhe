@@ -4,6 +4,7 @@ import {
   createUsfStudioEpistemicRecord,
   DigestField,
   EpistemicTauBadge,
+  isUsfStudioSearch,
   registerArkheElements,
   Tab,
   TabList,
@@ -50,11 +51,17 @@ import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { DOCS_URLS } from './docs-links';
 import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
 import { isUsfAgiViewId } from './usf-agi-model';
-import { EmptyTableRow, useClipboardFeedback } from './usf-studio-feedback';
+import {
+  EmptyTableRow,
+  UsfActionBanner,
+  type UsfActionFeedback,
+  useClipboardFeedback,
+} from './usf-studio-feedback';
 import {
   attemptTemporaryCleanup,
   buildConformanceReport,
   buildUsfStudioAuditBundle,
+  buildUsfStudioSearch,
   buildXcfExportJson,
   CANONICAL_DELEGATION_GRANT,
   createSimulatedEscapeEntry,
@@ -71,7 +78,9 @@ import {
   INITIAL_SYSCALL_TRACE,
   INITIAL_TEMPORARY_LEASES,
   INITIAL_WORM_RECORDS,
+  parseUsfViewParam,
   resolveNegativeVectorDetail,
+  resolveNextUsfNavIndex,
   resolveUsfConnectivityTauState,
   resolveXcfFindingDetail,
   simulateRpcValidation,
@@ -94,6 +103,7 @@ import {
   USF_RPC_OPERATIONS,
   USF_TRUST_DOMAINS,
   USF_TRUST_TESTS,
+  USF_VIEW_BY_ID,
   USF_VIEWS,
   USF_XCF_FINDINGS,
   type UsfArtifactRecord,
@@ -284,7 +294,12 @@ export function UsfStudioView({
     failedMessage: usfCopy.copyFailedFeedback,
   });
 
-  const [uncontrolledView, setUncontrolledView] = useState<UsfViewId>(initialView ?? 'workspace');
+  const [uncontrolledView, setUncontrolledView] = useState<UsfViewId>(
+    () =>
+      initialView ??
+      (typeof window !== 'undefined' ? parseUsfViewParam(window.location.search) : null) ??
+      'workspace',
+  );
   const isControlledView = initialView !== undefined && onViewChange !== undefined;
   const activeView: UsfViewId = isControlledView ? initialView : uncontrolledView;
   const railButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -395,9 +410,7 @@ export function UsfStudioView({
   const [leases, setLeases] =
     useState<readonly UsfTemporaryLeaseRecord[]>(INITIAL_TEMPORARY_LEASES);
   const [pidReuseAlert, setPidReuseAlert] = useState(false);
-  const [leaseBanner, setLeaseBanner] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
-    null,
-  );
+  const [leaseBanner, setLeaseBanner] = useState<UsfActionFeedback | null>(null);
 
   // Tela 5: Artefatos e Evidências WORM
   const [wormTab, setWormTab] = useState<'artifacts' | 'worm' | 'quarantine'>('artifacts');
@@ -701,7 +714,7 @@ export function UsfStudioView({
         }, 1800);
         announce(copiedAnnouncement, 'polite');
       } else {
-        announce(failedAnnouncement, 'polite');
+        announce(failedAnnouncement, 'assertive');
       }
     },
     [announce],
@@ -741,30 +754,28 @@ export function UsfStudioView({
   const handleSelectView = useCallback(
     (viewId: UsfViewId) => {
       updateActiveView(viewId);
-      const meta = USF_VIEWS.find((v) => v.id === viewId);
+      if (
+        !isControlledView &&
+        typeof window !== 'undefined' &&
+        isUsfStudioSearch(window.location.search)
+      ) {
+        const nextSearch = buildUsfStudioSearch(window.location.search, viewId);
+        if (nextSearch !== window.location.search) {
+          const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+      const meta = USF_VIEW_BY_ID.get(viewId);
       if (meta) {
         announce(`Visão selecionada: ${meta.label}`, 'polite');
       }
     },
-    [announce, updateActiveView],
+    [announce, isControlledView, updateActiveView],
   );
 
   const handleRailKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-      const total = USF_VIEWS.length;
-      if (total === 0) return;
-
-      let nextIndex: number | null = null;
-      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1) % total;
-      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + total) % total;
-      } else if (event.key === 'Home') {
-        nextIndex = 0;
-      } else if (event.key === 'End') {
-        nextIndex = total - 1;
-      }
-
+      const nextIndex = resolveNextUsfNavIndex(currentIndex, event.key, USF_VIEWS.length);
       if (nextIndex === null) return;
       const nextView = USF_VIEWS[nextIndex];
       if (!nextView) return;
@@ -872,7 +883,7 @@ export function UsfStudioView({
     (tmpId: string) => {
       setLeaseBanner({
         kind: 'ok',
-        text: `fs.temporary.renew_lease: Lease de ${tmpId} renovado por +15m (last_renewal_time atualizado).`,
+        message: `fs.temporary.renew_lease: Lease de ${tmpId} renovado por +15m (last_renewal_time atualizado).`,
       });
       announce(`Lease de ${tmpId} renovado por 15 minutos.`, 'polite');
     },
@@ -884,7 +895,7 @@ export function UsfStudioView({
       const result = attemptTemporaryCleanup(record);
       setLeaseBanner({
         kind: result.allowed ? 'ok' : 'error',
-        text: `${result.code}: ${result.message}`,
+        message: `${result.code}: ${result.message}`,
       });
       if (result.allowed) {
         setLeases((prev) =>
@@ -1157,29 +1168,13 @@ export function UsfStudioView({
         </div>
       </section>
 
-      {clipboardFeedback && (
-        <div
-          className={
-            clipboardFeedback.kind === 'ok'
-              ? 'usf-banner usf-banner--ok'
-              : 'usf-banner usf-banner--err'
-          }
-          role={clipboardFeedback.role}
-          aria-live={clipboardFeedback.kind === 'ok' ? 'polite' : 'assertive'}
-          data-testid="usf-clipboard-feedback"
-        >
-          <span>{clipboardFeedback.message}</span>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            data-testid="btn-usf-clipboard-feedback-close"
-            onClick={clearClipboardFeedback}
-          >
-            Fechar
-          </Button>
-        </div>
-      )}
+      <UsfActionBanner
+        feedback={clipboardFeedback}
+        testId="usf-clipboard-feedback"
+        onDismiss={clearClipboardFeedback}
+        dismissLabel="Fechar"
+        dismissTestId="btn-usf-clipboard-feedback-close"
+      />
 
       {!jcsExportState.ok && (
         <div className="usf-inspector" role="alert" data-testid="usf-jcs-export-blocked-alert">
@@ -2295,27 +2290,12 @@ export function UsfStudioView({
                             </Button>
                           </div>
                         )}
-                        {leaseBanner && (
-                          <div
-                            className={
-                              leaseBanner.kind === 'ok'
-                                ? 'usf-banner usf-banner--ok'
-                                : 'usf-banner usf-banner--err'
-                            }
-                            role={leaseBanner.kind === 'error' ? 'alert' : 'status'}
-                            data-testid="usf-lease-cleanup-banner"
-                          >
-                            <span>{leaseBanner.text}</span>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setLeaseBanner(null)}
-                            >
-                              Dispensar
-                            </Button>
-                          </div>
-                        )}
+                        <UsfActionBanner
+                          feedback={leaseBanner}
+                          testId="usf-lease-cleanup-banner"
+                          onDismiss={() => setLeaseBanner(null)}
+                          dismissLabel="Dispensar"
+                        />
                         <div className="usf-table-wrap">
                           <table className="usf-table">
                             <thead>

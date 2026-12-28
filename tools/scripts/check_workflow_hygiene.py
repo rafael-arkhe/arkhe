@@ -60,10 +60,12 @@ HERMETIC_ISOLATION_RE = re.compile(
 )
 PATH_FILTERED_EVENTS = frozenset({"push", "pull_request", "pull_request_target"})
 DEPENDABOT_EXCLUDED_DIR_PARTS = frozenset(
-    {".git", "target", "node_modules", ".venv", "venv", "__pycache__", ".workflow-guard-tools"}
+    {".git", "target", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".workflow-guard-tools"}
 )
 DEPENDABOT_EXCLUDED_PREFIXES: tuple[tuple[str, ...], ...] = (("docs", "evidence"),)
 DEPENDABOT_ECOSYSTEM_ORDER = ("github-actions", "cargo", "pip", "npm", "docker", "gomod")
+PIP_MANIFEST_NAMES = frozenset({"pyproject.toml", "requirements.txt", "setup.py", "Pipfile"})
+MAX_DEPENDABOT_OPEN_PRS = 5
 
 
 @dataclass
@@ -595,7 +597,7 @@ def _is_dockerfile_name(filename: str) -> bool:
 
 
 def _is_pip_manifest_name(filename: str) -> bool:
-    if filename == "pyproject.toml" or filename == "requirements.txt":
+    if filename in PIP_MANIFEST_NAMES:
         return True
     return filename.startswith("requirements-") and filename.endswith(".txt")
 
@@ -692,6 +694,7 @@ def _parse_dependabot_updates(text: str) -> tuple[int | None, list[dict[str, obj
             "package-ecosystem": "",
             "directories": [],
             "schedule_interval": "",
+            "open-pull-requests-limit": None,
             "groups": {},
         }
         first_indent = _indent_of(raw_item[0])
@@ -747,6 +750,8 @@ def _parse_dependabot_updates(text: str) -> tuple[int | None, list[dict[str, obj
                     else:
                         section = "directories"
                         section_indent = indent
+                elif key == "open-pull-requests-limit":
+                    entry["open-pull-requests-limit"] = val.strip("'\"")
                 elif key == "schedule":
                     section = "schedule"
                     section_indent = indent
@@ -913,6 +918,24 @@ def audit_dependabot_config(
                         ),
                     )
                 )
+
+            raw_limit = entry.get("open-pull-requests-limit")
+            if raw_limit is not None:
+                try:
+                    limit_val = int(str(raw_limit))
+                except ValueError:
+                    limit_val = -1
+                if limit_val < 1 or limit_val > MAX_DEPENDABOT_OPEN_PRS:
+                    findings.append(
+                        Finding(
+                            path=cfg_path,
+                            rule="dependabot-pr-limit",
+                            message=(
+                                f"entrada `{eco}` deve declarar `open-pull-requests-limit` entre "
+                                f"1 e {MAX_DEPENDABOT_OPEN_PRS} (encontrado: {raw_limit!r})."
+                            ),
+                        )
+                    )
 
             groups = entry.get("groups", {})
             assert isinstance(groups, dict)
