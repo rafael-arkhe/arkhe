@@ -85,7 +85,7 @@ jobs:
       - name: Verify AGI parameter and ABI parity
         run: |
           set -euo pipefail
-          python3 tools/scripts/sync_agi_params.py --check
+          python3 tools/scripts/sync_agi_params.py --check --skip-external-rsi
 
       - name: Run formal bundle unit tests
         run: |

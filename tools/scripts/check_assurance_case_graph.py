@@ -24,7 +24,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from strict_json_f01 import parse_strict_json  # noqa: E402
+from strict_json_f01 import dumps_strict_json, parse_strict_json  # noqa: E402
 
 SCHEMA_VERSION = "assurance-case-graph-v1"
 ALLOWED_GRAPH_TOP_KEYS: frozenset[str] = frozenset({"schema_version", "nodes"})
@@ -727,10 +727,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.emit_schema:
-        print(json.dumps(ASSURANCE_CASE_GRAPH_SCHEMA, indent=2, ensure_ascii=False))
+        print(dumps_strict_json(ASSURANCE_CASE_GRAPH_SCHEMA, indent=2, ensure_ascii=False))
         return 0
     if args.emit_graph:
-        print(json.dumps(CANONICAL_ASSURANCE_CASE_GRAPH, indent=2, ensure_ascii=False))
+        print(dumps_strict_json(CANONICAL_ASSURANCE_CASE_GRAPH, indent=2, ensure_ascii=False))
         return 0
 
     graph_payload: dict[str, Any] | None = None

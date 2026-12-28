@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 
 import pytest
@@ -14,7 +17,9 @@ SCRIPTS_DIR = ROOT / "tools" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import strict_json_f01  # noqa: E402
 import sync_agi_params  # noqa: E402
+import sync_zeno_params  # noqa: E402
 
 
 def _seed_workspace(tmp_path: Path) -> Path:
@@ -566,3 +571,205 @@ def test_check_fails_when_exported_validator_has_empty_golden_vectors(
     rc = sync_agi_params.main(["--check", "--root", str(repo)])
     assert rc == 1
     assert "validate_neural_cert" in capsys.readouterr().err
+
+
+FORMAL_SCRIPTS_F01: tuple[str, ...] = (
+    "audit_lean_soundness.py",
+    "check_agievm_seams_parity.py",
+    "check_assurance_case_graph.py",
+    "check_lean_bridge_verdict_parity.py",
+    "check_lean_ci_coverage.py",
+    "package_formal_bundle.py",
+    "sync_agi_params.py",
+    "sync_params.py",
+    "sync_zeno_params.py",
+)
+
+
+def _has_literal_allow_nan_false(call: ast.Call) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "allow_nan":
+            return isinstance(kw.value, ast.Constant) and kw.value.value is False
+    return False
+
+
+class SyncAgiParamsTests(unittest.TestCase):
+    def test_formal_scripts_ast_forbids_direct_json_load_and_non_strict_dumps(self) -> None:
+        violations: list[str] = []
+        for script_name in FORMAL_SCRIPTS_F01:
+            script_path = SCRIPTS_DIR / script_name
+            self.assertTrue(script_path.is_file(), f"Script formal ausente: {script_path}")
+            tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+
+            json_aliases: set[str] = set()
+            direct_load_aliases: set[str] = set()
+            direct_dump_aliases: set[str] = set()
+
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "json":
+                            json_aliases.add(alias.asname or alias.name)
+                elif isinstance(node, ast.ImportFrom) and node.module == "json":
+                    for alias in node.names:
+                        local_name = alias.asname or alias.name
+                        if alias.name in ("load", "loads"):
+                            direct_load_aliases.add(local_name)
+                        elif alias.name in ("dump", "dumps"):
+                            direct_dump_aliases.add(local_name)
+
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if (
+                    isinstance(func, ast.Attribute)
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id in json_aliases
+                ):
+                    if func.attr in ("load", "loads"):
+                        violations.append(
+                            f"{script_name}:{node.lineno}: chamada direta proibida "
+                            f"{func.value.id}.{func.attr}()"
+                        )
+                    elif func.attr in ("dump", "dumps") and not _has_literal_allow_nan_false(node):
+                        violations.append(
+                            f"{script_name}:{node.lineno}: {func.value.id}.{func.attr}() "
+                            "sem allow_nan=False literal (use strict_json_f01.dumps_strict_json)"
+                        )
+                elif isinstance(func, ast.Name):
+                    if func.id in direct_load_aliases:
+                        violations.append(
+                            f"{script_name}:{node.lineno}: chamada direta proibida {func.id}()"
+                        )
+                    elif func.id in direct_dump_aliases and not _has_literal_allow_nan_false(node):
+                        violations.append(
+                            f"{script_name}:{node.lineno}: {func.id}() sem allow_nan=False literal"
+                        )
+
+        self.assertEqual(
+            violations,
+            [],
+            "Scripts formais violam o contrato F0.1 (strict_json_f01):\n" + "\n".join(violations),
+        )
+
+    def test_strict_json_f01_parse_float_and_dumps_reject_nan(self) -> None:
+        from decimal import Decimal
+
+        parsed = strict_json_f01.parse_strict_json('{"v": 0.6180339}', parse_float=Decimal)
+        self.assertEqual(parsed["v"], Decimal("0.6180339"))
+
+        self.assertEqual(
+            strict_json_f01.dumps_strict_json({"b": 1, "a": 2}, sort_keys=True),
+            '{"a": 2, "b": 1}',
+        )
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(strict_json_f01.StrictJsonError):
+                strict_json_f01.dumps_strict_json({"x": bad_val})
+        with self.assertRaises(strict_json_f01.StrictJsonError):
+            strict_json_f01.dumps_strict_json({"x": 1}, allow_nan=True)
+
+    def test_sync_agi_and_zeno_reject_duplicate_keys_nfc_and_nan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            agi_text = (ROOT / sync_agi_params.MANIFEST_REL).read_text(encoding="utf-8")
+            abi_text = (ROOT / sync_agi_params.ABI_MANIFEST_REL).read_text(encoding="utf-8")
+            zeno_text = (ROOT / sync_zeno_params.MANIFEST_REL).read_text(encoding="utf-8")
+
+            # agi_params.json: duplicate key, NFC collision, NaN
+            for name, mutated, pattern in (
+                (
+                    "agi_dup.json",
+                    agi_text.replace(
+                        '"safety_floor": 0.8,',
+                        '"safety_floor": 0.8,\n  "safety_floor": 0.8,',
+                        1,
+                    ),
+                    "duplicada",
+                ),
+                (
+                    "agi_nfc.json",
+                    agi_text.replace(
+                        '"safety_floor": 0.8,',
+                        '"safety_floor": 0.8,\n  "caf\\u00e9": 0.5,\n  "cafe\\u0301": 0.5,',
+                        1,
+                    ),
+                    "NFC",
+                ),
+                (
+                    "agi_nan.json",
+                    agi_text.replace('"safety_floor": 0.8,', '"safety_floor": NaN,', 1),
+                    "constante JSON",
+                ),
+            ):
+                p = tmp / name
+                p.write_text(mutated, encoding="utf-8")
+                with self.assertRaisesRegex(strict_json_f01.StrictJsonError, pattern):
+                    sync_agi_params.load_manifest(p)
+
+            # agi_kernel_abi.json: duplicate key, NFC collision, NaN
+            for name, mutated, pattern in (
+                (
+                    "abi_dup.json",
+                    abi_text.replace(
+                        '"fixed_point_scale": 1000000,',
+                        '"fixed_point_scale": 1000000,\n  "fixed_point_scale": 1000000,',
+                        1,
+                    ),
+                    "duplicada",
+                ),
+                (
+                    "abi_nfc.json",
+                    abi_text.replace(
+                        '"fixed_point_scale": 1000000,',
+                        '"fixed_point_scale": 1000000,\n  "caf\\u00e9": 1,\n  "cafe\\u0301": 2,',
+                        1,
+                    ),
+                    "NFC",
+                ),
+                (
+                    "abi_nan.json",
+                    abi_text.replace(
+                        '"fixed_point_scale": 1000000,',
+                        '"fixed_point_scale": NaN,',
+                        1,
+                    ),
+                    "constante JSON",
+                ),
+            ):
+                p = tmp / name
+                p.write_text(mutated, encoding="utf-8")
+                with self.assertRaisesRegex(strict_json_f01.StrictJsonError, pattern):
+                    sync_agi_params.load_abi_manifest(p)
+
+            # zeno_params.json: duplicate key, NFC collision, NaN
+            for name, mutated, pattern in (
+                (
+                    "zeno_dup.json",
+                    zeno_text.replace(
+                        '"tolerance": 0.01,',
+                        '"tolerance": 0.01,\n  "tolerance": 0.01,',
+                        1,
+                    ),
+                    "duplicada",
+                ),
+                (
+                    "zeno_nfc.json",
+                    zeno_text.replace(
+                        '"tolerance": 0.01,',
+                        '"tolerance": 0.01,\n  "caf\\u00e9": 0.1,\n  "cafe\\u0301": 0.2,',
+                        1,
+                    ),
+                    "NFC",
+                ),
+                (
+                    "zeno_nan.json",
+                    zeno_text.replace('"tolerance": 0.01,', '"tolerance": NaN,', 1),
+                    "constante JSON",
+                ),
+            ):
+                self.assertNotEqual(mutated, zeno_text)
+                p = tmp / name
+                p.write_text(mutated, encoding="utf-8")
+                with self.assertRaisesRegex(strict_json_f01.StrictJsonError, pattern):
+                    sync_zeno_params.load_manifest(p)
