@@ -4,6 +4,7 @@ import {
   createUsfStudioEpistemicRecord,
   DigestField,
   EpistemicTauBadge,
+  isUsfStudioSearch,
   registerArkheElements,
   Tab,
   TabList,
@@ -36,6 +37,7 @@ import {
 } from 'lucide-react';
 import {
   type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -54,6 +56,7 @@ import {
   attemptTemporaryCleanup,
   buildConformanceReport,
   buildUsfStudioAuditBundle,
+  buildUsfStudioSearch,
   buildXcfExportJson,
   CANONICAL_DELEGATION_GRANT,
   createSimulatedEscapeEntry,
@@ -70,7 +73,9 @@ import {
   INITIAL_SYSCALL_TRACE,
   INITIAL_TEMPORARY_LEASES,
   INITIAL_WORM_RECORDS,
+  parseUsfViewParam,
   resolveNegativeVectorDetail,
+  resolveNextUsfNavIndex,
   resolveXcfFindingDetail,
   simulateRpcValidation,
   simulateTrustLifecycle,
@@ -92,6 +97,7 @@ import {
   USF_RPC_OPERATIONS,
   USF_TRUST_DOMAINS,
   USF_TRUST_TESTS,
+  USF_VIEW_BY_ID,
   USF_VIEWS,
   USF_XCF_FINDINGS,
   type UsfArtifactRecord,
@@ -279,7 +285,13 @@ export function UsfStudioView({
     failedMessage: usfCopy.copyFailedFeedback,
   });
 
-  const [activeView, setActiveView] = useState<UsfViewId>(initialView ?? 'workspace');
+  const [activeView, setActiveView] = useState<UsfViewId>(
+    () =>
+      initialView ??
+      (typeof window !== 'undefined' ? parseUsfViewParam(window.location.search) : null) ??
+      'workspace',
+  );
+  const navButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [modal, setModal] = useState<ActiveModalState>(null);
   const [projFormError, setProjFormError] = useState<{
     summary: string;
@@ -693,12 +705,33 @@ export function UsfStudioView({
   const handleSelectView = useCallback(
     (viewId: UsfViewId) => {
       setActiveView(viewId);
-      const meta = USF_VIEWS.find((v) => v.id === viewId);
+      if (typeof window !== 'undefined' && isUsfStudioSearch(window.location.search)) {
+        const nextSearch = buildUsfStudioSearch(window.location.search, viewId);
+        if (nextSearch !== window.location.search) {
+          const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
+      const meta = USF_VIEW_BY_ID.get(viewId);
       if (meta) {
         announce(`Visão selecionada: ${meta.label}`, 'polite');
       }
     },
     [announce],
+  );
+
+  const handleNavKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+      const nextIndex = resolveNextUsfNavIndex(currentIndex, event.key, USF_VIEWS.length);
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const nextView = USF_VIEWS[nextIndex];
+      if (nextView) {
+        handleSelectView(nextView.id);
+      }
+      navButtonRefs.current[nextIndex]?.focus();
+    },
+    [handleSelectView],
   );
 
   const handleNewExecutionSubmit = useCallback(
@@ -1342,16 +1375,20 @@ export function UsfStudioView({
           aria-label={usfCopy.viewsNavAriaLabel}
           data-testid="usf-views-nav"
         >
-          {USF_VIEWS.map((view) => {
+          {USF_VIEWS.map((view, index) => {
             const isActive = activeView === view.id;
             return (
               <button
                 key={view.id}
+                ref={(el) => {
+                  navButtonRefs.current[index] = el;
+                }}
                 type="button"
                 className={cn('usf-rail__btn', isActive && 'usf-rail__btn--active')}
                 aria-current={isActive ? 'page' : undefined}
                 data-testid={`usf-nav-${view.id}`}
                 onClick={() => handleSelectView(view.id)}
+                onKeyDown={(event) => handleNavKeyDown(event, index)}
               >
                 <span className="usf-rail__row">
                   {getViewIcon(view.id)}
