@@ -2351,6 +2351,114 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     ).toBe('INDISPONIVEL_FAIL_CLOSED');
   });
 
+  it('degrada snapshot AGI VERIFIED em UsfAgiStudioPanel para HOLD (CONEXAO_OFFLINE_DADOS_EM_CACHE) sem usf-badge--ok ao disparar evento offline', () => {
+    const validAgi = makeValidAgiSnapshot();
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+
+    const { container } = renderUsfStudio({
+      initialView: 'agi-cognition',
+      agiSnapshotOverride: validAgi,
+      agiNowUtcOverride: TELEMETRY_FRESH_NOW_UTC,
+    });
+
+    const badgeOnline = container.querySelector<HTMLElement>(
+      '[data-testid="usf-agi-freshness-badge"]',
+    );
+    expect(badgeOnline?.textContent).toBe('VERIFIED');
+    expect(badgeOnline?.classList.contains('usf-badge--ok')).toBe(true);
+    expect(
+      container.querySelector('[data-testid="usf-agi-connectivity-status-banner"]'),
+    ).toBeNull();
+
+    // Dispara evento offline no shell e exige degradacao fail-closed no subpainel AGI
+    onLineSpy.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+
+    const badgeOffline = container.querySelector<HTMLElement>(
+      '[data-testid="usf-agi-freshness-badge"]',
+    );
+    expect(badgeOffline?.textContent).toContain('HOLD');
+    expect(badgeOffline?.textContent).toContain('CONEXAO_OFFLINE_DADOS_EM_CACHE');
+    expect(badgeOffline?.classList.contains('usf-badge--warn')).toBe(true);
+    expect(badgeOffline?.classList.contains('usf-badge--ok')).toBe(false);
+
+    const agiStatusBanner = container.querySelector<HTMLElement>(
+      '[data-testid="usf-agi-connectivity-status-banner"]',
+    );
+    expect(agiStatusBanner).not.toBeNull();
+    expect(agiStatusBanner?.getAttribute('role')).toBe('status');
+    expect(agiStatusBanner?.textContent).toContain('HOLD');
+    expect(agiStatusBanner?.textContent).toContain('CONEXAO_OFFLINE_DADOS_EM_CACHE');
+
+    // Recuperacao online restaura VERIFIED
+    onLineSpy.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    const badgeRecovered = container.querySelector<HTMLElement>(
+      '[data-testid="usf-agi-freshness-badge"]',
+    );
+    expect(badgeRecovered?.textContent).toBe('VERIFIED');
+    expect(badgeRecovered?.classList.contains('usf-badge--ok')).toBe(true);
+    expect(
+      container.querySelector('[data-testid="usf-agi-connectivity-status-banner"]'),
+    ).toBeNull();
+  });
+
+  it('nunca promove snapshots AGI EXPIRED, INVALID ou MISSING para VERIFIED ao alternar eventos offline/online', () => {
+    const validAgi = makeValidAgiSnapshot({ max_age_seconds: 60 });
+    const invalidAgi = {
+      ...validAgi,
+      jcs_sha256: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+    };
+    const cases: ReadonlyArray<{
+      readonly label: 'EXPIRED' | 'INVALID' | 'MISSING';
+      readonly snapshot: unknown;
+      readonly nowUtc: string;
+    }> = [
+      { label: 'EXPIRED', snapshot: validAgi, nowUtc: '2026-12-28T06:00:00Z' },
+      { label: 'INVALID', snapshot: invalidAgi, nowUtc: TELEMETRY_FRESH_NOW_UTC },
+      { label: 'MISSING', snapshot: null, nowUtc: TELEMETRY_FRESH_NOW_UTC },
+    ];
+
+    for (const testCase of cases) {
+      const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+      const { container } = renderUsfStudio({
+        initialView: 'agi-cognition',
+        agiSnapshotOverride: testCase.snapshot,
+        agiNowUtcOverride: testCase.nowUtc,
+      });
+
+      const badge = () =>
+        container.querySelector<HTMLElement>('[data-testid="usf-agi-freshness-badge"]');
+      expect(badge()?.textContent).toBe(testCase.label);
+      expect(badge()?.classList.contains('usf-badge--ok')).toBe(false);
+
+      onLineSpy.mockReturnValue(false);
+      act(() => {
+        window.dispatchEvent(new Event('offline'));
+      });
+      expect(badge()?.textContent).toBe(testCase.label);
+      expect(badge()?.classList.contains('usf-badge--ok')).toBe(false);
+      expect(
+        container
+          .querySelector('[data-testid="usf-agi-connectivity-status-banner"]')
+          ?.getAttribute('role'),
+      ).toBe('status');
+
+      onLineSpy.mockReturnValue(true);
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(badge()?.textContent).toBe(testCase.label);
+      expect(badge()?.classList.contains('usf-badge--ok')).toBe(false);
+
+      cleanupAll();
+    }
+  });
+
   it('deriva tau de contenção em modo fail-closed (QUARANTINED, REVOKED, kill_switch_ready:false nunca emitem VERIFIED nem CONFIRMADO no modal ou JCS)', () => {
     expect(mapUsfAgiTauToCanonical('VERIFIED')).toBe('CONFIRMADO');
     expect(mapUsfAgiTauToCanonical('HOLD')).toBe('HIPÓTESE');

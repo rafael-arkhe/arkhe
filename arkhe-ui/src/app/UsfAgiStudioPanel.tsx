@@ -48,6 +48,7 @@ export interface UsfAgiStudioPanelProps {
   readonly agiSnapshotOverride?: unknown;
   readonly agiNowUtcOverride?: string;
   readonly agiBusyModalOverride?: UsfAgiModalId | null;
+  readonly isOnline?: boolean;
 }
 
 export interface AgiModalProps {
@@ -138,31 +139,34 @@ function getTauBadgeClass(tau: UsfAgiTauLabel): string {
 
 function useUsfConnectivityState(
   evaluatedStatus: UsfConnectivityEvaluatedStatus,
+  isOnlineOverride?: boolean,
 ): UsfConnectivityTauState {
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
+  const [browserIsOnline, setBrowserIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
   );
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (isOnlineOverride !== undefined || typeof window === 'undefined') return;
     const handleOnline = () => {
-      setIsOnline(true);
+      setBrowserIsOnline(true);
     };
     const handleOffline = () => {
-      setIsOnline(false);
+      setBrowserIsOnline(false);
     };
-    setIsOnline(window.navigator.onLine);
+    setBrowserIsOnline(window.navigator.onLine);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [isOnlineOverride]);
+
+  const effectiveIsOnline = isOnlineOverride ?? browserIsOnline;
 
   return useMemo(
-    () => resolveUsfConnectivityTauState(isOnline, evaluatedStatus),
-    [isOnline, evaluatedStatus],
+    () => resolveUsfConnectivityTauState(effectiveIsOnline, evaluatedStatus),
+    [effectiveIsOnline, evaluatedStatus],
   );
 }
 
@@ -171,6 +175,7 @@ export function UsfAgiStudioPanel({
   agiSnapshotOverride,
   agiNowUtcOverride,
   agiBusyModalOverride,
+  isOnline,
 }: UsfAgiStudioPanelProps) {
   const { announce } = useLiveAnnouncer();
 
@@ -236,7 +241,7 @@ export function UsfAgiStudioPanel({
 
   const evaluatedConnectivityStatus: UsfConnectivityEvaluatedStatus =
     evaluation.status === 'MISSING' ? 'FAIL_CLOSED_MISSING' : evaluation.status;
-  const connectivityTauState = useUsfConnectivityState(evaluatedConnectivityStatus);
+  const connectivityTauState = useUsfConnectivityState(evaluatedConnectivityStatus, isOnline);
 
   const jcsExport = useMemo(
     () => exportUsfAgiSnapshotRfc8785Jcs(agiSnapshotOverride, agiNowUtcOverride),
