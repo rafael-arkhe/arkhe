@@ -12,6 +12,7 @@ import {
 import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import {
   buildAgiEvidenceJcsPayload,
+  deriveContainmentControlTau,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
@@ -993,7 +994,7 @@ export function UsfAgiStudioPanel({
                               id: ctl.control_id,
                               title: `Controle de Contenção · ${ctl.target}`,
                               digest: ctl.evidence_digest,
-                              tau: 'VERIFIED',
+                              tau: deriveContainmentControlTau(ctl),
                               payload: {
                                 target: ctl.target,
                                 state: ctl.state,

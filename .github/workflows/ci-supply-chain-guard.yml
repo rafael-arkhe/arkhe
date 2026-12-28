@@ -28,3 +28,15 @@ jobs:
     uses: ./.github/workflows/reusable-ci-supply-chain-guard.yml
     with:
       artifact_name: ci-supply-chain-report-arkhe
+
+  trivy-scan:
+    name: Trivy Secret Scan
+    uses: ./.github/workflows/reusable-trivy-scan.yml
+    with:
+      scan_type: fs
+      scan_ref: .
+      scanners: secret
+      severity: HIGH,CRITICAL
+      exit_code: "1"
+      skip_dirs: target,node_modules,.venv,venv,vendor,dist,site,docs,tests
+      format: table
