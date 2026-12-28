@@ -554,4 +554,22 @@ mod tests {
             .collect();
         assert_eq!(resolved, vec!["93.184.216.34:0".parse().unwrap()]);
     }
+
+    #[cfg(feature = "egress")]
+    #[tokio::test]
+    async fn hardened_http_client_builder_blocks_loopback_in_strict_mode() {
+        let strict = hardened_http_client_builder(false)
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .expect("hardened_http_client_builder(false) deve construir cliente válido");
+        let err = strict
+            .get("http://localhost:1/")
+            .send()
+            .await
+            .expect_err("modo estrito deve bloquear loopback via SafeEgressResolver");
+        assert!(
+            err.is_connect() || err.is_request(),
+            "esperado erro de conexão/requisição, obtido: {err:?}"
+        );
+    }
 }
