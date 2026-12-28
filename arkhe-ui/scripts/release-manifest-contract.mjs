@@ -98,6 +98,194 @@ export const SUPPORTED_EXTENSIONS = new Set([
 ]);
 
 /**
+ * Tabela imutável de assinaturas binárias (magic bytes) por extensão suportada.
+ * Verificada em O(1) sobre o prefixo de até 8 bytes de cada artefato.
+ */
+export const MAGIC_PREFIXES_BY_EXT = Object.freeze({
+  '.msi': Object.freeze({
+    format: 'OLE2',
+    bytes: Object.freeze([0xd0, 0xcf, 0x11, 0xe0]),
+  }),
+  '.exe': Object.freeze({
+    format: 'PE',
+    bytes: Object.freeze([0x4d, 0x5a]),
+  }),
+  '.deb': Object.freeze({
+    format: 'ar',
+    bytes: Object.freeze([0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e, 0x0a]),
+  }),
+  '.appimage': Object.freeze({
+    format: 'ELF',
+    bytes: Object.freeze([0x7f, 0x45, 0x4c, 0x46]),
+  }),
+  '.apk': Object.freeze({
+    format: 'ZIP',
+    bytes: Object.freeze([0x50, 0x4b, 0x03, 0x04]),
+  }),
+  '.tar.gz': Object.freeze({
+    format: 'gzip',
+    bytes: Object.freeze([0x1f, 0x8b]),
+  }),
+  '.zip': Object.freeze({
+    format: 'ZIP',
+    bytes: Object.freeze([0x50, 0x4b, 0x03, 0x04]),
+  }),
+});
+
+export const MAX_MAGIC_PREFIX_BYTES = 8;
+
+const RESERVED_MANIFEST_FILES = new Set(['SHA256SUMS', 'SHA256SUMS.json']);
+
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Valida em O(1) os magic bytes do cabeçalho de um artefato conforme sua extensão.
+ */
+export function validateArtifactMagicBytes(fileName, headerBytes) {
+  const ext = getArtifactExtension(fileName);
+  const spec = Object.hasOwn(MAGIC_PREFIXES_BY_EXT, ext) ? MAGIC_PREFIXES_BY_EXT[ext] : null;
+  if (!spec) {
+    throw new Error(
+      `Formato de artefato sem assinatura magic bytes registrada: ${fileName} (${ext || 'sem extensão'}).`,
+    );
+  }
+  if (!headerBytes || headerBytes.length < spec.bytes.length) {
+    throw new Error(
+      `Cabeçalho binário (magic bytes) truncado em ${fileName}: esperado formato ${spec.format} (${spec.bytes.length} byte(s)), obtido ${headerBytes?.length ?? 0} byte(s).`,
+    );
+  }
+  for (let i = 0; i < spec.bytes.length; i++) {
+    if (headerBytes[i] !== spec.bytes[i]) {
+      throw new Error(
+        `Cabeçalho binário (magic bytes) inválido em ${fileName}: esperado formato ${spec.format} (${ext}).`,
+      );
+    }
+  }
+}
+
+/**
+ * Valida em modo fail-closed que `fileName` é um nome de arquivo plano seguro
+ * (sem path traversal, separadores de diretório, caracteres de controle ou nomes reservados).
+ */
+export function assertSafeArtifactFileName(fileName) {
+  if (typeof fileName !== 'string' || fileName.length === 0 || fileName.trim() !== fileName) {
+    throw new Error(`Nome de arquivo inválido no manifesto: ${String(fileName)}`);
+  }
+  for (let i = 0; i < fileName.length; i++) {
+    const code = fileName.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      throw new Error(`Nome de arquivo inválido (caractere de controle): ${fileName}`);
+    }
+  }
+  if (
+    fileName === '.' ||
+    fileName === '..' ||
+    fileName.includes('/') ||
+    fileName.includes('\\') ||
+    path.posix.basename(fileName) !== fileName ||
+    path.win32.basename(fileName) !== fileName
+  ) {
+    throw new Error(`Caminho inválido (path traversal não permitido) no manifesto: ${fileName}`);
+  }
+  if (RESERVED_MANIFEST_FILES.has(fileName)) {
+    throw new Error(`Nome de arquivo reservado não permitido como artefato: ${fileName}`);
+  }
+}
+
+/**
+ * Faz parse estrito de um objeto JSON em O(N), rejeitando chaves duplicadas
+ * (inclusive com escapes Unicode) e chaves reservadas de protótipo.
+ */
+export function parseStrictJsonObject(rawJson, contextLabel = 'SHA256SUMS.json') {
+  if (typeof rawJson !== 'string') {
+    throw new Error(`${contextLabel} inválido: conteúdo textual JSON esperado.`);
+  }
+  const parsed = JSON.parse(rawJson);
+
+  const stack = [];
+  const len = rawJson.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = rawJson[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i++;
+      continue;
+    }
+    if (ch === '{') {
+      stack.push({ type: 'object', keys: new Set(), expectKey: true });
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      stack.push({ type: 'array' });
+      i++;
+      continue;
+    }
+    if (ch === ']') {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.type === 'object') {
+        top.expectKey = true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === ':') {
+      const top = stack[stack.length - 1];
+      if (top?.type === 'object') {
+        top.expectKey = false;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      const start = i;
+      i++;
+      while (i < len) {
+        if (rawJson[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (rawJson[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      const top = stack[stack.length - 1];
+      if (top?.type === 'object' && top.expectKey) {
+        const key = JSON.parse(rawJson.slice(start, i));
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
+          throw new Error(`${contextLabel} inválido: chave proibida detectada (${key}).`);
+        }
+        if (top.keys.has(key)) {
+          throw new Error(`${contextLabel} inválido: chave duplicada detectada (${key}).`);
+        }
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+      continue;
+    }
+    i++;
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${contextLabel} inválido: objeto JSON esperado.`);
+  }
+  return parsed;
+}
+
+/**
  * Extrai a extensão normalizada em minúsculas (suportando `.tar.gz`).
  */
 export function getArtifactExtension(fileName) {
@@ -189,20 +377,17 @@ export function validateUnifiedManifestContract(
     requireSmokeTests = false,
   } = {},
 ) {
-  if (!manifest || typeof manifest !== 'object') {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     throw new Error('Manifesto de release inválido: objeto JSON esperado.');
   }
-  if (manifest.schema !== undefined && manifest.schema !== UNIFIED_MANIFEST_SCHEMA) {
+  if (manifest.schema !== UNIFIED_MANIFEST_SCHEMA) {
     throw new Error(
-      `Schema de manifesto inválido: esperado ${UNIFIED_MANIFEST_SCHEMA}, obtido ${String(manifest.schema)}`,
+      `Schema de manifesto inválido ou ausente: esperado ${UNIFIED_MANIFEST_SCHEMA}, obtido ${String(manifest.schema)}`,
     );
   }
-  if (
-    manifest.schemaVersion !== undefined &&
-    manifest.schemaVersion !== RELEASE_MANIFEST_SCHEMA_VERSION
-  ) {
+  if (manifest.schemaVersion !== RELEASE_MANIFEST_SCHEMA_VERSION) {
     throw new Error(
-      `schemaVersion inválido no manifesto: esperado ${RELEASE_MANIFEST_SCHEMA_VERSION}, obtido ${manifest.schemaVersion}`,
+      `schemaVersion inválido ou ausente no manifesto: esperado ${RELEASE_MANIFEST_SCHEMA_VERSION}, obtido ${String(manifest.schemaVersion)}`,
     );
   }
   if (typeof manifest.productName !== 'string' || manifest.productName.trim() === '') {
@@ -227,6 +412,7 @@ export function validateUnifiedManifestContract(
     if (!entry || typeof entry.file !== 'string' || entry.file.trim().length === 0) {
       throw new Error('Entrada de artefato sem nome de arquivo válido.');
     }
+    assertSafeArtifactFileName(entry.file);
     if (seenFiles.has(entry.file)) {
       throw new Error(`Artefato duplicado no manifesto: ${entry.file}`);
     }
@@ -243,6 +429,9 @@ export function validateUnifiedManifestContract(
     presentExtensions.add(ext);
 
     const inferred = classifyArtifact(entry.file);
+    if (!inferred) {
+      throw new Error(`Artefato não suportado pelo contrato de release: ${entry.file}`);
+    }
     const target = entry.target ?? inferred?.target;
     if (target !== undefined) {
       const spec = TARGET_SPECS[target];

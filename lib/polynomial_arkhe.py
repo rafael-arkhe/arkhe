@@ -48,8 +48,31 @@ class PolynomialArkhe:
         self.eigenvalues = np.linalg.eigvalsh(self.A)
         self.eigenvalues.sort()
 
-        # Canonical polynomial coefficients
-        self.coefficients = np.poly(self.eigenvalues)
+        # Parear cada substrato ao autovalor correspondente à ordem da diagonal (ID como desempate)
+        sorted_indices = sorted(
+            range(self.N),
+            key=lambda i: (float(self.A[i, i]), self.ids[i]),
+        )
+        self._eigenvalue_map: dict[int, float] = {
+            self.ids[idx]: float(self.eigenvalues[rank]) for rank, idx in enumerate(sorted_indices)
+        }
+
+        # Cache sob demanda para coeficientes polinomiais (evita overflow eager em N grande)
+        self._coefficients_cache: np.ndarray | None = None
+        self._coefficients_computed: bool = False
+
+    @property
+    def coefficients(self) -> np.ndarray | None:
+        """Retorna os coeficientes polinomiais finitos em float64 ou None em caso de overflow."""
+        if not self._coefficients_computed:
+            with np.errstate(over="ignore", invalid="ignore"):
+                coeffs = np.poly(self.eigenvalues)
+            if np.all(np.isfinite(coeffs)):
+                self._coefficients_cache = coeffs
+            else:
+                self._coefficients_cache = None
+            self._coefficients_computed = True
+        return self._coefficients_cache
 
     def Arkhe(self, n: int) -> float:
         """
@@ -66,19 +89,19 @@ class PolynomialArkhe:
         Returns:
             The eigenvalue (root) associated with substrate n.
         """
-        if n not in self.ids:
+        if n not in self._eigenvalue_map:
             raise ValueError(f"Substrate {n} not in canonical set")
 
-        # Map substrate ID to nearest eigenvalue
-        idx = self.ids.index(n)
-        # Circular indexing for T-Duality symmetry
-        circular_idx = idx % self.N
-        return float(self.eigenvalues[circular_idx])
+        return self._eigenvalue_map[n]
 
     def polynomial_equation(self) -> str:
         """Return the canonical polynomial as a string equation."""
+        coeffs = self.coefficients
+        if coeffs is None:
+            return f"{self.factored_form()} = 0"
+
         terms = []
-        for i, c in enumerate(self.coefficients[::-1]):
+        for i, c in enumerate(coeffs[::-1]):
             if abs(c) > 1e-10:
                 if i == 0:
                     terms.append(f"{c:.6f}")
@@ -86,12 +109,17 @@ class PolynomialArkhe:
                     terms.append(f"{c:.6f}·x")
                 else:
                     terms.append(f"{c:.6f}·x^{i}")
+        if not terms:
+            return "0 = 0"
         return " + ".join(terms) + " = 0"
 
-    def factored_form(self) -> str:
+    def factored_form(self, limit: int | None = None) -> str:
         """Return the factored form of the polynomial."""
+        if limit is not None and limit < 0:
+            raise ValueError("limit must be non-negative")
+        eigenvalues = self.eigenvalues if limit is None else self.eigenvalues[:limit]
         factors = []
-        for ev in self.eigenvalues:
+        for ev in eigenvalues:
             if abs(ev) < 1e-10:
                 factors.append("x")
             elif ev < 0:
@@ -161,7 +189,7 @@ def build_canonical_polynomial(
     Returns:
         A PolynomialArkhe instance representing the Cathedral.
     """
-    np.random.seed(seed)
+    rng = np.random.default_rng(seed)
     ids = list(range(1, max_substrate + 1))
     N = len(ids)
 
@@ -175,8 +203,8 @@ def build_canonical_polynomial(
     # Cross-links: random connections with weights
     num_cross_links = int(cross_link_density * N * (N - 1) / 2)
     for _ in range(num_cross_links):
-        i, j = np.random.choice(N, 2, replace=False)
-        weight = np.random.exponential(0.5)  # Most links are weak
+        i, j = rng.choice(N, 2, replace=False)
+        weight = rng.exponential(0.5)  # Most links are weak
         A[i, j] = weight
         A[j, i] = weight  # Symmetric
 

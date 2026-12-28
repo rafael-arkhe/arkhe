@@ -1344,3 +1344,109 @@ fn tsm_quote_gen_rejects_oversized_outblob_and_coattest_rejects_unknown_fields()
     };
     assert_rejects_unknown_field::<QuoteVerification>("QuoteVerification", &verification);
 }
+
+#[test]
+fn test_co_attestation_types_reject_unknown_fields() {
+    use arkhe_tee::co_attestation::{
+        build_co_attestation_bundle, ProofSchemeId, SchemeProofEnvelope, TeeCoAttestationBundle,
+    };
+
+    let envelope = SchemeProofEnvelope {
+        proof_scheme_id: ProofSchemeId::Bn254Groth16,
+        image_id: Digest32::from([0x11u8; 32]),
+        proof_bytes: vec![0xabu8; 64],
+        public_inputs: vec![Digest32::from([0x22u8; 32])],
+    };
+
+    // 1. SchemeProofEnvelope deve aceitar payload válido e rejeitar campos desconhecidos.
+    let mut env_json = serde_json::to_value(&envelope).expect("serializa SchemeProofEnvelope");
+    assert!(
+        serde_json::from_value::<SchemeProofEnvelope>(env_json.clone()).is_ok(),
+        "SchemeProofEnvelope válido deve desserializar normalmente"
+    );
+    env_json.as_object_mut().expect("objeto JSON").insert(
+        "injected_proof_field".to_string(),
+        serde_json::Value::Bool(true),
+    );
+    assert!(
+        serde_json::from_value::<SchemeProofEnvelope>(env_json).is_err(),
+        "SchemeProofEnvelope deve rejeitar campos desconhecidos"
+    );
+
+    // 2. TeeCoAttestationBundle deve aceitar payload válido e rejeitar campos desconhecidos
+    // tanto no nível raiz quanto no envelope aninhado.
+    let bundle = build_co_attestation_bundle(
+        envelope,
+        Digest32::from([0x33u8; 32]),
+        "cc".repeat(48),
+        1_800_000_000,
+    );
+    let mut bundle_json = serde_json::to_value(&bundle).expect("serializa TeeCoAttestationBundle");
+    assert!(
+        serde_json::from_value::<TeeCoAttestationBundle>(bundle_json.clone()).is_ok(),
+        "TeeCoAttestationBundle válido deve desserializar normalmente"
+    );
+
+    let mut nested_injected = bundle_json.clone();
+    nested_injected["envelope"]
+        .as_object_mut()
+        .expect("envelope JSON")
+        .insert("bypass_envelope".to_string(), serde_json::Value::Bool(true));
+    assert!(
+        serde_json::from_value::<TeeCoAttestationBundle>(nested_injected).is_err(),
+        "TeeCoAttestationBundle deve rejeitar campos desconhecidos no envelope aninhado"
+    );
+
+    bundle_json
+        .as_object_mut()
+        .expect("objeto JSON")
+        .insert("bypass_bundle".to_string(), serde_json::Value::Bool(true));
+    assert!(
+        serde_json::from_value::<TeeCoAttestationBundle>(bundle_json).is_err(),
+        "TeeCoAttestationBundle deve rejeitar campos desconhecidos no nível raiz"
+    );
+}
+
+#[test]
+fn test_tsm_outblob_read_enforces_max_tdx_quote_bytes() {
+    use arkhe_tee::quote_gen::{read_tsm_outblob, MAX_TDX_QUOTE_BYTES};
+
+    let scratch = Scratch::new("tsm-outblob-limit");
+
+    // 1. outblob vazio deve falhar fechado.
+    let empty_path = scratch.path().join("outblob-empty");
+    std::fs::write(&empty_path, []).unwrap();
+    assert!(
+        matches!(
+            read_tsm_outblob(&empty_path),
+            Err(TeeError::QuoteGenerationFailed { .. })
+        ),
+        "outblob vazio deve falhar fechado com QuoteGenerationFailed"
+    );
+
+    // 2. outblob exatamente no limite MAX_TDX_QUOTE_BYTES deve ser aceito.
+    let exact_path = scratch.path().join("outblob-exact");
+    let exact_payload = vec![0x42u8; MAX_TDX_QUOTE_BYTES];
+    std::fs::write(&exact_path, &exact_payload).unwrap();
+    let loaded = read_tsm_outblob(&exact_path).expect("outblob no limite exato deve ser aceito");
+    assert_eq!(loaded.len(), MAX_TDX_QUOTE_BYTES);
+
+    // 3. outblob excedendo MAX_TDX_QUOTE_BYTES em 1 byte deve falhar fechado.
+    let oversized_path = scratch.path().join("outblob-oversized");
+    let oversized_payload = vec![0x55u8; MAX_TDX_QUOTE_BYTES + 1];
+    std::fs::write(&oversized_path, &oversized_payload).unwrap();
+    match read_tsm_outblob(&oversized_path) {
+        Err(TeeError::QuoteGenerationFailed { backend, reason }) => {
+            assert_eq!(backend, "configfs-tsm");
+            assert!(
+                reason.contains("exceeds")
+                    || reason.contains("maximum")
+                    || reason.contains("limite"),
+                "motivo inesperado para outblob acima do limite: {reason}"
+            );
+        }
+        other => panic!(
+            "esperava QuoteGenerationFailed para outblob acima de MAX_TDX_QUOTE_BYTES, obtido {other:?}"
+        ),
+    }
+}

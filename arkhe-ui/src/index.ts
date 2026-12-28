@@ -1,9 +1,58 @@
 import './styles/globals.css';
 
 export {
+  buildConformanceReport,
+  buildUsfStudioAuditBundle,
+  buildXcfExportJson,
+  canonicalizeRfc8785Jcs,
+  detectDependencyCycles,
+  exportUsfBundleRfc8785Jcs,
+  filterNegativeVectors,
+  filterXcfFindings,
+  resolveNegativeVectorDetail,
+  resolveNegativeVectorNormativeGates,
+  resolveXcfFindingDetail,
+  resolveXcfNormativeGates,
+  USF_AUDIT_BUNDLE_SCHEMA,
+  USF_AUTHORITY_BANNER,
+  USF_JCS_EXPORTER,
+  USF_JCS_SPEC_ID,
+  USF_LAB_FAMILIES,
+  USF_LABS_CATALOG,
+  USF_NORMATIVE_GATES,
+  USF_ORIGINAL_RC4_SOURCE_STATUS,
+  USF_RPC_MAX_ENVELOPE_BYTES,
+  USF_RPC_MAX_PAYLOAD_BYTES,
+  USF_RPC_REQUIRED_ENVELOPE_FIELDS,
+  USF_STUDIO_CONTRACT_VERSION,
+  USF_VIEWS,
+  USF_XCF_FINDINGS,
+  type UsfConformanceReport,
+  type UsfFilterCategory,
+  type UsfFilterCriteria,
+  type UsfInspectionDetail,
+  type UsfJcsExportBlocked,
+  type UsfJcsExporter,
+  type UsfJcsExportResult,
+  type UsfJcsExportSuccess,
+  type UsfJcsExportValidationIssue,
+  type UsfNegativeVectorDetail,
+  type UsfNormativeGateId,
+  type UsfNormativeGateMeta,
+  type UsfRpcValidationResult,
+  type UsfStudioAuditBundle,
+  type UsfStudioAuthorityBanner,
+  type UsfViewId,
+  type UsfViewMeta,
+  type UsfXcfFindingDetail,
+  validateUsfAuditBundleContract,
+  validateUsfRpcEnvelopeContract,
+} from './app/usf-studio-model';
+export {
   CANONICAL_TAU_LABELS,
   type CanonicalTauLabel,
   createEpistemicTauRecord,
+  createUsfStudioEpistemicRecord,
   EPISTEMIC_STATE_TO_CANONICAL_TAU,
   EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
   EPISTEMIC_TAU_LABELS_PT_BR,
@@ -25,9 +74,11 @@ export {
   TAU,
   type Tau,
   TauBadge,
+  type UsfStudioEpistemicInput,
 } from './cockpit';
 export * from './components/primitives';
 export * from './components/shell';
+export { ArkheUsfAuthorityBannerElement, registerArkheElements } from './elements';
 export * from './i18n';
 export { cn } from './lib/cn';
 export * from './surfaces';

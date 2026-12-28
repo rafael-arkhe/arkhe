@@ -9,7 +9,10 @@ use arkhe_agi_daemon::{
     AttestationVerifier, CognitiveStage, DaemonError, DaemonInferenceEngine, ExecutionTarget,
     InferenceEngineConfig,
 };
-use arkhe_inference::{InferenceEngine, InferenceError, InferenceRequest, ModelId};
+use arkhe_inference::{
+    enforce_inference_request_agency, AllowedInterface, InferenceEngine, InferenceError,
+    InferenceRequest, ModelId, OpenWeightBundleSpec,
+};
 
 #[test]
 fn seam_resolve_inference_engine_fails_closed_when_unconfigured() {
@@ -136,4 +139,137 @@ async fn seam_cognitive_stage_explicit_null_test_seam_executes_propose() {
 
     assert_eq!(proposal.session_id, "seam-test-session");
     assert!(!proposal.planned_steps.is_empty());
+}
+
+#[test]
+fn seam_resolve_rejects_missing_or_invalid_open_weight_bundle() {
+    let weights_file = tempfile::NamedTempFile::new().expect("arquivo temporário de pesos");
+
+    // 1. Bundle ausente deve ser rejeitado explicitamente por OpenWeightBundleSpec ausente (fail-closed).
+    let missing_bundle_cfg = InferenceEngineConfig::with_model_path(
+        ModelId::new("arkhe", "seam-missing-bundle"),
+        weights_file.path(),
+    );
+    let err = match DaemonInferenceEngine::resolve(&missing_bundle_cfg) {
+        Ok(_) => panic!("resolve() sem OpenWeightBundleSpec deve falhar fechado"),
+        Err(err) => err,
+    };
+    match err {
+        DaemonError::Cognition(msg) => {
+            assert!(
+                msg.contains("OpenWeightBundleSpec ausente") && msg.contains("fail-closed"),
+                "erro deve indicar ausência de OpenWeightBundleSpec fail-closed: {msg}"
+            );
+        }
+        other => panic!("esperado DaemonError::Cognition, obtido: {other:?}"),
+    }
+
+    // 2. Bundle com provenance vazia deve falhar em bundle.validate() (fail-closed).
+    let invalid_provenance_cfg = InferenceEngineConfig::with_model_path(
+        ModelId::new("arkhe", "seam-invalid-provenance"),
+        weights_file.path(),
+    )
+    .with_open_weight_bundle(OpenWeightBundleSpec {
+        provenance: "   ".to_string(),
+        integrity_hash: "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+            .to_string(),
+        allowed_interface: AllowedInterface::AdvisoryOnly,
+    });
+    let err = match DaemonInferenceEngine::resolve(&invalid_provenance_cfg) {
+        Ok(_) => panic!("resolve() com provenance vazia deve falhar fechado"),
+        Err(err) => err,
+    };
+    match err {
+        DaemonError::Cognition(msg) => {
+            assert!(
+                msg.contains("OpenWeightBundleSpec inválido") && msg.contains("provenance"),
+                "erro deve indicar provenance inválida: {msg}"
+            );
+        }
+        other => panic!("esperado DaemonError::Cognition, obtido: {other:?}"),
+    }
+
+    // 3. Bundle com SHA-256 zerado/inválido deve falhar em bundle.validate() (fail-closed).
+    let invalid_hash_cfg = InferenceEngineConfig::with_model_path(
+        ModelId::new("arkhe", "seam-invalid-hash"),
+        weights_file.path(),
+    )
+    .with_open_weight_bundle(OpenWeightBundleSpec {
+        provenance: "hf://arkhe/open-weight@rev:deadbeef".to_string(),
+        integrity_hash: "0".repeat(64),
+        allowed_interface: AllowedInterface::AdvisoryOnly,
+    });
+    let err = match DaemonInferenceEngine::resolve(&invalid_hash_cfg) {
+        Ok(_) => panic!("resolve() com integrity_hash nulo deve falhar fechado"),
+        Err(err) => err,
+    };
+    match err {
+        DaemonError::Cognition(msg) => {
+            assert!(
+                msg.contains("OpenWeightBundleSpec inválido") && msg.contains("integrity_hash"),
+                "erro deve indicar integrity_hash inválido: {msg}"
+            );
+        }
+        other => panic!("esperado DaemonError::Cognition, obtido: {other:?}"),
+    }
+
+    // 4. build_open_weight_bundle aplica AdvisoryOnly por padrão quando allowed_interface é omitido.
+    let built = InferenceEngineConfig::build_open_weight_bundle(
+        Some("hf://arkhe/open-weight@rev:deadbeef"),
+        Some("a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+        None,
+    )
+    .expect("build_open_weight_bundle válido deve suceder")
+    .expect("bundle preenchido deve retornar Some");
+    assert_eq!(built.allowed_interface, AllowedInterface::AdvisoryOnly);
+}
+
+#[test]
+fn seam_advisory_only_request_with_tools_is_rejected_fail_closed() {
+    let valid_sha256 =
+        "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90".to_string();
+
+    let advisory = OpenWeightBundleSpec {
+        provenance: "hf://arkhe/daemon-planner@rev:advisory".to_string(),
+        integrity_hash: valid_sha256.clone(),
+        allowed_interface: AllowedInterface::AdvisoryOnly,
+    };
+    let readonly = OpenWeightBundleSpec {
+        provenance: "hf://arkhe/daemon-planner@rev:readonly".to_string(),
+        integrity_hash: valid_sha256.clone(),
+        allowed_interface: AllowedInterface::ReadOnlyQuery,
+    };
+    let executable = OpenWeightBundleSpec {
+        provenance: "hf://arkhe/daemon-planner@rev:tee".to_string(),
+        integrity_hash: valid_sha256,
+        allowed_interface: AllowedInterface::ExecutableWithTee,
+    };
+
+    // AdvisoryOnly e ReadOnlyQuery rejeitam request.tools com AdvisoryOnlyViolation.
+    assert!(matches!(
+        enforce_inference_request_agency(Some(&advisory), false, true),
+        Err(InferenceError::AdvisoryOnlyViolation(_))
+    ));
+    assert!(matches!(
+        enforce_inference_request_agency(Some(&readonly), false, true),
+        Err(InferenceError::AdvisoryOnlyViolation(_))
+    ));
+    assert!(matches!(
+        enforce_inference_request_agency(Some(&advisory), true, true),
+        Err(InferenceError::AdvisoryOnlyViolation(_))
+    ));
+
+    // Sem tools na requisição, AdvisoryOnly e ReadOnlyQuery passam quando tools_enabled=false.
+    enforce_inference_request_agency(Some(&advisory), false, false)
+        .expect("AdvisoryOnly sem tools deve ser aceito");
+    enforce_inference_request_agency(Some(&readonly), false, false)
+        .expect("ReadOnlyQuery sem tools deve ser aceito");
+
+    // ExecutableWithTee só aceita request.tools quando tools_enabled=true.
+    assert!(matches!(
+        enforce_inference_request_agency(Some(&executable), false, true),
+        Err(InferenceError::AdvisoryOnlyViolation(_))
+    ));
+    enforce_inference_request_agency(Some(&executable), true, true)
+        .expect("ExecutableWithTee com tools_enabled=true deve permitir request.tools");
 }
