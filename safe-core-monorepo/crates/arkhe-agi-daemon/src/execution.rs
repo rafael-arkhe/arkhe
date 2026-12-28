@@ -838,6 +838,7 @@ impl ExecutionStage {
                 Ok(("arkhe-agent-vm".to_string(), outcomes))
             }
             ExecutionTarget::ExternalArkheChain => {
+                let _execution_origin = require_attested_external_origin(&attested, receipt)?;
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 for (idx, tool) in approved_tools.iter().enumerate() {
                     let expected_tool_hash = attestation
@@ -872,6 +873,14 @@ impl ExecutionStage {
                         evidence_record_index: receipt.record.index,
                         evidence_record_hash_hex: hex::encode(receipt.record.hash),
                         evidence_timestamp: receipt.record.timestamp,
+                        model_id: attested.model_id.clone(),
+                        integrity_hash: attested.integrity_hash.clone(),
+                        allowed_interface: attested.allowed_interface.clone(),
+                        open_weight_bundle_hash: attested.open_weight_bundle_hash.clone(),
+                        tee_measurement_hex: attested.tee_measurement_hex.clone(),
+                        tee_quote_digest: attested.tee_quote_digest.clone(),
+                        zero_trust_policy: attested.zero_trust_policy.clone(),
+                        microkernel_policy_verdict: attested.microkernel_policy_verdict.clone(),
                     };
                     let outcome = self
                         .chain_adapter
@@ -967,6 +976,13 @@ mod tests {
             resource: "chain".to_string(),
         };
         let args_hash = compute_tool_arguments_hash(&tool);
+        let model_id = "bitllm-open-weight-v1".to_string();
+        let integrity_hash = "11".repeat(32);
+        let allowed_interface = ExecutionTarget::ExternalArkheChain
+            .canonical_interface()
+            .to_string();
+        let open_weight_bundle_hash =
+            compute_open_weight_bundle_hash(&model_id, &integrity_hash, &allowed_interface);
         ExternalChainDispatch {
             intent_id: "intent-1".to_string(),
             session_id: "sess-1".to_string(),
@@ -982,6 +998,14 @@ mod tests {
             evidence_record_index: 1,
             evidence_record_hash_hex: "dd".repeat(32),
             evidence_timestamp: 1_700_000_001,
+            model_id,
+            integrity_hash,
+            allowed_interface,
+            open_weight_bundle_hash,
+            tee_measurement_hex: "hsm-kms-enclave-meas-01".to_string(),
+            tee_quote_digest: "ee".repeat(32),
+            zero_trust_policy: ZERO_TRUST_POLICY_V1.to_string(),
+            microkernel_policy_verdict: "ALLOW".to_string(),
         }
     }
 
