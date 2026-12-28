@@ -44,6 +44,8 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
     event ProposalCancelled(bytes32 indexed id, uint256 releasedAmount);
 
     constructor(address _market, address _pool) {
+        require(_market != address(0), "market");
+        require(_pool != address(0), "pool");
         market = IFutarchyOutcome(_market);
         pool = IAlloPool(_pool);
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
@@ -53,9 +55,25 @@ contract FutarchyGovernor is AccessControl, ReentrancyGuard {
         require(!proposals[id].exists, "exists");
         require(beneficiary != address(0), "beneficiary");
         require(fundingAmount > 0, "amount");
+        market.marketPolicy(id);
+        (bool resolved,) = market.outcome(id);
+        require(!resolved, "already resolved");
         proposals[id] = Proposal(beneficiary, fundingAmount, true, false, false);
         pool.reserveBudget(fundingAmount);
         emit Proposed(id, beneficiary, fundingAmount);
+    }
+
+    /// @notice Cancela uma proposta pendente antes da resolução do mercado e libera a reserva no pool.
+    function cancelProposal(bytes32 id) external onlyRole(DEFAULT_ADMIN_ROLE) nonReentrant {
+        Proposal storage p = proposals[id];
+        require(p.exists, "no proposal");
+        require(!p.executed, "executed");
+        (bool resolved,) = market.outcome(id);
+        require(!resolved, "already resolved");
+
+        p.executed = true;
+        pool.releaseBudget(p.fundingAmount);
+        emit ProposalCancelled(id, p.fundingAmount);
     }
 
     /// @notice Enact the market's decision. YES → fund the beneficiary; NO → release reservation.
