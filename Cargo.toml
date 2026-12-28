@@ -179,7 +179,7 @@ bs58 = "0.5"
 serde-big-array = "0.5.1"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
-# Crates canônicos compartilhados consolidados em rafael-arkhe/arkhe-chain (fixados por SHA)
+# Crates canônicos compartilhados consolidados em rafael-arkhe/arkhe-chain (fixados por SHA único)
 arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8", default-features = false, features = ["ring"] }
 arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8" }
 arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8" }
@@ -213,7 +213,6 @@ panic = "abort"
 [patch.crates-io]
 hardy-bpv7 = { git = "https://github.com/ricktaylor/hardy.git", rev = "805a8e154489f19555123516748c951254c1d3ca" }
 
-# Redireciona referências Git transitivas de `arkhe-mmr` (via `arkhe-core` em `arkhe-chain`)
-# para o membro local do workspace, eliminando compilação duplicada de `arkhe-mmr`.
+# Evita dupla compilação local + Git de crates deste repositório puxados transitivamente por arkhe-chain.
 [patch."https://github.com/rafael-arkhe/arkhe"]
 arkhe-mmr = { path = "safe-core-monorepo/crates/arkhe-mmr" }

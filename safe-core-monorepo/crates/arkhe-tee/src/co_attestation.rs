@@ -101,6 +101,7 @@ pub enum ProofSchemeStatus {
 
 /// Scheme-tagged ZK/PQ proof envelope emitted by off-chain provers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SchemeProofEnvelope {
     /// Canonical proof scheme identifier.
     pub proof_scheme_id: ProofSchemeId,
@@ -122,6 +123,7 @@ impl SchemeProofEnvelope {
 /// Dual-factor bundle pairing a scheme-tagged proof envelope with a
 /// domain-bound WAVS/SGX/TDX TEE `report_data` commitment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TeeCoAttestationBundle {
     /// Scheme-tagged ZK or post-quantum proof envelope.
     pub envelope: SchemeProofEnvelope,

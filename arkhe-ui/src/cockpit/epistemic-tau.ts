@@ -221,3 +221,36 @@ export function createEpistemicTauRecord(params: {
     provenance: params.provenance,
   };
 }
+
+/** Entrada para derivação fail-closed do estado epistêmico `τ` no modo USF P7 · Unified Studio. */
+export interface UsfStudioEpistemicInput {
+  readonly freezeGateStatus: 'NOT_AUTHORIZED';
+  readonly policyAuthorityId: 'USF-FND-003';
+  readonly activeView: string;
+  readonly quarantinedCount: number;
+  readonly reportDigest?: string | null;
+}
+
+/**
+ * Deriva o registro epistêmico canônico `τ` para o modo USF P7 · Unified Studio.
+ *
+ * Política estritamente fail-closed: como a UI não possui autoridade de segurança
+ * (`Sem autoridade de segurança`) e o Freeze Gate permanece `NOT_AUTHORIZED`, o
+ * estado nunca promove para `VERIFICADO` (`CONFIRMADO`), mantendo-se em `HOLD`
+ * (`HIPÓTESE`) ou degradando para `INDETERMINATE` sob quarentena ativa.
+ */
+export function createUsfStudioEpistemicRecord(input: UsfStudioEpistemicInput): EpistemicTauRecord {
+  const hasQuarantine = input.quarantinedCount > 0;
+  return createEpistemicTauRecord({
+    state: hasQuarantine ? 'INDETERMINATE' : 'HOLD',
+    justificationPtBr: hasQuarantine
+      ? `Freeze Gate ${input.freezeGateStatus} com ${input.quarantinedCount} registro(s) em quarentena sob mediação ${input.policyAuthorityId}.`
+      : `Freeze Gate ${input.freezeGateStatus}: visualização local sem autoridade de segurança (${input.policyAuthorityId}).`,
+    provenance: {
+      source: `usf-p7-studio:${input.activeView}`,
+      receiptDigest: input.reportDigest ?? null,
+      workloadId: input.policyAuthorityId,
+      cryptographicallyVerified: false,
+    },
+  });
+}

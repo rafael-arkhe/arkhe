@@ -66,6 +66,7 @@ export {
   CANONICAL_TAU_LABELS,
   type CanonicalTauLabel,
   createEpistemicTauRecord,
+  createUsfStudioEpistemicRecord,
   EPISTEMIC_STATE_TO_CANONICAL_TAU,
   EPISTEMIC_TAU_DESCRIPTORS_PT_BR,
   EPISTEMIC_TAU_LABELS_PT_BR,
@@ -81,6 +82,7 @@ export {
   isEpistemicTauState,
   mapEpistemicStateToCanonicalTau,
   resolveEpistemicTauDescriptor,
+  type UsfStudioEpistemicInput,
 } from './epistemic-tau';
 export type {
   CockpitCopy,
