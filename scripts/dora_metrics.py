@@ -503,11 +503,17 @@ def _compute_window_metrics(
         for rel in snapshot.releases
         if not rel.is_draft and window_start <= _parse_iso_utc(rel.published_at) <= window_end
     ]
-    green_shas = {
+    success_shas: set[str] = {
         run.head_sha
         for run, cls in classified_default_runs
         if cls == RunFailureClass.SUCCESS and run.head_sha
     }
+    failed_shas: set[str] = {
+        run.head_sha
+        for run, cls in classified_default_runs
+        if cls == RunFailureClass.CODE_REGRESSION and run.head_sha
+    }
+    green_shas = success_shas - failed_shas
     prs_in_window = [
         pr
         for pr in snapshot.pull_requests
@@ -580,30 +586,29 @@ def _compute_window_metrics(
         raw_failure_rate=raw_failure_rate,
     )
 
-    # 4. MTTR: apenas incidentes `code_regression` na branch principal até o próximo run verde
+    # 4. MTTR: apenas incidentes `code_regression` na branch principal particionados por workflow
     chronological_runs = sorted(
         classified_default_runs,
         key=lambda item: (_parse_iso_utc(item[0].created_at), item[0].id),
     )
     recovery_minutes: list[float] = []
-    open_incident_start: datetime | None = None
-    unrecovered_incidents = 0
+    open_incidents_by_workflow: dict[str, datetime] = {}
 
     for run, cls in chronological_runs:
         created_dt = _parse_iso_utc(run.created_at)
         updated_dt = _parse_iso_utc(run.updated_at)
+        workflow_key = run.name.strip() or f"workflow:{run.id}"
         if cls == RunFailureClass.CODE_REGRESSION:
-            if open_incident_start is None and window_start <= created_dt <= window_end:
-                open_incident_start = updated_dt
+            if window_start <= created_dt <= window_end:
+                open_incidents_by_workflow.setdefault(workflow_key, updated_dt)
         elif cls == RunFailureClass.SUCCESS:
-            if open_incident_start is not None:
-                recovery = max(0.0, (updated_dt - open_incident_start).total_seconds() / 60.0)
+            start_dt = open_incidents_by_workflow.pop(workflow_key, None)
+            if start_dt is not None:
+                recovery = max(0.0, (updated_dt - start_dt).total_seconds() / 60.0)
                 recovery_minutes.append(recovery)
-                open_incident_start = None
         # `infra_failure`, `cancelled` e `other` nunca abrem nem fecham incidentes de MTTR.
 
-    if open_incident_start is not None:
-        unrecovered_incidents = 1
+    unrecovered_incidents = len(open_incidents_by_workflow)
 
     incidents_count = len(recovery_minutes) + unrecovered_incidents
     mttr = MttrMetric(

@@ -1190,6 +1190,7 @@ async fn federation_services_reject_work_under_l10_quarantine() {
     verify_anchor_response(&anchor_resp, &anc_key.verifying_key()).unwrap();
 
     // 2. Rogue-signed NetworkQuarantineOrder is rejected fail-closed.
+    let now = chrono::Utc::now().timestamp();
     let mut rogue_order = NetworkQuarantineOrder {
         protocol_version: PROTOCOL_VERSION.into(),
         order_id: "q-rogue-1".into(),
@@ -1198,8 +1199,8 @@ async fn federation_services_reject_work_under_l10_quarantine() {
         reason: "spoofed".into(),
         coherence_score_e6: 999_000,
         threshold_e6: 850_000,
-        issued_at_unix: 1_700_000_000,
-        expires_at_unix: 1_700_003_600,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
         ..Default::default()
     };
     sign_quarantine_order(&mut rogue_order, &rogue_key);
@@ -4295,6 +4296,322 @@ async fn test_l10_quarantine_persists_across_leaf_service_restart_and_rejects_st
         tampered_err.contains("FAIL_CLOSED:"),
         "erro esperado com FAIL_CLOSED:, obtido: {tampered_err}"
     );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[tokio::test]
+async fn test_l10_quarantine_rehydrates_from_audit_log_on_restart() {
+    use arkhe_federation_proto::{
+        sign_quarantine_order, verify_correlated_audit_record, verify_quarantine_ack,
+        FederationQuarantineServiceClient, FederationQuarantineServiceServer,
+        NetworkQuarantineOrder, OodHoldState,
+    };
+    use arkhe_federation_services::quarantine::{
+        read_correlated_audit_entries, read_correlated_audit_log,
+    };
+    use arkhe_federation_services::{FederationQuarantineGrpcService, L10QuarantineState};
+    use chrono::Utc;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvVarGuard {
+        keys: &'static [&'static str],
+    }
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            for key in self.keys {
+                std::env::remove_var(key);
+            }
+        }
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "arkhe-l10-rehydrate-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let audit_path = tmp_dir.join("cognition_correlated_audit.ndjson");
+
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[90u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[91u8; 32]);
+    let hub_key = SigningKey::from_bytes(&[92u8; 32]);
+    let hub_vk_hex = hex::encode(hub_key.verifying_key().to_bytes());
+
+    let env_keys: &'static [&'static str] = &[
+        "ARKHE_TRUSTED_QUARANTINE_KEYS_HEX",
+        "ARKHE_CORRELATED_AUDIT_PATH",
+        "ARKHE_NODE_ID",
+        "ARKHE_REGION_ID",
+    ];
+
+    let boot_state_from_env = || {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _guard = EnvVarGuard { keys: env_keys };
+        std::env::set_var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX", &hub_vk_hex);
+        std::env::set_var(
+            "ARKHE_CORRELATED_AUDIT_PATH",
+            audit_path.to_str().expect("utf8 temp path"),
+        );
+        std::env::set_var("ARKHE_NODE_ID", "cognition-leaf-restart-1");
+        std::env::set_var("ARKHE_REGION_ID", "sa-east-1");
+        L10QuarantineState::from_env("cognition-default", cog_key.clone())
+            .expect("from_env deve carregar configuração L10 válida")
+            .expect("from_env deve retornar Some(L10QuarantineState)")
+    };
+
+    // 1. Primeiro boot do nó folha via from_env com ARKHE_CORRELATED_AUDIT_PATH.
+    let initial_q = boot_state_from_env();
+    assert!(!initial_q.is_quarantined());
+
+    let (shutdown_tx_1, shutdown_rx_1) = tokio::sync::oneshot::channel::<()>();
+    let listener_1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_1 = listener_1.local_addr().unwrap();
+    let cog_svc_1 = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    )
+    .with_quarantine_state(Some(Arc::clone(&initial_q)));
+    let q_svc_1 = FederationQuarantineGrpcService::new(
+        Arc::clone(&initial_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    let tls_1 = cog_tls.server_tls_config();
+    let server_1 = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(tls_1)
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc_1))
+            .add_service(FederationQuarantineServiceServer::new(q_svc_1))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener_1), async {
+                let _ = shutdown_rx_1.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let ch_1 = connect_mtls_channel(
+        &format!("https://{addr_1}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "op-restart-test".into(),
+        intent_type: "plan".into(),
+        prompt: "verificar reidratacao de quarentena L10".into(),
+        ..Default::default()
+    };
+    sign_work_intent(&mut intent, &gateway_key);
+
+    // Pré-quarentena: RPC normal é aceita.
+    let mut cog_client_1 = CognitionServiceClient::new(ch_1.clone());
+    let prop_1 = cog_client_1
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+        })
+        .await
+        .expect("propose pré-quarentena deve ter sucesso")
+        .into_inner()
+        .proposal
+        .unwrap();
+    verify_proposal(&prop_1, &cog_key.verifying_key()).unwrap();
+
+    // Aplica NetworkQuarantineOrder assinada e válida temporalmente.
+    let now = Utc::now().timestamp();
+    let mut active_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-restart-persist-001".into(),
+        issuer_hub_id: "hub-coord-sa".into(),
+        region_id: "sa-east-1".into(),
+        reason: "coherence_breach_persisted".into(),
+        coherence_score_e6: 960_000,
+        threshold_e6: 850_000,
+        issued_at_unix: now,
+        expires_at_unix: now + 3_600,
+        ood_hold_state: OodHoldState::Quarantined as i32,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut active_order, &hub_key);
+
+    let ack = FederationQuarantineServiceClient::new(ch_1.clone())
+        .propagate_quarantine(active_order.clone())
+        .await
+        .expect("propagate_quarantine deve aceitar ordem assinada válida")
+        .into_inner();
+    assert!(ack.quarantine_active);
+    assert_eq!(ack.order_id, "q-restart-persist-001");
+    verify_quarantine_ack(&ack, &cog_key.verifying_key()).unwrap();
+
+    // Confirma que o evento quarantine_applied gravou a ordem assinada no log NDJSON.
+    let entries_before_restart = read_correlated_audit_entries(&audit_path).unwrap();
+    let applied_entry = entries_before_restart
+        .iter()
+        .find(|e| e.record.stage == "quarantine_applied")
+        .expect("log NDJSON deve conter registro quarantine_applied");
+    let persisted_order = applied_entry
+        .quarantine_order
+        .as_ref()
+        .expect("registro quarantine_applied deve persistir NetworkQuarantineOrder assinada");
+    assert_eq!(persisted_order.order_id, active_order.order_id);
+    assert_eq!(
+        persisted_order.canonical_digest,
+        active_order.canonical_digest
+    );
+
+    // Simula crash/restart do processo folha descartando servidor e estado em memória.
+    let _ = shutdown_tx_1.send(());
+    drop(ch_1);
+    drop(cog_client_1);
+    server_1.await.unwrap();
+    drop(initial_q);
+
+    // 2. Reinício do nó folha apontando para o mesmo ARKHE_CORRELATED_AUDIT_PATH.
+    let restarted_q = boot_state_from_env();
+    assert!(
+        restarted_q.is_quarantined(),
+        "L10QuarantineState deve reidratar quarentena ativa no boot a partir do log NDJSON"
+    );
+    assert_eq!(
+        restarted_q.active_order().map(|o| o.order_id),
+        Some("q-restart-persist-001".to_string()),
+        "ordem de quarentena reidratada deve corresponder à última ordem aplicada no log NDJSON"
+    );
+
+    let (shutdown_tx_2, shutdown_rx_2) = tokio::sync::oneshot::channel::<()>();
+    let listener_2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_2 = listener_2.local_addr().unwrap();
+    let cog_svc_2 = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    )
+    .with_quarantine_state(Some(Arc::clone(&restarted_q)));
+    let q_svc_2 = FederationQuarantineGrpcService::new(
+        Arc::clone(&restarted_q),
+        vec!["runtime.arkhe.local".into()],
+    );
+    let tls_2 = cog_tls.server_tls_config();
+    let server_2 = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(tls_2)
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc_2))
+            .add_service(FederationQuarantineServiceServer::new(q_svc_2))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener_2), async {
+                let _ = shutdown_rx_2.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let ch_2 = connect_mtls_channel(
+        &format!("https://{addr_2}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    // Após o reinício, RPCs no nó folha devem ser rejeitadas fail-closed.
+    let mut cog_client_2 = CognitionServiceClient::new(ch_2.clone());
+    let err_after_restart = cog_client_2
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_after_restart.code(), tonic::Code::FailedPrecondition);
+    assert!(
+        err_after_restart
+            .message()
+            .contains("FAIL_CLOSED: NETWORK_QUARANTINED"),
+        "erro inesperado após reinício sob quarentena: {}",
+        err_after_restart.message()
+    );
+
+    // 3. Validação temporal e monotônica no nó reiniciado:
+    //    (a) ordem já expirada é rejeitada fail-closed;
+    let mut expired_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-restart-expired-002".into(),
+        issuer_hub_id: "hub-coord-sa".into(),
+        region_id: "sa-east-1".into(),
+        reason: "expired_order_attempt".into(),
+        coherence_score_e6: 970_000,
+        threshold_e6: 850_000,
+        issued_at_unix: now - 7_200,
+        expires_at_unix: now - 60,
+        ood_hold_state: OodHoldState::Quarantined as i32,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut expired_order, &hub_key);
+    let expired_err = FederationQuarantineServiceClient::new(ch_2.clone())
+        .propagate_quarantine(expired_order)
+        .await
+        .unwrap_err();
+    assert_eq!(expired_err.code(), tonic::Code::FailedPrecondition);
+
+    //    (b) ordem regressiva (expires_at_unix menor que a ordem ativa) é rejeitada fail-closed.
+    let mut regressed_order = NetworkQuarantineOrder {
+        protocol_version: PROTOCOL_VERSION.into(),
+        order_id: "q-restart-regressed-003".into(),
+        issuer_hub_id: "hub-coord-sa".into(),
+        region_id: "sa-east-1".into(),
+        reason: "shorten_quarantine_attempt".into(),
+        coherence_score_e6: 970_000,
+        threshold_e6: 850_000,
+        issued_at_unix: now + 10,
+        expires_at_unix: now + 600,
+        ood_hold_state: OodHoldState::Quarantined as i32,
+        ..Default::default()
+    };
+    sign_quarantine_order(&mut regressed_order, &hub_key);
+    let regressed_err = FederationQuarantineServiceClient::new(ch_2.clone())
+        .propagate_quarantine(regressed_order)
+        .await
+        .unwrap_err();
+    assert_eq!(regressed_err.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(
+        restarted_q.active_order().map(|o| o.order_id),
+        Some("q-restart-persist-001".to_string()),
+        "ordem regressiva não pode sobrescrever a quarentena ativa"
+    );
+
+    let _ = shutdown_tx_2.send(());
+    drop(ch_2);
+    drop(cog_client_2);
+    server_2.await.unwrap();
+
+    // 4. Integridade contínua da cadeia BLAKE3 + Ed25519 através do reinício.
+    let all_records = read_correlated_audit_log(&audit_path).unwrap();
+    assert_eq!(all_records.len(), 3);
+    assert_eq!(all_records[0].stage, "proposal_emitted");
+    assert_eq!(all_records[1].stage, "quarantine_applied");
+    assert_eq!(all_records[2].stage, "rejected_quarantined");
+    let mut expected_prev = vec![0u8; 32];
+    let mut prev_clock = 0u64;
+    for rec in &all_records {
+        assert_eq!(rec.prev_hash, expected_prev);
+        assert!(rec.logical_clock > prev_clock);
+        let digest = verify_correlated_audit_record(rec, &cog_key.verifying_key()).unwrap();
+        expected_prev = digest.to_vec();
+        prev_clock = rec.logical_clock;
+    }
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

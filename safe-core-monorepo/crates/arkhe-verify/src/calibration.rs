@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Decisão calibrada: output com probabilidade e incerteza.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CalibratedDecision {
     /// Probabilidade da decisão (0.0 a 1.0).
     pub probability: f64,
@@ -17,6 +18,7 @@ pub struct CalibratedDecision {
 
 /// Metadados de calibração para auditoria.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CalibrationMetadata {
     /// Método de calibração (ex: "RLCD", "temperature_scaling").
     pub method: String,
@@ -30,6 +32,7 @@ pub struct CalibrationMetadata {
 
 /// Tipo de avaliação da calibração.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum EvaluationType {
     /// Avaliado pelo fornecedor (vendor-tested).
     VendorTested,
