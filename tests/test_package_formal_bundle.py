@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import sys
 import tarfile
 import tempfile
@@ -10,7 +12,13 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_PATH = REPO_ROOT / "tools" / "scripts" / "package_formal_bundle.py"
+SCRIPTS_DIR = REPO_ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from strict_json_f01 import StrictJsonError  # noqa: E402
+
+SCRIPT_PATH = SCRIPTS_DIR / "package_formal_bundle.py"
 
 
 def _load_module():
@@ -78,6 +86,29 @@ class PackageFormalBundleTests(unittest.TestCase):
                 packager.verify_bundle(tampered)
 
     def test_verify_bundle_rejects_duplicate_keys_nfc_and_nan(self) -> None:
+        """Rejeita fail-closed chaves duplicadas, colisão NFC e NaN/Infinity no bundle (F0.1)."""
+
+        def _inject_before_closing_brace(raw_json: str, fragment: str) -> str:
+            idx = raw_json.rfind("}")
+            self.assertNotEqual(idx, -1)
+            return f"{raw_json[:idx]}, {fragment}{raw_json[idx:]}"
+
+        def _rewrite_tarball(
+            src_tarball: Path,
+            dst_tarball: Path,
+            replacements: dict[str, bytes],
+        ) -> None:
+            with (
+                tarfile.open(src_tarball, "r:gz") as src,
+                tarfile.open(dst_tarball, "w:gz") as dst,
+            ):
+                for member in src.getmembers():
+                    extracted = src.extractfile(member)
+                    assert extracted is not None
+                    data = replacements.get(member.name, extracted.read())
+                    member.size = len(data)
+                    dst.addfile(member, packager.io.BytesIO(data))
+
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             out = packager.build_bundle(
@@ -87,111 +118,58 @@ class PackageFormalBundleTests(unittest.TestCase):
                 source_rev="0" * 40,
             )
             tarball = Path(out["tarball_path"])
+            with tarfile.open(tarball, "r:gz") as tf:
+                orig_manifest = tf.extractfile("manifest.json").read().decode("utf-8")
+                orig_vectors = tf.extractfile("agi_kernel_vectors.json").read().decode("utf-8")
 
-            def _rewrite_tarball(
-                dest: Path,
-                *,
-                manifest_mutator=None,
-                vectors_mutator=None,
-            ) -> None:
-                members: dict[str, bytes] = {}
-                with tarfile.open(tarball, "r:gz") as src:
-                    for member in src.getmembers():
-                        fobj = src.extractfile(member)
-                        assert fobj is not None
-                        members[member.name] = fobj.read()
-
-                if vectors_mutator is not None:
-                    orig_vectors = members["agi_kernel_vectors.json"]
-                    new_vectors = vectors_mutator(orig_vectors)
-                    self.assertNotEqual(new_vectors, orig_vectors)
-                    members["agi_kernel_vectors.json"] = new_vectors
-                    old_sha = packager._sha256_bytes(orig_vectors)
-                    new_sha = packager._sha256_bytes(new_vectors)
-                    members["manifest.json"] = members["manifest.json"].replace(
-                        old_sha.encode("utf-8"), new_sha.encode("utf-8")
+            manifest_cases = (
+                ("duplicate_key", '"version": "v2.0.0"', "duplicada"),
+                ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2', "NFC"),
+                ("nan_constant", '"nan_probe": NaN', "constante JSON"),
+                ("infinity_constant", '"inf_probe": Infinity', "constante JSON"),
+                ("neg_infinity_constant", '"neg_inf_probe": -Infinity', "constante JSON"),
+            )
+            for case_name, fragment, pattern in manifest_cases:
+                with self.subTest(target="manifest.json", case=case_name):
+                    mutated_tar = tmp / f"manifest_{case_name}.tar.gz"
+                    mutated_manifest = _inject_before_closing_brace(orig_manifest, fragment).encode(
+                        "utf-8"
                     )
+                    _rewrite_tarball(tarball, mutated_tar, {"manifest.json": mutated_manifest})
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
+                        packager.verify_bundle(mutated_tar)
 
-                if manifest_mutator is not None:
-                    orig_manifest = members["manifest.json"]
-                    new_manifest = manifest_mutator(orig_manifest)
-                    self.assertNotEqual(new_manifest, orig_manifest)
-                    members["manifest.json"] = new_manifest
-
-                with tarfile.open(dest, "w:gz") as dst:
-                    for name, payload in sorted(members.items()):
-                        info = tarfile.TarInfo(name=name)
-                        info.size = len(payload)
-                        dst.addfile(info, packager.io.BytesIO(payload))
-
-            # 1. Duplicate exact key in manifest.json
-            dup_manifest = tmp / "dup_manifest.tar.gz"
-            _rewrite_tarball(
-                dup_manifest,
-                manifest_mutator=lambda b: b.replace(
-                    b'"abi_version": 2,',
-                    b'"abi_version": 2,\n  "abi_version": 2,',
-                    1,
-                ),
+            vectors_cases = (
+                ("duplicate_key", '"schema_version": "arkhe-agi-kernel-vectors-v1"', "duplicada"),
+                ("nfc_collision", '"caf\\u00e9": 1, "cafe\\u0301": 2', "NFC"),
+                ("nan_constant", '"nan_probe": NaN', "constante JSON"),
+                ("infinity_constant", '"inf_probe": Infinity', "constante JSON"),
+                ("neg_infinity_constant", '"neg_inf_probe": -Infinity', "constante JSON"),
             )
-            with self.assertRaisesRegex(ValueError, "duplicada"):
-                packager.verify_bundle(dup_manifest)
-
-            # 2. Unicode NFC key collision in manifest.json
-            nfc_manifest = tmp / "nfc_manifest.tar.gz"
-            _rewrite_tarball(
-                nfc_manifest,
-                manifest_mutator=lambda b: b.replace(
-                    b'"abi_version": 2,',
-                    b'"abi_version": 2,\n  "caf\\u00e9": 1,\n  "cafe\\u0301": 2,',
-                    1,
-                ),
-            )
-            with self.assertRaisesRegex(ValueError, "NFC"):
-                packager.verify_bundle(nfc_manifest)
-
-            # 3. Non-standard NaN constant in manifest.json
-            nan_manifest = tmp / "nan_manifest.tar.gz"
-            _rewrite_tarball(
-                nan_manifest,
-                manifest_mutator=lambda b: b.replace(
-                    b'"abi_version": 2,',
-                    b'"abi_version": 2,\n  "drift_score": NaN,',
-                    1,
-                ),
-            )
-            with self.assertRaisesRegex(ValueError, "constante JSON"):
-                packager.verify_bundle(nan_manifest)
-
-            # 4. Duplicate key, NFC collision, and NaN in agi_kernel_vectors.json (with valid SHA-256)
-            for label, replacement, pattern in (
-                (
-                    "dup_vectors",
-                    b'"schema_version": "arkhe-agi-kernel-vectors-v1",\n  "schema_version": "arkhe-agi-kernel-vectors-v1",',
-                    "duplicada",
-                ),
-                (
-                    "nfc_vectors",
-                    b'"schema_version": "arkhe-agi-kernel-vectors-v1",\n  "caf\\u00e9": 1,\n  "cafe\\u0301": 2,',
-                    "NFC",
-                ),
-                (
-                    "nan_vectors",
-                    b'"schema_version": "arkhe-agi-kernel-vectors-v1",\n  "bad_float": NaN,',
-                    "constante JSON",
-                ),
-            ):
-                bad_vec_tarball = tmp / f"{label}.tar.gz"
-                _rewrite_tarball(
-                    bad_vec_tarball,
-                    vectors_mutator=lambda b, repl=replacement: b.replace(
-                        b'"schema_version": "arkhe-agi-kernel-vectors-v1",',
-                        repl,
-                        1,
-                    ),
-                )
-                with self.assertRaisesRegex(ValueError, pattern):
-                    packager.verify_bundle(bad_vec_tarball)
+            for case_name, fragment, pattern in vectors_cases:
+                with self.subTest(target="agi_kernel_vectors.json", case=case_name):
+                    mutated_tar = tmp / f"vectors_{case_name}.tar.gz"
+                    mutated_vectors = _inject_before_closing_brace(orig_vectors, fragment).encode(
+                        "utf-8"
+                    )
+                    manifest_obj = json.loads(orig_manifest)
+                    manifest_obj["files"]["agi_kernel_vectors.json"]["sha256"] = hashlib.sha256(
+                        mutated_vectors
+                    ).hexdigest()
+                    manifest_obj["files"]["agi_kernel_vectors.json"]["bytes"] = len(mutated_vectors)
+                    updated_manifest = (
+                        json.dumps(manifest_obj, indent=2, sort_keys=True) + "\n"
+                    ).encode("utf-8")
+                    _rewrite_tarball(
+                        tarball,
+                        mutated_tar,
+                        {
+                            "manifest.json": updated_manifest,
+                            "agi_kernel_vectors.json": mutated_vectors,
+                        },
+                    )
+                    with self.assertRaisesRegex(StrictJsonError, pattern):
+                        packager.verify_bundle(mutated_tar)
 
 
 if __name__ == "__main__":
