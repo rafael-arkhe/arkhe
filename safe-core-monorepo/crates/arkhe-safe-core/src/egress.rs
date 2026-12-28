@@ -9,6 +9,8 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+#[cfg(feature = "egress")]
+use std::time::Duration;
 
 #[cfg(feature = "egress")]
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -374,6 +376,37 @@ impl Resolve for SafeEgressResolver {
     }
 }
 
+/// Constrói um [`reqwest::ClientBuilder`] endurecido fail-closed para egresso HTTP
+/// no `safe-core-monorepo`.
+///
+/// Aplica de forma não-opcional em ponto único:
+/// - `.no_proxy()`: ignora variáveis de ambiente `HTTP_PROXY`, `HTTPS_PROXY` e
+///   `ALL_PROXY`, impedindo desvio de tráfego por proxy que contornaria o
+///   resolvedor DNS ou permitiria SSRF/exfiltração;
+/// - `.timeout(timeout)`: prazo total explícito por requisição;
+/// - `.redirect(reqwest::redirect::Policy::none())`: bloqueia redirecionamentos
+///   HTTP `3xx` automáticos;
+/// - `.dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(allow_loopback)))`:
+///   valida todos os endereços resolvidos contra faixas privadas RFC 1918, CGNAT,
+///   link-local, ULA, IPv4-mapped IPv6, NAT64, endpoints de metadados em nuvem e
+///   loopback (quando `allow_loopback == false`).
+///
+/// Os consumidores podem encadear opções adicionais compatíveis (como
+/// `.connect_timeout(...)`) antes de chamar `.build()`.
+#[cfg(feature = "egress")]
+pub fn hardened_http_client_builder(
+    timeout: Duration,
+    allow_loopback: bool,
+) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(Arc::new(SafeEgressResolver::with_allow_loopback(
+            allow_loopback,
+        )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,5 +566,90 @@ mod tests {
             .expect("IP público deve resolver")
             .collect();
         assert_eq!(resolved, vec!["93.184.216.34:0".parse().unwrap()]);
+    }
+
+    #[cfg(feature = "egress")]
+    #[tokio::test]
+    async fn hardened_http_client_builder_ignores_env_proxy_and_enforces_safe_egress() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+
+        impl ProxyEnvGuard {
+            fn set(proxy_url: &str) -> Self {
+                const KEYS: [&str; 6] = [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ];
+                let saved = KEYS
+                    .iter()
+                    .map(|&k| (k, std::env::var(k).ok()))
+                    .collect::<Vec<_>>();
+                for k in KEYS {
+                    std::env::set_var(k, proxy_url);
+                }
+                Self { saved }
+            }
+        }
+
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, val) in &self.saved {
+                    match val {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _env_lock = ENV_LOCK.lock().await;
+
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind proxy sentinela");
+        let proxy_addr = proxy_listener.local_addr().expect("local_addr");
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let proxy_hits_clone = Arc::clone(&proxy_hits);
+        let proxy_task = tokio::spawn(async move {
+            while let Ok((socket, _)) = proxy_listener.accept().await {
+                proxy_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let _ = socket.writable().await;
+                let _ = socket.try_write(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nproxy-bypass!",
+                );
+            }
+        });
+
+        let _env_guard = ProxyEnvGuard::set(&format!("http://{proxy_addr}"));
+
+        // Cliente estrito (allow_loopback = false) deve ignorar HTTP_PROXY e
+        // bloquear resolução de `localhost` via SafeEgressResolver.
+        let strict_client = hardened_http_client_builder(Duration::from_secs(2), false)
+            .build()
+            .expect("hardened_http_client_builder deve construir cliente válido");
+        let err = strict_client
+            .get(format!("http://localhost:{}/secret", proxy_addr.port()))
+            .send()
+            .await;
+        assert!(
+            err.is_err(),
+            "cliente endurecido deve ignorar HTTP_PROXY e bloquear egresso para localhost"
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "nenhuma requisição deve ser roteada ao proxy de ambiente quando .no_proxy() está ativo"
+        );
+
+        proxy_task.abort();
     }
 }
