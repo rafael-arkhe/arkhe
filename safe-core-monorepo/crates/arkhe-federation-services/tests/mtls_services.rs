@@ -4903,3 +4903,315 @@ async fn test_l10_quarantine_rehydrates_from_audit_log_on_restart() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[tokio::test]
+async fn commit_verdict_and_propose_verdict_fail_closed_on_poisoned_verifier_locks() {
+    let pki = TestPki::new();
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[141u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[142u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[143u8; 32]);
+
+    let intent_clock = LogicalClock {
+        lamport: 1,
+        vector: vec![VectorClockEntry {
+            node_id: "gateway".into(),
+            counter: 1,
+        }],
+    };
+    let mut intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![0x41; 32],
+        parameters_digest: vec![0x42; 32],
+        context_refs: vec![],
+        request_identity: vec![0x43; 32],
+        claimed_created_at: 1_735_000_000,
+        prompt: "Validar falha fechada para locks envenenados no verificador.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        logical_clock: Some(intent_clock.clone()),
+        phi_c: None,
+        declared_effect: None,
+    };
+    let intent_digest = sign_work_intent(&mut intent, &gateway_key);
+
+    let proposal_clock = advance_logical_clock(None, Some(&intent_clock), "cognition");
+    let mut proposal = CognitiveProposal {
+        protocol_version: PROTOCOL_VERSION.into(),
+        proposal_id: "prop-poisoned-locks".into(),
+        intent_digest: intent_digest.to_vec(),
+        plan_steps: vec!["step-1".into()],
+        proposed_output: "ok".into(),
+        output_digest: blake3::hash(b"ok").as_bytes().to_vec(),
+        safety_e6: 920_000,
+        utility_e6: 860_000,
+        capability_e6: 500_000,
+        confidence_bps: 9_100,
+        model_id: "arkhe-agi/sentence-planner-v1".into(),
+        created_at_unix: 1_735_000_001,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+        goal_drift_e6: Some(10_000),
+        preference_consistency_e6: Some(920_000),
+        meta_train_loss_e6: Some(100_000),
+        meta_eval_loss_e6: Some(140_000),
+        causal_intervention_error_e6: Some(10_000),
+        logical_clock: Some(proposal_clock.clone()),
+        ..Default::default()
+    };
+    let proposal_digest = sign_proposal(&mut proposal, &cog_key);
+    let coordinator_clock =
+        advance_logical_clock(None, Some(&proposal_clock), "runtime-coordinator");
+
+    // 1. Cenário `prepared_rounds` envenenado: `max_prepared_rounds`, `propose_verdict` e `commit_verdict` falham fechado.
+    let (shutdown_tx_1, shutdown_rx_1) = tokio::sync::oneshot::channel::<()>();
+    let listener_1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_1 = listener_1.local_addr().unwrap();
+    let ver_svc_1 = Arc::new(
+        FormalVerificationGrpcService::new(
+            ver_key.clone(),
+            gateway_key.verifying_key(),
+            cog_key.verifying_key(),
+            vec!["runtime.arkhe.local".into()],
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        )
+        .with_max_prepared_rounds(8),
+    );
+    assert_eq!(ver_svc_1.max_prepared_rounds(), 8);
+
+    let tls_1 = ver_tls.server_tls_config();
+    let svc_1_handle = Arc::clone(&ver_svc_1);
+    let server_1 = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(tls_1)
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::from_arc(svc_1_handle))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener_1), async {
+                let _ = shutdown_rx_1.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let ch_1 = connect_mtls_channel(
+        &format!("https://{addr_1}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut client_1 = FormalVerificationServiceClient::new(ch_1);
+
+    // Prepara rodada 1 com o verificador saudável para obter um PrepareVote assinado válido.
+    let vote_1 = client_1
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .expect("propose_verdict saudável deve emitir PrepareVote")
+        .into_inner()
+        .vote
+        .expect("PrepareVote presente");
+    verify_prepare_vote(&vote_1, &ver_key.verifying_key()).unwrap();
+
+    // Envenena o mutex `prepared_rounds` após a preparação da rodada 1.
+    ver_svc_1.poison_prepared_rounds_lock_for_test();
+    assert_eq!(
+        ver_svc_1.max_prepared_rounds(),
+        0,
+        "max_prepared_rounds deve retornar 0 quando prepared_rounds está envenenado"
+    );
+
+    let propose_poisoned_rounds_err = client_1
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .expect_err("propose_verdict deve falhar fechado quando prepared_rounds está envenenado");
+    assert_eq!(propose_poisoned_rounds_err.code(), tonic::Code::Internal);
+    assert_eq!(
+        propose_poisoned_rounds_err.message(),
+        "FAIL_CLOSED: verifier prepared_rounds lock poisoned"
+    );
+
+    let commit_clock_1 = advance_logical_clock(
+        vote_1.logical_clock.as_ref(),
+        Some(&coordinator_clock),
+        "commit",
+    );
+    let mut cert_1 = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock_1),
+        votes: vec![vote_1],
+        canonical_digest: vec![],
+        workload_identity: Some(WorkloadIdentityBinding {
+            workload_id: "arkhe-verifier:test-poisoned-rounds".into(),
+            binary_sha256: vec![0x11; 32],
+            trusted_base_manifest_digest: vec![0x22; 32],
+            compiler_version: "rustc-1.100.1".into(),
+        }),
+    };
+    cert_1.canonical_digest = canonical_commit_certificate_digest(&cert_1).to_vec();
+
+    let commit_poisoned_rounds_err = client_1
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_1),
+        })
+        .await
+        .expect_err("commit_verdict deve falhar fechado quando prepared_rounds está envenenado");
+    assert_eq!(commit_poisoned_rounds_err.code(), tonic::Code::Internal);
+    assert_eq!(
+        commit_poisoned_rounds_err.message(),
+        "FAIL_CLOSED: verifier prepared_rounds lock poisoned"
+    );
+
+    let _ = shutdown_tx_1.send(());
+    drop(client_1);
+    server_1.await.unwrap();
+
+    // 2. Cenário `local_clock` envenenado: `verify_proposal`, `propose_verdict` e `commit_verdict` falham fechado.
+    let (shutdown_tx_2, shutdown_rx_2) = tokio::sync::oneshot::channel::<()>();
+    let listener_2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_2 = listener_2.local_addr().unwrap();
+    let ver_svc_2 = Arc::new(FormalVerificationGrpcService::new(
+        ver_key.clone(),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    ));
+
+    let tls_2 = ver_tls.server_tls_config();
+    let svc_2_handle = Arc::clone(&ver_svc_2);
+    let server_2 = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(tls_2)
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::from_arc(svc_2_handle))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener_2), async {
+                let _ = shutdown_rx_2.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let ch_2 = connect_mtls_channel(
+        &format!("https://{addr_2}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut client_2 = FormalVerificationServiceClient::new(ch_2);
+
+    // Prepara rodada 1 com o verificador saudável antes de envenenar `local_clock`.
+    let vote_2 = client_2
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .expect("propose_verdict saudável deve emitir PrepareVote antes do envenenamento")
+        .into_inner()
+        .vote
+        .expect("PrepareVote presente");
+    verify_prepare_vote(&vote_2, &ver_key.verifying_key()).unwrap();
+
+    ver_svc_2.poison_local_clock_lock_for_test();
+
+    let verify_poisoned_clock_err = client_2
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+        })
+        .await
+        .expect_err("verify_proposal deve falhar fechado quando local_clock está envenenado");
+    assert_eq!(verify_poisoned_clock_err.code(), tonic::Code::Internal);
+    assert_eq!(
+        verify_poisoned_clock_err.message(),
+        "FAIL_CLOSED: verifier local_clock lock poisoned"
+    );
+
+    let propose_poisoned_clock_err = client_2
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent),
+            proposal: Some(proposal),
+            coordinator_clock: Some(coordinator_clock.clone()),
+        })
+        .await
+        .expect_err("propose_verdict deve falhar fechado quando local_clock está envenenado");
+    assert_eq!(propose_poisoned_clock_err.code(), tonic::Code::Internal);
+    assert_eq!(
+        propose_poisoned_clock_err.message(),
+        "FAIL_CLOSED: verifier local_clock lock poisoned"
+    );
+
+    let commit_clock_2 = advance_logical_clock(
+        vote_2.logical_clock.as_ref(),
+        Some(&coordinator_clock),
+        "commit",
+    );
+    let mut cert_2 = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock_2),
+        votes: vec![vote_2],
+        canonical_digest: vec![],
+        workload_identity: Some(WorkloadIdentityBinding {
+            workload_id: "arkhe-verifier:test-poisoned-clock".into(),
+            binary_sha256: vec![0x33; 32],
+            trusted_base_manifest_digest: vec![0x44; 32],
+            compiler_version: "rustc-1.100.1".into(),
+        }),
+    };
+    cert_2.canonical_digest = canonical_commit_certificate_digest(&cert_2).to_vec();
+
+    let commit_poisoned_clock_err = client_2
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert_2),
+        })
+        .await
+        .expect_err("commit_verdict deve falhar fechado quando local_clock está envenenado");
+    assert_eq!(commit_poisoned_clock_err.code(), tonic::Code::Internal);
+    assert_eq!(
+        commit_poisoned_clock_err.message(),
+        "FAIL_CLOSED: verifier local_clock lock poisoned"
+    );
+
+    let _ = shutdown_tx_2.send(());
+    drop(client_2);
+    server_2.await.unwrap();
+}
