@@ -224,6 +224,7 @@ export const PT_BR: MessageCatalog = {
       gguf: 'Modelo GGUF — Arkhe',
       legacy: 'Atestação JSON legada — Arkhe',
       trustRoots: 'Raízes de Confiança — Arkhe',
+      usfStudio: 'USF P7 · Unified Studio — Arkhe',
       error: 'Erro inesperado — Arkhe',
     },
     shell: {
@@ -252,6 +253,11 @@ export const PT_BR: MessageCatalog = {
         navLabel: 'Atualizações',
         title: 'Atualizações',
         lede: 'Verifique se existem novas versões publicadas para o seu aplicativo desktop.',
+      },
+      usfStudio: {
+        navLabel: 'USF P7 Studio',
+        title: 'USF P7 · Unified Studio',
+        lede: 'Bancada de engenharia e governança normativa dos 25 laboratórios, hierarquia /usf/, mediação de política USF-FND-003, artefatos WORM e conformidade. Sem autoridade de segurança própria.',
       },
     },
     desktop: {

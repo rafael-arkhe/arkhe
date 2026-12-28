@@ -217,6 +217,7 @@ export interface MessageCatalog {
       readonly gguf: string;
       readonly legacy: string;
       readonly trustRoots: string;
+      readonly usfStudio: string;
       readonly error: string;
     };
     readonly shell: {
@@ -241,6 +242,11 @@ export interface MessageCatalog {
         readonly lede: string;
       };
       readonly updates: {
+        readonly navLabel: string;
+        readonly title: string;
+        readonly lede: string;
+      };
+      readonly usfStudio: {
         readonly navLabel: string;
         readonly title: string;
         readonly lede: string;

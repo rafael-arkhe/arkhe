@@ -278,7 +278,7 @@ describe('DesktopApp preregistration summary card', () => {
     await flushMicrotasks();
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.length).toBe(5);
+    expect(tabs.length).toBe(6);
 
     for (const tab of tabs) {
       const controlsId = tab.getAttribute('aria-controls');

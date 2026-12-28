@@ -491,7 +491,7 @@ describe('Onda 6 — Contrato EpistemicTauState em pt-BR e consumidores reais + 
     await flushMicrotasks();
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.length).toBe(4);
+    expect(tabs.length).toBe(5);
 
     for (const tab of tabs) {
       const controlsId = tab.getAttribute('aria-controls');
