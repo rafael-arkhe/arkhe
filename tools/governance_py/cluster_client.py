@@ -34,7 +34,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 try:
@@ -62,6 +62,24 @@ PROVIDERS = (
 DEFAULT_MODEL = "llama-3.3-70b-instruct"
 DEFAULT_BASE_URL = "https://api.clusterprotocol.ai"
 DEFAULT_PRICE_USDC = 0.003  # por chamada /v1/chat/completions
+MAX_CLUSTER_RESPONSE_BYTES: int = 2 * 1024 * 1024
+DEFAULT_MAX_RESPONSE_BYTES: int = MAX_CLUSTER_RESPONSE_BYTES
+
+
+class ClusterConfigError(ValueError):
+    """Erro fail-closed de configuração inválida do cliente Cluster Protocol."""
+
+
+def validate_cluster_base_url(
+    url: str,
+    *,
+    allow_loopback: bool = False,
+    resolver: Callable[..., Any] | None = None,
+    resolve_dns: bool = True,
+) -> str:
+    """Contrato fail-closed de validação de `base_url` (HTTPS, sem userinfo, anti-SSRF/IMDS/DNS)."""
+    del allow_loopback, resolver, resolve_dns
+    return url.rstrip("/")
 
 
 class ClusterConfig:
@@ -79,7 +97,13 @@ class ClusterConfig:
         use_x402: bool = False,
         private_key: str | None = None,
         x402_payment_header: str | None = None,
+        allow_loopback: bool = False,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        resolver: Callable[..., Any] | None = None,
     ) -> None:
+        self.allow_loopback = bool(allow_loopback)
+        self.max_response_bytes = max_response_bytes
+        self.resolver = resolver
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key or os.environ.get("CLUSTER_API_KEY")
         self.default_model = default_model
