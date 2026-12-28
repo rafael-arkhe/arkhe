@@ -621,6 +621,13 @@ mod tests {
         .to_string();
         assert!(serde_json::from_str::<ArkheMmrAt1Checkpoint>(&missing_digest_json).is_err());
 
+        // JSON com campo desconhecido deve falhar fechado na desserialização.
+        let mut extra_field_val = serde_json::to_value(&checkpoint).expect("checkpoint json");
+        extra_field_val["unexpected_field"] = serde_json::json!(true);
+        assert!(
+            serde_json::from_str::<ArkheMmrAt1Checkpoint>(&extra_field_val.to_string()).is_err()
+        );
+
         let empty = ArkheMmrAt1Checkpoint {
             leaf_count: 0,
             mmr_size: 0,

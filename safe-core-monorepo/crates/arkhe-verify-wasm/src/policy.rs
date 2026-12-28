@@ -98,4 +98,28 @@ mod tests {
 
         assert_eq!(evaluate_policy_bytes(b"not-json", ctx.as_bytes()), -1);
     }
+
+    #[test]
+    fn policy_rejects_unknown_fields_fail_closed() {
+        let valid_req = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500}"#;
+        let valid_ctx = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch_engaged":false}"#;
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), valid_ctx.as_bytes()),
+            1
+        );
+
+        let req_with_extra = r#"{"action":"transfer","resource":"vault/royalty/1","amount":500,"unexpected_field":true}"#;
+        assert!(serde_json::from_str::<PolicyRequest>(req_with_extra).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(req_with_extra.as_bytes(), valid_ctx.as_bytes()),
+            -1
+        );
+
+        let ctx_with_extra = r#"{"allowed_actions":["transfer"],"allowed_resource_prefixes":["vault/royalty/"],"max_amount":1000,"kill_switch_engaged":false,"unexpected_field":true}"#;
+        assert!(serde_json::from_str::<TrustedPolicyContext>(ctx_with_extra).is_err());
+        assert_eq!(
+            evaluate_policy_bytes(valid_req.as_bytes(), ctx_with_extra.as_bytes()),
+            -1
+        );
+    }
 }
