@@ -30,6 +30,13 @@ pub struct Voter {
     pub confidence: f64,
 }
 
+/// Razão mínima padrão de quórum para aprovação de uma proposta.
+pub const DEFAULT_MIN_QUORUM_RATIO: f64 = 0.5;
+
+fn default_min_quorum_ratio() -> f64 {
+    DEFAULT_MIN_QUORUM_RATIO
+}
+
 /// Matriz de reputação ⟨votante, proposta⟩ com esperança agregada.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReputationMatrix {
@@ -39,6 +46,15 @@ pub struct ReputationMatrix {
     pub support_scores: BTreeMap<String, f64>,
     /// Confiança total por proposta.
     pub total_confidence: BTreeMap<String, f64>,
+    /// Votos registrados por proposta: `proposal_id -> (voter_id -> support)`.
+    #[serde(default)]
+    pub votes_cast: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Peso reputacional total ponderado por confiança por proposta: `∑(rep_norm × conf)`.
+    #[serde(default)]
+    pub total_weighted_weight: BTreeMap<String, f64>,
+    /// Fração mínima de participação da mesa exigida para aprovar uma proposta.
+    #[serde(default = "default_min_quorum_ratio")]
+    pub min_quorum_ratio: f64,
 }
 
 impl Default for ReputationMatrix {
@@ -54,7 +70,16 @@ impl ReputationMatrix {
             proposals: Vec::new(),
             support_scores: BTreeMap::new(),
             total_confidence: BTreeMap::new(),
+            votes_cast: BTreeMap::new(),
+            total_weighted_weight: BTreeMap::new(),
+            min_quorum_ratio: DEFAULT_MIN_QUORUM_RATIO,
         }
+    }
+
+    /// Configura a fração mínima de quórum exigida em `[0.0, 1.0]`.
+    pub fn with_min_quorum_ratio(mut self, ratio: f64) -> Self {
+        self.min_quorum_ratio = ratio;
+        self
     }
 
     pub fn add_voter(&mut self, score: ReputationScore) {
@@ -137,10 +162,19 @@ pub struct GovernanceMatrix {
     pub table_live: bool,
 }
 
-#[derive(Debug, thiserror::Error, Clone)]
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum GovernanceError {
     #[error("proposta desconhecida: {0}")]
     UnknownProposal(String),
+    #[error("votante desconhecido: {0}")]
+    UnknownVoter(String),
+    #[error("voto duplicado do votante '{voter_id}' na proposta '{proposal_id}'")]
+    DuplicateVote {
+        proposal_id: String,
+        voter_id: String,
+    },
+    #[error("entrada de voto inválida: {0}")]
+    InvalidVoteInput(&'static str),
 }
 
 #[cfg(test)]

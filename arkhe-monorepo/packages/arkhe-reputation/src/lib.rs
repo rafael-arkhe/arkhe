@@ -7,6 +7,8 @@ pub mod certifier;
 pub mod governance;
 pub mod reputation;
 
-pub use certifier::{Certificate, Certifier, VerificationStatus};
-pub use governance::{GovernanceMatrix, Proposal, ReputationMatrix, Voter};
+pub use certifier::{Certificate, Certifier, VerificationStatus, MIN_CERTIFIER_REPUTATION};
+pub use governance::{
+    GovernanceError, GovernanceMatrix, Proposal, ReputationMatrix, Voter, DEFAULT_MIN_QUORUM_RATIO,
+};
 pub use reputation::{evaluate_node_reputation, ReputationScore, TOON_DECAY_DAYS};

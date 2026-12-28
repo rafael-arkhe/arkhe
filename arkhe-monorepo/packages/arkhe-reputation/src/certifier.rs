@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 use std::collections::BTreeSet;
 
+/// Reputação mínima exigida do emissor de um certificado (alinhada a `ReputationScore::is_trusted()`).
+pub const MIN_CERTIFIER_REPUTATION: f64 = 70.0;
+
 /// Status de verificação de um certificado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VerificationStatus {
     Verified,
     Tampered,
     Expired,
+    InsufficientReputation,
 }
 
 /// Certificado de um TOON.
