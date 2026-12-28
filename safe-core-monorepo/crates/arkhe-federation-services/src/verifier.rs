@@ -32,6 +32,7 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 #[cfg(any(test, feature = "test-constitutional-evaluator"))]
 use std::collections::BTreeSet;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
@@ -838,6 +839,11 @@ impl PreparedRoundCache {
     }
 }
 
+/// Mensagem canônica retornada em `O(1)` por todas as RPCs quando o verificador
+/// entra em quarentena interna após envenenamento de lock (*lock poison*).
+pub const VERIFIER_LATCHED_ERROR_MESSAGE: &str =
+    "FAIL_CLOSED: verifier instance latched after lock poison";
+
 /// Serviço gRPC isolado para verificação formal de propostas cognitivas.
 pub struct FormalVerificationGrpcService {
     signing_key: SigningKey,
@@ -849,6 +855,8 @@ pub struct FormalVerificationGrpcService {
     local_clock: Mutex<LogicalClock>,
     /// Rodadas preparadas aguardando confirmação *one-shot* em `commit_verdict` (cache limitado `O(C)`).
     prepared_rounds: Mutex<PreparedRoundCache>,
+    /// Latch fail-closed acionado em qualquer `PoisonError` de lock interno até reinício limpo.
+    verifier_corrupted: AtomicBool,
     runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
     quarantine_state: Option<Arc<crate::quarantine::L10QuarantineState>>,
     trusted_workloads: Option<Vec<WorkloadIdentityBinding>>,
@@ -887,6 +895,7 @@ impl FormalVerificationGrpcService {
                 vector: Vec::new(),
             }),
             prepared_rounds: Mutex::new(PreparedRoundCache::new(DEFAULT_MAX_PREPARED_ROUNDS)),
+            verifier_corrupted: AtomicBool::new(false),
             runtime_adapter: None,
             quarantine_state: None,
             trusted_workloads: None,
@@ -1015,6 +1024,43 @@ impl FormalVerificationGrpcService {
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
         self.signing_key.verifying_key()
+    }
+
+    /// Indica em `O(1)` se esta instância do verificador está travada em modo fail-closed
+    /// após detecção de `PoisonError` em lock interno.
+    #[must_use]
+    pub fn is_corrupted_latched(&self) -> bool {
+        self.verifier_corrupted.load(Ordering::Acquire)
+    }
+
+    /// Envenena propositalmente o mutex `prepared_rounds` em builds de teste para validar
+    /// o comportamento fail-closed e o acionamento do latch sob `PoisonError`.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub fn poison_prepared_rounds_for_test(&self) {
+        std::thread::scope(|scope| {
+            let _ = scope
+                .spawn(|| {
+                    if let Ok(_guard) = self.prepared_rounds.lock() {
+                        panic!("envenenamento intencional de prepared_rounds em teste");
+                    }
+                })
+                .join();
+        });
+    }
+
+    /// Envenena propositalmente o mutex `local_clock` em builds de teste para validar
+    /// o comportamento fail-closed e o acionamento do latch sob `PoisonError`.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+    pub fn poison_local_clock_for_test(&self) {
+        std::thread::scope(|scope| {
+            let _ = scope
+                .spawn(|| {
+                    if let Ok(_guard) = self.local_clock.lock() {
+                        panic!("envenenamento intencional de local_clock em teste");
+                    }
+                })
+                .join();
+        });
     }
 
     /// Avança o relógio lógico local de forma estritamente monotônica em relação a `incoming`.
