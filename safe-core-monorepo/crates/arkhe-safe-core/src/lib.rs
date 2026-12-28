@@ -24,7 +24,7 @@ pub use canonical_receipt::{
     SignedCanonicalReceipt, BASIS_POINTS_SCALE, MICRO_UNIT_SCALE,
 };
 #[cfg(feature = "egress")]
-pub use egress::hardened_http_client_builder;
+pub use egress::{hardened_http_client_builder, hardened_http_client_builder_with_timeout};
 pub use egress::{
     is_loopback_host, is_loopback_ip, is_metadata_hostname, validate_egress_host,
     validate_egress_host_with_loopback, validate_egress_ip, validate_egress_ip_with_loopback,
