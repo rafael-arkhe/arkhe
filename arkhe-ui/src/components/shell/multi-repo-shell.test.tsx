@@ -943,15 +943,25 @@ describe('arkhe-ui strict CSP and inline-script hygiene', () => {
     const indexHtml = readFileSync(resolve(uiRoot, 'index.html'), 'utf8');
     const viteConfigApp = readFileSync(resolve(uiRoot, 'vite.config.app.ts'), 'utf8');
 
-    // No inline <script> blocks in index.html
+    // No executable inline <script> blocks in index.html (static application/ld+json data block allowed)
     const scriptMatches = Array.from(indexHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi));
-    expect(scriptMatches.length).toBeGreaterThanOrEqual(2);
-    for (const [, attrs, body] of scriptMatches) {
-      expect(attrs, 'every <script> tag in index.html must use an external src').toMatch(
+    const executableScripts = scriptMatches.filter(
+      ([, attrs]) => !/\btype=["']application\/ld\+json["']/i.test(attrs),
+    );
+    const jsonLdScripts = scriptMatches.filter(([, attrs]) =>
+      /\btype=["']application\/ld\+json["']/i.test(attrs),
+    );
+    expect(executableScripts.length).toBeGreaterThanOrEqual(2);
+    for (const [, attrs, body] of executableScripts) {
+      expect(attrs, 'every executable <script> tag in index.html must use an external src').toMatch(
         /\bsrc=["'][^"']+["']/i,
       );
-      expect(body.trim(), 'index.html must not contain inline script bodies').toBe('');
+      expect(body.trim(), 'index.html must not contain inline executable script bodies').toBe('');
     }
+    expect(jsonLdScripts.length, 'index.html must include a static JSON-LD WebApplication block').toBe(1);
+    const jsonLdData = JSON.parse(jsonLdScripts[0][2].trim());
+    expect(jsonLdData['@context']).toBe('https://schema.org');
+    expect(jsonLdData['@type']).toBe('WebApplication');
     expect(indexHtml).toContain('src="/bootstrap-theme.js"');
     expect(existsSync(resolve(uiRoot, 'public/bootstrap-theme.js'))).toBe(true);
 

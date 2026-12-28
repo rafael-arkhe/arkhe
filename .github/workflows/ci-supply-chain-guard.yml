@@ -29,6 +29,18 @@ jobs:
     with:
       artifact_name: ci-supply-chain-report-arkhe
 
+  trivy-scan:
+    name: Trivy Secret Scan
+    uses: ./.github/workflows/reusable-trivy-scan.yml
+    with:
+      scan_type: fs
+      scan_ref: .
+      scanners: secret
+      severity: HIGH,CRITICAL
+      exit_code: "1"
+      skip_dirs: target,node_modules,.venv,venv,vendor,dist,site,docs,tests
+      format: table
+
   trivy-fs:
     name: "Trivy filesystem scan (fail-closed)"
     runs-on: ubuntu-latest

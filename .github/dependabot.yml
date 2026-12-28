@@ -4,7 +4,68 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
     groups:
       github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-weekly:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pip-weekly:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directories:
+      - "/arkhe-ui"
+      - "/i18n"
+      - "/arkhe-monorepo/bloco_470/onchain"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-weekly:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/.devcontainer"
+      - "/deploy/federation"
+      - "/arkhe-monorepo/bloco_517/tesouror"
+      - "/arkhe-monorepo/litho-verifier"
+      - "/arkhe-monorepo/manifold-8/dashboard"
+      - "/arkhe-monorepo/manifold-8/event-processor"
+      - "/arkhe-monorepo/manifold-8/simulators"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      docker-weekly:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/arkhe-monorepo/arkhe-lcs"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      gomod-weekly:
         patterns:
           - "*"

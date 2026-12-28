@@ -43,12 +43,21 @@ fn forty_node_network_finalises_by_constructive_majority() {
 
 #[test]
 fn persistent_store_roundtrip() {
-    use arkhe_timechain::utxo::FluxLedger;
+    use arkhe_timechain::utxo::{AmountUnits, FluxLedger, FluxUnits};
     let dir = std::env::temp_dir().join(format!("arkhe_store_{}", std::process::id()));
     let store = PersistentStore::open(&dir).unwrap();
 
     // Persist a UTXO-ledger history as a ledger-typed snapshot.
-    let ledger0 = FluxLedger::new();
+    let mut ledger0 = FluxLedger::new();
+    ledger0
+        .mint(
+            [7u8; 32],
+            0,
+            AmountUnits(500_000_000),
+            FluxUnits(1_000_000),
+            3,
+        )
+        .unwrap();
     let snap = Snapshot {
         height: 3,
         payload: ledger0.clone(),
@@ -56,9 +65,20 @@ fn persistent_store_roundtrip() {
     };
     store.save(&snap).unwrap();
 
+    let mut ledger1 = ledger0;
+    let txid = ledger1
+        .spend(
+            &[0],
+            &[
+                (AmountUnits(300_000_000), FluxUnits(600_000)),
+                (AmountUnits(200_000_000), FluxUnits(400_000)),
+            ],
+            4,
+        )
+        .unwrap();
     let snap2 = Snapshot {
         height: 4,
-        payload: ledger0,
+        payload: ledger1,
         written_at: 0.5,
     };
     store.save(&snap2).unwrap();
@@ -68,7 +88,13 @@ fn persistent_store_roundtrip() {
 
     let loaded: Snapshot<FluxLedger> = store.load(4).unwrap();
     assert_eq!(loaded.height, 4);
-    assert_eq!(loaded.payload.unspent_count(), 0);
+    assert_eq!(loaded.payload.unspent_count(), 2);
+    assert!(loaded.payload.utxos[0].spent);
+    assert_eq!(loaded.payload.utxos[1].txid, txid);
+    assert_eq!(loaded.payload.utxos[1].amount, AmountUnits(300_000_000));
+    assert_eq!(loaded.payload.utxos[1].flux, FluxUnits(600_000));
+    assert_eq!(loaded.payload.utxos[2].amount, AmountUnits(200_000_000));
+    assert_eq!(loaded.payload.utxos[2].flux, FluxUnits(400_000));
     assert!((loaded.written_at - 0.5).abs() < 1e-9);
 
     let _ = std::fs::remove_dir_all(&dir);
