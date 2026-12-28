@@ -1,0 +1,67 @@
+{
+  "schema_version": "usf-p7-contract/v1",
+  "spec_id": "USF-P7-UNIFIED-STUDIO",
+  "spec_version": "v0.2-draft",
+  "mode_query_param": "usf-studio",
+  "authority_banner": {
+    "security_authority_label": "Sem autoridade de segurança",
+    "policy_authority_id": "USF-FND-003",
+    "freeze_gate_status": "NOT_AUTHORIZED"
+  },
+  "fail_closed_policy": {
+    "ui_has_security_authority": false,
+    "allow_freeze_gate_override": false,
+    "require_independent_c5_verifier": true,
+    "epistemic_tau_when_not_authorized": "HOLD"
+  },
+  "views": [
+    "workspace",
+    "dependency-graph",
+    "execution-debugger",
+    "policy-mount",
+    "artifacts-worm",
+    "conformance",
+    "xcf-review",
+    "trust-identity",
+    "ipc-rpc"
+  ],
+  "catalog_invariants": {
+    "expected_lab_count": 25,
+    "expected_families": ["A", "B", "C", "D", "E", "F"],
+    "expected_isolation_dimensions": 13,
+    "expected_fs_conformance_tests": 14,
+    "expected_negative_vectors": 35,
+    "expected_xcf_findings": 9,
+    "expected_xcf_blockers": 4,
+    "expected_idempotency_stages": 8,
+    "require_acyclic_dependency_graph": true
+  },
+  "rpc_limits": {
+    "protocol": "USF-RPC/1",
+    "max_envelope_bytes": 1048576,
+    "max_payload_bytes": 786432,
+    "required_envelope_fields": [
+      "protocol",
+      "message_id",
+      "correlation_id",
+      "operation",
+      "sender_principal",
+      "target_service",
+      "policy_decision_id",
+      "timestamp",
+      "expires_at",
+      "nonce",
+      "idempotency_key",
+      "payload_digest"
+    ]
+  },
+  "signature_profile": {
+    "profile": "USF-HYBRID-SIG-01",
+    "algorithms": ["Ed25519", "ML-DSA-65"]
+  },
+  "audit_export": {
+    "bundle_schema": "USF-P7-AUDIT-BUNDLE-v1",
+    "xcf_schema": "USF-XCF-REVIEW-v0.1",
+    "conformance_suite_version": "USF-UCC-CONFORMANCE-TESTPLAN-v0.1"
+  }
+}

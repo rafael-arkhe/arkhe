@@ -250,6 +250,20 @@ export interface MessageCatalog {
         readonly navLabel: string;
         readonly title: string;
         readonly lede: string;
+        readonly authorityBarAriaLabel: string;
+        readonly viewsNavAriaLabel: string;
+        readonly exportAuditBundleButton: string;
+        readonly copyAuditBundleButton: string;
+        readonly downloadReportButton: string;
+        readonly copyReportButton: string;
+        readonly downloadXcfButton: string;
+        readonly copyLinkButton: string;
+        readonly openVerifierShortcut: string;
+        readonly openTrustRootsShortcut: string;
+        readonly docsLinkLabel: string;
+        readonly exportedAuditFeedback: string;
+        readonly copiedFeedback: string;
+        readonly copyFailedFeedback: string;
       };
     };
     readonly desktop: {

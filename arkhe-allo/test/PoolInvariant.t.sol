@@ -185,11 +185,11 @@ contract PoolInvariantTest {
         revertingRcpt.claimFrom(pool);
     }
 
-    /// Invariant: totalReserved returns to 0 after completion or cancellation of every strategy.
+    /// Invariant: strategy custody is flushed and totalReserved returns to 0 after completion or cancellation of every strategy.
     function testStrategiesReleaseAllReservesOnCompletionOrCancel() public {
         vm.deal(address(this), 1000 ether);
 
-        // 1. QuadraticFundingStrategy: zero-match completion releases full matchingPool.
+        // 1. QuadraticFundingStrategy: zero-match completion flushes JIT custody and leaves totalReserved == 0.
         uint256 oraclePk = 0xA11CE;
         AlloPool qfPool = new AlloPool(address(this));
         QuadraticFundingStrategy qf = new QuadraticFundingStrategy(address(qfPool), 1 days, vm.addr(oraclePk));
@@ -202,12 +202,15 @@ contract PoolInvariantTest {
         vm.deal(donor, 1 ether);
         vm.prank(donor);
         qf.contribute{value: 1 ether}(RCPT, deadline, abi.encodePacked(r, s, v));
-        require(qfPool.totalReserved() == 21 ether, "qf reserve mismatch");
+        require(address(qf).balance == 21 ether, "qf custody mismatch");
+        require(qfPool.totalReserved() == 0, "qf should use JIT custody");
         vm.warp(block.timestamp + 2 days);
         qf.calculateMatching();
+        require(address(qf).balance == 0, "qf custody not flushed after finalize");
         require(qfPool.totalReserved() == 0, "qf totalReserved != 0 after finalize");
+        require(qfPool.availableBalance() == 20 ether, "qf unallocated matching not available");
 
-        // 2. RetroFundingStrategy: finalize (with remainder) and cancelRound both clear totalReserved.
+        // 2. RetroFundingStrategy: finalize (with remainder) and cancelRound+reclaim clear custody and totalReserved.
         AlloPool retroFinPool = new AlloPool(address(this));
         RetroFundingStrategy retroFin = new RetroFundingStrategy(address(retroFinPool), 1 days, 1);
         retroFinPool.setStrategy(address(retroFin));
@@ -222,18 +225,22 @@ contract PoolInvariantTest {
         retroFin.submitScore(address(0xF2), 10);
         vm.prank(address(0xE1));
         retroFin.submitScore(address(0xF3), 10);
-        require(retroFinPool.totalReserved() == 10 ether, "retro fin reserve mismatch");
+        require(address(retroFin).balance == 10 ether, "retro fin custody mismatch");
 
         AlloPool retroCanPool = new AlloPool(address(this));
         RetroFundingStrategy retroCan = new RetroFundingStrategy(address(retroCanPool), 1 days, 2);
         retroCanPool.setStrategy(address(retroCan));
         retroCan.fund{value: 15 ether}();
-        require(retroCanPool.totalReserved() == 15 ether, "retro cancel reserve mismatch");
+        require(address(retroCan).balance == 15 ether, "retro cancel custody mismatch");
 
         vm.warp(retroFin.scoringDeadline() + 1);
         retroFin.finalize();
         retroCan.cancelRound();
+        retroCan.reclaimCancelledFunding(address(0x7EA5));
+        require(address(retroFin).balance == 0, "retro custody not flushed after finalize");
         require(retroFinPool.totalReserved() == 0, "retro totalReserved != 0 after finalize");
+        require(retroFinPool.availableBalance() == 1, "retro rounding remainder not available");
+        require(address(retroCan).balance == 0, "retro custody not reclaimed after cancel");
         require(retroCanPool.totalReserved() == 0, "retro totalReserved != 0 after cancel");
 
         // 3. FutarchyGovernor: YES and NO executions both clear totalReserved.

@@ -44,7 +44,7 @@ contract QuadraticFundingTest {
     }
 
     function _contribute(address from, address to, uint256 amt) internal {
-        uint256 deadline = block.timestamp + 1 hours;
+        uint256 deadline = qf.roundEnd();
         bytes memory sig = _signDonor(ORACLE_PK, from, deadline);
         vm.deal(from, from.balance + amt);
         vm.prank(from);
@@ -115,7 +115,7 @@ contract QuadraticFundingTest {
         _contribute(coDonorB, B, 1 ether);
 
         // Splitter sends 1 ETH to A across 100 calls of 0.01 ETH each.
-        uint256 deadline = block.timestamp + 1 hours;
+        uint256 deadline = qf.roundEnd();
         bytes memory splitterSig = _signDonor(ORACLE_PK, splitter, deadline);
         vm.deal(splitter, 1 ether);
         for (uint256 i = 0; i < 100; i++) {
@@ -152,7 +152,7 @@ contract QuadraticFundingTest {
         _contribute(address(0x104), A, 1 ether);
 
         address attacker = address(0xBAD1);
-        uint256 deadline = block.timestamp + 1 hours;
+        uint256 deadline = qf.roundEnd();
         bytes memory attackerSig = _signDonor(ORACLE_PK, attacker, deadline);
         vm.deal(attacker, 4 ether);
         for (uint256 i = 0; i < 100; i++) {
@@ -168,13 +168,14 @@ contract QuadraticFundingTest {
     }
 
     /// Unverified callers (empty signature, forged signature, or another donor's
-    /// signature) must revert before mutating state or depositing into the pool.
+    /// signature) must revert before mutating state or changing custody balances.
     function testUnverifiedCallerReverts() public {
         address attacker = address(0xBAD);
         address verified = address(0x101);
-        uint256 deadline = block.timestamp + 1 hours;
+        uint256 deadline = qf.roundEnd();
         vm.deal(attacker, 10 ether);
         uint256 poolBalBefore = address(pool).balance;
+        uint256 qfBalBefore = address(qf).balance;
 
         // 1. Empty signature reverts.
         vm.prank(attacker);
@@ -194,17 +195,18 @@ contract QuadraticFundingTest {
         vm.expectRevert(bytes("bad signature"));
         qf.contribute{value: 1 ether}(A, deadline, sigForVerified);
 
-        // State and pool balance remain completely untouched.
+        // State and custody balances remain completely untouched.
         (uint256 totA, uint256 sqrtA,,,) = qf.data(A);
         _req(totA == 0 && sqrtA == 0, "state mutated on failed auth");
         _req(qf.contributions(A, attacker) == 0, "contribution recorded on failed auth");
         _req(address(pool).balance == poolBalBefore, "pool balance changed on failed auth");
+        _req(address(qf).balance == qfBalBefore, "qf balance changed on failed auth");
     }
 
     /// Dust contributions below minContribution revert.
     function testBelowMinContributionReverts() public {
         address donor = address(0x401);
-        uint256 deadline = block.timestamp + 1 hours;
+        uint256 deadline = qf.roundEnd();
         bytes memory sig = _signDonor(ORACLE_PK, donor, deadline);
         vm.deal(donor, 1 ether);
 
@@ -218,7 +220,7 @@ contract QuadraticFundingTest {
         uint256 newOraclePk = 0xCAFE;
         address newOracle = vm.addr(newOraclePk);
         address donor = address(0x501);
-        uint256 deadline = block.timestamp + 1 hours;
+        uint256 deadline = qf.roundEnd();
         vm.deal(donor, 2 ether);
 
         bytes memory oldSig = _signDonor(ORACLE_PK, donor, deadline);
@@ -253,59 +255,52 @@ contract QuadraticFundingTest {
         qf.contribute{value: 1 ether}(A, deadline, sig);
     }
 
-    /// Guardrail #1 consumer test: active round matching + contributions are reserved against
-    /// sweepAvailable(), rounding dust is released on finalize, and post-finalize fundMatching reverts.
+    /// Guardrail #1 consumer test: JIT custody blocks AlloPool.sweepAvailable from draining
+    /// an active QF round, expired donor attestations revert, and post-finalize fundMatching reverts.
     function testSweepCannotDrainActiveRoundAndPostFinalizeFundReverts() public {
         address treasury = address(0x7EA5);
+        address donor1 = address(0x601);
+        address donor2 = address(0x602);
 
-        // Matching pool (100 ETH) is already reserved after setUp().
-        _req(pool.totalReserved() == 100 ether, "matching pool not reserved");
-        _req(pool.availableBalance() == 0, "matching pool leaked to available");
+        // Matching pool is held in local JIT custody, not in AlloPool.
+        _req(address(qf).balance == 100 ether, "matching pool not held in QF custody");
+        _req(pool.availableBalance() == 0, "matching pool leaked to AlloPool");
+
+        // Expired donor attestation must revert even while the round is active.
+        uint256 expiredDeadline = block.timestamp - 1;
+        bytes memory expiredSig = _signDonor(ORACLE_PK, donor1, expiredDeadline);
+        vm.deal(donor1, 2 ether);
+        vm.prank(donor1);
+        vm.expectRevert(bytes("expired"));
+        qf.contribute{value: 1 ether}(A, expiredDeadline, expiredSig);
+
+        // Valid contributions also stay in local JIT custody.
+        _contribute(donor1, A, 1 ether);
+        _contribute(donor2, A, 1 ether);
+        _req(address(qf).balance == 102 ether, "contributions not held in QF custody");
+        _req(pool.availableBalance() == 0, "contributions leaked to AlloPool");
+
+        // Pool admin cannot drain active round via sweepAvailable.
         vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, 1);
+        pool.sweepAvailable(treasury, 1 ether);
 
-        // Contributions are also reserved immediately on deposit.
-        // 3 equal-score recipients with 100 ETH matching leave 1 wei rounding remainder.
-        address c = address(0xC0C);
-        qf.registerRecipient(c);
-        _contribute(address(0x701), A, 1 ether);
-        _contribute(address(0x702), A, 1 ether);
-        _contribute(address(0x703), B, 1 ether);
-        _contribute(address(0x704), B, 1 ether);
-        _contribute(address(0x705), c, 1 ether);
-        _contribute(address(0x706), c, 1 ether);
+        // Unrelated direct deposit to AlloPool can be swept without touching QF custody.
+        pool.deposit{value: 5 ether}();
+        pool.sweepAvailable(treasury, 5 ether);
+        _req(treasury.balance == 5 ether, "unrelated pool sweep failed");
+        _req(address(qf).balance == 102 ether, "QF custody touched by pool sweep");
 
-        _req(pool.totalReserved() == 106 ether, "contributions not reserved");
-        _req(pool.availableBalance() == 0, "contributions leaked to available");
-        vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, 1);
-
-        // Finalize allocates contributions + matching and releases rounding dust (1 wei).
-        vm.warp(block.timestamp + 2 days);
+        // Finalizing forwards all held ETH JIT to AlloPool and allocates matching + contributions.
+        vm.warp(qf.roundEnd() + 1);
         qf.calculateMatching();
+        _req(address(qf).balance == 0, "QF custody not flushed JIT on finalize");
 
-        _req(pool.totalReserved() == 0, "reserve not cleared on finalize");
-        uint256 dust = 100 ether - (qf.matchingOf(A) + qf.matchingOf(B) + qf.matchingOf(c));
-        _req(dust == 1, "expected 1 wei rounding dust");
-        _req(pool.availableBalance() == dust, "rounding dust not released");
-
-        // Admin can sweep only the unallocated dust, not recipient allocations.
-        vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, dust + 1);
-        pool.sweepAvailable(treasury, dust);
-        _req(treasury.balance == dust, "dust sweep failed");
-
-        // Post-finalize fundMatching must revert fail-closed.
+        // Post-finalization fundMatching must revert so ETH cannot be stranded.
         vm.expectRevert(bytes("finalized"));
         qf.fundMatching{value: 1 ether}();
 
-        // All recipients still receive their full contributions + matching.
+        // Recipient receives full contributions + matching pool.
         qf.distribute(A);
-        qf.distribute(B);
-        qf.distribute(c);
-        _req(A.balance == 2 ether + qf.matchingOf(A), "A payout wrong");
-        _req(B.balance == 2 ether + qf.matchingOf(B), "B payout wrong");
-        _req(c.balance == 2 ether + qf.matchingOf(c), "C payout wrong");
-        _req(address(pool).balance == 0, "pool should be empty after distribution");
+        _req(A.balance == 102 ether, "recipient payout compromised");
     }
 }

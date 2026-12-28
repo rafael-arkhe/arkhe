@@ -103,35 +103,62 @@ contract FutarchyGovernorTest {
         _req(address(fut).balance == fut.collateralOf(M), "market collateral drift");
     }
 
-    /// Guardrail #1 consumer test: propose() reserves pool budget against sweepAvailable() and
-    /// concurrent over-commitment; execute() on NO releases the reservation back to availableBalance().
-    function testProposeReservesBudgetAndNoOutcomeReleasesIt() public {
+    /// PROTEÇÃO CONTRA DUST: compras abaixo de `minTradeAmount` (ex.: 1 wei) revertem
+    /// e não conseguem capturar o TWAP para liberar fundos do `FutarchyGovernor`.
+    function testDustBuyRevertsBelowMinTradeAmount() public {
+        address attacker = address(0xBAD1);
+        uint256 minAmt = fut.minTradeAmount();
+        _req(minAmt == 0.01 ether, "unexpected minTradeAmount");
+
+        // Compra de 1 wei em YES deve reverter.
+        vm.deal(attacker, minAmt);
+        vm.prank(attacker);
+        vm.expectRevert(bytes("below min trade"));
+        fut.buy{value: 1}(M, true, 1, 0, block.timestamp + 1 hours);
+
+        // Compra de minTradeAmount - 1 também deve reverter.
+        vm.prank(attacker);
+        vm.expectRevert(bytes("below min trade"));
+        fut.buy{value: minAmt - 1}(M, true, minAmt - 1, 0, block.timestamp + 1 hours);
+
+        // Sem compras válidas, o mercado resolve para NO após a janela de graça e o cofre permanece intacto.
+        vm.warp(block.timestamp + 1 days + fut.RESOLVE_GRACE_PERIOD());
+        vm.prank(attacker);
+        fut.resolve(M);
+        gov.execute(M);
+        _req(BEN.balance == 0, "beneficiary must not be funded after rejected dust buys");
+        _req(pool.availableBalance() == 50 ether, "pool must remain untouched");
+    }
+
+    /// Guardrail #1 consumer test: propose reserves pool budget against sweepAvailable and
+    /// concurrent over-commitment, and NO verdict releases the reservation back to availableBalance.
+    function testProposeReservesBudgetAgainstSweepAndOvercommit() public {
         address treasury = address(0x7EA5);
-        bytes32 m2 = keccak256("concurrent-proposal");
+        bytes32 m2 = keccak256("second-proposal");
 
-        // Proposal M (50 ETH) reserved the entire 50 ETH pool in setUp().
+        // setUp already proposed M for 50 ether against a 50 ether pool.
         _req(pool.totalReserved() == 50 ether, "proposal budget not reserved");
-        _req(pool.availableBalance() == 0, "reserved budget leaked to available");
+        _req(pool.availableBalance() == 0, "reserved budget leaked into availableBalance");
 
-        // Admin cannot sweep reserved funds while proposal is pending.
+        // Pool admin cannot sweep reserved funds while proposal is pending.
         vm.expectRevert(bytes("insufficient available"));
-        pool.sweepAvailable(treasury, 1);
+        pool.sweepAvailable(treasury, 1 ether);
 
-        // Concurrent proposal whose sum exceeds pool balance reverts immediately (fail-closed).
+        // A concurrent proposal cannot over-commit the pool beyond availableBalance.
         vm.expectRevert(bytes("insufficient available"));
-        gov.propose(m2, BEN, 1);
+        gov.propose(m2, BEN, 1 ether);
 
-        // Resolve M as NO -> execute() releases the 50 ETH reservation.
-        _buy(address(0x79), false, 10 ether);
+        // Resolving NO releases the reservation back into availableBalance.
+        _buy(address(0x78), false, 10 ether);
         vm.warp(block.timestamp + 2 days);
         fut.resolve(M);
         gov.execute(M);
 
-        _req(pool.totalReserved() == 0, "NO outcome did not release reserve");
+        _req(pool.totalReserved() == 0, "reservation not released on NO");
         _req(pool.availableBalance() == 50 ether, "availableBalance not restored on NO");
 
-        // Released capital can now be swept by admin.
+        // Released funds can now be swept or committed to a new proposal.
         pool.sweepAvailable(treasury, 50 ether);
-        _req(treasury.balance == 50 ether, "treasury sweep after NO failed");
+        _req(treasury.balance == 50 ether, "released budget not sweepable");
     }
 }
