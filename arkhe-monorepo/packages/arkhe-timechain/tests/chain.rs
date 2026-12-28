@@ -119,6 +119,126 @@ fn utxo_rejects_duplicate_input_and_overflow() {
     assert_eq!(ledger.unspent_count(), 2);
 }
 
+#[test]
+fn utxo_txid_distinguishes_high_height_and_outputs() {
+    let base_txid = [13u8; 32];
+
+    // Heights differing by 256 (same low byte) must yield distinct txids.
+    let mut ledger_h1 = FluxLedger::new();
+    ledger_h1
+        .mint(
+            base_txid,
+            1,
+            AmountUnits(100_000_000),
+            FluxUnits(250_000),
+            0,
+        )
+        .unwrap();
+    let txid_h1 = ledger_h1
+        .spend(&[0], &[(AmountUnits(100_000_000), FluxUnits(250_000))], 1)
+        .unwrap();
+
+    let mut ledger_h257 = FluxLedger::new();
+    ledger_h257
+        .mint(
+            base_txid,
+            1,
+            AmountUnits(100_000_000),
+            FluxUnits(250_000),
+            0,
+        )
+        .unwrap();
+    let txid_h257 = ledger_h257
+        .spend(&[0], &[(AmountUnits(100_000_000), FluxUnits(250_000))], 257)
+        .unwrap();
+    assert_ne!(txid_h1, txid_h257);
+
+    // Input out_index values differing by 256 (same low byte) must yield distinct txids.
+    let mut ledger_out257 = FluxLedger::new();
+    ledger_out257
+        .mint(
+            base_txid,
+            257,
+            AmountUnits(100_000_000),
+            FluxUnits(250_000),
+            0,
+        )
+        .unwrap();
+    let txid_out257 = ledger_out257
+        .spend(&[0], &[(AmountUnits(100_000_000), FluxUnits(250_000))], 1)
+        .unwrap();
+    assert_ne!(txid_h1, txid_out257);
+
+    // Distinct output splits conserving the same totals at the same height must yield distinct txids.
+    let mut ledger_split_a = FluxLedger::new();
+    ledger_split_a
+        .mint(
+            base_txid,
+            1,
+            AmountUnits(100_000_000),
+            FluxUnits(250_000),
+            0,
+        )
+        .unwrap();
+    let txid_split_a = ledger_split_a
+        .spend(
+            &[0],
+            &[
+                (AmountUnits(60_000_000), FluxUnits(150_000)),
+                (AmountUnits(40_000_000), FluxUnits(100_000)),
+            ],
+            5,
+        )
+        .unwrap();
+
+    let mut ledger_split_b = FluxLedger::new();
+    ledger_split_b
+        .mint(
+            base_txid,
+            1,
+            AmountUnits(100_000_000),
+            FluxUnits(250_000),
+            0,
+        )
+        .unwrap();
+    let txid_split_b = ledger_split_b
+        .spend(
+            &[0],
+            &[
+                (AmountUnits(50_000_000), FluxUnits(125_000)),
+                (AmountUnits(50_000_000), FluxUnits(125_000)),
+            ],
+            5,
+        )
+        .unwrap();
+    assert_ne!(txid_split_a, txid_split_b);
+}
+
+#[test]
+fn utxo_rejects_deserialized_zero_input_fail_closed() {
+    use arkhe_timechain::utxo::Utxo;
+
+    let mut ledger = FluxLedger::new();
+    ledger
+        .mint([14u8; 32], 0, AmountUnits(100), FluxUnits(10), 0)
+        .unwrap();
+    // Simulate a corrupted/deserialized ledger containing a zero-amount tube.
+    ledger.utxos.push(Utxo {
+        txid: [14u8; 32],
+        out_index: 1,
+        height: 0,
+        amount: AmountUnits::ZERO,
+        flux: FluxUnits(10),
+        spent: false,
+    });
+    assert_eq!(
+        ledger.spend(&[0, 1], &[(AmountUnits(100), FluxUnits(20))], 1),
+        Err(UtxoError::ZeroOutput)
+    );
+    assert!(!ledger.utxos[0].spent);
+    assert!(!ledger.utxos[1].spent);
+}
+
 #[tokio::test]
 async fn udp_echo_roundtrip_loopback() {
     use arkhe_mhd::PlasmaConfig;

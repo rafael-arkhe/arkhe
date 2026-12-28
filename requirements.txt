@@ -5,9 +5,9 @@
 # hashlib, json, time, math, random, dataclasses, typing, enum, argparse
 
 # Optional enhancements
-numpy>=1.24.0          # Simulações numéricas avançadas
-matplotlib>=3.7.0      # Visualização de dados
-scipy>=1.10.0          # Análise estatística
+numpy>=2.4.6          # Simulações numéricas avançadas
+matplotlib>=3.11.2      # Visualização de dados
+scipy>=1.17.1          # Análise estatística
 
 # Networking (for mesh simulation)
 # asyncio, socket — stdlib

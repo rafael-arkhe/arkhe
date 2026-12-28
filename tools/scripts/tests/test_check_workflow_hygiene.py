@@ -632,6 +632,91 @@ updates:
             self._make_multi_ecosystem_repo(root, dependabot_yaml=valid_cfg)
             self.assertEqual(cwh.audit_dependabot_config(root), [])
 
+    def test_dependabot_covers_active_ecosystems(self) -> None:
+        dependabot_missing_gomod = """\
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pip-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-weekly:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      docker-weekly:
+        patterns:
+          - "*"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_multi_ecosystem_repo(root, dependabot_yaml=dependabot_missing_gomod)
+
+            missing_findings = cwh.audit_dependabot_config(root)
+            self.assertEqual(
+                [f.rule for f in missing_findings],
+                ["dependabot-missing-ecosystem"],
+            )
+            self.assertIn("gomod", missing_findings[0].message)
+
+            bad_limit_cfg = (
+                dependabot_missing_gomod
+                + """\
+  - package-ecosystem: "gomod"
+    directory: "/go-svc"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      gomod-weekly:
+        patterns:
+          - "*"
+"""
+            )
+            (root / ".github" / "dependabot.yml").write_text(bad_limit_cfg, encoding="utf-8")
+            limit_findings = cwh.audit_dependabot_config(root)
+            self.assertEqual([f.rule for f in limit_findings], ["dependabot-pr-limit"])
+
+            complete_cfg = bad_limit_cfg.replace(
+                "open-pull-requests-limit: 10", "open-pull-requests-limit: 5"
+            )
+            (root / ".github" / "dependabot.yml").write_text(complete_cfg, encoding="utf-8")
+            self.assertEqual(cwh.audit_dependabot_config(root), [])
+
     def test_repo_dependabot_passes_multi_ecosystem_hygiene(self) -> None:
         detected = cwh.detect_repo_ecosystems(REPO_ROOT)
         self.assertEqual(
