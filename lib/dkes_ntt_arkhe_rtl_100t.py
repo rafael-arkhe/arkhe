@@ -37,6 +37,13 @@ class NTTEngine:
         return self.ntt_inverse(c_fft)
 
     def batch_inner_products(self, X, Y):
+        """Calcula produtos internos em lote entre as linhas de `X` e `Y`.
+
+        Contrato matemático: para quaisquer matrizes `X` de forma `(N, D)` e `Y`
+        de forma `(M, D)`, retorna a matriz `(N, M)` numericamente equivalente a
+        `X @ Y.T` em qualquer dimensão `D` (inclusive `D > 512`), preservando
+        `multiply` como convolução circular.
+        """
         N, D = X.shape
         M, _ = Y.shape
         if D <= 512:
