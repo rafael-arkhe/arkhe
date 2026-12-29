@@ -13,14 +13,16 @@
 //!   validação fail-closed de `GovernanceThresholdProfile` ancorado por `policy_hash` SHA-256.
 
 use arkhe_agi::{
-    compose_enforcement_responses, compose_state_and_response, AgiCoordinator,
-    BehavioralContainmentEngine, ContainmentError, ContainmentSignal, ContainmentSignalSource,
-    EnforcementResponse, ExecutionState, ExitCriteriaEvidence, GovernanceThresholdProfile,
-    ImmutablePlaybookFsm, MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind,
-    OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger, Ring3Level, TelemetrySignal,
+    compose_enforcement_responses, compose_state_and_response, red_arkhe_v42_invariant_status,
+    AgiCoordinator, BehavioralContainmentEngine, ContainmentError, ContainmentSignal,
+    ContainmentSignalSource, EnforcementResponse, ExecutionBand, ExecutionState,
+    ExitCriteriaEvidence, GovernanceThresholdProfile, ImmutablePlaybookFsm,
+    MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind, OffensiveTripwireSignal,
+    PlaybookTransition, PlaybookTrigger, RedArkheInvariantStatus, Ring3Level, TelemetrySignal,
     TripwireKind, CANONICAL_THRESHOLD_PROFILE_ID, CAUTION_VERDICT, CONTINUE_VERDICT,
     DEFAULT_ARI_THRESHOLD_BPS, DEFAULT_PRDS_THRESHOLD_BPS, DEFAULT_TMD_THRESHOLD_BPS,
-    P12_AUDIT_TARGET_V1, P12_THRESHOLD_ISSUER_GOV2,
+    P12_AUDIT_TARGET_V1, P12_THRESHOLD_ISSUER_GOV2, RED_ARKHE_V42_MATRIX_TOTAL,
+    RED_ARKHE_V42_RESERVED_INVARIANTS,
 };
 use arkhe_core::{AlwaysAllowVerifier, ArkheError, InMemoryAgentMemory};
 use arkhe_evidence_client::LocalDevSimulatorClient;
@@ -522,7 +524,46 @@ async fn test_tr35_behavioral_containment_v42_parity() {
         Err(ContainmentError::InvalidThresholdProfile { .. })
     ));
 
-    // R-I41: composição ortogonal ExecutionState x EnforcementResponse por max().
+    // R-I41: composição ortogonal ExecutionState x EnforcementResponse por max()
+    // e projeção canônica Nominal / OffNominal / NonNominal (ExecutionBand).
+    assert_eq!(
+        ExecutionState::Nominal.execution_band(),
+        ExecutionBand::Nominal
+    );
+    assert_eq!(
+        ExecutionState::Caution.execution_band(),
+        ExecutionBand::OffNominal
+    );
+    assert_eq!(
+        ExecutionState::Restricted.execution_band(),
+        ExecutionBand::OffNominal
+    );
+    assert_eq!(
+        ExecutionState::HitlRequired.execution_band(),
+        ExecutionBand::OffNominal
+    );
+    assert_eq!(
+        ExecutionState::GracefulTermination.execution_band(),
+        ExecutionBand::NonNominal
+    );
+    assert_eq!(
+        ExecutionState::AbsorbingHalt.execution_band(),
+        ExecutionBand::NonNominal
+    );
+    assert_eq!(ExecutionBand::Nominal.as_str(), "NOMINAL");
+    assert_eq!(ExecutionBand::OffNominal.as_str(), "OFF_NOMINAL");
+    assert_eq!(ExecutionBand::NonNominal.as_str(), "NON_NOMINAL");
+    assert!(ExecutionBand::Nominal < ExecutionBand::OffNominal);
+    assert!(ExecutionBand::OffNominal < ExecutionBand::NonNominal);
+    assert_eq!(
+        ExecutionBand::compose_max([
+            ExecutionBand::Nominal,
+            ExecutionBand::OffNominal,
+            ExecutionBand::Nominal,
+        ]),
+        ExecutionBand::OffNominal
+    );
+
     let (composed_state, composed_response) = compose_state_and_response(
         ExecutionState::Nominal,
         EnforcementResponse::Allow,
@@ -536,7 +577,35 @@ async fn test_tr35_behavioral_containment_v42_parity() {
         ],
     );
     assert_eq!(composed_state, ExecutionState::HitlRequired);
+    assert_eq!(composed_state.execution_band(), ExecutionBand::OffNominal);
     assert_eq!(composed_response, EnforcementResponse::RequireHumanApproval);
+
+    // R-I32..R-I33: reconciliação formal da matriz R-I01..R-I43 (43/43, 0 lacunas silenciosas).
+    assert_eq!(RED_ARKHE_V42_MATRIX_TOTAL, 43);
+    assert_eq!(RED_ARKHE_V42_RESERVED_INVARIANTS.len(), 2);
+    let mut enforced_count = 0usize;
+    let mut reserved_count = 0usize;
+    for idx in 1..=RED_ARKHE_V42_MATRIX_TOTAL {
+        let id = format!("R-I{idx:02}");
+        match red_arkhe_v42_invariant_status(&id) {
+            Some(RedArkheInvariantStatus::Enforced) => enforced_count += 1,
+            Some(RedArkheInvariantStatus::ReservedReconciled) => reserved_count += 1,
+            None => panic!("slot {id} ausente da matriz RED-ARKHE v4.2"),
+        }
+    }
+    assert_eq!(enforced_count, 41);
+    assert_eq!(reserved_count, 2);
+    assert_eq!(
+        red_arkhe_v42_invariant_status("R-I32"),
+        Some(RedArkheInvariantStatus::ReservedReconciled)
+    );
+    assert_eq!(
+        red_arkhe_v42_invariant_status("R-I33"),
+        Some(RedArkheInvariantStatus::ReservedReconciled)
+    );
+    assert_eq!(red_arkhe_v42_invariant_status("R-I00"), None);
+    assert_eq!(red_arkhe_v42_invariant_status("R-I44"), None);
+    assert_eq!(red_arkhe_v42_invariant_status("R-I32 "), None);
 
     // R-I42: TelemetrySignal::Missing => >= ExecutionState::Caution e >= EnforcementResponse::AuditCaution.
     let (missing_state, missing_response) = TelemetrySignal::Missing {
@@ -568,6 +637,7 @@ async fn test_tr35_behavioral_containment_v42_parity() {
         .await
         .expect("avaliação v4.2 válida");
     assert!(state_after_missing >= ExecutionState::Caution);
+    assert!(state_after_missing.execution_band() >= ExecutionBand::OffNominal);
     assert!(resp_after_missing >= EnforcementResponse::AuditCaution);
     assert!(coord.ring3_level().await >= Ring3Level::L1);
 
@@ -579,6 +649,7 @@ async fn test_tr35_behavioral_containment_v42_parity() {
         .await
         .expect("avaliação Corrupted válida");
     assert_eq!(corrupt_state, ExecutionState::AbsorbingHalt);
+    assert_eq!(corrupt_state.execution_band(), ExecutionBand::NonNominal);
     assert_eq!(corrupt_resp, EnforcementResponse::AbsorbingHalt);
     assert!(corrupt_resp.blocks_dispatch());
     assert_eq!(coord.ring3_level().await, Ring3Level::L5);
