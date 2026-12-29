@@ -6,6 +6,7 @@ use arkhe_cathedral_p2p::behaviour::BehaviourEvent;
 use arkhe_cathedral_p2p::identity::Identity;
 use arkhe_cathedral_p2p::messages::{P2PMessage, Payload, Transaction};
 use arkhe_cathedral_p2p::network::{Network, NetworkConfig};
+use arkhe_cathedral_p2p::policy::{BootstrapManifest, BootstrapSeed};
 
 const TOPIC: &str = "/arkhe/blocks/1";
 const MAX_AGE_SECS: u64 = 60;
@@ -135,7 +136,11 @@ async fn gossipsub_signed_publish_subscribe_with_anti_replay() {
         a.wait_for_listener(Duration::from_secs(10)).await,
         "A should obtain a listener address"
     );
-    let (mut b, _) = build_node().await;
+    let (mut b, b_identity) = build_node().await;
+    a.promote_verified_peer(b_identity.peer_id(), b_identity.keypair().public())
+        .expect("A verifies B");
+    b.promote_verified_peer(a_identity.peer_id(), a_identity.keypair().public())
+        .expect("B verifies A");
     a.subscribe(TOPIC).expect("A subscribes");
     b.subscribe(TOPIC).expect("B subscribes");
 
@@ -262,126 +267,181 @@ async fn gossipsub_signed_publish_subscribe_with_anti_replay() {
 
 #[tokio::test]
 async fn kademlia_bootstrap_and_record_roundtrip() {
-    let (mut a, _) = build_node().await;
+    let (mut a, a_identity) = build_node().await;
     assert!(
         a.wait_for_listener(Duration::from_secs(10)).await,
         "A should obtain a listener address"
     );
-    let (mut b, _) = build_node().await;
+    let (mut b, b_identity) = build_node().await;
     assert!(
         b.wait_for_listener(Duration::from_secs(10)).await,
         "B should obtain a listener address"
     );
+    let (mut c, c_identity) = build_node().await;
+    assert!(
+        c.wait_for_listener(Duration::from_secs(10)).await,
+        "C should obtain a listener address"
+    );
+
+    let a_peer = a.local_peer_id();
+    let b_peer = b.local_peer_id();
+    let c_peer = c.local_peer_id();
+
+    // Promove todos os pares da malha como verificados para permitir escrita DHT (I-05).
+    a.promote_verified_peer(b_peer, b_identity.keypair().public())
+        .expect("A verifies B");
+    a.promote_verified_peer(c_peer, c_identity.keypair().public())
+        .expect("A verifies C");
+    b.promote_verified_peer(a_peer, a_identity.keypair().public())
+        .expect("B verifies A");
+    b.promote_verified_peer(c_peer, c_identity.keypair().public())
+        .expect("B verifies C");
+    c.promote_verified_peer(a_peer, a_identity.keypair().public())
+        .expect("C verifies A");
+    c.promote_verified_peer(b_peer, b_identity.keypair().public())
+        .expect("C verifies B");
 
     let deadline = Instant::now() + Duration::from_secs(15);
     connect_b_to_a(&mut a, &mut b, deadline)
         .await
-        .expect("mesh connection");
-
-    let a_peer = a.local_peer_id();
-    let b_peer = b.local_peer_id();
+        .expect("mesh connection A-B");
     wait_for_established(&mut a, &mut b, b_peer, deadline)
         .await
         .expect("A observes the connection to B");
 
+    connect_b_to_a(&mut c, &mut b, deadline)
+        .await
+        .expect("mesh connection C-B");
+    wait_for_established(&mut c, &mut b, b_peer, deadline)
+        .await
+        .expect("C observes the connection to B");
+
     let a_addr = a.listen_addrs()[0].clone();
     let b_addr = b.listen_addrs()[0].clone();
+    let c_addr = c.listen_addrs()[0].clone();
 
-    a.add_bootstrap_peer(b_peer, b_addr);
-    b.add_bootstrap_peer(a_peer, a_addr);
-    a.bootstrap_kademlia();
-    b.bootstrap_kademlia();
+    // Manifesto de bootstrap multi-autoridade (>= 3 sementes assinadas por autoridades independentes).
+    let auth_a = Identity::generate_ed25519();
+    let auth_b = Identity::generate_ed25519();
+    let auth_c = Identity::generate_ed25519();
+    let trusted_authorities = vec![
+        auth_a.keypair().public(),
+        auth_b.keypair().public(),
+        auth_c.keypair().public(),
+    ];
+    let manifest = BootstrapManifest::new(
+        1,
+        vec![
+            BootstrapSeed::sign_with("authority-alpha", a_peer, a_addr, &auth_a)
+                .expect("seed A signs"),
+            BootstrapSeed::sign_with("authority-beta", b_peer, b_addr, &auth_b)
+                .expect("seed B signs"),
+            BootstrapSeed::sign_with("authority-gamma", c_peer, c_addr, &auth_c)
+                .expect("seed C signs"),
+        ],
+    );
+
+    a.apply_bootstrap_manifest(&manifest, &trusted_authorities)
+        .expect("A applies multi-authority bootstrap manifest");
+    b.apply_bootstrap_manifest(&manifest, &trusted_authorities)
+        .expect("B applies multi-authority bootstrap manifest");
+    c.apply_bootstrap_manifest(&manifest, &trusted_authorities)
+        .expect("C applies multi-authority bootstrap manifest");
+    a.bootstrap_kademlia().expect("A starts bootstrap");
+    b.bootstrap_kademlia().expect("B starts bootstrap");
+    c.bootstrap_kademlia().expect("C starts bootstrap");
 
     let mut a_bootstrapped = false;
     let mut b_bootstrapped = false;
-    let outcome = pump_pair(&mut a, &mut b, deadline, |is_a, event| {
-        let libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(ev)) = event else {
-            return Flow::Continue;
-        };
-        if let libp2p::kad::Event::OutboundQueryProgressed { result, .. } = ev {
-            if matches!(result, libp2p::kad::QueryResult::Bootstrap(Ok(_))) {
-                if is_a {
+    let mut c_bootstrapped = false;
+    while Instant::now() < deadline && !(a_bootstrapped && b_bootstrapped && c_bootstrapped) {
+        tokio::select! {
+            ev = a.next_event(Duration::from_millis(100)) => {
+                if let Some(libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
+                    libp2p::kad::Event::OutboundQueryProgressed {
+                        result: libp2p::kad::QueryResult::Bootstrap(Ok(_)),
+                        ..
+                    }
+                ))) = ev {
                     a_bootstrapped = true;
-                } else {
+                }
+            }
+            ev = b.next_event(Duration::from_millis(100)) => {
+                if let Some(libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
+                    libp2p::kad::Event::OutboundQueryProgressed {
+                        result: libp2p::kad::QueryResult::Bootstrap(Ok(_)),
+                        ..
+                    }
+                ))) = ev {
                     b_bootstrapped = true;
                 }
             }
+            ev = c.next_event(Duration::from_millis(100)) => {
+                if let Some(libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
+                    libp2p::kad::Event::OutboundQueryProgressed {
+                        result: libp2p::kad::QueryResult::Bootstrap(Ok(_)),
+                        ..
+                    }
+                ))) = ev {
+                    c_bootstrapped = true;
+                }
+            }
         }
-        if a_bootstrapped && b_bootstrapped {
-            Flow::Done
-        } else {
-            Flow::Continue
-        }
-    })
-    .await
-    .expect("pump runs");
+    }
     assert!(
-        matches!(outcome, Flow::Done),
-        "both nodes should complete Kademlia bootstrap"
+        a_bootstrapped && b_bootstrapped && c_bootstrapped,
+        "all three nodes should complete Kademlia bootstrap"
     );
 
     let key = format!("bloco-1056-{}", b_peer.to_base58()).into_bytes();
     let value = b"catedral-os-malha-operacional".to_vec();
 
+    // put_record usa CriticalQuorum (>= 2), replicando para A e C.
     b.put_record(key.clone(), value.clone())
-        .expect("put_record starts");
+        .expect("put_record starts with quorum >= 2");
     let mut stored = false;
-    let outcome = pump_pair(&mut a, &mut b, deadline, |is_a, event| {
-        if is_a {
-            return Flow::Continue;
+    while Instant::now() < deadline && !stored {
+        tokio::select! {
+            _ = a.next_event(Duration::from_millis(100)) => {}
+            ev = b.next_event(Duration::from_millis(100)) => {
+                if let Some(libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
+                    libp2p::kad::Event::OutboundQueryProgressed {
+                        result: libp2p::kad::QueryResult::PutRecord(Ok(_)),
+                        ..
+                    },
+                ))) = ev {
+                    stored = true;
+                }
+            }
+            _ = c.next_event(Duration::from_millis(100)) => {}
         }
-        if let libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
-            libp2p::kad::Event::OutboundQueryProgressed {
-                result: libp2p::kad::QueryResult::PutRecord(Ok(_)),
-                ..
-            },
-        )) = event
-        {
-            stored = true;
-        }
-        if stored {
-            Flow::Done
-        } else {
-            Flow::Continue
-        }
-    })
-    .await
-    .expect("pump runs");
+    }
     assert!(
-        matches!(outcome, Flow::Done),
-        "B should observe the put_record outcome"
+        stored,
+        "B should observe the put_record quorum >= 2 outcome"
     );
 
     a.get_record(key.clone()).expect("get_record starts");
     let mut found: Option<Vec<u8>> = None;
-    let outcome = pump_pair(&mut a, &mut b, deadline, |is_a, event| {
-        if !is_a {
-            return Flow::Continue;
+    while Instant::now() < deadline && found.is_none() {
+        tokio::select! {
+            ev = a.next_event(Duration::from_millis(100)) => {
+                if let Some(libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
+                    libp2p::kad::Event::OutboundQueryProgressed {
+                        result: libp2p::kad::QueryResult::GetRecord(Ok(
+                            libp2p::kad::GetRecordOk::FoundRecord(peer_record),
+                        )),
+                        ..
+                    },
+                ))) = ev {
+                    found = Some(peer_record.record.value);
+                }
+            }
+            _ = b.next_event(Duration::from_millis(100)) => {}
+            _ = c.next_event(Duration::from_millis(100)) => {}
         }
-        if let libp2p::swarm::SwarmEvent::Behaviour(BehaviourEvent::Kad(
-            libp2p::kad::Event::OutboundQueryProgressed {
-                result:
-                    libp2p::kad::QueryResult::GetRecord(Ok(libp2p::kad::GetRecordOk::FoundRecord(
-                        peer_record,
-                    ))),
-                ..
-            },
-        )) = event
-        {
-            found = Some(peer_record.record.value.clone());
-        }
-        if found.is_some() {
-            Flow::Done
-        } else {
-            Flow::Continue
-        }
-    })
-    .await
-    .expect("pump runs");
-    assert!(
-        matches!(outcome, Flow::Done),
-        "A should find the record via DHT"
-    );
+    }
+    assert!(found.is_some(), "A should find the record via DHT");
     assert_eq!(
         found.expect("record value"),
         value,
