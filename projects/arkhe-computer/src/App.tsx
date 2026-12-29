@@ -159,7 +159,7 @@ export function App() {
           <>
             {renderHero(
               "arkhe.computer · usf p7 (fases f0–f12)",
-              "Universal Systems Foundry — Painel Verificável USF P7",
+              "Universal Systems Foundry: Painel Verificável USF P7",
               "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25, Checklist AGI Verificável 48/48 (100%, O-06: VERIFIED) e fronteira fail-closed somente leitura.",
             )}
             <UsfPanel />
@@ -228,7 +228,7 @@ export function App() {
             <p>
               A rota <code>{route}</code> não faz parte do portal <code>arkhe.computer</code>.
             </p>
-            <div style={{ marginTop: "1.25rem" }}>
+            <div className="not-found-actions">
               <button
                 type="button"
                 className="btn btn-primary"
