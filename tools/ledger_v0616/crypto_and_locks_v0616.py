@@ -15,6 +15,8 @@ Provides:
     deadlocks from crashed processes).
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math
@@ -34,8 +36,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
-HEX128_RE = re.compile(r"^[0-9a-f]{128}\Z")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
+HEX128_RE = re.compile(r"\A[0-9a-f]{128}\Z", re.ASCII)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
 ANCHOR_DEPLOYMENT_SCOPE = "LOCAL_SIGNED_ANCHOR_FILE_NOT_REMOTE_IMMUTABLE_SERVICE"
@@ -86,7 +88,7 @@ def is_pos_int(v) -> bool:
 
 
 def is_hex64(v) -> bool:
-    return isinstance(v, str) and bool(HEX64_RE.match(v))
+    return isinstance(v, str) and HEX64_RE.fullmatch(v) is not None
 
 
 def validate_identifier(val: str, field_name: str = "id") -> str:
@@ -106,21 +108,26 @@ def canonical_bytes(obj) -> bytes:
 
 
 def _parse_finite_json_float(token: str) -> float:
+    """Converte literal float JSON rejeitando overflow não-finito (ex.: `1e309`, `-1e309`)."""
     value = float(token)
     if not math.isfinite(value):
-        raise IntegrityError(f"NON_FINITE_JSON_FLOAT ({token!r})")
+        raise IntegrityError(f"FAIL_CLOSED: literal float JSON não-finito proibido: {token!r}.")
     return value
 
 
 def _validate_strict_json_utf8_str(value: str) -> str:
+    """Garante que uma string JSON é codificável em UTF-8 estrito (rejeita surrogates isolados)."""
     try:
         value.encode("utf-8", errors="strict")
     except UnicodeEncodeError as exc:
-        raise IntegrityError(f"INVALID_JSON_UTF8_SURROGATE: {exc}") from exc
+        raise IntegrityError(
+            f"FAIL_CLOSED: string JSON contém surrogate UTF-16/UTF-8 inválido: {exc}"
+        ) from exc
     return value
 
 
 def _validate_strict_json_tree(value: Any) -> Any:
+    """Percorre iterativamente a árvore JSON garantindo ausência de surrogates UTF-16."""
     stack: list[Any] = [value]
     while stack:
         current = stack.pop()
@@ -136,30 +143,53 @@ def _validate_strict_json_tree(value: Any) -> Any:
     return value
 
 
-def strict_json_loads_v0616(raw: str | bytes | bytearray) -> Any:
-    """Strict F0.1 fail-closed JSON deserialization (rejects duplicate/NFC keys, NaN/Infinity, surrogates)."""
+def strict_json_loads_v0616(
+    raw: str | bytes | bytearray,
+    *,
+    context: str = "INVALID_JSON",
+) -> Any:
+    """Desserializa JSON em modo estritamente fail-closed (`F0.1`).
+
+    Rejeita chaves duplicadas (shadowing), colisões Unicode NFC, constantes não-finitas
+    (`NaN`, `Infinity`, `-Infinity`), floats com overflow não-finito (`1e309`), surrogates
+    UTF-16 isolados (`\\uD800`–`\\uDFFF`) e bytes UTF-8 inválidos.
+    """
     if isinstance(raw, (bytes, bytearray)):
         try:
             text = bytes(raw).decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
-            raise IntegrityError(f"INVALID_JSON_UTF8: {exc}") from exc
+            raise IntegrityError(
+                f"{context}: FAIL_CLOSED: entrada JSON não é UTF-8 válido: {exc}"
+            ) from exc
     elif isinstance(raw, str):
-        text = _validate_strict_json_utf8_str(raw)
+        try:
+            text = _validate_strict_json_utf8_str(raw)
+        except IntegrityError as exc:
+            raise IntegrityError(f"{context}: {exc}") from exc
     else:
-        raise IntegrityError(f"INVALID_JSON_INPUT_TYPE ({type(raw).__name__})")
+        raise IntegrityError(
+            f"{context}: FAIL_CLOSED: entrada deve ser str ou bytes, recebido {type(raw).__name__}."
+        )
 
     def _reject_non_finite_constant(token: str) -> Any:
-        raise IntegrityError(f"NON_FINITE_JSON_CONSTANT ({token!r})")
+        raise IntegrityError(
+            f"{context}: FAIL_CLOSED: constante JSON não-finita proibida: {token!r}."
+        )
 
     def _strict_object_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         seen_nfc: dict[str, str] = {}
         for key, value in pairs:
             if key in result:
-                raise IntegrityError(f"DUPLICATE_JSON_KEY ({key!r})")
+                raise IntegrityError(
+                    f"{context}: FAIL_CLOSED: chave JSON duplicada proibida: {key!r}."
+                )
             nfc_key = unicodedata.normalize("NFC", key)
             if nfc_key in seen_nfc:
-                raise IntegrityError(f"NFC_DUPLICATE_JSON_KEY ({seen_nfc[nfc_key]!r} vs {key!r})")
+                raise IntegrityError(
+                    f"{context}: FAIL_CLOSED: colisão de chaves JSON após normalização NFC: "
+                    f"{seen_nfc[nfc_key]!r} vs {key!r}."
+                )
             seen_nfc[nfc_key] = key
             result[key] = value
         return result
@@ -171,18 +201,32 @@ def strict_json_loads_v0616(raw: str | bytes | bytearray) -> Any:
             parse_constant=_reject_non_finite_constant,
             parse_float=_parse_finite_json_float,
         )
+        return _validate_strict_json_tree(parsed)
+    except IntegrityError as exc:
+        if str(exc).startswith(f"{context}:"):
+            raise
+        raise IntegrityError(f"{context}: {exc}") from exc
     except (json.JSONDecodeError, RecursionError) as exc:
-        raise IntegrityError(f"INVALID_JSON: {exc}") from exc
-    return _validate_strict_json_tree(parsed)
+        raise IntegrityError(f"{context}: FAIL_CLOSED: JSON inválido: {exc}") from exc
 
 
-def strict_json_load_v0616(fp) -> Any:
-    """Strict F0.1 fail-closed JSON deserialization from a file-like object."""
-    try:
-        raw = fp.read()
-    except UnicodeDecodeError as exc:
-        raise IntegrityError(f"INVALID_JSON_UTF8: {exc}") from exc
-    return strict_json_loads_v0616(raw)
+def strict_json_load_v0616(
+    path_or_fp: str | os.PathLike[str] | Any,
+    *,
+    context: str = "INVALID_JSON",
+) -> Any:
+    """Lê arquivo (caminho ou objeto file-like) e desserializa via `strict_json_loads_v0616`."""
+    if isinstance(path_or_fp, (str, os.PathLike)):
+        with open(path_or_fp, "rb") as fh:
+            raw: str | bytes = fh.read()
+    else:
+        try:
+            raw = path_or_fp.read()
+        except UnicodeDecodeError as exc:
+            raise IntegrityError(
+                f"{context}: FAIL_CLOSED: entrada JSON não é UTF-8 válido: {exc}"
+            ) from exc
+    return strict_json_loads_v0616(raw, context=context)
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -221,12 +265,12 @@ class PrincipalSigner:
         self._sk = private_key
 
     @classmethod
-    def generate(cls, principal_id: str, role: str) -> "PrincipalSigner":
+    def generate(cls, principal_id: str, role: str) -> PrincipalSigner:
         return cls(principal_id, role, Ed25519PrivateKey.generate())
 
     @classmethod
-    def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> "PrincipalSigner":
-        if not isinstance(priv_hex, str) or HEX64_RE.fullmatch(priv_hex) is None:
+    def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> PrincipalSigner:
+        if not is_hex64(priv_hex):
             raise IntegrityError("INVALID_ED25519_PRIVKEY_HEX")
         try:
             private_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
@@ -278,7 +322,7 @@ class AuthorityTrustStore:
         active: bool = True,
     ) -> None:
         validate_identifier(principal_id, "principal_id")
-        if not isinstance(public_key_hex, str) or not HEX64_RE.match(public_key_hex):
+        if not is_hex64(public_key_hex):
             raise IntegrityError(f"INVALID_ED25519_PUBKEY_HEX ({principal_id})")
         role_set = sorted(set(roles))
         if not role_set or any(r not in VALID_ROLES for r in role_set):
@@ -560,7 +604,7 @@ class KernelFileLock:
         self._dev_ino: tuple[int, int] | None = None
         self.token: str | None = None
 
-    def __enter__(self) -> "KernelFileLock":
+    def __enter__(self) -> KernelFileLock:
         assert_safe_path_no_symlinks(os.path.abspath(self.lock_path), label="lock_path")
         parent = os.path.dirname(os.path.abspath(self.lock_path))
         os.makedirs(parent, exist_ok=True)
@@ -638,7 +682,7 @@ class MultiKernelFileLock:
         self.timeout_sec = float(timeout_sec)
         self._acquired: list = []
 
-    def __enter__(self) -> "MultiKernelFileLock":
+    def __enter__(self) -> MultiKernelFileLock:
         self._acquired = []
         try:
             for lp in self._ordered_paths:

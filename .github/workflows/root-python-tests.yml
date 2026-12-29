@@ -110,3 +110,25 @@ jobs:
         run: >-
           uv run --no-project --with pytest --with pyyaml
           pytest --noconftest tests/test_container_hardening.py -v
+
+  ledger-v0616-tests:
+    name: Run LedgerV0616 integrity and F0.1 tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+
+      - name: Execute LedgerV0616 contract and homologation suite
+        run: >-
+          uv run --no-project --with cryptography --with pytest
+          python -m pytest --noconftest tests/test_ledger_v0616.py -v

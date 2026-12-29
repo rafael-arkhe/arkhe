@@ -531,12 +531,9 @@ def replay_v0616(path: str, trust_store: AuthorityTrustStore) -> tuple[Projectio
         try:
             s = raw_line.decode("utf-8", errors="strict").strip()
         except UnicodeDecodeError as exc:
-            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}") from exc
+            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}: {exc}") from exc
         if not s:
             raise IntegrityError(f"EMPTY_LINE_FORBIDDEN line={lineno}")
-        try:
-            ev = strict_json_loads_v0616(s)
-        except IntegrityError as exc:
-            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}: {exc}") from exc
+        ev = strict_json_loads_v0616(s, context=f"INVALID_JSON_ON_REPLAY line={lineno}")
         expected_prev = apply_event_semantic(proj, ev, expected_prev, trust_store)
     return proj, raw_bytes

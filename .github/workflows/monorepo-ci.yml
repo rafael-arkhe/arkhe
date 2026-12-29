@@ -195,6 +195,7 @@ jobs:
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
+                tools/ledger_v0616/*|\
                 *docker-compose*.yml|\
                 *docker-compose*.yaml|\
                 *Dockerfile*|\
