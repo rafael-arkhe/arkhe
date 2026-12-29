@@ -23,6 +23,7 @@ const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label:
   { value: "NOT_RUN", label: "NOT_RUN" },
   { value: "BLOCKED", label: "BLOCKED" },
   { value: "INVALID", label: "INVALID" },
+  { value: "UNKNOWN", label: "UNKNOWN" },
 ];
 
 function readUrlFilters(): {
@@ -65,6 +66,7 @@ const NON_PROMOTABLE_FAIL_CLOSED_STATUSES = new Set<ArkheUsfResponse["telemetry"
   "FAIL_CLOSED_EXPIRED",
   "FAIL_CLOSED_INVALID",
   "FAIL_CLOSED_MISSING",
+  "UNAVAILABLE",
 ]);
 
 export function resolveUsfConnectivityState(
@@ -99,9 +101,13 @@ export function resolveUsfConnectivityState(
     };
   }
 
+  const isFresh =
+    currentPayload.telemetry.status === "FRESH" ||
+    currentPayload.telemetry.status === "VERIFIED";
+
   return {
     payload: currentPayload,
-    dataSource: currentPayload.telemetry.status === "VERIFIED" ? "live" : "degraded-hold",
+    dataSource: isFresh ? "live" : "degraded-hold",
     reasonCode: null,
     alertMessage: null,
     shouldRevalidate: true,
@@ -166,10 +172,15 @@ export function UsfPanel() {
         throw new Error("Schema de resposta inválido para /api/usf.");
       }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
+        const isLiveFresh = json.telemetry.status === "FRESH";
         payloadRef.current = json;
         setPayload(json);
-        setDataSource(json.telemetry.status === "VERIFIED" ? "live" : "degraded-hold");
-        setFetchError(null);
+        setDataSource(isLiveFresh ? "live" : "degraded-hold");
+        setFetchError(
+          isLiveFresh
+            ? null
+            : `Telemetria USF em estado DEGRADED / UNKNOWN (${json.telemetry.status}). Contadores de portões e laboratórios rebaixados fail-closed para 0 até ingestão de artefato assinado dentro do TTL.`,
+        );
       }
     } catch (error) {
       if (controller.signal.aborted) {
@@ -260,8 +271,9 @@ export function UsfPanel() {
     };
   }, []);
 
+  const isTelemetryFresh = payload.telemetry.status === "FRESH";
   const isWithinTtl =
-    payload.telemetry.status === "VERIFIED" &&
+    isTelemetryFresh &&
     (payload.live_verification ? payload.live_verification.within_ttl : true);
 
   const visibleGates = payload.telemetry.ac_gates.filter((gate) => {
@@ -305,7 +317,11 @@ export function UsfPanel() {
             {payload.authorityBanner.freeze_gate_label} ·{" "}
             {payload.authorityBanner.security_authority_label}
           </h2>
-          <span className="badge badge-warn">SOMENTE LEITURA · FAIL-CLOSED</span>
+          <span className="badge badge-warn">
+            {isTelemetryFresh
+              ? "SOMENTE LEITURA · FAIL-CLOSED"
+              : `DEGRADED · UNKNOWN (${payload.telemetry.status})`}
+          </span>
         </div>
         <p>
           O portal público <code>arkhe.computer</code> é estritamente somente leitura e{" "}
@@ -380,27 +396,28 @@ export function UsfPanel() {
             <p className="kpi-label">Portões Normativos (AC-01..AC-16)</p>
             <p className="kpi-value">
               {isWithinTtl
-                ? `${payload.live_verification.passed_ac_gates}/${payload.summary.total_ac_gates} PASS`
-                : `${payload.live_verification?.passed_ac_gates ?? 0}/${payload.summary.total_ac_gates} ao vivo (UNKNOWN)`}
+                ? `${payload.summary.passed_ac_gates}/${payload.summary.total_ac_gates} PASS`
+                : `DEGRADED · ${payload.summary.passed_ac_gates}/${payload.summary.total_ac_gates} UNKNOWN`}
             </p>
             <p className="kpi-sub">
               {isWithinTtl
-                ? "Contrato UsfAcMatrixTelemetryV1 (dentro do TTL)"
-                : `Snapshot ${payload.historical_snapshot?.origin ?? "LOCAL_BUILD"} (${payload.historical_snapshot?.freshness ?? "EXPIRED"}): ${payload.historical_snapshot?.snapshot_passed_ac_gates ?? 0}/${payload.summary.total_ac_gates}`}
+                ? "Contrato UsfAcMatrixTelemetryV1 (artefato assinado FRESH)"
+                : payload.summary.stale_snapshot_passed_ac_gates !== null
+                  ? `Histórico expirado não promovido (${payload.summary.stale_snapshot_passed_ac_gates}/${payload.summary.total_ac_gates})`
+                  : "Telemetria expirada ou indisponível (fail-closed)"}
             </p>
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Laboratórios Reais (LAB-01..LAB-25)</p>
             <p className="kpi-value">
               {isWithinTtl
-                ? `${payload.live_verification.verified_labs}/${payload.summary.total_labs} verificados`
-                : `${payload.live_verification?.verified_labs ?? 0}/${payload.summary.total_labs} ao vivo (UNKNOWN)`}
+                ? `${payload.summary.verified_labs}/${payload.summary.total_labs} verificados`
+                : `DEGRADED · ${payload.summary.verified_labs}/${payload.summary.total_labs} UNKNOWN`}
             </p>
             <p className="kpi-sub">
-              Snapshot {payload.historical_snapshot?.origin ?? "LOCAL_BUILD"}:{" "}
-              {payload.historical_snapshot?.snapshot_implemented_labs ??
-                payload.summary.implemented_labs}
-              /{payload.summary.total_labs} implementados
+              {isWithinTtl
+                ? `Implementados: ${payload.summary.implemented_labs}/${payload.summary.total_labs}`
+                : "Estado epistêmico rebaixado (STALE_UNVERIFIED)"}
             </p>
           </div>
           <div className="kpi-card">
@@ -523,7 +540,7 @@ export function UsfPanel() {
               ) : (
                 visibleGates.map((gate) => {
                   const effectiveVerdict: UsfEvidenceVerdict =
-                    !isWithinTtl && gate.verdict === "PASS" ? "INCONCLUSIVE" : gate.verdict;
+                    !isWithinTtl && gate.verdict === "PASS" ? "UNKNOWN" : gate.verdict;
                   const showOkBadge = isWithinTtl && effectiveVerdict === "PASS";
                   return (
                     <tr key={gate.ac_id}>
@@ -604,12 +621,10 @@ export function UsfPanel() {
                 visibleLabs.map((lab) => {
                   const effectiveClaim =
                     !isWithinTtl && lab.epistemic_claim === "VERIFIED"
-                      ? payload.telemetry.status === "FAIL_CLOSED_EXPIRED"
-                        ? "EXPIRED"
-                        : "HYPOTHESIS"
+                      ? "STALE_UNVERIFIED"
                       : lab.epistemic_claim;
                   const effectiveVerdict: UsfEvidenceVerdict =
-                    !isWithinTtl && lab.verdict === "PASS" ? "INCONCLUSIVE" : lab.verdict;
+                    !isWithinTtl && lab.verdict === "PASS" ? "UNKNOWN" : lab.verdict;
                   const showOkBadge = isWithinTtl && effectiveVerdict === "PASS";
                   return (
                     <tr key={lab.lab_id}>
@@ -619,7 +634,11 @@ export function UsfPanel() {
                       <td>{lab.domain}</td>
                       <td>
                         <span
-                          className={`badge ${isWithinTtl ? "badge-info" : "badge-warn"}`}
+                          className={`badge ${
+                            isWithinTtl && effectiveClaim === "VERIFIED"
+                              ? "badge-info"
+                              : "badge-warn"
+                          }`}
                           title={effectiveClaim}
                           data-epistemic-status={lab.epistemic_claim}
                         >
