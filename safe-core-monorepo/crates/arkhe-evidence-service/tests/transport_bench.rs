@@ -40,6 +40,7 @@ fn generate_bench_pki(server_spiffe: &str, client_spiffe: &str) -> BenchPki {
         .push(DnType::CommonName, "Arkhe Bench CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
         let mut params = CertificateParams::default();
@@ -49,9 +50,7 @@ fn generate_bench_pki(server_spiffe: &str, client_spiffe: &str) -> BenchPki {
             SanType::URI(spiffe_uri.try_into().expect("uri")),
         ];
         let key = KeyPair::generate().expect("leaf key");
-        let cert = params
-            .signed_by(&key, &ca_cert, &ca_key)
-            .expect("sign leaf");
+        let cert = params.signed_by(&key, &ca_issuer).expect("sign leaf");
         (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
     };
 

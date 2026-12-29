@@ -36,6 +36,12 @@ updates:
           - "version-update:semver-minor"
           - "version-update:semver-major"
     groups:
+      tonic-prost:
+        patterns:
+          - "tonic"
+          - "tonic-*"
+          - "prost"
+          - "prost-*"
       cargo-weekly:
         patterns:
           - "*"
