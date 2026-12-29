@@ -111,13 +111,13 @@ pub fn extract_spiffe_id_from_cert_der(der: &[u8]) -> Result<SpiffeIdentity, Evi
         EvidenceVerifyError::SpiffeIdentityMismatch(format!("certificado X.509 DER inválido: {e}"))
     })?;
 
-    if cert.tbs_certificate.version != Version::V3 {
+    if cert.tbs_certificate().version() != Version::V3 {
         return Err(EvidenceVerifyError::SpiffeIdentityMismatch(
             "certificado X.509-SVID deve ser versão 3".to_string(),
         ));
     }
 
-    let extensions = cert.tbs_certificate.extensions.as_ref().ok_or_else(|| {
+    let extensions = cert.tbs_certificate().extensions().ok_or_else(|| {
         EvidenceVerifyError::SpiffeIdentityMismatch(
             "certificado X.509 não possui extensões (SAN ausente)".to_string(),
         )
