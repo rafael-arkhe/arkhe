@@ -331,6 +331,7 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
       "Catálogo (GET) e validação estrutural determinística fail-closed (POST) para AACA, RED-ARKHE P9-P12 e Model Registry L2 com RFC 8785 JCS.",
     maxBytes: 65536,
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/lab",
@@ -359,9 +360,99 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     path: "/api/csp-report",
     method: "POST",
     description:
-      "Coletor fail-closed de telemetria CSP/Trusted Types Report-Only (report-uri e Reporting API v1) com redação LGPD e classificação determinística de ruído.",
+      "Coletor fail-closed de telemetria CSP/Trusted Types (report-uri e Reporting API v1) com redação LGPD, classificação de ruído e log estruturado (DEGRADED: sem banco de dados server-side).",
     maxBytes: 16384,
     failClosed: true,
+    dataBoundary: "DEGRADED",
+    persistenceNote: "Emite somente log estruturado em stdout; sem banco de dados server-side.",
+  }),
+]);
+
+export const ARKHE_CAPABILITIES_REGISTRY = Object.freeze([
+  Object.freeze({
+    id: "overview-v2",
+    endpoint: "/api/overview",
+    status: "AVAILABLE",
+    summary: "Visão consolidada dos 5 repositórios conectados, gates e endpoints.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "architecture-filters",
+    endpoint: "/api/architecture",
+    status: "AVAILABLE",
+    summary: "Camadas arquiteturais, repositórios canônicos e marcos com filtros.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "chain-gates-audit",
+    endpoint: "/api/chain",
+    status: "AVAILABLE",
+    summary: "Gates de release do arkhe-chain com consulta opcional ao GitHub e fallback.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "usf-p7-matrix",
+    endpoint: "/api/usf",
+    status: "DEGRADED",
+    summary: "Matriz normativa USF P7 em modo contract_snapshot somente leitura (HOLD sem telemetria externa viva).",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "api-spec-v2",
+    endpoint: "/api/spec",
+    status: "AVAILABLE",
+    summary: "Especificação pública ARKHE_API_SPEC dos 12 endpoints e limites de confiança.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "platform-status",
+    endpoint: "/api/status",
+    status: "AVAILABLE",
+    summary: "Saúde operacional, capacidades serverless e sonda de latência Solana Devnet.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "chain-inspect-fail-closed",
+    endpoint: "/api/chain-inspect",
+    status: "AVAILABLE",
+    summary: "Validação estrutural real por kind (genesis, anchor, bundle, status, packet, lease) com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "governance-assurance-workbench",
+    endpoint: "/api/governance",
+    status: "AVAILABLE",
+    summary:
+      "Validação estrutural determinística fail-closed para AACA, RED-ARKHE P9-P12 e Model Registry L2 com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "experiment-lab-audit",
+    endpoint: "/api/lab",
+    status: "AVAILABLE",
+    summary: "Auditoria determinística fail-closed de artefatos do Experiment Lab (ablation_protocol, asm_trace, foundry_lineage) com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "devnet-receipt-verify",
+    endpoint: "/api/verify",
+    status: "READ_ONLY",
+    summary: "Verificação fail-closed de assinaturas Base58 restrita à Solana Devnet.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "devnet-readonly-rpc",
+    endpoint: "/api/rpc",
+    status: "READ_ONLY",
+    summary: "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (<= 12 KB).",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "csp-report-collector",
+    endpoint: "/api/csp-report",
+    status: "DEGRADED",
+    summary: "Coletor fail-closed de violações CSP/Trusted Types com redação LGPD e log estruturado sem persistência em banco.",
+    persistence: "structured_log_only",
   }),
 ]);
 
@@ -1023,10 +1114,13 @@ export function inspectChainArtifact(body) {
       valid: true,
       kind,
       checkedAt: new Date().toISOString(),
+      errors: [],
+      requiredKeysMissing: [],
       summary: {
         fieldCount: keys.length,
         digestSha256,
         requiredKeysPresent: [...schema.required],
+        requiredKeysMissing: [],
       },
     },
   };
@@ -1234,20 +1328,7 @@ export function mapUsfStatusToCanonicalTauPtBr(status) {
   }
 }
 
-const USF_TELEMETRY_BASE = Object.freeze({
-  schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
-  measured_at_utc: `${SNAPSHOT_DATE}T00:00:00.000Z`,
-  max_age_seconds: 900,
-  status: "VERIFIED",
-  normative_gates: USF_NORMATIVE_GATES,
-  ac_gates: USF_AC_MATRIX_GATES,
-  labs: USF_LAB_ENTRIES,
-});
-
-export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
-  ...USF_TELEMETRY_BASE,
-  jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
-});
+const USF_DEFAULT_MAX_AGE_SECONDS = 900;
 
 function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
   const measuredAtMs = Date.parse(measuredAtUtc);
@@ -1271,6 +1352,21 @@ function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
   }
   return "VERIFIED";
 }
+
+const USF_TELEMETRY_BASE = Object.freeze({
+  schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
+  measured_at_utc: `${SNAPSHOT_DATE}T00:00:00.000Z`,
+  max_age_seconds: USF_DEFAULT_MAX_AGE_SECONDS,
+  status: "VERIFIED",
+  normative_gates: USF_NORMATIVE_GATES,
+  ac_gates: USF_AC_MATRIX_GATES,
+  labs: USF_LAB_ENTRIES,
+});
+
+export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
+  ...USF_TELEMETRY_BASE,
+  jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
+});
 
 function buildDegradedUsfAcGates(status) {
   const reasonPtBr =
@@ -1332,7 +1428,15 @@ function buildUsfTelemetry(nowMs) {
 const VALID_USF_GATE_IDS = new Set(USF_AC_MATRIX_GATES.map((g) => g.ac_id));
 const VALID_USF_LAB_IDS = new Set(USF_LAB_ENTRIES.map((l) => l.lab_id));
 
-export function buildUsfView({ gate = null, status = null, lab = null, nowMs = Date.now() } = {}) {
+export function buildUsfView({
+  gate = null,
+  status = null,
+  lab = null,
+  nowMs = Date.now(),
+  measuredAtUtc = null,
+  maxAgeSeconds = USF_DEFAULT_MAX_AGE_SECONDS,
+  dataMode = "contract_snapshot",
+} = {}) {
   const normalizedGate = gate ? String(gate).trim().toUpperCase() : null;
   if (normalizedGate && !VALID_USF_GATE_IDS.has(normalizedGate)) {
     return {
@@ -1403,7 +1507,6 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
     nowMs >= measuredAtMs
       ? Math.floor((nowMs - measuredAtMs) / 1000)
       : null;
-
   const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
   const checkedAt =
     typeof nowMs === "number" && Number.isFinite(nowMs)
@@ -1458,6 +1561,8 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
       checkedAt,
+      dataMode: isFresh ? "live_telemetry" : "contract_snapshot",
+      dataBoundary: isFresh ? "LIVE_VERIFIED" : "DEGRADED",
       epistemicTauLabelPtBr: canonicalTauPtBr,
       canonicalTauPtBr,
       live_verification: liveVerification,
