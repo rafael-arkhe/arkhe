@@ -569,6 +569,116 @@ export const INSPECTABLE_KINDS = Object.freeze([
   "lease",
 ]);
 
+const isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
+const isNonNegativeInteger = (value) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isNonEmptyArray = (value) => Array.isArray(value) && value.length > 0;
+
+export const INSPECTABLE_ARTIFACT_SCHEMAS = Object.freeze({
+  genesis: Object.freeze({
+    required: Object.freeze(["chainId", "epoch", "id"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      chainId: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      epoch: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+    }),
+  }),
+  anchor: Object.freeze({
+    required: Object.freeze(["epoch", "id", "network"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      epoch: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+      network: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+    }),
+  }),
+  bundle: Object.freeze({
+    required: Object.freeze(["id", "items"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      items: Object.freeze({
+        check: isNonEmptyArray,
+        description: "deve ser um array JSON não vazio",
+      }),
+    }),
+  }),
+  status: Object.freeze({
+    required: Object.freeze(["epoch", "id", "state"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      state: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      epoch: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+    }),
+  }),
+  packet: Object.freeze({
+    required: Object.freeze(["destination", "id", "sequence", "source"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      sequence: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+      source: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      destination: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+    }),
+  }),
+  lease: Object.freeze({
+    required: Object.freeze(["expiresAt", "holder", "id"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      holder: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      expiresAt: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+    }),
+  }),
+});
+
 export function inspectChainArtifact(body) {
   const kind = typeof body?.kind === "string" ? body.kind.trim().toLowerCase() : "";
   if (!INSPECTABLE_KINDS.includes(kind)) {
@@ -590,8 +700,46 @@ export function inspectChainArtifact(body) {
     };
   }
 
-  const keys = Object.keys(payload).sort();
-  const canonicalPayload = JSON.stringify(payload, keys);
+  const schema = INSPECTABLE_ARTIFACT_SCHEMAS[kind];
+  const missingFields = schema.required.filter(
+    (field) => !Object.hasOwn(payload, field) || payload[field] === undefined,
+  );
+  if (missingFields.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INCOMPLETE_ARTIFACT_PAYLOAD",
+      message: `Payload incompleto para artefato '${kind}'. Campos obrigatórios ausentes: ${missingFields.join(", ")}.`,
+    };
+  }
+
+  for (const field of schema.required) {
+    const rule = schema.validators[field];
+    if (!rule.check(payload[field])) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_ARTIFACT_PAYLOAD",
+        message: `Campo obrigatório '${field}' inválido para artefato '${kind}': ${rule.description}.`,
+      };
+    }
+  }
+
+  const keys = Object.keys(payload).sort(compareUtf16CodeUnits);
+  let canonicalPayload;
+  try {
+    canonicalPayload = canonicalizeRfc8785Jcs(payload);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_ARTIFACT_PAYLOAD",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Payload não pôde ser canonizado conforme RFC 8785 JCS.",
+    };
+  }
   const digestSha256 = sha256Hex(`${kind}:${canonicalPayload}`);
 
   return {
@@ -604,7 +752,7 @@ export function inspectChainArtifact(body) {
       summary: {
         fieldCount: keys.length,
         digestSha256,
-        requiredKeysPresent: keys,
+        requiredKeysPresent: [...schema.required],
       },
     },
   };

@@ -130,7 +130,32 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await page.getByRole("button", { name: "Executar requisição" }).click();
     await expect(explorerSection.locator("pre.code-panel")).toContainText('"schema": "arkhe.chain-inspect.v2"');
 
-    // 3. Navegação SPA para /usf
+    // 3. Navegação SPA para /chain e verificação do banner explícito PROPOSED / AVAILABLE
+    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Chain" }).click();
+    await expect(page).toHaveURL(/\/chain$/);
+    await expect(
+      page.getByRole("heading", {
+        level: 2,
+        name: /Workbench Interativo de Inspeção: PROPOSED/,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.locator('section[aria-labelledby="chain-workbench-status-heading"]'),
+    ).toContainText("POST /api/chain-inspect");
+    await expect(
+      page.locator('section[aria-labelledby="chain-workbench-status-heading"]'),
+    ).toContainText("AVAILABLE");
+    await expect(
+      page
+        .locator('section[aria-labelledby="chain-workbench-status-heading"]')
+        .getByRole("link", { name: "Developer Portal" }),
+    ).toBeVisible();
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain.png", fullPage: true });
+    }
+
+    // 4. Navegação SPA para /usf
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "USF P7" }).click();
     await expect(page).toHaveURL(/\/usf$/);
     await expect(

@@ -397,6 +397,8 @@ export interface ArkheChainInspectFallbackResponse {
 
 export type ArkheApiErrorCode =
   | "MALFORMED_JSON"
+  | "INVALID_ARTIFACT_KIND"
+  | "INCOMPLETE_ARTIFACT_PAYLOAD"
   | "INVALID_ARTIFACT_PAYLOAD"
   | "INVALID_SIGNATURE"
   | "UNSUPPORTED_NETWORK"
