@@ -51,7 +51,10 @@ pub fn tamper_ovb_receipt_byte_inner(
         if file.is_dir() {
             continue;
         }
-        let name = file.name().to_string();
+        let name = file
+            .name()
+            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?
+            .into_owned();
         if !is_safe_archive_path(&name) {
             return Err(VerifyError::InvalidOvb(format!(
                 "unsafe archive path: {name}"

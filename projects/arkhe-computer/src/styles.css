@@ -2,20 +2,23 @@
 
 @layer tokens {
   :root {
-    color-scheme: dark;
+    color-scheme: light dark;
     --bg-canvas: var(--arkhe-bg);
     --bg-surface: var(--arkhe-surface-lowest);
     --bg-elevated: var(--arkhe-surface-low);
     --bg-code: var(--craft-chart-surface);
-    --border-subtle: var(--arkhe-border);
-    --border-strong: var(--arkhe-border-strong);
-    --text-primary: var(--arkhe-text-primary);
-    --text-secondary: var(--arkhe-text-secondary);
+    --bg-input: var(--craft-chart-surface);
+    --border-subtle: var(--palette-neutral-500);
+    --border-strong: var(--palette-slate-400);
+    --text-primary: var(--palette-neutral-50);
+    --text-secondary: var(--palette-neutral-400);
     --text-muted: var(--arkhe-dark-text-muted);
-    --code-text: var(--arkhe-text-primary);
+    --text-code: var(--palette-neutral-50);
+    --code-text: var(--text-code);
     --accent: var(--arkhe-primary);
     --accent-hover: var(--arkhe-primary-hover);
-    --on-accent: var(--arkhe-on-primary);
+    --accent-contrast: var(--arkhe-on-primary);
+    --on-accent: var(--accent-contrast);
     --status-ok-bg: var(--arkhe-pass-bg);
     --status-ok-text: var(--arkhe-pass);
     --status-ok-border: var(--arkhe-pass-border);
@@ -24,14 +27,14 @@
     --status-warn-border: var(--arkhe-inconclusive-border);
     --status-info-bg: var(--arkhe-accent-tint);
     --status-info-text: var(--arkhe-primary-hover);
-    --status-info-border: var(--arkhe-accent-tint-border);
-    --status-error-bg: var(--arkhe-fail-bg);
-    --status-error-text: var(--arkhe-fail);
-    --status-error-border: var(--arkhe-fail-border);
+    --status-info-border: var(--craft-chart-primary);
+    --status-error-bg: var(--palette-tint-rose-dark);
+    --status-error-text: var(--palette-rose-400);
+    --status-error-border: var(--palette-rose-400);
     --radius-sm: var(--arkhe-radius-sm);
     --radius-md: var(--arkhe-radius-md);
     --radius-lg: var(--arkhe-radius-lg);
-    --focus-ring: var(--arkhe-focus-ring);
+    --focus-ring: var(--arkhe-dark-focus-ring);
     --font-sans: var(--arkhe-font-sans);
     --font-mono: var(--arkhe-font-mono);
 
@@ -48,6 +51,40 @@
     --elevation-flat: none;
     --elevation-surface: var(--arkhe-shadow-sm);
     --elevation-raised: var(--arkhe-shadow-card);
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg-canvas: var(--palette-neutral-50);
+      --bg-surface: var(--palette-neutral-0);
+      --bg-elevated: var(--palette-neutral-100);
+      --bg-code: var(--palette-neutral-950);
+      --bg-input: var(--palette-neutral-0);
+      --border-subtle: var(--palette-neutral-600);
+      --border-strong: var(--palette-neutral-700);
+      --text-primary: var(--palette-neutral-950);
+      --text-secondary: var(--palette-neutral-700);
+      --text-muted: var(--palette-neutral-600);
+      --text-code: var(--palette-neutral-50);
+      --code-text: var(--text-code);
+      --accent: var(--palette-cyan-700);
+      --accent-hover: var(--palette-cyan-800);
+      --accent-contrast: var(--palette-neutral-0);
+      --on-accent: var(--accent-contrast);
+      --status-ok-bg: var(--palette-tint-teal-light);
+      --status-ok-text: var(--palette-teal-700);
+      --status-ok-border: var(--palette-teal-700);
+      --status-warn-bg: var(--palette-tint-amber-light);
+      --status-warn-text: var(--palette-amber-800);
+      --status-warn-border: var(--palette-amber-800);
+      --status-info-bg: var(--palette-tint-blue-light);
+      --status-info-text: var(--palette-cyan-800);
+      --status-info-border: var(--palette-cyan-700);
+      --status-error-bg: var(--palette-tint-rose-light);
+      --status-error-text: var(--palette-rose-700);
+      --status-error-border: var(--palette-rose-700);
+      --focus-ring: var(--palette-cyan-700);
+    }
   }
 }
 
@@ -120,7 +157,7 @@
     z-index: 100;
     padding: 0.5rem 1rem;
     background-color: var(--accent);
-    color: var(--on-accent);
+    color: var(--accent-contrast);
     font-weight: 700;
     border-radius: var(--radius-sm);
     text-decoration: none;
@@ -448,7 +485,7 @@
 
   .btn-primary {
     background-color: var(--accent);
-    color: var(--on-accent);
+    color: var(--accent-contrast);
     border-color: var(--accent);
   }
 
@@ -489,7 +526,7 @@
     width: 100%;
     padding: 0.75rem 1rem;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     background-color: var(--bg-surface);
     color: var(--text-primary);
     cursor: pointer;
@@ -522,7 +559,7 @@
     border-radius: var(--radius-md);
     background-color: var(--bg-code);
     border: 1px solid var(--border-subtle);
-    color: var(--code-text);
+    color: var(--text-code);
     overflow-x: auto;
     font-size: 0.8125rem;
     line-height: 1.5;
@@ -544,7 +581,7 @@
   .field-input,
   .field-select,
   .field-textarea {
-    background-color: var(--bg-code);
+    background-color: var(--bg-input);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
@@ -554,22 +591,13 @@
   }
 
   .field-input-full {
-    width: 100%;
+    inline-size: 100%;
   }
 
   .field-textarea {
     width: 100%;
     min-height: 5.5rem;
     resize: vertical;
-  }
-
-  .btn:disabled,
-  .endpoint-btn:disabled,
-  .field-input:disabled,
-  .field-select:disabled,
-  .field-textarea:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   .explorer-status {

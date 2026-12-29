@@ -1586,7 +1586,7 @@ mod tests {
             if file.is_dir() {
                 continue;
             }
-            let name = file.name().to_string();
+            let name = file.name().expect("read entry name").into_owned();
             let mut buf = Vec::new();
             file.read_to_end(&mut buf).expect("read bytes");
             entries.insert(name, buf);

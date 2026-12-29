@@ -485,6 +485,142 @@ function collectTsFiles(dir) {
   return results.sort();
 }
 
+function collectTestFiles(dir) {
+  if (!existsSync(dir)) {
+    return [];
+  }
+  const results = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'dist-app') {
+        continue;
+      }
+      results.push(...collectTestFiles(fullPath));
+    } else if (entry.isFile() && /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs)$/.test(entry.name)) {
+      results.push(fullPath);
+    }
+  }
+  return results.sort();
+}
+
+function countNonEmptyLines(content) {
+  return content.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
+}
+
+/**
+ * Coleta arquivos README na raiz do pacote auditado para `SLOP-I30` e `SLOP-I32`.
+ * @param {string} rootDir
+ * @returns {Array<{ path: string, content: string }>}
+ */
+export function collectDocFiles(rootDir) {
+  if (!existsSync(rootDir)) {
+    return [];
+  }
+  const docs = [];
+  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+    if (entry.isFile() && /^readme(?:[.-].+)?\.md$/i.test(entry.name)) {
+      const fullPath = path.join(rootDir, entry.name);
+      docs.push({
+        path: entry.name,
+        content: readFileSync(fullPath, 'utf8'),
+      });
+    }
+  }
+  return docs.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Mede LOC de README, código executável e testes no pacote auditado (`SLOP-I30`).
+ * @param {string} rootDir
+ * @param {Array<{ path: string, content: string }>} [docFiles]
+ * @returns {{ readmeLoc: number, executableCodeLoc: number, testLoc: number }}
+ */
+export function measurePackageProseMetrics(rootDir, docFiles = collectDocFiles(rootDir)) {
+  const srcDir = path.join(rootDir, 'src');
+  const readmeLoc = docFiles.reduce((acc, f) => acc + countNonEmptyLines(f.content), 0);
+
+  let executableCodeLoc = 0;
+  if (existsSync(srcDir)) {
+    const execFiles = [...collectTsFiles(srcDir), ...collectTsxFiles(srcDir)];
+    executableCodeLoc = execFiles.reduce(
+      (acc, f) => acc + countNonEmptyLines(readFileSync(f, 'utf8')),
+      0,
+    );
+  }
+
+  const testDirs = [
+    path.join(rootDir, 'src'),
+    path.join(rootDir, 'test'),
+    path.join(rootDir, 'scripts'),
+  ];
+  const seenTests = new Set();
+  let testLoc = 0;
+  for (const dir of testDirs) {
+    for (const filePath of collectTestFiles(dir)) {
+      if (seenTests.has(filePath)) continue;
+      seenTests.add(filePath);
+      testLoc += countNonEmptyLines(readFileSync(filePath, 'utf8'));
+    }
+  }
+
+  return { readmeLoc, executableCodeLoc, testLoc };
+}
+
+/**
+ * Audita se módulos TSX em `src/` possuem consumidor real ou teste executável (`SLOP-I31`).
+ * @param {string} rootDir
+ * @param {Array<{ path: string, content: string }>} tsxFiles
+ * @param {Array<{ path: string, content: string }>} tsFiles
+ */
+export function auditModuleSurfaces(rootDir, tsxFiles, tsFiles) {
+  const allCode = [...tsxFiles, ...tsFiles];
+  const testContents = [
+    ...collectTestFiles(path.join(rootDir, 'src')),
+    ...collectTestFiles(path.join(rootDir, 'test')),
+    ...collectTestFiles(path.join(rootDir, 'scripts')),
+  ].map((filePath) => readFileSync(filePath, 'utf8'));
+
+  const entryManifestContents = existsSync(rootDir)
+    ? readdirSync(rootDir, { withFileTypes: true })
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            (entry.name.endsWith('.html') || /^vite\.config\..*\.(?:ts|js|mjs)$/.test(entry.name)),
+        )
+        .map((entry) => readFileSync(path.join(rootDir, entry.name), 'utf8'))
+    : [];
+
+  const entryPointNames = new Set(['index', 'main', 'app', 'vite-env']);
+
+  return tsxFiles.map((file) => {
+    const baseName = path.basename(file.path, path.extname(file.path));
+    const lowerBase = baseName.toLowerCase();
+    const isEntryPoint =
+      entryPointNames.has(lowerBase) ||
+      lowerBase.endsWith('-main') ||
+      entryManifestContents.some((content) => content.includes(file.path));
+    const escapedBase = baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const importRe = new RegExp(
+      `(?:from\\s+["'][^"']*(?:\\/|\\.)${escapedBase}(?:\\.(?:tsx?|jsx?))?["']|import\\s*\\(\\s*["'][^"']*(?:\\/|\\.)${escapedBase}(?:\\.(?:tsx?|jsx?))?["']\\s*\\))`,
+    );
+
+    const hasRealConsumer = allCode.some(
+      (other) => other.path !== file.path && importRe.test(other.content),
+    );
+    const hasExecutableTest = testContents.some(
+      (content) => importRe.test(content) || new RegExp(`\\b${escapedBase}\\b`).test(content),
+    );
+
+    return {
+      path: file.path,
+      hasRealConsumer,
+      hasExecutableTest,
+      isEntryPoint,
+    };
+  });
+}
+
 const SPACING_PROP_RE =
   /(?:^|[;{\s])((?:padding|margin)(?:-(?:top|right|bottom|left|block|block-start|block-end|inline|inline-start|inline-end))?|(?:row-|column-)?gap)\s*:\s*([^;{}]+)/gi;
 
@@ -518,9 +654,7 @@ export function countCssOffScaleSpacing(css, gridPx = 4) {
   const clean = stripCssComments(css);
   let count = 0;
   for (const match of clean.matchAll(SPACING_PROP_RE)) {
-    const rawValue = match[2]
-      .replace(/\b(?:var|calc|clamp|min|max)\([^)]*\)/gi, ' ')
-      .trim();
+    const rawValue = match[2].replace(/\b(?:var|calc|clamp|min|max)\([^)]*\)/gi, ' ').trim();
     const tokens = rawValue.split(/\s+/).filter(Boolean);
     for (const token of tokens) {
       const remMatch = token.match(/^[-+]?([0-9]+(?:\.[0-9]+)?)rem$/i);
@@ -549,9 +683,7 @@ export function countCssOffScaleSpacing(css, gridPx = 4) {
  * @returns {number}
  */
 export function countEmDashes(source) {
-  const clean = source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   const matches = clean.match(/\u2014/g);
   return matches ? matches.length : 0;
 }
@@ -563,7 +695,14 @@ export function countEmDashes(source) {
  * @returns {string}
  */
 function loadCanonicalTokensCssForTarget(targetRoot) {
-  const installedPath = path.join(targetRoot, 'node_modules', '@arkhe', 'tokens', 'dist', 'tokens.css');
+  const installedPath = path.join(
+    targetRoot,
+    'node_modules',
+    '@arkhe',
+    'tokens',
+    'dist',
+    'tokens.css',
+  );
   if (existsSync(installedPath)) {
     return readFileSync(installedPath, 'utf8');
   }
@@ -593,7 +732,9 @@ function extractSafeTargetTokenDeclarations(cssFiles) {
       }
     }
     if (/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/.test(clean)) {
-      for (const match of clean.matchAll(/(--motion-duration-(?:instant|fast|base)\s*:\s*0ms\s*;)/g)) {
+      for (const match of clean.matchAll(
+        /(--motion-duration-(?:instant|fast|base)\s*:\s*0ms\s*;)/g,
+      )) {
         reducedMotionDeclLines.push(match[1].trim());
       }
     }
@@ -644,6 +785,9 @@ export function buildSlopGateInputForTarget(craft, targetDir) {
 
   const safeTargetDecls = extractSafeTargetTokenDeclarations(cssFiles);
   const tokensCss = [canonicalTokensCss, safeTargetDecls].filter(Boolean).join('\n');
+  const docFiles = collectDocFiles(targetRoot);
+  const proseMetrics = measurePackageProseMetrics(targetRoot, docFiles);
+  const moduleSurfaceAudits = auditModuleSurfaces(targetRoot, tsxFiles, tsFiles);
 
   const canvasHexMatch = stripCssComments(canonicalTokensCss).match(
     /--palette-arkhe-canvas\s*:\s*(#[0-9a-f]{3,8})\b/i,
@@ -658,6 +802,9 @@ export function buildSlopGateInputForTarget(craft, targetDir) {
       baselineRequiredTokens: craft.SLOP_DESIGN_SPEC_CONTRACT.requiredCssTokens,
       cssFiles,
       tsxFiles,
+      docFiles,
+      proseMetrics,
+      moduleSurfaceAudits,
       typeScalePx: [13, 14, 16, 20, 24],
       contrastSamples: [
         { label: 'texto primário / canvas', ratio: 15.8, theme: 'dark' },
@@ -696,10 +843,14 @@ export function evaluateTargetSlopGate(craft, targetDir, options = {}) {
   const { input, cssFiles, tsxFiles, tsFiles } = buildSlopGateInputForTarget(craft, targetDir);
   const baseResult = craft.evaluateSlopRatchetGate(input, {
     mode: strict ? 'strict' : 'ratchet',
+    ...(options.baseline ? { baseline: options.baseline } : {}),
   });
 
   const remMicroText = cssFiles.reduce((acc, f) => acc + countCssRemMicroText(f.content), 0);
-  const cssOffScaleSpacing = cssFiles.reduce((acc, f) => acc + countCssOffScaleSpacing(f.content), 0);
+  const cssOffScaleSpacing = cssFiles.reduce(
+    (acc, f) => acc + countCssOffScaleSpacing(f.content),
+    0,
+  );
   const emDashes = [...tsxFiles, ...tsFiles].reduce((acc, f) => acc + countEmDashes(f.content), 0);
 
   const currentCounters = {
@@ -794,6 +945,15 @@ export function buildSlopGateInput(craft) {
     content: readFileSync(f, 'utf8'),
   }));
 
+  const tsFiles = collectTsFiles(SRC_DIR).map((f) => ({
+    path: path.relative(ROOT_DIR, f).replaceAll('\\', '/'),
+    content: readFileSync(f, 'utf8'),
+  }));
+
+  const docFiles = collectDocFiles(ROOT_DIR);
+  const proseMetrics = measurePackageProseMetrics(ROOT_DIR, docFiles);
+  const moduleSurfaceAudits = auditModuleSurfaces(ROOT_DIR, tsxFiles, tsFiles);
+
   return {
     commit: craft.SLOP_BASELINE.commit,
     buildOk: true,
@@ -801,6 +961,9 @@ export function buildSlopGateInput(craft) {
     baselineRequiredTokens: craft.SLOP_DESIGN_SPEC_CONTRACT.requiredCssTokens,
     cssFiles,
     tsxFiles,
+    docFiles,
+    proseMetrics,
+    moduleSurfaceAudits,
     typeScalePx: [13, 14, 16, 20, 24],
     contrastSamples: [
       { label: 'texto primário / canvas', ratio: 15.8, theme: 'dark' },

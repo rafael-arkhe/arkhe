@@ -103,6 +103,64 @@ export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfRe
   };
 }
 
+export type UsfConnectivityReasonCode = "CONEXAO_OFFLINE_DADOS_EM_CACHE" | null;
+
+export interface UsfConnectivityResolution {
+  readonly payload: ArkheUsfResponse;
+  readonly dataSource: "loading" | "live" | "degraded-hold";
+  readonly reasonCode: UsfConnectivityReasonCode;
+  readonly alertMessage: string | null;
+  readonly shouldRevalidate: boolean;
+}
+
+const NON_PROMOTABLE_FAIL_CLOSED_STATUSES = new Set<ArkheUsfResponse["telemetry"]["status"]>([
+  "FAIL_CLOSED_EXPIRED",
+  "FAIL_CLOSED_INVALID",
+  "FAIL_CLOSED_MISSING",
+]);
+
+export function resolveUsfConnectivityState(
+  currentPayload: ArkheUsfResponse,
+  isOnline: boolean,
+): UsfConnectivityResolution {
+  if (!isOnline) {
+    const degraded = degradeUsfSnapshotToHold(currentPayload);
+    const preservedStatus = NON_PROMOTABLE_FAIL_CLOSED_STATUSES.has(
+      currentPayload.telemetry.status,
+    )
+      ? currentPayload.telemetry.status
+      : "HOLD";
+    const nextPayload: ArkheUsfResponse =
+      preservedStatus === "HOLD"
+        ? degraded
+        : {
+            ...degraded,
+            telemetry: {
+              ...degraded.telemetry,
+              status: preservedStatus,
+            },
+          };
+
+    return {
+      payload: nextPayload,
+      dataSource: "degraded-hold",
+      reasonCode: "CONEXAO_OFFLINE_DADOS_EM_CACHE",
+      alertMessage:
+        "Conexão offline (CONEXAO_OFFLINE_DADOS_EM_CACHE). Telemetria ao vivo degradada fail-closed para HOLD; dados em cache não são mascarados como VERIFIED.",
+      shouldRevalidate: false,
+    };
+  }
+
+  return {
+    payload: currentPayload,
+    dataSource:
+      currentPayload.telemetry.status === "VERIFIED" ? "live" : "degraded-hold",
+    reasonCode: null,
+    alertMessage: null,
+    shouldRevalidate: true,
+  };
+}
+
 export function UsfPanel() {
   const initialFilters = readUrlFilters();
   const [payload, setPayload] = useState<ArkheUsfResponse>(() =>
@@ -118,15 +176,36 @@ export function UsfPanel() {
   const [labQuery, setLabQuery] = useState<string>("");
   const activeRef = useRef<boolean>(true);
   const requestSeqRef = useRef<number>(0);
+  const payloadRef = useRef<ArkheUsfResponse>(payload);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    payloadRef.current = payload;
+  }, [payload]);
 
   const loadLiveUsf = useCallback(async () => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const requestSeq = ++requestSeqRef.current;
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      const offlineState = resolveUsfConnectivityState(payloadRef.current, false);
+      if (activeRef.current && requestSeqRef.current === requestSeq) {
+        payloadRef.current = offlineState.payload;
+        setPayload(offlineState.payload);
+        setDataSource(offlineState.dataSource);
+        setFetchError(offlineState.alertMessage);
+        setIsRetrying(false);
+      }
+      return;
+    }
+
     setIsRetrying(true);
     try {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("navegador offline");
+      }
       const response = await fetch("/api/usf", {
         method: "GET",
         signal: controller.signal,
@@ -143,6 +222,7 @@ export function UsfPanel() {
         throw new Error("Schema de resposta inválido para /api/usf.");
       }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
+        payloadRef.current = json;
         setPayload(json);
         setDataSource("live");
         setFetchError(null);
@@ -152,11 +232,21 @@ export function UsfPanel() {
         return;
       }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          const offlineState = resolveUsfConnectivityState(payloadRef.current, false);
+          payloadRef.current = offlineState.payload;
+          setPayload(offlineState.payload);
+          setDataSource(offlineState.dataSource);
+          setFetchError(offlineState.alertMessage);
+          return;
+        }
         const reason =
           error instanceof Error && error.message
             ? error.message
             : "falha de rede ou endpoint indisponível";
-        setPayload(degradeUsfSnapshotToHold(USF_P7_SNAPSHOT));
+        const degraded = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
+        payloadRef.current = degraded;
+        setPayload(degraded);
         setDataSource("degraded-hold");
         setFetchError(
           `GET /api/usf indisponível (${reason}). Estado degradado fail-closed de VERIFIED para HOLD.`,
@@ -175,6 +265,38 @@ export function UsfPanel() {
     return () => {
       activeRef.current = false;
       abortControllerRef.current?.abort();
+    };
+  }, [loadLiveUsf]);
+
+  useEffect(() => {
+    function handleOffline() {
+      abortControllerRef.current?.abort();
+      requestSeqRef.current += 1;
+      if (!activeRef.current) return;
+      const offlineState = resolveUsfConnectivityState(payloadRef.current, false);
+      payloadRef.current = offlineState.payload;
+      setPayload(offlineState.payload);
+      setDataSource(offlineState.dataSource);
+      setFetchError(offlineState.alertMessage);
+      setIsRetrying(false);
+    }
+
+    function handleOnline() {
+      if (!activeRef.current) return;
+      const onlineState = resolveUsfConnectivityState(payloadRef.current, true);
+      payloadRef.current = onlineState.payload;
+      setPayload(onlineState.payload);
+      setDataSource(onlineState.dataSource);
+      if (onlineState.shouldRevalidate) {
+        void loadLiveUsf();
+      }
+    }
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
     };
   }, [loadLiveUsf]);
 
