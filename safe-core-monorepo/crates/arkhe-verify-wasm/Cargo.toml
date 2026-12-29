@@ -52,7 +52,7 @@ thiserror = "2.0"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 ed25519-dalek = { version = "2.2", features = ["fast"] }
-zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 
 [lints]
 workspace = true
