@@ -578,20 +578,20 @@ export function buildCapabilityRegistry({
       backendDependency: "/api/overview, /api/status",
     }),
     verify_blake3: Object.freeze({
-      status: "UNAVAILABLE",
+      status: "AVAILABLE",
       justification:
-        "Cálculo local BLAKE3 em WASM pertence ao pacote @arkhe/ui (arkhe-verify-wasm) e não está empacotado no portal serverless arkhe.computer.",
+        "Cálculo local BLAKE3-256 em JavaScript puro via @noble/hashes ativo na rota /verify sem dependência de WASM externo.",
       route: "/verify",
-      backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+      backendDependency: "client-local (@noble/hashes/blake3.js em /verify, sem WASM externo)",
     }),
     verify_solana_devnet: verifySolanaDevnet,
     creator_solana_devnet: creatorSolanaDevnet,
     chain_workbench: Object.freeze({
-      status: "AVAILABLE",
+      status: "PROPOSED",
       justification:
-        "Consulta de gates via GET /api/chain e inspeção estrutural determinística SHA-256 via POST /api/chain-inspect operacionais.",
+        "Interface interativa de inspeção em /chain declarada como PROPOSED até entrega dedicada; consulta de gates via GET /api/chain e contrato POST /api/chain-inspect estão AVAILABLE via Developer Portal (/developers).",
       route: "/chain",
-      backendDependency: "/api/chain, /api/chain-inspect",
+      backendDependency: "/api/chain, /api/chain-inspect (UI interativa /chain: PROPOSED)",
     }),
     usf_telemetry: Object.freeze({
       status: "AVAILABLE",

@@ -155,10 +155,11 @@ function buildMockCapabilities(devnetReachable: boolean) {
       backendDependency: "/api/overview",
     },
     verify_blake3: {
-      status: "UNAVAILABLE",
-      justification: "BLAKE3 WASM local pertence ao pacote @arkhe/ui.",
+      status: "AVAILABLE",
+      justification:
+        "Cálculo local BLAKE3-256 em JavaScript puro via @noble/hashes ativo na rota /verify sem dependência de WASM externo.",
       route: "/verify",
-      backendDependency: "@arkhe/ui",
+      backendDependency: "client-local (@noble/hashes/blake3.js em /verify, sem WASM externo)",
     },
     verify_solana_devnet: {
       status: devnetReachable ? "AVAILABLE" : "DEGRADED",
@@ -177,10 +178,11 @@ function buildMockCapabilities(devnetReachable: boolean) {
       backendDependency: "/api/status, carteira Solana",
     },
     chain_workbench: {
-      status: "AVAILABLE",
-      justification: "GET /api/chain e POST /api/chain-inspect operacionais.",
+      status: "PROPOSED",
+      justification:
+        "Interface interativa de inspeção em /chain declarada como PROPOSED até entrega dedicada; consulta de gates via GET /api/chain e contrato POST /api/chain-inspect estão AVAILABLE via Developer Portal (/developers).",
       route: "/chain",
-      backendDependency: "/api/chain, /api/chain-inspect",
+      backendDependency: "/api/chain, /api/chain-inspect (UI interativa /chain: PROPOSED)",
     },
     usf_telemetry: {
       status: "AVAILABLE",
@@ -415,7 +417,10 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
       "UNAVAILABLE",
     );
     await expect(page.locator('[data-capability-surface="verify_blake3"]')).toHaveText(
-      "UNAVAILABLE",
+      "AVAILABLE",
+    );
+    await expect(page.locator('[data-capability-surface="chain_workbench"]')).toHaveText(
+      "PROPOSED",
     );
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
