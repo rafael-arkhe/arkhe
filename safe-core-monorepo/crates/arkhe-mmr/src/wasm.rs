@@ -252,3 +252,112 @@ pub fn verify_consistency_proof_json(
 
     verify_consistency_proof(&old_root, &new_root, &proof)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn append_json_field(json: &str, fragment: &str) -> String {
+        let trimmed = json.trim_end();
+        assert!(trimmed.ends_with('}'));
+        let mut out = trimmed[..trimmed.len() - 1].to_string();
+        out.push(',');
+        out.push_str(fragment);
+        out.push('}');
+        out
+    }
+
+    #[test]
+    fn verify_inclusion_proof_json_rejects_f01_duplicate_and_nfc_keys() {
+        let leaf0 = "00".repeat(32);
+        let leaf1 = "11".repeat(32);
+        let leaves_json = format!(r#"["{leaf0}","{leaf1}"]"#);
+        let generated_raw = mmr_root_and_proof_json(&leaves_json, 0).expect("gerar prova válida");
+        let generated: serde_json::Value = serde_json::from_str(&generated_raw).unwrap();
+        let root_hex = generated["root_hash_hex"].as_str().unwrap();
+
+        let valid_proof = serde_json::json!({
+            "profile": generated["profile"],
+            "leaf_index": 0,
+            "total_leaves": 2,
+            "hashes": generated["inclusion_proof_hashes"],
+            "directions": generated["inclusion_proof_directions"],
+        })
+        .to_string();
+
+        assert!(verify_inclusion_proof_json(&leaf0, &valid_proof, root_hex));
+
+        // Chave conhecida duplicada
+        let dup_known = append_json_field(&valid_proof, r#""leaf_index":0"#);
+        assert!(
+            !verify_inclusion_proof_json(&leaf0, &dup_known, root_hex),
+            "deve rejeitar chave conhecida duplicada (F0.1)"
+        );
+
+        // Chave desconhecida duplicada
+        let dup_unknown = append_json_field(&valid_proof, r#""extra":1,"extra":2"#);
+        assert!(
+            !verify_inclusion_proof_json(&leaf0, &dup_unknown, root_hex),
+            "deve rejeitar chave desconhecida duplicada (F0.1)"
+        );
+
+        // Chave duplicada via escape Unicode
+        let dup_escaped = append_json_field(&valid_proof, r#""extra":1,"\u0065xtra":2"#);
+        assert!(
+            !verify_inclusion_proof_json(&leaf0, &dup_escaped, root_hex),
+            "deve rejeitar chave duplicada por escape Unicode (F0.1)"
+        );
+
+        // Colisão Unicode NFC ("café" composto vs decomposto)
+        let dup_nfc = append_json_field(&valid_proof, r#""caf\u00e9":1,"cafe\u0301":2"#);
+        assert!(
+            !verify_inclusion_proof_json(&leaf0, &dup_nfc, root_hex),
+            "deve rejeitar colisão Unicode NFC de chaves (F0.1)"
+        );
+
+        // Tokens remanescentes após o objeto raiz
+        let trailing = format!("{valid_proof} {{\"trailing\":true}}");
+        assert!(
+            !verify_inclusion_proof_json(&leaf0, &trailing, root_hex),
+            "deve rejeitar tokens remanescentes (F0.1)"
+        );
+    }
+
+    #[test]
+    fn verify_consistency_proof_json_rejects_f01_duplicate_and_nfc_keys() {
+        let leaf0 = "aa".repeat(32);
+        let leaf1 = "bb".repeat(32);
+        let leaf2 = "cc".repeat(32);
+        let leaves_json = format!(r#"["{leaf0}","{leaf1}","{leaf2}"]"#);
+        let generated_raw =
+            mmr_consistency_proof_json(&leaves_json, 1).expect("gerar prova de consistência");
+        let generated: serde_json::Value = serde_json::from_str(&generated_raw).unwrap();
+        let old_root = generated["old_root_hex"].as_str().unwrap();
+        let new_root = generated["new_root_hex"].as_str().unwrap();
+
+        assert!(verify_consistency_proof_json(
+            old_root,
+            new_root,
+            &generated_raw
+        ));
+
+        let dup_unknown = append_json_field(&generated_raw, r#""extra":1,"extra":2"#);
+        assert!(
+            !verify_consistency_proof_json(old_root, new_root, &dup_unknown),
+            "deve rejeitar chave desconhecida duplicada em consistência (F0.1)"
+        );
+
+        let dup_nfc = append_json_field(&generated_raw, r#""caf\u00e9":1,"cafe\u0301":2"#);
+        assert!(
+            !verify_consistency_proof_json(old_root, new_root, &dup_nfc),
+            "deve rejeitar colisão Unicode NFC em consistência (F0.1)"
+        );
+
+        let trailing = format!("{generated_raw} {{\"trailing\":1}}");
+        assert!(
+            !verify_consistency_proof_json(old_root, new_root, &trailing),
+            "deve rejeitar tokens remanescentes em consistência (F0.1)"
+        );
+    }
+}
+
