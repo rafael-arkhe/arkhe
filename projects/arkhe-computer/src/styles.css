@@ -341,6 +341,10 @@
     margin-block-end: 2.5rem;
   }
 
+  .ecosystem-panel {
+    min-block-size: 18rem;
+  }
+
   .section-block {
     margin-block-end: 1.5rem;
   }

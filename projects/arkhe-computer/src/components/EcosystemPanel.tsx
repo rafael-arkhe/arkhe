@@ -21,7 +21,7 @@ export function EcosystemPanel({
   const isDegradedOrUnavailable = sourceState === "degraded" || sourceState === "unavailable";
 
   return (
-    <section className="section" aria-labelledby="ecosystem-heading">
+    <section className="section ecosystem-panel" aria-labelledby="ecosystem-heading">
       <div className="section-header">
         <h2 id="ecosystem-heading">Repositórios Conectados aos Loops</h2>
         <p className="section-subtitle">
