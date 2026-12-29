@@ -150,14 +150,19 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
 
   const csp = headerMap["Content-Security-Policy"] || "";
   assert.ok(!csp.includes("unsafe-eval"), "CSP must not allow unsafe-eval");
+  assert.ok(
+    !csp.includes("img-src 'self' data: https:"),
+    "CSP img-src must not allow arbitrary https: origins",
+  );
   for (const directive of [
     "default-src 'self'",
     "script-src 'self'",
     "script-src-attr 'none'",
+    "img-src 'self' data:;",
     "object-src 'none'",
-    "base-uri 'self'",
+    "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    "form-action 'none'",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
@@ -566,6 +571,64 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     crossOriginRes,
   );
   assert.equal(crossOriginRes._dump().statusCode, 403);
+  assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // Cross-origin with spoofed x-forwarded-host -> 403 CROSS_ORIGIN_FORBIDDEN
+  const spoofedHostRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      body: { kind: "genesis", payload: { id: "g1" } },
+    }),
+    spoofedHostRes,
+  );
+  assert.equal(spoofedHostRes._dump().statusCode, 403);
+  assert.equal(spoofedHostRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // HTTP downgrade on canonical host -> 403 CROSS_ORIGIN_FORBIDDEN
+  const httpDowngradeRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      headers: { origin: "http://arkhe.computer" },
+      body: { kind: "genesis", payload: { id: "g1" } },
+    }),
+    httpDowngradeRes,
+  );
+  assert.equal(httpDowngradeRes._dump().statusCode, 403);
+  assert.equal(httpDowngradeRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // Duplicate JSON key at top level (F0.1) -> 400 DUPLICATE_JSON_KEY
+  const dupKeyRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: '{"kind":"genesis","kind":"anchor","payload":{"id":"g1"}}',
+    }),
+    dupKeyRes,
+  );
+  assert.equal(dupKeyRes._dump().statusCode, 400);
+  assert.equal(dupKeyRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // Duplicate JSON key in nested payload (F0.1) -> 400 DUPLICATE_JSON_KEY
+  const nestedDupKeyRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: '{"kind":"genesis","payload":{"id":"g1","id":"g2"}}',
+    }),
+    nestedDupKeyRes,
+  );
+  assert.equal(nestedDupKeyRes._dump().statusCode, 400);
+  assert.equal(nestedDupKeyRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
 
 test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet, disallowed methods, and oversized payloads", async () => {
@@ -599,13 +662,46 @@ test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet,
     verifyCrossRes,
   );
   assert.equal(verifyCrossRes._dump().statusCode, 403);
+  assert.equal(verifyCrossRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
 
-  // verify: offline fallback succeeds with fail-closed verified: false
+  // verify: reject cross-origin even with spoofed x-forwarded-host
+  const verifySpoofedHostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/verify?signature=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp&skipLive=true",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      query: { signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", skipLive: "true" },
+    }),
+    verifySpoofedHostRes,
+  );
+  assert.equal(verifySpoofedHostRes._dump().statusCode, 403);
+  assert.equal(verifySpoofedHostRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // verify: reject HTTP downgrade on canonical host
+  const verifyHttpDowngradeRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/verify?signature=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp&skipLive=true",
+      headers: { origin: "http://arkhe.computer" },
+      query: { signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", skipLive: "true" },
+    }),
+    verifyHttpDowngradeRes,
+  );
+  assert.equal(verifyHttpDowngradeRes._dump().statusCode, 403);
+  assert.equal(verifyHttpDowngradeRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // verify: offline fallback succeeds with fail-closed verified: false on HTTPS canonical origin
   const verifyOfflineRes = createMockRes();
   await verifyHandler(
     createMockReq({
       method: "GET",
       url: "/api/verify?signature=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp&network=devnet&skipLive=true",
+      headers: { origin: "https://arkhe.computer" },
       query: {
         signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
         network: "devnet",
@@ -671,6 +767,65 @@ test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet,
     crossRpcRes,
   );
   assert.equal(crossRpcRes._dump().statusCode, 403);
+  assert.equal(crossRpcRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // rpc: reject cross-origin with spoofed x-forwarded-host
+  const spoofedRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      body: { jsonrpc: "2.0", id: 1, method: "getHealth" },
+    }),
+    spoofedRpcRes,
+  );
+  assert.equal(spoofedRpcRes._dump().statusCode, 403);
+  assert.equal(spoofedRpcRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // rpc: reject HTTP downgrade on canonical host
+  const httpDowngradeRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      headers: { origin: "http://arkhe.computer" },
+      body: { jsonrpc: "2.0", id: 1, method: "getHealth" },
+    }),
+    httpDowngradeRpcRes,
+  );
+  assert.equal(httpDowngradeRpcRes._dump().statusCode, 403);
+  assert.equal(httpDowngradeRpcRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // rpc: reject duplicate JSON keys including Unicode-escaped duplicate (F0.1)
+  const dupRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      body: '{"jsonrpc":"2.0","id":1,"method":"getHealth","\\u006dethod":"sendTransaction"}',
+    }),
+    dupRpcRes,
+  );
+  assert.equal(dupRpcRes._dump().statusCode, 400);
+  assert.equal(dupRpcRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // rpc: allow local HTTP origin when host is local (non-regression)
+  const localRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc?skipLive=true",
+      headers: { origin: "http://localhost:5173", host: "localhost:4173" },
+      query: { skipLive: "true" },
+      body: '{"jsonrpc":"2.0","id":1,"method":"getHealth","params":[{"note":"{\\"a\\":1,\\"a\\":2}"}]}',
+    }),
+    localRpcRes,
+  );
+  assert.equal(localRpcRes._dump().statusCode, 200);
 });
 
 test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs, 48/48 AGI checklist, fail-closed authority state, filters, and 403/405 guards", async () => {
