@@ -136,7 +136,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "Universal Systems Foundry — Painel Verificável USF P7",
+        name: "Universal Systems Foundry: Painel Verificável USF P7",
       }),
     ).toBeVisible();
     await expect(
@@ -165,7 +165,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "Universal Systems Foundry — Painel Verificável USF P7",
+        name: "Universal Systems Foundry: Painel Verificável USF P7",
       }),
     ).toBeVisible();
 
