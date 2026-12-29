@@ -5984,6 +5984,25 @@ test("consumer-failing: post-deploy-smoke.mjs valida /api/usf, /api/governance, 
     ["/api/status", statusHandler],
   ]);
 
+  const adaptVercelRes = (res) => {
+    res.status = (code) => {
+      res.statusCode = code;
+      return res;
+    };
+    res.json = (body) => {
+      if (!res.getHeader("Content-Type")) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+      }
+      res.end(JSON.stringify(body));
+      return res;
+    };
+    res.send = (body) => {
+      res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+      return res;
+    };
+    return res;
+  };
+
   const server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
     const handler = routes.get(pathname);
@@ -5992,7 +6011,7 @@ test("consumer-failing: post-deploy-smoke.mjs valida /api/usf, /api/governance, 
       res.end(JSON.stringify({ error: "not_found" }));
       return;
     }
-    await handler(req, res);
+    await handler(req, adaptVercelRes(res));
   });
 
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -6012,11 +6031,24 @@ test("consumer-failing: post-deploy-smoke.mjs valida /api/usf, /api/governance, 
     );
     assert.ok(result.checks.every((c) => c.ok === true));
 
-    const cliRun = spawnSync(
-      process.execPath,
-      [smokeScriptPath, "--url", baseUrl, "--allow-local-http", "--max-retries", "0"],
-      { encoding: "utf8" },
-    );
+    const { spawn } = await import("node:child_process");
+    const cliRun = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [smokeScriptPath, "--url", baseUrl, "--allow-local-http", "--max-retries", "0"],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
     assert.equal(
       cliRun.status,
       0,
@@ -6045,6 +6077,25 @@ test("consumer-failing: post-deploy-smoke.mjs falha fechado se /api/usf retornar
 
   let usfPayloadMode = "summary_leak";
 
+  const adaptVercelRes = (res) => {
+    res.status = (code) => {
+      res.statusCode = code;
+      return res;
+    };
+    res.json = (body) => {
+      if (!res.getHeader("Content-Type")) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+      }
+      res.end(JSON.stringify(body));
+      return res;
+    };
+    res.send = (body) => {
+      res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+      return res;
+    };
+    return res;
+  };
+
   const server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
     if (pathname === "/api/usf") {
@@ -6066,9 +6117,9 @@ test("consumer-failing: post-deploy-smoke.mjs falha fechado se /api/usf retornar
       res.end(JSON.stringify(payload));
       return;
     }
-    if (pathname === "/api/governance") return governanceHandler(req, res);
-    if (pathname === "/api/lab") return labHandler(req, res);
-    if (pathname === "/api/status") return statusHandler(req, res);
+    if (pathname === "/api/governance") return governanceHandler(req, adaptVercelRes(res));
+    if (pathname === "/api/lab") return labHandler(req, adaptVercelRes(res));
+    if (pathname === "/api/status") return statusHandler(req, adaptVercelRes(res));
     res.writeHead(404, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "not_found" }));
   });
@@ -6102,17 +6153,32 @@ test("consumer-failing: post-deploy-smoke.mjs falha fechado se /api/usf retornar
     assert.equal(usfCheck2?.ok, false);
     assert.match(usfCheck2?.error || "", /FAIL_CLOSED_EXPIRED/);
 
-    // 3. CLI sai com código != 0
-    const cliFail = spawnSync(
-      process.execPath,
-      [smokeScriptPath, "--url", baseUrl, "--allow-local-http", "--max-retries", "0"],
-      { encoding: "utf8" },
-    );
+    // 3. CLI sai com código != 0 e reporta FAIL_CLOSED_EXPIRED em stderr
+    const { spawn } = await import("node:child_process");
+    const cliFail = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [smokeScriptPath, "--url", baseUrl, "--allow-local-http", "--max-retries", "0"],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
     assert.notEqual(
       cliFail.status,
       0,
       "CLI post-deploy-smoke.mjs deve sair com erro quando /api/usf vaza passed_ac_gates > 0 sob FAIL_CLOSED_EXPIRED",
     );
+    assert.match(cliFail.stderr, /FAIL_CLOSED_EXPIRED/);
+    assert.match(cliFail.stderr, /passed_ac_gates/);
 
     // 4. URL HTTP sem --allow-local-http falha fechado
     const insecureRun = await runPostDeploySmoke({

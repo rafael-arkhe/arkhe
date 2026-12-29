@@ -13,7 +13,8 @@
     "test": "node --test tests/arkhe-computer.integration.test.mjs tests/arkhe-verify.unit.test.mjs tests/blake3-and-schema-validation.test.mjs",
     "test:e2e:lint": "node --test tests/playwright-determinism.test.mjs",
     "test:e2e": "playwright test",
-    "check:lhci": "lhci autorun --config=./lighthouserc.json"
+    "check:lhci": "lhci autorun --config=./lighthouserc.json",
+    "smoke:post-deploy": "node scripts/post-deploy-smoke.mjs"
   },
   "dependencies": {
     "@arkhe/tokens": "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
