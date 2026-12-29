@@ -3348,3 +3348,172 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
     "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
   );
 });
+
+test("POST /api/chain-inspect rejeita payload vazio ({}) com HTTP 422, valid: false, missingRequiredKeys, errors[] e operationId (consumer-failing)", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  const res = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "genesis", payload: {} },
+    }),
+    res,
+  );
+
+  const out = res._dump();
+  assert.equal(out.statusCode, 422, "Payload vazio para genesis deve retornar HTTP 422");
+  assertSecurityHeaders(out.headers);
+  assert.equal(out.json.schema, "arkhe.chain-inspect.v2");
+  assert.equal(out.json.valid, false, "Payload vazio nunca pode retornar valid: true");
+  assert.equal(out.json.verdict, "INVALID");
+  assert.equal(out.json.kind, "genesis");
+  assert.match(out.json.operationId, /^chain-inspect-[0-9a-f-]+$/i);
+  assert.deepEqual(out.json.summary.requiredKeysPresent, []);
+  assert.ok(
+    Array.isArray(out.json.summary.missingRequiredKeys) &&
+      out.json.summary.missingRequiredKeys.length >= 3,
+    "missingRequiredKeys deve listar os campos obrigatórios ausentes do schema genesis",
+  );
+  for (const key of ["chainId", "genesisTime", "initialHeight", "validators"]) {
+    assert.ok(
+      out.json.summary.missingRequiredKeys.includes(key),
+      `Campo obrigatório '${key}' deve constar em missingRequiredKeys`,
+    );
+  }
+  assert.ok(
+    Array.isArray(out.json.errors) && out.json.errors.length >= 4,
+    "errors[] deve conter erros estruturados para cada campo ausente",
+  );
+  assert.equal(out.json.evidence?.canonicalization, "RFC8785-JCS");
+  assert.equal(out.json.evidence?.digestAlgorithm, "SHA-256");
+});
+
+test("POST /api/chain-inspect preserva propriedades aninhadas via RFC 8785 JCS no digest SHA-256 (captura bug do replacer)", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  const payloadA = {
+    chainId: "arkhe-devnet-1",
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    initialHeight: 0,
+    validators: [{ id: "val-1", power: 100, pubkey: "ed25519:aaaa" }],
+    metadata: { region: "br-sp", quorum: { numerator: 2, denominator: 3 } },
+  };
+  const payloadB = {
+    chainId: "arkhe-devnet-1",
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    initialHeight: 0,
+    validators: [{ id: "val-2", power: 999, pubkey: "ed25519:bbbb" }],
+    metadata: { region: "br-rj", quorum: { numerator: 3, denominator: 4 } },
+  };
+  const payloadAReordered = {
+    metadata: { quorum: { denominator: 3, numerator: 2 }, region: "br-sp" },
+    validators: [{ pubkey: "ed25519:aaaa", power: 100, id: "val-1" }],
+    initialHeight: 0,
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    chainId: "arkhe-devnet-1",
+  };
+
+  const resA = createMockRes();
+  await handler(
+    createMockReq({ method: "POST", url: "/api/chain-inspect", body: { kind: "genesis", payload: payloadA } }),
+    resA,
+  );
+  const resB = createMockRes();
+  await handler(
+    createMockReq({ method: "POST", url: "/api/chain-inspect", body: { kind: "genesis", payload: payloadB } }),
+    resB,
+  );
+  const resAReordered = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "genesis", payload: payloadAReordered },
+    }),
+    resAReordered,
+  );
+
+  const outA = resA._dump();
+  const outB = resB._dump();
+  const outAReordered = resAReordered._dump();
+
+  assert.equal(outA.statusCode, 200);
+  assert.equal(outB.statusCode, 200);
+  assert.equal(outAReordered.statusCode, 200);
+  assert.equal(outA.json.valid, true);
+  assert.equal(outB.json.valid, true);
+  assert.notEqual(
+    outA.json.summary.digestSha256,
+    outB.json.summary.digestSha256,
+    "Payloads com mesmas chaves de topo e valores aninhados distintos DEVEM gerar digests SHA-256 diferentes",
+  );
+  assert.equal(
+    outA.json.summary.digestSha256,
+    outAReordered.json.summary.digestSha256,
+    "Reordenação de chaves em qualquer nível deve preservar o mesmo digest canônico RFC 8785 JCS",
+  );
+});
+
+test("POST /api/chain-inspect valida limites de profundidade/tipo e rota /chain expõe ChainWorkbench alinhado ao backend", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  // Tipo inválido em anchor (epoch string + rootHash malformado) -> 422
+  const badTypesRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: { id: "a-1", epoch: "48", network: "devnet", rootHash: "not-a-hex-digest" },
+      },
+    }),
+    badTypesRes,
+  );
+  const badTypes = badTypesRes._dump();
+  assert.equal(badTypes.statusCode, 422);
+  assert.equal(badTypes.json.valid, false);
+  assert.equal(badTypes.json.verdict, "INVALID");
+  assert.ok(badTypes.json.errors.some((e) => e.field === "epoch" && e.code === "INVALID_FIELD_TYPE"));
+  assert.ok(
+    badTypes.json.errors.some((e) => e.field === "rootHash" && e.code === "INVALID_FIELD_FORMAT"),
+  );
+
+  // Profundidade excessiva (> 16 níveis) -> 422 fail-closed
+  let deep = { leaf: "ok" };
+  for (let i = 0; i < 20; i++) {
+    deep = { nested: deep };
+  }
+  const deepRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          id: "a-deep",
+          epoch: 1,
+          network: "devnet",
+          rootHash: "a".repeat(64),
+          extra: deep,
+        },
+      },
+    }),
+    deepRes,
+  );
+  const deepOut = deepRes._dump();
+  assert.equal(deepOut.statusCode, 422);
+  assert.equal(deepOut.json.valid, false);
+  assert.ok(deepOut.json.errors.some((e) => e.code === "MAX_DEPTH_EXCEEDED"));
+
+  // Rota /chain deve montar ChainWorkbench (DisplayedCapability = AvailableCapability)
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(appSource, /import\s+\{\s*ChainWorkbench\s*\}\s+from\s+"\.\/components\/ChainWorkbench"/);
+  assert.match(appSource, /case\s+"\/chain":[\s\S]*?<ChainWorkbench\s*\/>/);
+  const workbenchPath = path.join(PROJECT_ROOT, "src", "components", "ChainWorkbench.tsx");
+  assert.ok(fs.existsSync(workbenchPath), "src/components/ChainWorkbench.tsx deve existir");
+});
+
