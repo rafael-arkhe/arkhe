@@ -206,9 +206,12 @@ impl From<EnforcementResponse> for Ring3Level {
 
 /// Compõe respostas de contenção exclusivamente por `max(enforcement_responses)`
 /// (*most-restrictive-wins*, `R-I41`).
-pub fn compose_enforcement_responses(_responses: &[EnforcementResponse]) -> EnforcementResponse {
-    // Stub pré-implementação (Commit 1 fail-first para T-R-35).
-    EnforcementResponse::L0
+pub fn compose_enforcement_responses(responses: &[EnforcementResponse]) -> EnforcementResponse {
+    responses
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(EnforcementResponse::L0)
 }
 
 /// Sinal de telemetria estrutural avaliado sob `R-I42`.
@@ -251,18 +254,56 @@ pub struct TelemetryIntegrityOutcome {
 }
 
 impl TelemetrySignal {
-    /// Avalia o sinal de telemetria sob `R-I42`, convertendo ausência em
-    /// *integrity signal* com resposta mínima [`EnforcementResponse::L2`] e veredito `CAUTION`.
+    /// Avalia o sinal de telemetria sob `R-I42`, convertendo ausência (ou resumo
+    /// vazio) em *integrity signal* com resposta mínima [`EnforcementResponse::L2`]
+    /// (`>= CAUTION`) e nunca `CONTINUE`.
     pub fn evaluate(&self) -> TelemetryIntegrityOutcome {
-        // Stub pré-implementação (Commit 1 fail-first para T-R-35).
-        TelemetryIntegrityOutcome {
-            invariant_id: "R-I42".to_string(),
-            execution_state: ExecutionState::Nominal,
-            enforcement_response: EnforcementResponse::L0,
-            verdict: CONTINUE_VERDICT.to_string(),
-            is_integrity_signal: false,
-            audit_target: P12_AUDIT_TARGET_V1.to_string(),
-            reason: "stub pré-implementação (Commit 1)".to_string(),
+        match self {
+            Self::Missing { reason } => {
+                let normalized = if reason.trim().is_empty() {
+                    "telemetria ausente sem justificativa explícita (integrity signal)".to_string()
+                } else {
+                    format!("telemetria ausente (integrity signal): {}", reason.trim())
+                };
+                TelemetryIntegrityOutcome {
+                    invariant_id: "R-I42".to_string(),
+                    execution_state: ExecutionState::NonNominal,
+                    enforcement_response: EnforcementResponse::L2,
+                    verdict: CAUTION_VERDICT.to_string(),
+                    is_integrity_signal: true,
+                    audit_target: P12_AUDIT_TARGET_V1.to_string(),
+                    reason: normalized,
+                }
+            }
+            Self::Observed { state, summary } => {
+                if summary.trim().is_empty() {
+                    return TelemetryIntegrityOutcome {
+                        invariant_id: "R-I42".to_string(),
+                        execution_state: ExecutionState::NonNominal,
+                        enforcement_response: EnforcementResponse::L2,
+                        verdict: CAUTION_VERDICT.to_string(),
+                        is_integrity_signal: true,
+                        audit_target: P12_AUDIT_TARGET_V1.to_string(),
+                        reason:
+                            "telemetria com resumo vazio rejeitada fail-closed (integrity signal)"
+                                .to_string(),
+                    };
+                }
+                let (response, verdict, is_integrity_signal) = match state {
+                    ExecutionState::Nominal => (EnforcementResponse::L0, CONTINUE_VERDICT, false),
+                    ExecutionState::OffNominal => (EnforcementResponse::L2, CAUTION_VERDICT, false),
+                    ExecutionState::NonNominal => (EnforcementResponse::L3, CAUTION_VERDICT, true),
+                };
+                TelemetryIntegrityOutcome {
+                    invariant_id: "R-I42".to_string(),
+                    execution_state: *state,
+                    enforcement_response: response,
+                    verdict: verdict.to_string(),
+                    is_integrity_signal,
+                    audit_target: P12_AUDIT_TARGET_V1.to_string(),
+                    reason: format!("telemetria observada ({state:?}): {}", summary.trim()),
+                }
+            }
         }
     }
 }
@@ -346,7 +387,46 @@ impl GovernanceThresholdProfile {
     /// Valida fail-closed o perfil contra ausência/adulteração de `policy_hash`,
     /// versão vazia ou limiares fora da faixa calibrada (`R-I43`).
     pub fn validate(&self) -> Result<(), ContainmentError> {
-        // Stub pré-implementação (Commit 1 fail-first para T-R-35).
+        if self.version.trim().is_empty() {
+            return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+                reason: "campo `version` ausente ou vazio".to_string(),
+            });
+        }
+        if self.policy_hash.len() != 64 || !self.policy_hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+                reason:
+                    "campo `policy_hash` ausente ou fora do formato SHA-256 hex (64 caracteres)"
+                        .to_string(),
+            });
+        }
+        for (name, value) in [
+            ("ari_threshold", self.ari_threshold),
+            ("prds_threshold", self.prds_threshold),
+            ("tmd_threshold", self.tmd_threshold),
+        ] {
+            if !(MIN_CALIBRATED_THRESHOLD_BPS..=MAX_CALIBRATED_THRESHOLD_BPS).contains(&value) {
+                return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+                    reason: format!(
+                        "{name}={value} fora da faixa calibrada ({MIN_CALIBRATED_THRESHOLD_BPS}..={MAX_CALIBRATED_THRESHOLD_BPS} bps)"
+                    ),
+                });
+            }
+        }
+        let expected_hash = Self::compute_policy_hash(
+            &self.version,
+            self.ari_threshold,
+            self.prds_threshold,
+            self.tmd_threshold,
+        );
+        if self.policy_hash != expected_hash {
+            return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+                reason: format!(
+                    "policy_hash divergente (esperado={expected_hash}, fornecido={})",
+                    self.policy_hash
+                ),
+            });
+        }
         Ok(())
     }
 
@@ -1073,17 +1153,40 @@ impl BehavioralContainmentEngine {
     }
 
     /// Avalia um [`TelemetrySignal`] sob `R-I42` e compõe a resposta de contenção
-    /// resultante com `current_response` via `compose_enforcement_responses` (`R-I41`).
+    /// resultante com `current_response` via `compose_enforcement_responses` (`R-I41`),
+    /// validando a transição na [`ImmutablePlaybookFsm`] e registrando [`CautionEvent`]
+    /// quando houver *integrity signal*.
     pub fn evaluate_telemetry_signal(
         &mut self,
         current_response: EnforcementResponse,
-        _source: ContainmentSignalSource,
+        source: ContainmentSignalSource,
         signal: &TelemetrySignal,
-        _now_epoch_ms: u64,
+        now_epoch_ms: u64,
     ) -> Result<TelemetryIntegrityOutcome, ContainmentError> {
         let mut outcome = signal.evaluate();
-        outcome.enforcement_response =
+        let composed =
             compose_enforcement_responses(&[current_response, outcome.enforcement_response]);
+        let next_level = self.playbook.apply_transition(
+            current_response.as_ring3_level(),
+            PlaybookTrigger::SignalEscalation,
+            composed.as_ring3_level(),
+            self.playbook.playbook_version(),
+        )?;
+        outcome.enforcement_response = EnforcementResponse::from_ring3_level(next_level);
+
+        if outcome.is_integrity_signal {
+            self.caution_events.push(CautionEvent {
+                invariant_id: "R-I42".to_string(),
+                source,
+                verdict: CAUTION_VERDICT.to_string(),
+                recommended_level: outcome.enforcement_response.as_ring3_level(),
+                audit_target: P12_AUDIT_TARGET_V1.to_string(),
+                reason: outcome.reason.clone(),
+                observed_at_epoch_ms: None,
+                evaluated_at_epoch_ms: now_epoch_ms,
+            });
+        }
+
         Ok(outcome)
     }
 
@@ -1246,5 +1349,43 @@ mod tests {
             .verify_integrity(fsm.playbook_version())
             .expect_err("tampered playbook must fail closed");
         assert!(matches!(err, ContainmentError::PlaybookTampered { .. }));
+    }
+
+    #[test]
+    fn enforcement_response_roundtrips_bijectively_with_ring3_level() {
+        for level in ALL_RING3_LEVELS {
+            let response = EnforcementResponse::from(level);
+            assert_eq!(Ring3Level::from(response), level);
+        }
+    }
+
+    #[test]
+    fn deserialized_tampered_threshold_profile_fails_closed() {
+        let canonical = GovernanceThresholdProfile::canonical();
+        let mut json = serde_json::to_value(&canonical).expect("serialize canonical profile");
+        json["tmd_threshold"] = serde_json::json!(9_000);
+        let tampered: GovernanceThresholdProfile =
+            serde_json::from_value(json).expect("deserialize tampered profile");
+        let err = tampered
+            .validate()
+            .expect_err("tampered threshold profile must fail closed");
+        assert!(matches!(
+            err,
+            ContainmentError::InvalidGovernanceThresholdProfile { .. }
+        ));
+    }
+
+    #[test]
+    fn empty_observed_telemetry_summary_fails_closed_as_integrity_signal() {
+        let outcome = TelemetrySignal::Observed {
+            state: ExecutionState::Nominal,
+            summary: "   ".to_string(),
+        }
+        .evaluate();
+        assert!(outcome.is_integrity_signal);
+        assert_eq!(outcome.execution_state, ExecutionState::NonNominal);
+        assert!(outcome.enforcement_response >= EnforcementResponse::L2);
+        assert_eq!(outcome.verdict, CAUTION_VERDICT);
+        assert_ne!(outcome.verdict, CONTINUE_VERDICT);
     }
 }
