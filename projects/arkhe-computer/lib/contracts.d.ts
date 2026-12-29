@@ -162,6 +162,7 @@ export type UsfAcGateId =
 
 export type UsfTelemetryFreshnessStatus =
   | "VERIFIED"
+  | "HOLD"
   | "FAIL_CLOSED_MISSING"
   | "FAIL_CLOSED_EXPIRED"
   | "FAIL_CLOSED_INVALID";
