@@ -84,10 +84,7 @@ export function resolveContainmentControlTau(
 export type UsfAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 export type UsfAgiModelOperation = 'pin' | 'promote' | 'resolve';
 export type UsfAgiContainmentTarget =
-  | 'InterruptAuthority'
-  | 'ContainmentGate'
-  | 'AuthorityToken'
-  | 'RollbackManager';
+  'InterruptAuthority' | 'ContainmentGate' | 'AuthorityToken' | 'RollbackManager';
 
 export type UsfAgiModalId =
   | 'agi-dispatch-action'

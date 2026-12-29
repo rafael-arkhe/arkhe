@@ -80,18 +80,10 @@ export const USF_CANONICAL_LAB_CATALOG: readonly UsfCanonicalLabSpec[] = Object.
 ]);
 
 export type UsfTelemetryFreshnessStatus =
-  | 'VERIFIED'
-  | 'FAIL_CLOSED_MISSING'
-  | 'FAIL_CLOSED_EXPIRED'
-  | 'FAIL_CLOSED_INVALID';
+  'VERIFIED' | 'FAIL_CLOSED_MISSING' | 'FAIL_CLOSED_EXPIRED' | 'FAIL_CLOSED_INVALID';
 
 export type UsfEvidenceVerdict =
-  | 'PASS'
-  | 'FAIL'
-  | 'INCONCLUSIVE'
-  | 'NOT_RUN'
-  | 'BLOCKED'
-  | 'INVALID';
+  'PASS' | 'FAIL' | 'INCONCLUSIVE' | 'NOT_RUN' | 'BLOCKED' | 'INVALID';
 
 export type UsfEpistemicClaim = 'DECLARED' | 'IMPLEMENTED' | 'VERIFIED';
 
@@ -258,9 +250,7 @@ export interface UsfHierarchyPath {
 }
 
 export type UsfProjectionModality =
-  | 'READ_ONLY_ARTIFACT_PROJECTION'
-  | 'CONTROLLED_DATA_EXCHANGE'
-  | 'NATIVE_OBJECT_ACCESS';
+  'READ_ONLY_ARTIFACT_PROJECTION' | 'CONTROLLED_DATA_EXCHANGE' | 'NATIVE_OBJECT_ACCESS';
 
 export interface UsfProjectionRecord {
   readonly id: string;
@@ -284,10 +274,7 @@ export interface UsfFhsMatrixRow {
 }
 
 export type UsfTemporaryLeaseState =
-  | 'ACTIVE'
-  | 'RECONCILIATION_REQUIRED'
-  | 'QUARANTINED'
-  | 'CLEANED';
+  'ACTIVE' | 'RECONCILIATION_REQUIRED' | 'QUARANTINED' | 'CLEANED';
 
 export interface UsfTemporaryLeaseRecord {
   readonly tmpId: string;
@@ -495,10 +482,7 @@ export const USF_AUTHORITY_BANNER: UsfStudioAuthorityBanner = Object.freeze({
 });
 
 export type UsfNormativeGateId =
-  | 'FREEZE_GATE'
-  | 'USF_FND_003'
-  | 'NO_SECURITY_AUTHORITY'
-  | 'RC4_CANON_NOT_RECOVERED';
+  'FREEZE_GATE' | 'USF_FND_003' | 'NO_SECURITY_AUTHORITY' | 'RC4_CANON_NOT_RECOVERED';
 
 export type UsfFilterCategory = UsfNegBucket | UsfXcfSeverity;
 
@@ -4019,12 +4003,7 @@ export function evaluateUsfAcMatrixTelemetry(
 export const USF_OFFLINE_HOLD_REASON_CODE = 'CONEXAO_OFFLINE_DADOS_EM_CACHE' as const;
 
 export type UsfConnectivityEvaluatedStatus =
-  | UsfTelemetryFreshnessStatus
-  | 'HOLD'
-  | 'EXPIRED'
-  | 'INVALID'
-  | 'MISSING'
-  | 'UNAVAILABLE';
+  UsfTelemetryFreshnessStatus | 'HOLD' | 'EXPIRED' | 'INVALID' | 'MISSING' | 'UNAVAILABLE';
 
 export type UsfConnectivityTauStatus = UsfConnectivityEvaluatedStatus;
 
@@ -4098,8 +4077,7 @@ export interface UsfFormValidationFailure<K extends string> {
 }
 
 export type UsfFormValidationResult<T, K extends string> =
-  | UsfFormValidationSuccess<T>
-  | UsfFormValidationFailure<K>;
+  UsfFormValidationSuccess<T> | UsfFormValidationFailure<K>;
 
 export type UsfProjectionFormField = 'executionId' | 'sourceObject' | 'limits' | 'policyDecision';
 

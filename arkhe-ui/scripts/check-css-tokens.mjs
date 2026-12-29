@@ -700,7 +700,10 @@ const PROHIBITED_ARIA_ROLES_RE =
 function stripJsCommentsPreserveLines(source) {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:])\/\/[^\n]*/g, (match, prefix) => `${prefix}${' '.repeat(match.length - prefix.length)}`);
+    .replace(
+      /(^|[^:])\/\/[^\n]*/g,
+      (match, prefix) => `${prefix}${' '.repeat(match.length - prefix.length)}`,
+    );
 }
 
 /**

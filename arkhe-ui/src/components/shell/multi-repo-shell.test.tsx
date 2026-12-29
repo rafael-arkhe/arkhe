@@ -958,7 +958,10 @@ describe('arkhe-ui strict CSP and inline-script hygiene', () => {
       );
       expect(body.trim(), 'index.html must not contain inline executable script bodies').toBe('');
     }
-    expect(jsonLdScripts.length, 'index.html must include a static JSON-LD WebApplication block').toBe(1);
+    expect(
+      jsonLdScripts.length,
+      'index.html must include a static JSON-LD WebApplication block',
+    ).toBe(1);
     const jsonLdData = JSON.parse(jsonLdScripts[0][2].trim());
     expect(jsonLdData['@context']).toBe('https://schema.org');
     expect(jsonLdData['@type']).toBe('WebApplication');

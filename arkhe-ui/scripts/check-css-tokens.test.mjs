@@ -859,7 +859,11 @@ describe('check-css-tokens static validation', () => {
         [scriptPath, '--slop-gate', '--strict', '--target', badDir],
         { encoding: 'utf8' },
       );
-      assert.equal(badCli.status, 1, 'CLI --slop-gate --strict deve sair com código 1 para <div aria-label> sem role');
+      assert.equal(
+        badCli.status,
+        1,
+        'CLI --slop-gate --strict deve sair com código 1 para <div aria-label> sem role',
+      );
       assert.match(badCli.stderr, /aria_prohibited_attr=1 > 0/);
 
       const goodStrict = checkCssTokens.evaluateTargetSlopGate(craft, goodDir, { strict: true });

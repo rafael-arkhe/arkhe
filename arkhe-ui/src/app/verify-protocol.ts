@@ -101,11 +101,7 @@ export interface OvbMetadata {
 
 /** Categoria semântica do veredito de verificação de um pacote `.ovb`. */
 export type OvbVerdictKind =
-  | 'verified'
-  | 'invalid_format'
-  | 'integrity_violation'
-  | 'policy_violation'
-  | 'untrusted_signer';
+  'verified' | 'invalid_format' | 'integrity_violation' | 'policy_violation' | 'untrusted_signer';
 
 /** Relatório estruturado completo de `verify_ovb_bundle_with_trust_root` e `verify_ovb_bundle_with_locale`. */
 export interface OvbVerificationReport {
@@ -588,11 +584,7 @@ export const DEFAULT_VERIFY_TIMEOUT_MS = 30_000;
 
 /** Códigos estáveis para falhas de ciclo de vida, tempo limite e cancelamento do worker. */
 export type VerifyWorkerErrorCode =
-  | 'worker-crash'
-  | 'worker-timeout'
-  | 'worker-aborted'
-  | 'worker-circuit-open'
-  | 'worker-disposed';
+  'worker-crash' | 'worker-timeout' | 'worker-aborted' | 'worker-circuit-open' | 'worker-disposed';
 
 /** Erro tipado emitido pelo supervisor do Web Worker de verificação WASM. */
 export class VerifyWorkerError extends Error {

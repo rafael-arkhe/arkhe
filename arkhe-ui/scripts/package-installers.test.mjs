@@ -266,7 +266,10 @@ test('consumidor: falha fechado se qualquer target unificado (msi, exe, deb, app
       apk: 'app-universal-release.apk',
     };
     for (const [target, fileName] of Object.entries(fixtureFiles)) {
-      writeFileSync(path.join(srcDir, fileName), makeValidPayload(target, `payload-${target}-valid`));
+      writeFileSync(
+        path.join(srcDir, fileName),
+        makeValidPayload(target, `payload-${target}-valid`),
+      );
     }
 
     const releaseDir = path.join(root, 'release');
@@ -341,10 +344,7 @@ test('smoke test automatizado valida Web UI buildada, alvos tauri.conf.json e in
       path.join(srcDir, 'Arkhe_0.2.3_x64-setup.exe'),
       makeValidPayload('exe', 'exe-bytes'),
     );
-    writeFileSync(
-      path.join(srcDir, 'Arkhe_0.2.3_amd64.deb'),
-      makeValidPayload('deb', 'deb-bytes'),
-    );
+    writeFileSync(path.join(srcDir, 'Arkhe_0.2.3_amd64.deb'), makeValidPayload('deb', 'deb-bytes'));
     writeFileSync(
       path.join(srcDir, 'Arkhe_0.2.3_amd64.AppImage'),
       makeValidPayload('appimage', 'appimage-bytes'),
@@ -772,10 +772,7 @@ test('consumidor fail-closed: rejeita arquivos extras, subdiretórios, symlinks 
     writeFileSync(outsideFile, 'outside', 'utf8');
     const linkPath = path.join(outDir, 'sneaky-link.txt');
     symlinkSync(outsideFile, linkPath);
-    assert.throws(
-      () => verifyManifestDir(outDir, ['.msi', '.apk'], ['msi', 'apk']),
-      /symlink/i,
-    );
+    assert.throws(() => verifyManifestDir(outDir, ['.msi', '.apk'], ['msi', 'apk']), /symlink/i);
     rmSync(linkPath);
 
     // 5. Symlink substituindo um artefato listado no manifesto
@@ -785,10 +782,7 @@ test('consumidor fail-closed: rejeita arquivos extras, subdiretórios, symlinks 
     writeFileSync(externalMsi, msiBytes);
     rmSync(msiPath);
     symlinkSync(externalMsi, msiPath);
-    assert.throws(
-      () => verifyManifestDir(outDir, ['.msi', '.apk'], ['msi', 'apk']),
-      /symlink/i,
-    );
+    assert.throws(() => verifyManifestDir(outDir, ['.msi', '.apk'], ['msi', 'apk']), /symlink/i);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -798,9 +792,7 @@ test('consumidor fail-closed: rejeita linhas duplicadas em SHA256SUMS (seenSumsF
   const root = mkdtempSync(path.join(tmpdir(), 'arkhe-pack-seen-sums-'));
   try {
     const { outDir, sumsPath } = createMinimalValidReleaseDir(root);
-    const originalLines = readFileSync(sumsPath, 'utf8')
-      .split(/\r?\n/)
-      .filter(Boolean);
+    const originalLines = readFileSync(sumsPath, 'utf8').split(/\r?\n/).filter(Boolean);
     assert.equal(originalLines.length, 3);
 
     // Mantém exatamente 3 linhas, mas duplica SHA256SUMS.json e omite um artefato
