@@ -2623,6 +2623,263 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 [f["category"] for f in real_data["findings"]],
             )
 
+    def test_optional_reusable_trivy_scan_audit_and_sync_local(self) -> None:
+        canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        optional_entries = canonical.get("optional_reusable_workflows")
+        self.assertIsInstance(optional_entries, list)
+        trivy_reusable = "rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml"
+        trivy_entries = [
+            entry
+            for entry in optional_entries
+            if isinstance(entry, dict) and entry.get("reusable_workflow") == trivy_reusable
+        ]
+        self.assertEqual(
+            trivy_entries,
+            [
+                {
+                    "reusable_workflow": trivy_reusable,
+                    "ref_input": "",
+                    "hub_paths": [".github/workflows/reusable-trivy-scan.yml"],
+                }
+            ],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(
+                hub / ".github" / "workflows" / "reusable-ci-supply-chain-guard.yml",
+                "name: supply-chain v1\n",
+            )
+            _write(hub / "tools" / "scripts" / "ci_supply_chain_guard.py", "# v1\n")
+            _write(
+                hub / ".github" / "workflows" / "reusable-trivy-scan.yml",
+                "name: trivy v1\n",
+            )
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "initial supply-chain + trivy")
+            older_trivy_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(
+                hub / ".github" / "workflows" / "reusable-trivy-scan.yml",
+                "name: trivy v2\n",
+            )
+            _git(hub, "add", ".github/workflows/reusable-trivy-scan.yml")
+            _git(hub, "commit", "-m", "update reusable-trivy-scan")
+            latest_trivy_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(hub / "README.md", "unrelated hub commit\n")
+            _git(hub, "add", "README.md")
+            _git(hub, "commit", "-m", "unrelated change")
+            head_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 0,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/ci-supply-chain-guard.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/"
+                                    "reusable-ci-supply-chain-guard.yml"
+                                ),
+                                "ref_input": "guard_ref",
+                                "check_ci_parity": False,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-ci-supply-chain-guard.yml",
+                                    "tools/scripts/ci_supply_chain_guard.py",
+                                ],
+                            }
+                        ],
+                        "optional_reusable_workflows": [
+                            {
+                                "reusable_workflow": trivy_reusable,
+                                "ref_input": "",
+                                "hub_paths": [".github/workflows/reusable-trivy-scan.yml"],
+                            }
+                        ],
+                        "repositories": [
+                            {"repo": "rafael-arkhe/sat-no-trivy", "branch": "main"},
+                            {"repo": "rafael-arkhe/sat-aligned", "branch": "main"},
+                            {"repo": "rafael-arkhe/sat-orphan", "branch": "main"},
+                            {"repo": "rafael-arkhe/sat-stale", "branch": "main"},
+                            {"repo": "rafael-arkhe/sat-non-sha", "branch": "main"},
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            supply_chain_job = (
+                "jobs:\n"
+                "  supply-chain-guard:\n"
+                "    uses: rafael-arkhe/arkhe/.github/workflows/"
+                f"reusable-ci-supply-chain-guard.yml@{older_trivy_sha} # main\n"
+                "    with:\n"
+                f"      guard_ref: {older_trivy_sha}\n"
+            )
+
+            # 1) Satellite without reusable-trivy-scan.yml must pass cleanly.
+            _write(
+                ws / "sat-no-trivy" / ".github" / "workflows" / "ci-supply-chain-guard.yml",
+                supply_chain_job,
+            )
+
+            # 2) Satellite aligned with latest_trivy_sha (despite unrelated HEAD) passes cleanly.
+            _write(
+                ws / "sat-aligned" / ".github" / "workflows" / "ci-supply-chain-guard.yml",
+                supply_chain_job
+                + "\n  trivy-scan:\n"
+                + f"    uses: {trivy_reusable}@{latest_trivy_sha} # reusable-trivy-scan\n",
+            )
+
+            # 3) Satellite pinning an orphan SHA (like 880116d8...) must fail closed.
+            orphan_sha = "880116d8df7e703d51344938c693cc4c87525b80"
+            sat_orphan_wf = (
+                ws / "sat-orphan" / ".github" / "workflows" / "ci-supply-chain-guard.yml"
+            )
+            _write(
+                sat_orphan_wf,
+                supply_chain_job
+                + "\n  trivy-scan:\n"
+                + f"    uses: {trivy_reusable}@{orphan_sha} # reusable-trivy-scan\n",
+            )
+
+            # 4) Satellite pinning a stale hub-path SHA in another workflow file must fail closed.
+            sat_stale_wf = ws / "sat-stale" / ".github" / "workflows" / "security-trivy.yml"
+            _write(
+                ws / "sat-stale" / ".github" / "workflows" / "ci-supply-chain-guard.yml",
+                supply_chain_job,
+            )
+            _write(
+                sat_stale_wf,
+                "jobs:\n"
+                "  trivy-scan:\n"
+                f"    uses: {trivy_reusable}@{older_trivy_sha} # reusable-trivy-scan\n",
+            )
+
+            # 5) Satellite pinning a non-40-char ref ('main') must fail closed with non-sha-pin.
+            _write(
+                ws / "sat-non-sha" / ".github" / "workflows" / "ci-supply-chain-guard.yml",
+                supply_chain_job
+                + "\n  trivy-scan:\n"
+                + f"    uses: {trivy_reusable}@main # reusable-trivy-scan\n",
+            )
+
+            # Satellites without trivy or aligned with latest_trivy_sha pass.
+            report_ok = ws / "report-ok.json"
+            rc_ok = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "sat-no-trivy,sat-aligned",
+                    "--report-out",
+                    str(report_ok),
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+            ok_data = json.loads(report_ok.read_text(encoding="utf-8"))
+            self.assertEqual(ok_data["hub_sha"], head_sha)
+            self.assertEqual(ok_data["violation_count"], 0)
+            self.assertEqual(
+                ok_data["optional_reusable_workflows"],
+                [
+                    {
+                        "reusable_workflow": trivy_reusable,
+                        "ref_input": "",
+                        "hub_paths": [".github/workflows/reusable-trivy-scan.yml"],
+                        "required_hub_sha": latest_trivy_sha,
+                    }
+                ],
+            )
+
+            # Satellites with orphan, stale, or non-SHA pins fail closed.
+            report_fail = ws / "report-fail.json"
+            rc_fail = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "sat-orphan,sat-stale,sat-non-sha",
+                    "--report-out",
+                    str(report_fail),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            fail_data = json.loads(report_fail.read_text(encoding="utf-8"))
+            self.assertEqual(fail_data["violation_count"], 3)
+            by_repo = {f["repo"]: f for f in fail_data["findings"]}
+            self.assertEqual(by_repo["rafael-arkhe/sat-orphan"]["category"], "hub-sha-drift")
+            self.assertIn(orphan_sha, by_repo["rafael-arkhe/sat-orphan"]["message"])
+            self.assertEqual(by_repo["rafael-arkhe/sat-stale"]["category"], "hub-sha-drift")
+            self.assertEqual(
+                by_repo["rafael-arkhe/sat-stale"]["file"],
+                ".github/workflows/security-trivy.yml",
+            )
+            self.assertIn("1 hub-path commit(s)", by_repo["rafael-arkhe/sat-stale"]["message"])
+            self.assertEqual(by_repo["rafael-arkhe/sat-non-sha"]["category"], "non-sha-pin")
+
+            # --sync-local deterministically updates sat-orphan's trivy pin without clobbering
+            # supply-chain-guard's pin.
+            report_sync = ws / "report-sync.json"
+            rc_sync = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "sat-orphan,sat-stale",
+                    "--sync-local",
+                    "--report-out",
+                    str(report_sync),
+                ]
+            )
+            self.assertEqual(rc_sync, 0)
+            sync_data = json.loads(report_sync.read_text(encoding="utf-8"))
+            self.assertEqual(sync_data["violation_count"], 0)
+            orphan_updated = sat_orphan_wf.read_text(encoding="utf-8")
+            self.assertIn(
+                f"{trivy_reusable}@{latest_trivy_sha} # reusable-trivy-scan", orphan_updated
+            )
+            self.assertIn(
+                f"reusable-ci-supply-chain-guard.yml@{older_trivy_sha} # main",
+                orphan_updated,
+            )
+            self.assertIn(f"guard_ref: {older_trivy_sha}", orphan_updated)
+            self.assertIn(
+                f"{trivy_reusable}@{latest_trivy_sha} # reusable-trivy-scan",
+                sat_stale_wf.read_text(encoding="utf-8"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
