@@ -26,7 +26,7 @@ use crate::pqc::{
     ML_DSA_CONTEXT,
 };
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 pub(crate) use crate::ovb_zip::{crc32_ieee, write_stored_zip};
 pub use crate::ovb_zip::{ovb_blake3_hex, tamper_ovb_receipt_byte_inner};
 
