@@ -1,22 +1,24 @@
 name: arkhe-computer CI
 
 on:
-  pull_request:
-    paths:
-      - "projects/arkhe-computer/**"
-      - "arkhe-ui/scripts/check-seo-onpage.mjs"
-      - ".github/workflows/arkhe-computer-ci.yml"
+  workflow_dispatch:
   push:
     branches:
       - main
     paths:
-      - "projects/arkhe-computer/**"
-      - "arkhe-ui/scripts/check-seo-onpage.mjs"
-      - ".github/workflows/arkhe-computer-ci.yml"
-  workflow_dispatch:
+      - 'projects/arkhe-computer/**'
+      - 'arkhe-ui/scripts/check-seo-onpage.mjs'
+      - 'toolchain-manifest.json'
+      - '.github/workflows/arkhe-computer-ci.yml'
+  pull_request:
+    paths:
+      - 'projects/arkhe-computer/**'
+      - 'arkhe-ui/scripts/check-seo-onpage.mjs'
+      - 'toolchain-manifest.json'
+      - '.github/workflows/arkhe-computer-ci.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: arkhe-computer-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -24,9 +26,9 @@ permissions:
 
 jobs:
   verify:
-    name: testes · typecheck · build · Lighthouse CI
+    name: test · typecheck · build · seo · e2e · lhci
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     defaults:
@@ -38,24 +40,43 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
+      - name: Ler versão de Node fixada em toolchain-manifest.json
+        id: manifest
+        working-directory: .
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          data = json.loads(pathlib.Path("toolchain-manifest.json").read_text(encoding="utf-8"))
+          print(f"node_version={data['node']['version']}")
+          PY
+
+      - name: Setup Node (fixado pelo manifesto)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
-          cache: "npm"
+          node-version: ${{ steps.manifest.outputs.node_version }}
+          cache: 'npm'
           cache-dependency-path: projects/arkhe-computer/package-lock.json
 
       - name: Instalar dependências
         run: npm ci
 
-      - name: Executar testes de integração e contrato de SEO/CI
+      - name: Executar testes de integração e contratos (API, SEO, LHCI, CI)
         run: npm test
 
       - name: Verificar tipos TypeScript
         run: npm run check:types
 
-      - name: Build de produção
+      - name: Compilar bundle de produção
         run: npm run build
 
+      - name: Verificar determinismo dos testes Playwright
+        run: npm run test:e2e:lint
+
+      - name: Instalar Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Executar suíte E2E de fumaça (SPA, /usf, Explorador de API e CSP)
+        run: npm run test:e2e
+
       - name: Verificar Lighthouse CI (CWV e SEO)
-        run: npx --yes @lhci/cli@0.18.0 autorun --config=./lighthouserc.json
+        run: npm run check:lhci
