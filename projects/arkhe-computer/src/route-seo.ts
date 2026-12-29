@@ -267,7 +267,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
   );
-
   const ogUrlPattern = /[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>\r?\n?/i;
   if (safeCanonical !== null) {
     output = replaceRequiredTag(
@@ -279,7 +278,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
   } else {
     output = output.replace(ogUrlPattern, "");
   }
-
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bname=["']twitter:title["'][^>]*\/?>/i,

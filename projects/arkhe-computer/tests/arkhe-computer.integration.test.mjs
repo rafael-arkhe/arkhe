@@ -3812,6 +3812,13 @@ test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e 
     );
   }
 
+  // Teste negativo sintético: garante que divergência com travessão (em-dash) falha fechado
+  assert.equal(
+    appH1Set.has("Universal Systems Foundry — Painel Verificável USF P7"),
+    false,
+    "O detector anti-drift deve rejeitar heading com em-dash ausente em src/App.tsx",
+  );
+
   // Confirma explicitamente que os H1 de / e /usf estão sincronizados
   const rootH1Match = /case\s+"\/":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(appSource);
   const usfH1Match = /case\s+"\/usf":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(
@@ -3850,7 +3857,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
   const routeSeo = await import("../src/route-seo.ts");
   const templateHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
 
-  // 1. Todas as 9 rotas canônicas devem declarar robots: "index, follow" e canonical não nulo
+  // 1. Todas as rotas canônicas devem declarar robots: "index, follow" e canonical não nulo
   for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
     assert.equal(
       entry.robots,
@@ -3858,7 +3865,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
       `Rota canônica ${entry.path} deve declarar robots="index, follow"`,
     );
     assert.ok(
-      typeof entry.canonical === "string" && entry.canonical.startsWith("https://arkhe.computer/"),
+      typeof entry.canonical === "string" && entry.canonical.startsWith(`${routeSeo.SITE_ORIGIN}/`),
       `Rota canônica ${entry.path} deve declarar canonical absoluto`,
     );
   }
@@ -3879,7 +3886,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
     routeSeo.NOT_FOUND_ROUTE_SEO,
   );
 
-  // 3. renderRouteSeoHtml para 404 deve injetar meta robots noindex, nofollow e remover canonical/og:url
+  // 3. renderRouteSeoHtml para 404 deve injetar meta robots noindex, nofollow e remover canonical/og:url/JSON-LD url
   const rendered404 = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.NOT_FOUND_ROUTE_SEO);
   assert.match(
     rendered404,
@@ -3896,6 +3903,16 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
     /<meta\b[^>]*\bproperty=["']og:url["']/i,
     "renderRouteSeoHtml para 404 não deve emitir <meta property='og:url'>",
   );
+  const notFoundJsonLdMatch = rendered404.match(
+    /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+  );
+  assert.ok(notFoundJsonLdMatch, "HTML renderizado de /404 deve manter JSON-LD válido");
+  const notFoundJsonLd = JSON.parse(notFoundJsonLdMatch[1]);
+  assert.equal(
+    notFoundJsonLd.url,
+    undefined,
+    "JSON-LD de /404 não deve declarar url apontando para /",
+  );
 
   // 4. renderRouteSeoHtml para rota indexável deve emitir robots="index, follow" e manter canonical
   const renderedHome = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.ROUTE_SEO_ENTRIES[0]);
@@ -3910,7 +3927,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
     'renderRouteSeoHtml para "/" deve preservar <link rel="canonical" />',
   );
 
-  // 5. applyRouteSeoToDocument sincroniza meta[name="robots"] e remove link[rel="canonical"] em 404
+  // 5. applyRouteSeoToDocument sincroniza meta[name="robots"] e remove link[rel="canonical"] e og:url em 404
   const elements = new Map();
   const makeTag = (tagName, attrs = {}) => {
     const attrMap = new Map(Object.entries(attrs));
@@ -3991,6 +4008,11 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
       undefined,
       'applyRouteSeoToDocument deve remover link[rel="canonical"] em 404',
     );
+    assert.equal(
+      elements.get('meta[property="og:url"]'),
+      undefined,
+      'applyRouteSeoToDocument deve remover meta[property="og:url"] em 404',
+    );
 
     routeSeo.applyRouteSeoToDocument("/usf");
     assert.equal(
@@ -4002,6 +4024,11 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
       elements.get('link[rel="canonical"]')?.getAttribute("href"),
       "https://arkhe.computer/usf",
       'applyRouteSeoToDocument deve restaurar link[rel="canonical"] em /usf',
+    );
+    assert.equal(
+      elements.get('meta[property="og:url"]')?.getAttribute("content"),
+      "https://arkhe.computer/usf",
+      'applyRouteSeoToDocument deve restaurar meta[property="og:url"] em /usf',
     );
   } finally {
     if (prevDocument === undefined) {
