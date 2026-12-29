@@ -421,7 +421,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "hyper-util",
- "prost 0.14.6",
+ "prost 0.13.5",
  "protoc-bin-vendored",
  "rcgen 0.14.12",
  "reqwest 0.13.5",
@@ -437,7 +437,7 @@ dependencies = [
  "tokio-stream",
  "toml 1.2.3+spec-1.1.0",
  "tonic 0.12.3",
- "tonic-build 0.14.11",
+ "tonic-build",
  "tower 0.5.3",
  "tracing",
  "tracing-subscriber",
@@ -700,7 +700,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "hyper-util",
- "prost 0.14.6",
+ "prost 0.13.5",
  "protoc-bin-vendored",
  "rcgen 0.14.12",
  "rustls 0.23.49",
@@ -712,7 +712,7 @@ dependencies = [
  "tokio",
  "tokio-rustls 0.26.6",
  "tonic 0.12.3",
- "tonic-build 0.14.11",
+ "tonic-build",
  "tower 0.5.3",
 ]
 
@@ -731,7 +731,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "parity-scale-codec",
- "prost 0.14.6",
+ "prost 0.13.5",
  "rand 0.8.8",
  "rcgen 0.14.12",
  "rustls 0.23.49",
@@ -782,7 +782,7 @@ dependencies = [
  "rustls 0.23.49",
  "thiserror 2.0.24",
  "tonic 0.12.3",
- "tonic-build 0.12.3",
+ "tonic-build",
  "x509-parser 0.16.0",
 ]
 
@@ -15772,18 +15772,6 @@ dependencies = [
  "proc-macro2",
  "prost-build",
  "prost-types 0.13.5",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "tonic-build"
-version = "0.14.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f4e7394dec76dde7ff659c98b3811284b3c5b9d07e93f1fc8b11e5bb8f85bd2"
-dependencies = [
- "prettyplease",
- "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]

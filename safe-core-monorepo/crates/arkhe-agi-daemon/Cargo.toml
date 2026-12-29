@@ -38,7 +38,7 @@ blake3 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 hex = { workspace = true }
-prost = "0.14"
+prost = "0.13"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -72,7 +72,7 @@ tower = "0.5"
 
 [build-dependencies]
 protoc-bin-vendored = "3"
-tonic-build = "0.14"
+tonic-build = "0.12"
 
 [lints]
 workspace = true
