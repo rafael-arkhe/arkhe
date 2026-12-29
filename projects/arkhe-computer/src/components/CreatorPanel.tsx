@@ -176,6 +176,7 @@ export function CreatorPanel({
   }
 
   async function handleDisconnectWallet() {
+    if (signing) return;
     setValidationError(null);
     if (walletProvider && typeof walletProvider.disconnect === "function") {
       try {
@@ -337,7 +338,12 @@ export function CreatorPanel({
                     Chave pública ativa: <code>{walletAddress}</code>
                   </p>
                   <div className="form-row">
-                    <button type="button" className="btn" onClick={() => void handleDisconnectWallet()}>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={signing}
+                      onClick={() => void handleDisconnectWallet()}
+                    >
                       Desconectar carteira
                     </button>
                   </div>
@@ -384,7 +390,7 @@ export function CreatorPanel({
         </div>
 
         <div className="card">
-          <form onSubmit={handlePrepareReview} noValidate>
+          <form onSubmit={handlePrepareReview} aria-busy={signing} noValidate>
             <div className="verify-form-grid">
               <div className="verify-field">
                 <label htmlFor="creator-title-input">Título do artefato:</label>
@@ -461,7 +467,12 @@ export function CreatorPanel({
               <button type="submit" className="btn btn-primary" disabled={signing}>
                 Preparar revisão pré-assinatura
               </button>
-              <button type="button" className="btn" disabled={signing} onClick={handleClearDraft}>
+              <button
+                type="button"
+                className="btn"
+                disabled={signing}
+                onClick={handleClearDraft}
+              >
                 Limpar rascunho
               </button>
               {canSignOffchainPreCheck && (

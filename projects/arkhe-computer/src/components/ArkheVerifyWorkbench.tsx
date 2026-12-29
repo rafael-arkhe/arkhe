@@ -24,6 +24,7 @@ import {
   type ArkheVerifyReceipt,
   type ArkheVerifySolanaEvidence,
 } from "../lib/verify-receipts.ts";
+import { JSON_BLOB_MIME_TYPE, triggerBlobDownload } from "../lib/blob-download.ts";
 
 const BASE58_SIGNATURE_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
@@ -325,44 +326,17 @@ export function ArkheVerifyWorkbench() {
   function handleExportJson(receipt: ArkheVerifyReceipt) {
     setActionFeedback(null);
     setErrorAlert(null);
-
-    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
-      setErrorAlert(
-        "Exportação de arquivo indisponível neste navegador; copie o recibo JSON manualmente.",
-      );
+    const json = serializeReceiptJson(receipt);
+    const result = triggerBlobDownload(
+      json,
+      `arkhe-verify-${receipt.operationId}.json`,
+      JSON_BLOB_MIME_TYPE,
+    );
+    if (!result.ok) {
+      setErrorAlert(result.error);
       return;
     }
-
-    let objectUrl: string | null = null;
-    let link: HTMLAnchorElement | null = null;
-    try {
-      const json = serializeReceiptJson(receipt);
-      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-      objectUrl = URL.createObjectURL(blob);
-      link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = `arkhe-verify-${receipt.operationId}.json`;
-      document.body.appendChild(link);
-      link.click();
-      setActionFeedback(`Recibo ${receipt.operationId} exportado em JSON.`);
-    } catch (err) {
-      const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
-      setErrorAlert(
-        `Falha ao exportar o recibo JSON${detail}; copie o recibo JSON manualmente.`,
-      );
-    } finally {
-      if (link) {
-        link.remove();
-      }
-      if (objectUrl && typeof URL.revokeObjectURL === "function") {
-        const urlToRevoke = objectUrl;
-        setTimeout(() => {
-          if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-            URL.revokeObjectURL(urlToRevoke);
-          }
-        }, 1000);
-      }
-    }
+    setActionFeedback(`Recibo ${receipt.operationId} exportado em JSON.`);
   }
 
   function handleClearHistory() {
