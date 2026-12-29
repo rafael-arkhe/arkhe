@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ArkheApiSpec,
   ArkheArchitectureResponse,
   ArkheCapabilityRegistry,
   ArkheCapabilityStatus,
@@ -14,8 +15,10 @@ import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
 import { ExperimentLabWorkbench } from "./components/ExperimentLabWorkbench";
+import { GovernanceWorkbench } from "./components/GovernanceWorkbench";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
+import { NetworkPage } from "./app/network/page";
 import { SNAPSHOT_UPDATED_AT, TRUST_BOUNDARIES } from "./data/snapshot";
 import { applyRouteSeoToDocument, normalizeRoutePath } from "./route-seo";
 
@@ -25,7 +28,9 @@ const NAV_ITEMS = [
   { path: "/system", label: "Sistema" },
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
+  { path: "/governance", label: "Governança" },
   { path: "/lab", label: "Lab" },
+  { path: "/network", label: "Rede" },
   { path: "/verify", label: "Verificar" },
   { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
@@ -42,6 +47,69 @@ export {
   resolveRouteSeoMetadata,
   type RouteSeoMetadata,
 } from "./route-seo";
+
+type ThemePreference = "system" | "light" | "dark";
+
+const THEME_STORAGE_KEY = "arkhe-computer-theme";
+const SYSTEM_REPO_IDS = new Set(["arkhe", "arkhe-os", "quadratic-agi"]);
+
+const TAU_DISCIPLINE_ROWS: ReadonlyArray<{
+  readonly technical: string;
+  readonly ptBr: string;
+  readonly meaning: string;
+}> = [
+  {
+    technical: "VERIFIED",
+    ptBr: "CONFIRMADO",
+    meaning: "Verificado com evidência criptográfica e janela de frescor válida.",
+  },
+  {
+    technical: "IMPLEMENTED",
+    ptBr: "DERIVADO",
+    meaning: "Implementado em código/contrato, aguardando confirmação independente em produção.",
+  },
+  {
+    technical: "DECLARED",
+    ptBr: "REPORTADO",
+    meaning: "Declarado em especificação ou metadados sem execução verificada.",
+  },
+  {
+    technical: "HOLD / FAIL_CLOSED_EXPIRED / FAIL_CLOSED_INVALID",
+    ptBr: "HIPÓTESE",
+    meaning: "Estado degradado fail-closed quando telemetria expira, falha ou está offline.",
+  },
+  {
+    technical: "FAIL_CLOSED_MISSING",
+    ptBr: "NÃO ENCONTRADO",
+    meaning: "Evidência ou artefato obrigatório ausente; nunca promovido silenciosamente.",
+  },
+];
+
+function readSavedTheme(): ThemePreference {
+  if (typeof window === "undefined") {
+    return "system";
+  }
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") {
+      return saved;
+    }
+  } catch {
+    return "system";
+  }
+  return "system";
+}
+
+function applyThemePreference(theme: ThemePreference): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  if (theme === "light" || theme === "dark") {
+    document.documentElement.setAttribute("data-theme", theme);
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+  }
+}
 
 interface BackendResource<T> {
   state: BackendHydrationState;
@@ -98,6 +166,7 @@ async function fetchAuthoritativeJson<T extends { schema?: string }>(
 function capabilityBadgeClass(status: ArkheCapabilityStatus): string {
   switch (status) {
     case "AVAILABLE":
+    case "READ_ONLY":
       return "badge-ok";
     case "UNAVAILABLE":
       return "badge-error";
@@ -113,6 +182,7 @@ function capabilityBadgeClass(status: ArkheCapabilityStatus): string {
 
 export function App() {
   const [route, setRoute] = useState<string>(() => normalizeRoutePath(window.location.pathname));
+  const [theme, setTheme] = useState<ThemePreference>(() => readSavedTheme());
   const [overviewRes, setOverviewRes] =
     useState<BackendResource<ArkheOverviewResponse>>(INITIAL_RESOURCE);
   const [architectureRes, setArchitectureRes] =
@@ -120,6 +190,7 @@ export function App() {
   const [chainRes, setChainRes] = useState<BackendResource<ArkheChainResponse>>(INITIAL_RESOURCE);
   const [statusRes, setStatusRes] =
     useState<BackendResource<ArkheStatusResponse>>(INITIAL_RESOURCE);
+  const [specRes, setSpecRes] = useState<BackendResource<ArkheApiSpec>>(INITIAL_RESOURCE);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -133,12 +204,22 @@ export function App() {
     applyRouteSeoToDocument(route);
   }, [route]);
 
+  useEffect(() => {
+    applyThemePreference(theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Storage may be unavailable in restricted contexts; theme still applies in-memory.
+    }
+  }, [theme]);
+
   const hydrateBackend = useCallback(async (activeRoute: string) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const needOverview = activeRoute === "/" || activeRoute === "/developers" || activeRoute === "/docs";
+    const needOverview =
+      activeRoute === "/" || activeRoute === "/developers" || activeRoute === "/docs";
     const needArchitecture = activeRoute === "/platform" || activeRoute === "/system";
     const needChain = activeRoute === "/" || activeRoute === "/chain" || activeRoute === "/status";
     const needStatus =
@@ -148,11 +229,13 @@ export function App() {
       activeRoute === "/creator" ||
       activeRoute === "/verify" ||
       activeRoute === "/chain";
+    const needSpec = activeRoute === "/developers" || activeRoute === "/docs";
 
     if (needOverview) setOverviewRes((prev) => ({ ...prev, state: "loading", error: null }));
     if (needArchitecture) setArchitectureRes((prev) => ({ ...prev, state: "loading", error: null }));
     if (needChain) setChainRes((prev) => ({ ...prev, state: "loading", error: null }));
     if (needStatus) setStatusRes((prev) => ({ ...prev, state: "loading", error: null }));
+    if (needSpec) setSpecRes((prev) => ({ ...prev, state: "loading", error: null }));
 
     const tasks: Array<Promise<void>> = [];
 
@@ -231,6 +314,23 @@ export function App() {
       );
     }
 
+    if (needSpec) {
+      tasks.push(
+        fetchAuthoritativeJson<ArkheApiSpec>(
+          "/api/spec",
+          "arkhe.spec.v2",
+          controller.signal,
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setSpecRes({ state: "live", data: res.data, error: null });
+          } else if (res.reason !== "ABORTED") {
+            setSpecRes({ state: "unavailable", data: null, error: res.reason });
+          }
+        }),
+      );
+    }
+
     await Promise.all(tasks);
   }, []);
 
@@ -248,6 +348,7 @@ export function App() {
       setArchitectureRes({ state: "unavailable", data: null, error: msg });
       setChainRes({ state: "unavailable", data: null, error: msg });
       setStatusRes({ state: "unavailable", data: null, error: msg });
+      setSpecRes({ state: "unavailable", data: null, error: msg });
     };
     const onOnline = () => {
       void hydrateBackend(route);
@@ -315,6 +416,7 @@ export function App() {
                     "creator_solana_devnet",
                     "chain_workbench",
                     "usf_telemetry",
+                    "governance_workbench",
                     "experiment_lab",
                     "developer_portal",
                     "docs",
@@ -372,7 +474,7 @@ export function App() {
       liveChain?.spec.rattleM1A ??
       liveStatus?.arkheChain.rattleM1A ??
       null;
-    const endpointsCount = liveOverview?.endpoints.length ?? null;
+    const endpointsCount = liveOverview?.endpoints.length ?? specRes.data?.endpoints.length ?? null;
     const isAnyLoading =
       overviewRes.state === "loading" &&
       statusRes.state === "loading" &&
@@ -450,6 +552,32 @@ export function App() {
     );
   }
 
+  function renderTrustBoundariesSection() {
+    const trustBoundaries =
+      specRes.data?.trustBoundaries ?? overviewRes.data?.trustBoundaries ?? TRUST_BOUNDARIES;
+    return (
+      <section className="section" aria-labelledby="trust-heading">
+        <div className="section-header">
+          <h2 id="trust-heading">Limites de Confiança (Trust Boundaries)</h2>
+          <p className="section-subtitle">
+            Contratos de segurança servidos por <code>GET /api/spec</code>.
+          </p>
+        </div>
+        <div className="card-grid">
+          {trustBoundaries.map((tb) => (
+            <article key={tb.id} className="card">
+              <h3>{tb.scope}</h3>
+              <p>{tb.guarantee}</p>
+              <p>
+                <strong>Comportamento fail-closed:</strong> {tb.failClosedBehavior}
+              </p>
+            </article>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
   function renderRouteContent() {
     switch (route) {
       case "/":
@@ -471,11 +599,17 @@ export function App() {
               chainData={chainRes.data}
               statusData={statusRes.data}
               milestones={overviewRes.data?.architecture.recentMilestones ?? null}
-              sourceState={chainRes.state === "live" ? statusRes.state === "degraded" ? "degraded" : "live" : chainRes.state}
+              sourceState={
+                chainRes.state === "live"
+                  ? statusRes.state === "degraded"
+                    ? "degraded"
+                    : "live"
+                  : chainRes.state
+              }
               errorMessage={chainRes.error ?? statusRes.error}
               onRetry={() => void hydrateBackend(route)}
             />
-            <ApiExplorer />
+            <ApiExplorer endpoints={overviewRes.data?.endpoints} />
           </>
         );
 
@@ -553,7 +687,19 @@ export function App() {
           </>
         );
 
-      case "/system":
+      case "/system": {
+        const systemRepos = architectureRes.data
+          ? architectureRes.data.repositories.filter((repo) => SYSTEM_REPO_IDS.has(repo.id))
+          : null;
+        const systemLayers = architectureRes.data
+          ? architectureRes.data.layers.filter((layer) =>
+              layer.repositories.some((slug) =>
+                ["rafael-arkhe/arkhe", "rafael-arkhe/arkhe-os", "rafael-arkhe/quadratic-agi"].includes(
+                  slug,
+                ),
+              ),
+            )
+          : [];
         return (
           <>
             {renderHero(
@@ -561,14 +707,42 @@ export function App() {
               "Substrato Soberano, Contenção C & Quadratic-AGI",
               "Integração entre o núcleo constitucional em rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
             )}
+            {systemLayers.length > 0 && (
+              <section className="section" aria-labelledby="system-layers-heading">
+                <div className="section-header">
+                  <h2 id="system-layers-heading">Camadas do Substrato Soberano</h2>
+                  <p className="section-subtitle">
+                    Recorte focado no núcleo constitucional, sistema operacional soberano e cognição
+                    empírica via <code>GET /api/architecture</code>.
+                  </p>
+                </div>
+                <div className="card-grid">
+                  {systemLayers.map((layer) => (
+                    <article key={layer.id} className="card">
+                      <div className="card-title-row">
+                        <h3>{layer.name}</h3>
+                        <span className="badge badge-info">{layer.verificationStatus}</span>
+                      </div>
+                      <p>{layer.description}</p>
+                      <div className="meta-row">
+                        <span>repos: {layer.repositories.join(", ")}</span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
             <EcosystemPanel
-              repositories={architectureRes.data?.repositories ?? null}
+              repositories={systemRepos}
               sourceState={architectureRes.state}
               errorMessage={architectureRes.error}
               onRetry={() => void hydrateBackend(route)}
+              title="Repositórios do Substrato Soberano (3 Canônicos)"
+              subtitle="Filtrado exclusivamente para rafael-arkhe/arkhe, rafael-arkhe/arkhe-os e rafael-arkhe/quadratic-agi."
             />
           </>
         );
+      }
 
       case "/chain":
         return (
@@ -634,6 +808,18 @@ export function App() {
           </>
         );
 
+      case "/governance":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · governança & garantia",
+              "Governance & Assurance Workbench",
+              "Inspeção estrutural determinística fail-closed para AACA & Claims (disciplina tau), sondas RED-ARKHE P9–P12 e Model Registry (L2) com digest RFC 8785 JCS.",
+            )}
+            <GovernanceWorkbench />
+          </>
+        );
+
       case "/lab":
         return (
           <>
@@ -660,33 +846,151 @@ export function App() {
           </>
         );
 
-      case "/developers":
-      case "/docs": {
-        const trustBoundaries = overviewRes.data?.trustBoundaries ?? TRUST_BOUNDARIES;
+      case "/developers": {
+        const liveEndpoints = specRes.data?.endpoints ?? overviewRes.data?.endpoints ?? [];
         return (
           <>
             {renderHero(
-              "arkhe.computer · desenvolvedores & documentação",
-              "Contratos Públicos de API e Limites de Confiança",
-              "Todos os endpoints operam sob política fail-closed, cabeçalhos de segurança estritos e esquema versionado v2.",
+              "arkhe.computer · desenvolvedores",
+              "Catálogo de Endpoints e Explorador de APIs",
+              "Contratos públicos dos 12 endpoints serverless v2 com validação estrita de mesma origem, limites de tamanho e política fail-closed.",
             )}
-            <section className="section" aria-labelledby="trust-heading">
+            <section className="section" aria-labelledby="dev-endpoints-heading">
               <div className="section-header">
-                <h2 id="trust-heading">Limites de Confiança (Trust Boundaries)</h2>
+                <h2 id="dev-endpoints-heading">Catálogo Público de Endpoints (GET /api/spec)</h2>
+                <p className="section-subtitle">
+                  Inclui o coletor <code>POST /api/csp-report</code> documentado como{" "}
+                  <code>DEGRADED</code> (log estruturado sem persistência em banco).
+                </p>
               </div>
-              <div className="card-grid">
-                {trustBoundaries.map((tb) => (
-                  <article key={tb.id} className="card">
-                    <h3>{tb.scope}</h3>
-                    <p>{tb.guarantee}</p>
-                    <p>
-                      <strong>Comportamento fail-closed:</strong> {tb.failClosedBehavior}
-                    </p>
-                  </article>
-                ))}
+              {specRes.state === "loading" && liveEndpoints.length === 0 ? (
+                <div className="api-state-box" role="status" aria-live="polite">
+                  Consultando especificação pública em GET /api/spec…
+                </div>
+              ) : specRes.error && liveEndpoints.length === 0 ? (
+                <div className="api-state-box api-state-error" role="alert">
+                  <div>
+                    <strong>Falha ao carregar GET /api/spec:</strong> {specRes.error}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void hydrateBackend(route)}
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : (
+                <div className="table-wrap section-block" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Endpoint</th>
+                        <th scope="col">Método</th>
+                        <th scope="col">Fronteira</th>
+                        <th scope="col">Descrição &amp; Notas</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {liveEndpoints.map((ep) => (
+                        <tr key={ep.path}>
+                          <td>
+                            <code>{ep.path}</code>
+                          </td>
+                          <td>
+                            <span className="badge badge-info">{ep.method}</span>
+                          </td>
+                          <td>
+                            <span
+                              className={`badge ${ep.dataBoundary === "DEGRADED" ? "badge-warn" : "badge-ok"}`}
+                            >
+                              {ep.dataBoundary ?? "AVAILABLE"}
+                            </span>
+                          </td>
+                          <td>
+                            <div>{ep.description}</div>
+                            {ep.persistenceNote && (
+                              <div className="meta-row">
+                                <span>{ep.persistenceNote}</span>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <ApiExplorer endpoints={liveEndpoints} />
+            {renderTrustBoundariesSection()}
+
+            <section className="section" aria-labelledby="dev-curl-heading">
+              <div className="section-header">
+                <h2 id="dev-curl-heading">Exemplos Reproduzíveis (curl)</h2>
+              </div>
+              <pre className="code-panel" tabIndex={0}>
+                <code>
+                  {[
+                    "# 1. Saúde operacional e registro de capacidades",
+                    "curl -s https://arkhe.computer/api/status | jq .",
+                    "",
+                    "# 2. Inspeção estrutural fail-closed de artefato anchor",
+                    'curl -s -X POST https://arkhe.computer/api/chain-inspect \\',
+                    '  -H "Content-Type: application/json" \\',
+                    '  -d \'{"kind":"anchor","payload":{"id":"anchor-1","epoch":48,"network":"devnet"}}\' | jq .',
+                  ].join("\n")}
+                </code>
+              </pre>
+            </section>
+          </>
+        );
+      }
+
+      case "/docs": {
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · documentação",
+              "Contratos Públicos de API e Limites de Confiança",
+              "Referência normativa dos limites de confiança, modelo fail-closed, disciplina epistêmica tau e fronteiras de escopo do portal público.",
+            )}
+            {renderTrustBoundariesSection()}
+
+            <section className="section" aria-labelledby="tau-heading">
+              <div className="section-header">
+                <h2 id="tau-heading">Disciplina Epistêmica tau (pt-BR)</h2>
+                <p className="section-subtitle">
+                  Mapeamento canônico entre estados técnicos de telemetria e rótulos exibidos ao
+                  operador.
+                </p>
+              </div>
+              <div className="table-wrap" tabIndex={0}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Estado Técnico</th>
+                      <th scope="col">Rótulo Canônico (pt-BR)</th>
+                      <th scope="col">Garantia Fail-Closed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {TAU_DISCIPLINE_ROWS.map((row) => (
+                      <tr key={row.technical}>
+                        <td>
+                          <code>{row.technical}</code>
+                        </td>
+                        <td>
+                          <strong>{row.ptBr}</strong>
+                        </td>
+                        <td>{row.meaning}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </section>
-            <ApiExplorer />
           </>
         );
       }
@@ -697,7 +1001,7 @@ export function App() {
             {renderHero(
               "arkhe.computer · status operacional",
               "Saúde da Plataforma e Gates Atuais",
-              "Resumo contínuo das capacidades serverless, 5 repositórios conectados e estado dos gates de release.",
+              "Leitura ao vivo de GET /api/status com disponibilidade/latência do RPC Solana Devnet, registro de capacidades serverless e gates de release.",
             )}
             {renderCapabilitiesSection(statusRes.data?.capabilities ?? null)}
             <VerificationPanel
@@ -709,6 +1013,9 @@ export function App() {
             />
           </>
         );
+
+      case "/network":
+        return <NetworkPage />;
 
       case "/creator":
         return (
@@ -746,18 +1053,24 @@ export function App() {
       default:
         return (
           <section className="hero" aria-labelledby="not-found-heading">
-            <p className="hero-eyebrow">HTTP 404</p>
+            <p className="hero-eyebrow">HTTP 404 · noindex, nofollow</p>
             <h1 id="not-found-heading">Página não encontrada</h1>
             <p>
-              A rota <code>{route}</code> não faz parte do portal <code>arkhe.computer</code>.
+              A rota <code>{route}</code> não faz parte do portal verificável{" "}
+              <code>arkhe.computer</code>. Utilize uma das rotas canônicas abaixo para continuar:
             </p>
             <div className="not-found-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => navigate("/")}
-              >
+              <button type="button" className="btn btn-primary" onClick={() => navigate("/")}>
                 Voltar para o início
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/status")}>
+                Status operacional
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/verify")}>
+                Verificar artefatos
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/developers")}>
+                Desenvolvedores
               </button>
             </div>
           </section>
@@ -787,28 +1100,41 @@ export function App() {
             <span>arkhe.computer</span>
           </a>
 
-          <nav aria-label="Navegação principal">
-            <ul className="nav-list">
-              {NAV_ITEMS.map((item) => {
-                const isActive = route === item.path;
-                return (
-                  <li key={item.path}>
-                    <a
-                      href={item.path}
-                      className="nav-link"
-                      aria-current={isActive ? "page" : undefined}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigate(item.path);
-                      }}
-                    >
-                      {item.label}
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
+          <div className="header-controls">
+            <nav aria-label="Navegação principal">
+              <ul className="nav-list">
+                {NAV_ITEMS.map((item) => {
+                  const isActive = route === item.path;
+                  return (
+                    <li key={item.path}>
+                      <a
+                        href={item.path}
+                        className="nav-link"
+                        aria-current={isActive ? "page" : undefined}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(item.path);
+                        }}
+                      >
+                        {item.label}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+
+            <select
+              aria-label="Tema da interface"
+              className="theme-select"
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as ThemePreference)}
+            >
+              <option value="system">Tema: Sistema</option>
+              <option value="light">Tema: Claro</option>
+              <option value="dark">Tema: Escuro</option>
+            </select>
+          </div>
         </div>
       </header>
 

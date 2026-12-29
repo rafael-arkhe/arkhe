@@ -40,6 +40,7 @@ export type ValidatedEndpointPath =
   | "/api/architecture"
   | "/api/chain"
   | "/api/usf"
+  | "/api/governance"
   | "/api/lab"
   | "/api/spec"
   | "/api/status"
@@ -113,8 +114,8 @@ export function validateVerifyApiResponse(
   if (raw.network !== "devnet") {
     violations.push('campo "network" deve ser "devnet"');
   }
-  if (typeof raw.signature !== "string") {
-    violations.push('campo "signature" deve ser string');
+  if (!isNonEmptyString(raw.signature)) {
+    violations.push('campo "signature" deve ser string não vazia');
   }
   if (typeof raw.verified !== "boolean") {
     violations.push('campo "verified" deve ser boolean');
@@ -134,6 +135,11 @@ export function validateVerifyApiResponse(
     raw.epistemicStatus !== "HOLD"
   ) {
     violations.push('campo opcional "epistemicStatus" deve ser "VERIFIED" ou "HOLD"');
+  }
+  if (raw.mode === "offline_fallback" && raw.verified === true) {
+    violations.push(
+      'violação fail-closed: "verified" não pode ser true quando "mode" é "offline_fallback"',
+    );
   }
 
   if (violations.length > 0) {
@@ -178,12 +184,15 @@ export function validateRpcApiResponse(
   if (!hasResult && !hasError) {
     violations.push('resposta JSON-RPC deve conter "result" ou "error"');
   }
+  if (hasResult && hasError) {
+    violations.push('resposta JSON-RPC não pode conter "result" e "error" simultaneamente');
+  }
   if (hasError) {
     if (!isPlainObject(raw.error)) {
       violations.push('campo "error" deve ser um objeto JSON-RPC');
     } else {
-      if (typeof raw.error.code !== "number") {
-        violations.push('campo "error.code" deve ser number');
+      if (typeof raw.error.code !== "number" || !Number.isFinite(raw.error.code)) {
+        violations.push('campo "error.code" deve ser number finito');
       }
       if (typeof raw.error.message !== "string") {
         violations.push('campo "error.message" deve ser string');
@@ -296,6 +305,19 @@ export function validateEndpointResponse(
         violations.push('campo "summary" deve ser objeto');
       }
       break;
+    case "/api/governance":
+      if (
+        raw.schema !== "arkhe.governance-catalog.v1" &&
+        raw.schema !== "arkhe.governance-inspect.v1"
+      ) {
+        violations.push(
+          'campo "schema" deve ser "arkhe.governance-catalog.v1" ou "arkhe.governance-inspect.v1"',
+        );
+      }
+      if (!isNonEmptyString(raw.checkedAt)) {
+        violations.push('campo "checkedAt" deve ser string não vazia');
+      }
+      break;
     case "/api/lab":
       if (raw.schema !== "arkhe.lab.catalog.v1" && raw.schema !== "arkhe.lab.audit.v1") {
         violations.push('campo "schema" deve ser "arkhe.lab.catalog.v1" ou "arkhe.lab.audit.v1"');
@@ -335,6 +357,17 @@ export function validateEndpointResponse(
       }
       if (!isNonEmptyString(raw.checkedAt)) {
         violations.push('campo "checkedAt" deve ser string não vazia');
+      }
+      if (raw.valid === true) {
+        if (
+          !isPlainObject(raw.summary) ||
+          typeof raw.summary.fieldCount !== "number" ||
+          !isNonEmptyString(raw.summary.digestSha256)
+        ) {
+          violations.push(
+            'quando "valid" é true, "summary.fieldCount" e "summary.digestSha256" são obrigatórios',
+          );
+        }
       }
       break;
   }

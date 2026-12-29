@@ -62,45 +62,12 @@ export function VerificationPanel({
         <h2 id="verification-heading">Estado de Verificação &amp; Gates de Release</h2>
         <p className="section-subtitle">
           {sourceState === "live"
-            ? "Reportagem autoritativa hidratada do backend sem maquiagem de gates pendentes."
+            ? "Reportagem autoritativa hidratada do backend."
             : sourceState === "loading"
-              ? "Consultando /api/chain e /api/status no backend..."
-              : "Backend degradado ou indisponível: dados estáticos não são exibidos como estado vivo."}
+              ? "Consultando /api/chain e /api/status..."
+              : "Backend indisponível (fail-closed I-07)."}
         </p>
       </div>
-
-      {sourceState === "loading" && (
-        <div className="usf-degraded-alert" role="status" aria-live="polite">
-          <div className="usf-degraded-alert-body">
-            <strong>Consultando backend:</strong> Verificando resposta JSON autoritativa de{" "}
-            <code>GET /api/chain</code> e <code>GET /api/status</code>.
-          </div>
-          {onRetry && (
-            <button type="button" className="btn" disabled>
-              Consultando...
-            </button>
-          )}
-        </div>
-      )}
-
-      {isDegradedOrUnavailable && (
-        <div className="usf-degraded-alert" role="alert">
-          <div className="usf-degraded-alert-body">
-            <strong>
-              {sourceState === "unavailable" ? "Backend UNAVAILABLE:" : "Estado DEGRADED:"}
-            </strong>{" "}
-            {errorMessage ??
-              (statusData?.status === "degraded"
-                ? "GET /api/status reportou status: degraded (RPC Solana Devnet inacessível ou modo skipLive)."
-                : "Não foi possível obter resposta JSON autoritativa de /api/chain ou /api/status.")}
-          </div>
-          {onRetry && (
-            <button type="button" className="btn" onClick={onRetry}>
-              Tentar novamente
-            </button>
-          )}
-        </div>
-      )}
 
       <div className="card-grid section-block">
         <article className="card">
@@ -204,6 +171,25 @@ export function VerificationPanel({
         </article>
       </div>
 
+      {isDegradedOrUnavailable && (
+        <div className="usf-degraded-alert" role="alert">
+          <div className="usf-degraded-alert-body">
+            <strong>
+              {sourceState === "unavailable" ? "Backend UNAVAILABLE:" : "Estado DEGRADED:"}
+            </strong>{" "}
+            {errorMessage ??
+              (statusData?.status === "degraded"
+                ? "GET /api/status reportou status: degraded (RPC Solana Devnet inacessível ou modo skipLive)."
+                : "Não foi possível obter resposta JSON autoritativa de /api/chain ou /api/status.")}
+          </div>
+          {onRetry && (
+            <button type="button" className="btn" onClick={onRetry}>
+              Tentar novamente
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="filter-bar" role="group" aria-label="Filtrar gates por estado">
         {FILTER_OPTIONS.map((option) => (
           <button
@@ -222,7 +208,7 @@ export function VerificationPanel({
         Exibindo {visibleGates.length} de {resolvedGates.length} gates de release.
       </p>
 
-      <div className="table-wrap section-block">
+      <div className="table-wrap section-block" tabIndex={0}>
         <table>
           <thead>
             <tr>

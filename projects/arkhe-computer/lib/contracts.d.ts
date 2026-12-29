@@ -21,6 +21,7 @@ export type ArkheCapabilityStatus =
   | "PROPOSED"
   | "UNAVAILABLE"
   | "DEGRADED"
+  | "READ_ONLY"
   | "UNKNOWN";
 
 export type ArkheCapabilityState = ArkheCapabilityStatus;
@@ -32,6 +33,7 @@ export type ArkheCapabilitySurfaceId =
   | "creator_solana_devnet"
   | "chain_workbench"
   | "usf_telemetry"
+  | "governance_workbench"
   | "experiment_lab"
   | "developer_portal"
   | "docs";
@@ -133,6 +135,14 @@ export interface ArkheChainSpec {
   gates: ArkheChainGate[];
 }
 
+export interface ArkheEndpointCapabilityEntry {
+  id: string;
+  endpoint: string;
+  status: ArkheCapabilityStatus;
+  summary: string;
+  persistence: "none" | "stateless" | "structured_log_only" | "external_rpc";
+}
+
 export interface ArkheEndpointSpec {
   path: string;
   method: "GET" | "POST";
@@ -140,6 +150,8 @@ export interface ArkheEndpointSpec {
   queryParams?: string[];
   maxBytes?: number;
   failClosed: boolean;
+  dataBoundary?: ArkheCapabilityStatus;
+  persistenceNote?: string;
 }
 
 export interface ArkheApiSpec {
@@ -303,12 +315,19 @@ export interface UsfSignedArtifactManifest {
   jcs_sha256: string;
 }
 
+export type UsfDataMode = "contract_snapshot" | "live_telemetry";
+
+export type UsfDataBoundary = "DEGRADED" | "LOCAL_BUILD" | "LIVE_VERIFIED";
+
 export interface UsfBuildViewOptions {
   gate?: string | null;
   status?: string | null;
   lab?: string | null;
   nowMs?: number;
   artifact?: UsfSignedArtifactManifest | null;
+  measuredAtUtc?: string | null;
+  maxAgeSeconds?: number;
+  dataMode?: UsfDataMode;
 }
 
 export interface UsfNormativeGatesSnapshot {
@@ -362,6 +381,8 @@ export interface UsfAcMatrixTelemetryV1 {
   measured_at_utc: string;
   max_age_seconds: number;
   status: UsfTelemetryFreshnessStatus;
+  data_mode?: UsfDataMode;
+  data_boundary?: UsfDataBoundary;
   normative_gates: UsfNormativeGatesSnapshot;
   ac_gates: UsfAcGateTelemetryEntry[];
   labs: UsfLabTelemetryEntry[];
@@ -385,6 +406,9 @@ export interface ArkheUsfViewOptions {
   lab?: string | null;
   nowMs?: number;
   artifact?: UsfSignedArtifactManifest | null;
+  measuredAtUtc?: string | null;
+  maxAgeSeconds?: number;
+  dataMode?: UsfDataMode;
 }
 
 export interface ArkheUsfResponse {
@@ -393,6 +417,8 @@ export interface ArkheUsfResponse {
   specId: "USF-P7-UNIFIED-STUDIO";
   phases: "F0-F12";
   checkedAt: string;
+  dataMode?: UsfDataMode;
+  dataBoundary?: UsfDataBoundary;
   epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
   canonicalTauPtBr: EpistemicTauLabelPtBr;
   live_verification: UsfLiveVerificationState;
@@ -457,6 +483,7 @@ export interface ArkheStatusResponse {
     service: string;
     version: string;
     capabilities: string[];
+    capabilitiesRegistry: ArkheEndpointCapabilityEntry[];
   };
   architecture: {
     layersCount: number;
@@ -469,6 +496,7 @@ export interface ArkheStatusResponse {
       network: "devnet";
       reachable: boolean;
       mode: "live" | "offline_fallback";
+      latencyMs: number | null;
     };
   };
 }
@@ -478,15 +506,29 @@ export interface ArkheChainInspectRequest {
   payload: Record<string, unknown>;
 }
 
+export interface ArkheChainInspectValidationError {
+  field: string;
+  code:
+    | "MISSING_REQUIRED_FIELD"
+    | "INVALID_TYPE"
+    | "INVALID_FORMAT"
+    | "EMPTY_COLLECTION"
+    | "INVALID_ENUM_VALUE";
+  message: string;
+}
+
 export interface ArkheChainInspectResponse {
   schema: "arkhe.chain-inspect.v2";
   valid: boolean;
   kind: ArkheChainInspectKind;
   checkedAt: string;
+  errors?: ArkheChainInspectValidationError[];
+  requiredKeysMissing?: string[];
   summary: {
     fieldCount: number;
     digestSha256: string;
     requiredKeysPresent: string[];
+    requiredKeysMissing?: string[];
   };
 }
 
@@ -505,6 +547,8 @@ export type ArkheApiErrorCode =
   | "INVALID_ARTIFACT_KIND"
   | "INCOMPLETE_ARTIFACT_PAYLOAD"
   | "INVALID_ARTIFACT_PAYLOAD"
+  | "INVALID_GOVERNANCE_DOMAIN"
+  | "INVALID_GOVERNANCE_PAYLOAD"
   | "INVALID_SIGNATURE"
   | "INVALID_RPC_PARAMS"
   | "INVALID_RESPONSE_SCHEMA"
@@ -588,6 +632,74 @@ export interface CspReportRecord {
   scriptSample: string;
   lineNumber: number | null;
   columnNumber: number | null;
+}
+
+export type GovernanceDomainKind =
+  | "aaca_claim"
+  | "red_arkhe_probe"
+  | "model_promotion";
+
+export type GovernanceVerdict = "PASS" | "HOLD" | "REJECT";
+
+export interface GovernanceValidationError {
+  field: string;
+  code: string;
+  message: string;
+}
+
+export interface GovernanceDomainCatalogEntry {
+  kind: GovernanceDomainKind;
+  title: string;
+  summary: string;
+  repoAnchorPath: string;
+  repository: string;
+  structuralValidationState: "AVAILABLE";
+  clusterExecutionState: "PROPOSED";
+  requiredFields: string[];
+}
+
+export interface GovernanceCatalogPayload {
+  schema: "arkhe.governance-catalog.v1";
+  checkedAt: string;
+  capabilities: {
+    structuralValidation: {
+      state: "AVAILABLE";
+      justification: string;
+    };
+    clusterExecution: {
+      state: "PROPOSED";
+      justification: string;
+    };
+  };
+  domains: GovernanceDomainCatalogEntry[];
+  limits: {
+    maxBytes: number;
+    canonicalization: "RFC 8785 JCS";
+    digestAlgorithm: "SHA-256";
+  };
+}
+
+export interface GovernanceInspectRequest {
+  kind: GovernanceDomainKind;
+  payload: Record<string, unknown>;
+}
+
+export interface GovernanceInspectResult {
+  schema: "arkhe.governance-inspect.v1";
+  kind: GovernanceDomainKind;
+  verdict: GovernanceVerdict;
+  valid: boolean;
+  epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  checkedAt: string;
+  jcsSha256: string;
+  errors: GovernanceValidationError[];
+  evidenceRef: string;
+  summary: {
+    fieldCount: number;
+    domainAnchor: string;
+    structuralValidationState: "AVAILABLE";
+    clusterExecutionState: "PROPOSED";
+  };
 }
 
 export type LabArtifactKind = "ablation_protocol" | "asm_trace" | "foundry_lineage";

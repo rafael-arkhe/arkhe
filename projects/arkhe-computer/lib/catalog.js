@@ -274,53 +274,76 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
   Object.freeze({
     path: "/api/overview",
     method: "GET",
-    description: "Visão consolidada (arkhe.overview.v2) dos 5 repositórios conectados, gates do arkhe-chain e arquitetura.",
+    description:
+      "Visão consolidada (arkhe.overview.v2) dos 5 repositórios conectados, gates do arkhe-chain e arquitetura.",
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/architecture",
     method: "GET",
-    description: "Camadas arquiteturais, 5 repositórios canônicos e marcos recentes com filtros.",
+    description:
+      "Camadas arquiteturais, 5 repositórios canônicos e marcos recentes com filtros.",
     queryParams: ["layer", "repo", "view=summary|full"],
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/chain",
     method: "GET",
-    description: "Gates atuais do arkhe-chain (Checklist AGI 48/48, AGIEVM, PQC, Rattle M1-A) com filtro por estado.",
+    description:
+      "Gates atuais do arkhe-chain (Checklist AGI 48/48, AGIEVM, PQC, Rattle M1-A) com filtro por estado.",
     queryParams: ["gate=logged|pending|partial|open|scaffold", "skipLive=true"],
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/usf",
     method: "GET",
-    description: "Painel USF P7 (F0-F12): matriz AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 labs LAB-01..LAB-25, Checklist AGI 48/48 e estado fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
+    description:
+      "Painel USF P7 (F0-F12): matriz AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 labs LAB-01..LAB-25, Checklist AGI 48/48 e estado fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
     queryParams: [
       "gate=AC-01..AC-16",
       "status=PASS|FAIL|INCONCLUSIVE|NOT_RUN|BLOCKED|INVALID|UNKNOWN",
       "lab=LAB-01..LAB-25",
     ],
     failClosed: true,
+    dataBoundary: "DEGRADED",
   }),
   Object.freeze({
     path: "/api/spec",
     method: "GET",
-    description: "Especificação pública ARKHE_API_SPEC com contratos de endpoints e limites de confiança.",
+    description:
+      "Especificação pública ARKHE_API_SPEC com contratos dos 12 endpoints e limites de confiança.",
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/status",
     method: "GET",
-    description: "Saúde e capacidades da plataforma, resumo arquitetural e disponibilidade de RPC Devnet.",
+    description:
+      "Saúde e capacidades da plataforma, registro de capacidades e disponibilidade/latência de RPC Devnet.",
     queryParams: ["skipLive=true"],
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/chain-inspect",
     method: "POST",
-    description: "Inspeção estrutural fail-closed de artefatos (genesis, anchor, bundle, status, packet, lease).",
+    description:
+      "Inspeção estrutural fail-closed por tipo de artefato (genesis, anchor, bundle, status, packet, lease) com digest JCS SHA-256.",
     maxBytes: 65536,
     failClosed: true,
+    dataBoundary: "AVAILABLE",
+  }),
+  Object.freeze({
+    path: "/api/governance",
+    method: "POST",
+    description:
+      "Catálogo (GET) e validação estrutural determinística fail-closed (POST) para AACA, RED-ARKHE P9-P12 e Model Registry L2 com RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/lab",
@@ -329,29 +352,125 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
       "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
     maxBytes: 65536,
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/verify",
     method: "POST",
-    description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
+    description:
+      "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
     queryParams: ["signature", "network=devnet", "skipLive=true"],
     maxBytes: 4096,
     failClosed: true,
+    dataBoundary: "READ_ONLY",
   }),
   Object.freeze({
     path: "/api/rpc",
     method: "POST",
-    description: "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (máximo 12 KB).",
+    description:
+      "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (máximo 12 KB).",
     maxBytes: 12288,
     failClosed: true,
+    dataBoundary: "READ_ONLY",
   }),
   Object.freeze({
     path: "/api/csp-report",
     method: "POST",
     description:
-      "Coletor fail-closed de telemetria CSP/Trusted Types Report-Only (report-uri e Reporting API v1) com redação LGPD e classificação determinística de ruído.",
+      "Coletor fail-closed de telemetria CSP/Trusted Types (report-uri e Reporting API v1) com redação LGPD, classificação de ruído e log estruturado (DEGRADED: sem banco de dados server-side).",
     maxBytes: 16384,
     failClosed: true,
+    dataBoundary: "DEGRADED",
+    persistenceNote:
+      "Emite somente log estruturado em stdout; sem banco de dados server-side.",
+  }),
+]);
+
+export const ARKHE_CAPABILITIES_REGISTRY = Object.freeze([
+  Object.freeze({
+    id: "overview-v2",
+    endpoint: "/api/overview",
+    status: "AVAILABLE",
+    summary: "Visão consolidada dos 5 repositórios conectados, gates e endpoints.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "architecture-filters",
+    endpoint: "/api/architecture",
+    status: "AVAILABLE",
+    summary: "Camadas arquiteturais, repositórios canônicos e marcos com filtros.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "chain-gates-audit",
+    endpoint: "/api/chain",
+    status: "AVAILABLE",
+    summary: "Gates de release do arkhe-chain com consulta opcional ao GitHub e fallback.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "usf-p7-matrix",
+    endpoint: "/api/usf",
+    status: "DEGRADED",
+    summary: "Matriz normativa USF P7 em modo contract_snapshot somente leitura (HOLD sem telemetria externa viva).",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "api-spec-v2",
+    endpoint: "/api/spec",
+    status: "AVAILABLE",
+    summary: "Especificação pública ARKHE_API_SPEC dos 12 endpoints e limites de confiança.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "platform-status",
+    endpoint: "/api/status",
+    status: "AVAILABLE",
+    summary: "Saúde operacional, capacidades serverless e sonda de latência Solana Devnet.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "chain-inspect-fail-closed",
+    endpoint: "/api/chain-inspect",
+    status: "AVAILABLE",
+    summary: "Validação estrutural real por kind (genesis, anchor, bundle, status, packet, lease) com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "governance-assurance-workbench",
+    endpoint: "/api/governance",
+    status: "AVAILABLE",
+    summary:
+      "Validação estrutural determinística fail-closed para AACA, RED-ARKHE P9-P12 e Model Registry L2 com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "experiment-lab-audit",
+    endpoint: "/api/lab",
+    status: "AVAILABLE",
+    summary: "Auditoria determinística fail-closed de artefatos do Experiment Lab (ablation_protocol, asm_trace, foundry_lineage) com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "devnet-receipt-verify",
+    endpoint: "/api/verify",
+    status: "READ_ONLY",
+    summary: "Verificação fail-closed de assinaturas Base58 restrita à Solana Devnet.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "devnet-readonly-rpc",
+    endpoint: "/api/rpc",
+    status: "READ_ONLY",
+    summary: "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (<= 12 KB).",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "csp-report-collector",
+    endpoint: "/api/csp-report",
+    status: "DEGRADED",
+    summary: "Coletor fail-closed de violações CSP/Trusted Types com redação LGPD e log estruturado sem persistência em banco.",
+    persistence: "structured_log_only",
   }),
 ]);
 

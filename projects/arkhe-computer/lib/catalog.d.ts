@@ -1,6 +1,7 @@
 import type {
   ArkheArchitectureLayer,
   ArkheChainSpec,
+  ArkheEndpointCapabilityEntry,
   ArkheEndpointSpec,
   ArkheGateStatus,
   ArkheMilestone,
@@ -21,6 +22,7 @@ export declare const ARKHE_TRUST_BOUNDARIES: readonly ArkheTrustBoundary[];
 export declare const VALID_GATE_STATUSES: readonly ArkheGateStatus[];
 export declare const ARKHE_CHAIN_SPEC: ArkheChainSpec;
 export declare const ARKHE_API_ENDPOINTS: readonly ArkheEndpointSpec[];
+export declare const ARKHE_CAPABILITIES_REGISTRY: readonly ArkheEndpointCapabilityEntry[];
 export declare const USF_P7_CONTRACT_VERSION: "usf-p7-contract/v1";
 export declare const USF_P7_SPEC_ID: "USF-P7-UNIFIED-STUDIO";
 export declare const USF_AC_MATRIX_TELEMETRY_SCHEMA: "usf.telemetry.ac-matrix.v1";
