@@ -1665,7 +1665,7 @@ export const GOVERNANCE_DOMAIN_CATALOG = Object.freeze([
     kind: "aaca_claim",
     title: "AACA & Claims (disciplina tau)",
     summary:
-      "Valida afirmações epistêmicas AACA exigindo proofArtifactUri e digestSha256 (64 hex) para rótulos PROVADO/CONFIRMADO.",
+      "Valida afirmações epistêmicas AACA (taxonomia canônica pt-BR) exigindo proofArtifactUri e digestSha256 (64 hex não-placeholder) para rótulo CONFIRMADO; validação estrutural stateless não promove para CONFIRMADO.",
     repoAnchorPath: "lean-llm-agi/AacaFormalVerification.lean",
     repository: "rafael-arkhe/arkhe",
     structuralValidationState: "AVAILABLE",
@@ -1710,17 +1710,58 @@ const GOVERNANCE_DOMAIN_MAP = Object.freeze(
 );
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
 const RED_ARKHE_PROBE_ID_RE = /^P(?:9|10|11|12)(?:-[A-Za-z0-9._-]+)?$/;
-const ALLOWED_AACA_TAU = new Set([
-  "PROVADO",
+// Taxonomia canônica pt-BR conforme governance/ptbr-glossary.v1.json::epistemicClarity.canonicalTauLabels
+const CANONICAL_AACA_TAU = Object.freeze([
   "CONFIRMADO",
-  "DERIVADO",
   "REPORTADO",
+  "DERIVADO",
   "HIPÓTESE",
-  "HOLD",
   "NÃO ENCONTRADO",
 ]);
+// Aliases legados aceitos apenas por retrocompatibilidade (depreciados; nunca usados em presets)
+const LEGACY_AACA_TAU_ALIASES = Object.freeze(["PROVADO", "HOLD"]);
+const ALLOWED_AACA_TAU = new Set([...CANONICAL_AACA_TAU, ...LEGACY_AACA_TAU_ALIASES]);
 const ALLOWED_EXPRESSIVITY_CLASSES = new Set(["TC0", "NC1", "HYBRID"]);
+
+function projectGovernanceEpistemicTau(kind, verdict, rawTau, clusterExecutionState) {
+  const isClusterProposed = clusterExecutionState === "PROPOSED";
+
+  if (kind === "aaca_claim") {
+    if (rawTau === "NÃO ENCONTRADO") {
+      return "NÃO ENCONTRADO";
+    }
+    if (rawTau === "HIPÓTESE" || rawTau === "HOLD") {
+      return "HIPÓTESE";
+    }
+    if (verdict !== "PASS") {
+      return "HIPÓTESE";
+    }
+    if (rawTau === "DERIVADO") {
+      return "DERIVADO";
+    }
+    if (rawTau === "REPORTADO") {
+      return "REPORTADO";
+    }
+    if (rawTau === "CONFIRMADO" || rawTau === "PROVADO") {
+      // Validação estrutural stateless (cluster PROPOSED) nunca pode promover para CONFIRMADO
+      return isClusterProposed ? "REPORTADO" : "CONFIRMADO";
+    }
+    return "HIPÓTESE";
+  }
+
+  // red_arkhe_probe e model_promotion: evidência auto-declarada estruturalmente válida (não verificada em cluster)
+  return verdict === "PASS" ? "REPORTADO" : "HIPÓTESE";
+}
+
+function projectLabEpistemicTau(verdict) {
+  // Auditoria stateless de contratos de laboratório nunca emite CONFIRMADO
+  if (verdict === "VALIDATED_CONTRACT") {
+    return "REPORTADO";
+  }
+  return "HIPÓTESE";
+}
 
 export function buildGovernanceCatalog({ nowMs = Date.now() } = {}) {
   const checkedAt =
@@ -1791,6 +1832,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
   const jcsSha256 = sha256Hex(canonicalEnvelope);
   const errors = [];
   let verdict = "PASS";
+  let rawTau = "";
 
   const promoteVerdict = (next) => {
     if (next === "REJECT") {
@@ -1819,28 +1861,35 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       promoteVerdict("REJECT");
     }
 
-    const rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
+    rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
     if (!rawTau || !ALLOWED_AACA_TAU.has(rawTau)) {
       errors.push({
         field: "tau",
         code: "INVALID_TAU_LABEL",
         message:
-          "Campo 'tau' inválido. Valores aceitos: PROVADO, CONFIRMADO, DERIVADO, REPORTADO, HIPÓTESE, HOLD ou NÃO ENCONTRADO.",
+          "Campo 'tau' inválido. Valores canônicos pt-BR aceitos: CONFIRMADO, REPORTADO, DERIVADO, HIPÓTESE ou NÃO ENCONTRADO.",
       });
       promoteVerdict("REJECT");
     }
 
     const hasDigest = payload.digestSha256 !== undefined && payload.digestSha256 !== null;
-    if (
-      hasDigest &&
-      (typeof payload.digestSha256 !== "string" || !SHA256_HEX_RE.test(payload.digestSha256.trim()))
-    ) {
-      errors.push({
-        field: "digestSha256",
-        code: "INVALID_DIGEST_SHA256",
-        message: "Campo 'digestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
-      });
-      promoteVerdict("REJECT");
+    if (hasDigest) {
+      if (typeof payload.digestSha256 !== "string" || !SHA256_HEX_RE.test(payload.digestSha256.trim())) {
+        errors.push({
+          field: "digestSha256",
+          code: "INVALID_DIGEST_SHA256",
+          message: "Campo 'digestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
+        });
+        promoteVerdict("REJECT");
+      } else if (PLACEHOLDER_SHA256_RE.test(payload.digestSha256.trim())) {
+        errors.push({
+          field: "digestSha256",
+          code: "PLACEHOLDER_DIGEST",
+          message:
+            "Campo 'digestSha256' contém digest placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.",
+        });
+        promoteVerdict("REJECT");
+      }
     }
 
     if (rawTau === "PROVADO" || rawTau === "CONFIRMADO") {
@@ -1849,7 +1898,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
           field: "proofArtifactUri",
           code: "MISSING_PROOF_ARTIFACT_URI",
           message:
-            "Disciplina tau fail-closed: rótulo PROVADO/CONFIRMADO exige 'proofArtifactUri' verificável.",
+            "Disciplina tau fail-closed: rótulo CONFIRMADO exige 'proofArtifactUri' verificável.",
         });
         promoteVerdict("HOLD");
       }
@@ -1858,7 +1907,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
           field: "digestSha256",
           code: "MISSING_DIGEST_SHA256",
           message:
-            "Disciplina tau fail-closed: rótulo PROVADO/CONFIRMADO exige 'digestSha256' SHA-256 (64 hex).",
+            "Disciplina tau fail-closed: rótulo CONFIRMADO exige 'digestSha256' SHA-256 (64 hex).",
         });
         promoteVerdict("HOLD");
       }
@@ -1952,19 +2001,27 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       promoteVerdict("REJECT");
     }
 
-    if (
-      payload.weightsDigestSha256 !== undefined &&
-      payload.weightsDigestSha256 !== null &&
-      (typeof payload.weightsDigestSha256 !== "string" ||
-        !SHA256_HEX_RE.test(payload.weightsDigestSha256.trim()))
-    ) {
-      errors.push({
-        field: "weightsDigestSha256",
-        code: "INVALID_WEIGHTS_DIGEST",
-        message:
-          "Campo opcional 'weightsDigestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
-      });
-      promoteVerdict("REJECT");
+    if (payload.weightsDigestSha256 !== undefined && payload.weightsDigestSha256 !== null) {
+      if (
+        typeof payload.weightsDigestSha256 !== "string" ||
+        !SHA256_HEX_RE.test(payload.weightsDigestSha256.trim())
+      ) {
+        errors.push({
+          field: "weightsDigestSha256",
+          code: "INVALID_WEIGHTS_DIGEST",
+          message:
+            "Campo opcional 'weightsDigestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
+        });
+        promoteVerdict("REJECT");
+      } else if (PLACEHOLDER_SHA256_RE.test(payload.weightsDigestSha256.trim())) {
+        errors.push({
+          field: "weightsDigestSha256",
+          code: "PLACEHOLDER_DIGEST",
+          message:
+            "Campo 'weightsDigestSha256' contém digest placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.",
+        });
+        promoteVerdict("REJECT");
+      }
     }
   }
 
@@ -1973,6 +2030,13 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
     typeof nowMs === "number" && Number.isFinite(nowMs)
       ? new Date(nowMs).toISOString()
       : new Date().toISOString();
+  const clusterExecutionState = domainMeta.clusterExecutionState;
+  const epistemicTauLabelPtBr = projectGovernanceEpistemicTau(
+    kind,
+    verdict,
+    rawTau,
+    clusterExecutionState,
+  );
 
   return {
     ok: true,
@@ -1981,7 +2045,8 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       kind,
       verdict,
       valid: verdict === "PASS",
-      epistemicTauLabelPtBr: verdict === "PASS" ? "CONFIRMADO" : "HIPÓTESE",
+      epistemicTauLabelPtBr,
+      epistemicScope: "STRUCTURAL_VALIDATION_ONLY",
       checkedAt,
       jcsSha256,
       errors,
@@ -1990,7 +2055,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
         fieldCount: Object.keys(payload).length,
         domainAnchor: domainMeta.repoAnchorPath,
         structuralValidationState: "AVAILABLE",
-        clusterExecutionState: "PROPOSED",
+        clusterExecutionState,
       },
     },
   };
@@ -2359,6 +2424,8 @@ export function auditLabArtifact(body) {
       kind,
       valid,
       verdict,
+      epistemicTauLabelPtBr: projectLabEpistemicTau(verdict),
+      epistemicScope: "STRUCTURAL_VALIDATION_ONLY",
       checkedAt: new Date().toISOString(),
       jcsSha256,
       errors,

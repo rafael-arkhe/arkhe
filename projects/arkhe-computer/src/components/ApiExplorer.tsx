@@ -320,10 +320,10 @@ export function ApiExplorer({ initialPath, endpoints }: ApiExplorerProps = {}) {
     JSON.stringify(
       {
         claimId: "AACA-CLAIM-01",
-        tau: "PROVADO",
+        tau: "CONFIRMADO",
         statement: "Teorema de disciplina tau sem axiomas fenomenais.",
         proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
-        digestSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        digestSha256: "4b1cd989071a918689e81c6e201d3d8676fcf57d055a9e4cf9c7a2a03bfa1d96",
       },
       null,
       2,

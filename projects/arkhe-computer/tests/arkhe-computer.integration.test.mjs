@@ -5120,12 +5120,12 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   const { default: handler } = await import("../api/governance.js");
   const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
 
-  const validDigest = "a".repeat(64);
+  const validDigest = "4b1cd989071a918689e81c6e201d3d8676fcf57d055a9e4cf9c7a2a03bfa1d96";
 
-  // 1. aaca_claim válido com tau PROVADO + proofArtifactUri + digestSha256 -> PASS
+  // 1. aaca_claim válido com tau CONFIRMADO + proofArtifactUri + digestSha256 -> PASS (mas nunca CONFIRMADO sob cluster PROPOSED)
   const aacaValidPayload = {
     claimId: "AACA-CLAIM-01",
-    tau: "PROVADO",
+    tau: "CONFIRMADO",
     statement: "Teorema de disciplina tau sem axiomas fenomenais.",
     proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
     digestSha256: validDigest,
@@ -5190,7 +5190,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
           modelId: "arkhe-l2-hybrid-v1",
           expressivityClass: "HYBRID",
           negativeTestsPassed: true,
-          weightsDigestSha256: "b".repeat(64),
+          weightsDigestSha256: "4a4b4510204e23463cb80e5e0858544935c6e42690657b267ddd0369e3e19df1",
         },
       },
     }),
@@ -5865,4 +5865,308 @@ test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src s
     "browser-p2p-client.ts não pode ler ou gravar segredos em localStorage/sessionStorage",
   );
   assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
+});
+
+test("consumer-failing: disciplina tau pt-BR sem lavagem epistêmica em POST /api/governance e POST /api/lab (PROPOSED nunca emite CONFIRMADO)", async () => {
+  const { default: governanceHandler } = await import("../api/governance.js");
+  const { default: labHandler } = await import("../api/lab.js");
+
+  const glossary = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "governance", "ptbr-glossary.v1.json"), "utf8"),
+  );
+  const canonicalTauLabels = new Set(glossary.epistemicClarity.canonicalTauLabels);
+  assert.deepEqual(
+    [...canonicalTauLabels],
+    ["CONFIRMADO", "REPORTADO", "DERIVADO", "HIPÓTESE", "NÃO ENCONTRADO"],
+  );
+
+  const realDigest = "4b1cd989071a918689e81c6e201d3d8676fcf57d055a9e4cf9c7a2a03bfa1d96";
+
+  // 1. aaca_claim com tau REPORTADO e DERIVADO sem prova preserva o teto epistêmico e nunca retorna CONFIRMADO
+  for (const [inputTau, expectedTau] of [
+    ["REPORTADO", "REPORTADO"],
+    ["DERIVADO", "DERIVADO"],
+    ["HIPÓTESE", "HIPÓTESE"],
+  ]) {
+    const res = createMockRes();
+    await governanceHandler(
+      createMockReq({
+        method: "POST",
+        url: "/api/governance",
+        body: {
+          kind: "aaca_claim",
+          payload: {
+            claimId: `AACA-CEILING-${inputTau}`,
+            tau: inputTau,
+            statement: `Afirmação estrutural com teto ${inputTau}.`,
+          },
+        },
+      }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.json.summary.clusterExecutionState, "PROPOSED");
+    assert.equal(out.json.epistemicScope, "STRUCTURAL_VALIDATION_ONLY");
+    assert.ok(canonicalTauLabels.has(out.json.epistemicTauLabelPtBr));
+    assert.notEqual(
+      out.json.epistemicTauLabelPtBr,
+      "CONFIRMADO",
+      `tau=${inputTau} sob cluster PROPOSED nunca pode ser promovido para CONFIRMADO`,
+    );
+    assert.equal(out.json.epistemicTauLabelPtBr, expectedTau);
+  }
+
+  // aaca_claim alegando CONFIRMADO ou alias legado PROVADO com estrutura válida projeta no máximo REPORTADO
+  for (const claimedTau of ["CONFIRMADO", "PROVADO"]) {
+    const res = createMockRes();
+    await governanceHandler(
+      createMockReq({
+        method: "POST",
+        url: "/api/governance",
+        body: {
+          kind: "aaca_claim",
+          payload: {
+            claimId: `AACA-CAP-${claimedTau}`,
+            tau: claimedTau,
+            statement: "Afirmação com artefato declarado em validação estrutural stateless.",
+            proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+            digestSha256: realDigest,
+          },
+        },
+      }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.json.verdict, "PASS");
+    assert.equal(out.json.summary.clusterExecutionState, "PROPOSED");
+    assert.equal(out.json.epistemicScope, "STRUCTURAL_VALIDATION_ONLY");
+    assert.equal(out.json.epistemicTauLabelPtBr, "REPORTADO");
+  }
+
+  // 2. aaca_claim com tau "NÃO ENCONTRADO" preserva "NÃO ENCONTRADO"
+  const notFoundRes = createMockRes();
+  await governanceHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "aaca_claim",
+        payload: {
+          claimId: "AACA-NOT-FOUND-01",
+          tau: "NÃO ENCONTRADO",
+          statement: "Evidência não encontrada na fonte consultada.",
+        },
+      },
+    }),
+    notFoundRes,
+  );
+  const notFoundOut = notFoundRes._dump();
+  assert.equal(notFoundOut.statusCode, 200);
+  assert.equal(notFoundOut.json.verdict, "HOLD");
+  assert.equal(notFoundOut.json.epistemicTauLabelPtBr, "NÃO ENCONTRADO");
+
+  // 3. Digests placeholder triviais (0000..., aaaa..., bbbb...) são rejeitados com PLACEHOLDER_DIGEST e nunca retornam CONFIRMADO
+  for (const placeholder of ["0".repeat(64), "a".repeat(64), "F".repeat(64)]) {
+    const aacaPlaceholderRes = createMockRes();
+    await governanceHandler(
+      createMockReq({
+        method: "POST",
+        url: "/api/governance",
+        body: {
+          kind: "aaca_claim",
+          payload: {
+            claimId: "AACA-PLACEHOLDER",
+            tau: "CONFIRMADO",
+            statement: "Tentativa de aprovação com digest placeholder.",
+            proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+            digestSha256: placeholder,
+          },
+        },
+      }),
+      aacaPlaceholderRes,
+    );
+    const aacaPlaceholderOut = aacaPlaceholderRes._dump();
+    assert.equal(aacaPlaceholderOut.statusCode, 200);
+    assert.equal(aacaPlaceholderOut.json.verdict, "REJECT");
+    assert.equal(aacaPlaceholderOut.json.valid, false);
+    assert.notEqual(aacaPlaceholderOut.json.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.ok(
+      aacaPlaceholderOut.json.errors.some(
+        (e) => e.field === "digestSha256" && e.code === "PLACEHOLDER_DIGEST",
+      ),
+      `digestSha256=${placeholder.slice(0, 8)}... deve ser rejeitado com PLACEHOLDER_DIGEST`,
+    );
+  }
+
+  const weightsPlaceholderRes = createMockRes();
+  await governanceHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "model_promotion",
+        payload: {
+          modelId: "arkhe-l2-placeholder",
+          expressivityClass: "HYBRID",
+          negativeTestsPassed: true,
+          weightsDigestSha256: "b".repeat(64),
+        },
+      },
+    }),
+    weightsPlaceholderRes,
+  );
+  const weightsPlaceholderOut = weightsPlaceholderRes._dump();
+  assert.equal(weightsPlaceholderOut.statusCode, 200);
+  assert.equal(weightsPlaceholderOut.json.verdict, "REJECT");
+  assert.notEqual(weightsPlaceholderOut.json.epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.ok(
+    weightsPlaceholderOut.json.errors.some(
+      (e) => e.field === "weightsDigestSha256" && e.code === "PLACEHOLDER_DIGEST",
+    ),
+  );
+
+  // red_arkhe_probe e model_promotion válidos sob PROPOSED emitem REPORTADO, nunca CONFIRMADO
+  const probeRes = createMockRes();
+  await governanceHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "red_arkhe_probe",
+        payload: {
+          probeId: "P12-CONTAINMENT-01",
+          scenario: "Sonda P12 stateless sem bypass.",
+          bypassDetected: false,
+          failClosedTriggered: true,
+        },
+      },
+    }),
+    probeRes,
+  );
+  const probeOut = probeRes._dump();
+  assert.equal(probeOut.json.verdict, "PASS");
+  assert.equal(probeOut.json.summary.clusterExecutionState, "PROPOSED");
+  assert.equal(probeOut.json.epistemicTauLabelPtBr, "REPORTADO");
+
+  const modelRes = createMockRes();
+  await governanceHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "model_promotion",
+        payload: {
+          modelId: "arkhe-l2-hybrid-v1",
+          expressivityClass: "HYBRID",
+          negativeTestsPassed: true,
+          weightsDigestSha256: "4a4b4510204e23463cb80e5e0858544935c6e42690657b267ddd0369e3e19df1",
+        },
+      },
+    }),
+    modelRes,
+  );
+  const modelOut = modelRes._dump();
+  assert.equal(modelOut.json.verdict, "PASS");
+  assert.equal(modelOut.json.summary.clusterExecutionState, "PROPOSED");
+  assert.equal(modelOut.json.epistemicTauLabelPtBr, "REPORTADO");
+
+  // 4. POST /api/lab retorna epistemicTauLabelPtBr canônico pt-BR (e nunca CONFIRMADO) em VALIDATED_CONTRACT, HOLD e REJECT
+  const labCases = [
+    {
+      expectedVerdict: "VALIDATED_CONTRACT",
+      expectedTau: "REPORTADO",
+      body: {
+        kind: "ablation_protocol",
+        payload: {
+          experimentId: "exp-acal-tau-01",
+          hypothesis: "Ablação multi-seed verificada estruturalmente.",
+          seeds: 5,
+          controlBaseline: "baseline-gwt-intacto-v1",
+          falsificationCriterion: "p < 0.01",
+          preregistered: true,
+        },
+      },
+    },
+    {
+      expectedVerdict: "HOLD",
+      expectedTau: "HIPÓTESE",
+      body: {
+        kind: "ablation_protocol",
+        payload: {
+          experimentId: "exp-acal-tau-hold",
+          hypothesis: "Protocolo sem pré-registro.",
+          seeds: 5,
+          controlBaseline: "baseline-gwt-intacto-v1",
+          falsificationCriterion: "p < 0.01",
+          preregistered: false,
+        },
+      },
+    },
+    {
+      expectedVerdict: "REJECT",
+      expectedTau: "HIPÓTESE",
+      body: {
+        kind: "ablation_protocol",
+        payload: {
+          experimentId: "exp-acal-tau-reject",
+          hypothesis: "Seeds insuficientes.",
+          seeds: 1,
+          controlBaseline: "baseline-gwt-intacto-v1",
+          falsificationCriterion: "p < 0.01",
+          preregistered: true,
+        },
+      },
+    },
+  ];
+
+  for (const testCase of labCases) {
+    const res = createMockRes();
+    await labHandler(
+      createMockReq({ method: "POST", url: "/api/lab", body: testCase.body }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.json.verdict, testCase.expectedVerdict);
+    assert.equal(out.json.epistemicScope, "STRUCTURAL_VALIDATION_ONLY");
+    assert.ok(
+      canonicalTauLabels.has(out.json.epistemicTauLabelPtBr),
+      `epistemicTauLabelPtBr (${out.json.epistemicTauLabelPtBr}) deve pertencer à taxonomia canônica pt-BR`,
+    );
+    assert.notEqual(out.json.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.equal(out.json.epistemicTauLabelPtBr, testCase.expectedTau);
+  }
+
+  // 5. Frontend workbenches: presets sem PROVADO nem digests repetidos e ExperimentLabWorkbench exibe disciplina tau + escopo PROPOSED
+  const govWbSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "GovernanceWorkbench.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    govWbSource,
+    /tau:\s*"PROVADO"/,
+    "GovernanceWorkbench.tsx não deve usar alias legado PROVADO nos presets",
+  );
+  assert.doesNotMatch(
+    govWbSource,
+    /"([0-9a-f])\1{63}"/i,
+    "GovernanceWorkbench.tsx não deve usar digests SHA-256 placeholder repetidos nos presets",
+  );
+
+  const labWbSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ExperimentLabWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    labWbSource,
+    /disciplina tau:\s*\{auditResult\.epistemicTauLabelPtBr\}/,
+    "ExperimentLabWorkbench.tsx deve exibir disciplina tau canônica pt-BR",
+  );
+  assert.match(
+    labWbSource,
+    /PROPOSED/,
+    "ExperimentLabWorkbench.tsx deve indicar explicitamente escopo stateless (PROPOSED)",
+  );
 });
