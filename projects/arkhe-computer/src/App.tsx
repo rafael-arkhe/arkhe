@@ -15,6 +15,7 @@ import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
 import { ExperimentLabWorkbench } from "./components/ExperimentLabWorkbench";
+import { GovernanceWorkbench } from "./components/GovernanceWorkbench";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
 import { NetworkPage } from "./app/network/page";
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
   { path: "/system", label: "Sistema" },
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
+  { path: "/governance", label: "Governança" },
   { path: "/lab", label: "Lab" },
   { path: "/network", label: "Rede" },
   { path: "/verify", label: "Verificar" },
@@ -414,6 +416,7 @@ export function App() {
                     "creator_solana_devnet",
                     "chain_workbench",
                     "usf_telemetry",
+                    "governance_workbench",
                     "experiment_lab",
                     "developer_portal",
                     "docs",
@@ -805,6 +808,18 @@ export function App() {
           </>
         );
 
+      case "/governance":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · governança & garantia",
+              "Governance & Assurance Workbench",
+              "Inspeção estrutural determinística fail-closed para AACA & Claims (disciplina tau), sondas RED-ARKHE P9–P12 e Model Registry (L2) com digest RFC 8785 JCS.",
+            )}
+            <GovernanceWorkbench />
+          </>
+        );
+
       case "/lab":
         return (
           <>
@@ -838,7 +853,7 @@ export function App() {
             {renderHero(
               "arkhe.computer · desenvolvedores",
               "Catálogo de Endpoints e Explorador de APIs",
-              "Contratos públicos dos 11 endpoints serverless v2 com validação estrita de mesma origem, limites de tamanho e política fail-closed.",
+              "Contratos públicos dos 12 endpoints serverless v2 com validação estrita de mesma origem, limites de tamanho e política fail-closed.",
             )}
             <section className="section" aria-labelledby="dev-endpoints-heading">
               <div className="section-header">

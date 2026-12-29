@@ -33,6 +33,7 @@ export type ArkheCapabilitySurfaceId =
   | "creator_solana_devnet"
   | "chain_workbench"
   | "usf_telemetry"
+  | "governance_workbench"
   | "experiment_lab"
   | "developer_portal"
   | "docs";
@@ -499,6 +500,8 @@ export type ArkheApiErrorCode =
   | "INVALID_ARTIFACT_KIND"
   | "INCOMPLETE_ARTIFACT_PAYLOAD"
   | "INVALID_ARTIFACT_PAYLOAD"
+  | "INVALID_GOVERNANCE_DOMAIN"
+  | "INVALID_GOVERNANCE_PAYLOAD"
   | "INVALID_SIGNATURE"
   | "INVALID_RPC_PARAMS"
   | "INVALID_RESPONSE_SCHEMA"
@@ -582,6 +585,74 @@ export interface CspReportRecord {
   scriptSample: string;
   lineNumber: number | null;
   columnNumber: number | null;
+}
+
+export type GovernanceDomainKind =
+  | "aaca_claim"
+  | "red_arkhe_probe"
+  | "model_promotion";
+
+export type GovernanceVerdict = "PASS" | "HOLD" | "REJECT";
+
+export interface GovernanceValidationError {
+  field: string;
+  code: string;
+  message: string;
+}
+
+export interface GovernanceDomainCatalogEntry {
+  kind: GovernanceDomainKind;
+  title: string;
+  summary: string;
+  repoAnchorPath: string;
+  repository: string;
+  structuralValidationState: "AVAILABLE";
+  clusterExecutionState: "PROPOSED";
+  requiredFields: string[];
+}
+
+export interface GovernanceCatalogPayload {
+  schema: "arkhe.governance-catalog.v1";
+  checkedAt: string;
+  capabilities: {
+    structuralValidation: {
+      state: "AVAILABLE";
+      justification: string;
+    };
+    clusterExecution: {
+      state: "PROPOSED";
+      justification: string;
+    };
+  };
+  domains: GovernanceDomainCatalogEntry[];
+  limits: {
+    maxBytes: number;
+    canonicalization: "RFC 8785 JCS";
+    digestAlgorithm: "SHA-256";
+  };
+}
+
+export interface GovernanceInspectRequest {
+  kind: GovernanceDomainKind;
+  payload: Record<string, unknown>;
+}
+
+export interface GovernanceInspectResult {
+  schema: "arkhe.governance-inspect.v1";
+  kind: GovernanceDomainKind;
+  verdict: GovernanceVerdict;
+  valid: boolean;
+  epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  checkedAt: string;
+  jcsSha256: string;
+  errors: GovernanceValidationError[];
+  evidenceRef: string;
+  summary: {
+    fieldCount: number;
+    domainAnchor: string;
+    structuralValidationState: "AVAILABLE";
+    clusterExecutionState: "PROPOSED";
+  };
 }
 
 export type LabArtifactKind = "ablation_protocol" | "asm_trace" | "foundry_lineage";

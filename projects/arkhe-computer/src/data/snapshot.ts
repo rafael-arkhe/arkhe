@@ -96,7 +96,7 @@ export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = [
     path: "/api/spec",
     method: "GET",
     description:
-      "Especificação pública ARKHE_API_SPEC com contratos dos 11 endpoints e limites de confiança.",
+      "Especificação pública ARKHE_API_SPEC com contratos dos 12 endpoints e limites de confiança.",
     failClosed: true,
     dataBoundary: "AVAILABLE",
   },
@@ -114,6 +114,15 @@ export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = [
     method: "POST",
     description:
       "Inspeção estrutural fail-closed por tipo de artefato (genesis, anchor, bundle, status, packet, lease) com digest JCS SHA-256.",
+    maxBytes: 65536,
+    failClosed: true,
+    dataBoundary: "AVAILABLE",
+  },
+  {
+    path: "/api/governance",
+    method: "POST",
+    description:
+      "Catálogo (GET) e validação estrutural determinística fail-closed (POST) para AACA, RED-ARKHE P9-P12 e Model Registry L2 com RFC 8785 JCS.",
     maxBytes: 65536,
     failClosed: true,
     dataBoundary: "AVAILABLE",
