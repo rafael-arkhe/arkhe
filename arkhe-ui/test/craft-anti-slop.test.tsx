@@ -8,15 +8,15 @@ import {
   ArkheLoadingSkeleton,
   Badge,
   Button,
-  CRAFT_DISALLOWED_PATTERNS,
-  CRAFT_ELEVATION_TOKENS,
-  CRAFT_MOTION_TOKENS,
-  CRAFT_REDUCED_MOTION_POLICY,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
+  CRAFT_DISALLOWED_PATTERNS,
+  CRAFT_ELEVATION_TOKENS,
+  CRAFT_MOTION_TOKENS,
+  CRAFT_REDUCED_MOTION_POLICY,
   computeDesignSpecHash,
   DigestField,
   evaluateSlopGate,
@@ -26,30 +26,30 @@ import {
   Input,
   LoadingCards,
   LocaleProvider,
-  measureSlopBaselineCounters,
   ModeToggle,
+  measureSlopBaselineCounters,
   resolveCraftTransition,
+  SegmentedControl,
+  SegmentedControlItem,
+  Select,
   SLOP_BASELINE,
   SLOP_DESIGN_SPEC_CONTRACT,
   SLOP_DIMENSIONS,
   SLOP_GATES,
   SLOP_INVARIANTS,
   SLOP_STRICT_TELL_SCORE_THRESHOLD,
-  SegmentedControl,
-  SegmentedControlItem,
-  Select,
   type SlopAuditInput,
   type SlopBaseline,
   type SlopGateId,
   type SlopInvariantId,
-  serializeSlopAuditReportYaml,
-  type TellScoreFormula,
   StatusBadge,
+  serializeSlopAuditReportYaml,
   Tab,
   TabList,
   TabPanel,
   Tabs,
   TauBadge,
+  type TellScoreFormula,
   Textarea,
   ThemeProvider,
   ThemeToggle,
@@ -393,8 +393,8 @@ function buildCanonicalArkheAuditInput(overrides: Partial<SlopAuditInput> = {}):
   };
 }
 
-describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_audit_report.yaml', () => {
-  it('registra todas as 8 dimensões, 28 invariantes SLOP-I1..I28 e 7 gates SLOP-G0..G6', () => {
+describe('especificação formal anti-slop: SLOP-I1..I32, SLOP-G0..G7 e slop_audit_report.yaml', () => {
+  it('registra todas as 8 dimensões, 32 invariantes SLOP-I1..I32 e 8 gates SLOP-G0..G7', () => {
     expect(SLOP_DIMENSIONS).toEqual([
       'tokens',
       'typography',
@@ -407,8 +407,8 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
     ]);
 
     const invariantIds = Object.keys(SLOP_INVARIANTS) as SlopInvariantId[];
-    expect(invariantIds).toHaveLength(28);
-    for (let i = 1; i <= 28; i += 1) {
+    expect(invariantIds).toHaveLength(32);
+    for (let i = 1; i <= 32; i += 1) {
       const id = `SLOP-I${i}` as SlopInvariantId;
       expect(SLOP_INVARIANTS[id], `${id} deve existir no contrato`).toBeDefined();
       expect(SLOP_INVARIANTS[id].rejectionCode).toMatch(/^REJECTED_/);
@@ -422,8 +422,9 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
       'SLOP-G4': 'REJECTED_MOTION_VIOLATION',
       'SLOP-G5': 'REJECTED_A11Y_BLOCKER',
       'SLOP-G6': 'REJECTED_SLOP_THRESHOLD',
+      'SLOP-G7': 'REJECTED_SUBSTANCE_SLOP',
     };
-    expect(Object.keys(SLOP_GATES)).toHaveLength(7);
+    expect(Object.keys(SLOP_GATES)).toHaveLength(8);
     for (const [gateId, code] of Object.entries(expectedGates) as [SlopGateId, string][]) {
       expect(SLOP_GATES[gateId].rejectionCode).toBe(code);
     }
@@ -699,6 +700,7 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
       '  SLOP-G4: PASS',
       '  SLOP-G5: PASS',
       '  SLOP-G6: PASS',
+      '  SLOP-G7: PASS',
     ].join('\n');
 
     const forgedResult = validateSlopAuditReportYaml(forgedPassYaml);
@@ -894,5 +896,259 @@ describe('especificação formal anti-slop: SLOP-I1..I28, SLOP-G0..G6 e slop_aud
     expect(validateSlopAuditReportYaml(serializeSlopAuditReportYaml(capped.report)).valid).toBe(
       true,
     );
+  });
+
+  it('SLOP-I29 (REJECTED_DECORATIVE_COSPLAY): bloqueia partículas excessivas e cosplay macOS sem falso-positivo em canvas técnico', () => {
+    const cosplayViolations = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        tsxFiles: [
+          {
+            path: 'src/components/FakeMacDesktop.tsx',
+            content: [
+              'export function FakeMacDesktop() {',
+              '  const particleCount = 26;',
+              '  return (',
+              '    <section className="macos-window">',
+              '      <div className="traffic-lights">',
+              '        <span style={{ background: "#ff5f56" }} />',
+              '        <span style={{ background: "#ffbd2e" }} />',
+              '        <span style={{ background: "#27c93f" }} />',
+              '      </div>',
+              '      <canvas data-particles={particleCount} />',
+              '    </section>',
+              '  );',
+              '}',
+            ].join('\n'),
+          },
+        ],
+      }),
+    );
+
+    expect(cosplayViolations.passed).toBe(false);
+    expect(cosplayViolations.report.gates['SLOP-G7']).toBe('REJECTED_SUBSTANCE_SLOP');
+    expect(cosplayViolations.violations.map((v) => v.rejectionCode)).toContain(
+      'REJECTED_DECORATIVE_COSPLAY',
+    );
+    expect(cosplayViolations.report.tell_score).toBeGreaterThanOrEqual(
+      SLOP_INVARIANTS['SLOP-I29'].weight,
+    );
+
+    const strictFail = evaluateSlopRatchetGate(
+      buildCanonicalArkheAuditInput({
+        tsxFiles: [
+          {
+            path: 'src/components/GlowingHero.tsx',
+            content:
+              'export function GlowingHero() { const particles = Array.from({ length: 26 }, (_, i) => i); return <section>{particles.map((p) => <span key={p} />)}</section>; }',
+          },
+        ],
+      }),
+      { mode: 'strict' },
+    );
+    expect(strictFail.passed).toBe(false);
+    expect(strictFail.hardGatesFailed).toContain('SLOP-G7');
+    expect(strictFail.currentCounters.decorative_cosplay).toBeGreaterThan(0);
+
+    // Caso legítimo sem falso-positivo: gráfico técnico único com canvas sem partículas nem traffic lights
+    const legitimate = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        tsxFiles: [
+          {
+            path: 'src/components/MerkleProofChart.tsx',
+            content:
+              'export function MerkleProofChart() { return <section><canvas aria-label="Gráfico de latência" /></section>; }',
+          },
+        ],
+      }),
+    );
+    expect(legitimate.violations.filter((v) => v.invariantId === 'SLOP-I29')).toEqual([]);
+    expect(legitimate.report.gates['SLOP-G7']).toBe('PASS');
+  });
+
+  it('SLOP-I30 (REJECTED_PROSE_BLOAT): bloqueia README maior que código executável sem cobertura de testes e aprova pacote equilibrado', () => {
+    const bloatedInput = buildCanonicalArkheAuditInput({
+      proseMetrics: {
+        readmeLoc: 620,
+        executableCodeLoc: 140,
+        testLoc: 40,
+      },
+    });
+    const bloatedEval = evaluateSlopGates(bloatedInput);
+    expect(bloatedEval.passed).toBe(false);
+    expect(bloatedEval.report.gates['SLOP-G7']).toBe('REJECTED_SUBSTANCE_SLOP');
+    expect(bloatedEval.violations.map((v) => v.rejectionCode)).toContain('REJECTED_PROSE_BLOAT');
+
+    const ratchetFail = evaluateSlopRatchetGate(bloatedInput, { mode: 'ratchet' });
+    expect(ratchetFail.passed).toBe(false);
+    expect(ratchetFail.counterRegressions.map((r) => r.counter)).toContain('prose_bloat');
+
+    // Legado congelado no baseline não quebra ratchet, mas --strict bloqueia
+    const legacyBaseline: SlopBaseline = {
+      ...SLOP_BASELINE,
+      counters: { ...SLOP_BASELINE.counters, prose_bloat: 1 },
+      hard_gates_failed: ['SLOP-G7'],
+    };
+    const ratchetLegacyPass = evaluateSlopRatchetGate(bloatedInput, {
+      mode: 'ratchet',
+      baseline: legacyBaseline,
+    });
+    expect(ratchetLegacyPass.passed).toBe(true);
+    const strictBlocksLegacy = evaluateSlopRatchetGate(bloatedInput, {
+      mode: 'strict',
+      baseline: legacyBaseline,
+    });
+    expect(strictBlocksLegacy.passed).toBe(false);
+
+    // Casos legítimos: código > README ou cobertura de testes >= README
+    const healthy = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        proseMetrics: { readmeLoc: 350, executableCodeLoc: 12000, testLoc: 4500 },
+      }),
+    );
+    expect(healthy.violations.filter((v) => v.invariantId === 'SLOP-I30')).toEqual([]);
+
+    const wellTestedUtility = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        proseMetrics: { readmeLoc: 200, executableCodeLoc: 150, testLoc: 240 },
+      }),
+    );
+    expect(wellTestedUtility.violations.filter((v) => v.invariantId === 'SLOP-I30')).toEqual([]);
+  });
+
+  it('SLOP-I31 (REJECTED_FACADE_SURFACE): bloqueia módulos sem consumidor, listas estáticas >15 modelos e scaffolds decorativos sem falso-positivo', () => {
+    const modelOptions = Array.from(
+      { length: 20 },
+      (_, i) => `        <option value="model-${i + 1}">Model ${i + 1}</option>`,
+    ).join('\n');
+
+    const facadeInput = buildCanonicalArkheAuditInput({
+      moduleSurfaceAudits: [
+        {
+          path: 'src/app/CampusPortalFacade.tsx',
+          hasRealConsumer: false,
+          hasExecutableTest: false,
+        },
+      ],
+      tsxFiles: [
+        {
+          path: 'src/components/Chat300Models.tsx',
+          content: [
+            'export function Chat300Models() {',
+            '  return (',
+            '    <select aria-label="Modelo de IA" onChange={() => {}}>',
+            modelOptions,
+            '    </select>',
+            '  );',
+            '}',
+          ].join('\n'),
+        },
+        {
+          path: 'src/components/OneLevelThreeGame.tsx',
+          content: [
+            'import * as THREE from "three";',
+            'export function OneLevelThreeGame() {',
+            '  const scene = new THREE.Scene();',
+            '  return <main data-game-scene={String(Boolean(scene))}>Jogo 3D</main>;',
+            '}',
+          ].join('\n'),
+        },
+        {
+          path: 'src/components/EightAgentTodo.tsx',
+          content: [
+            'const AGENTS = ["planner", "coder", "reviewer", "qa", "pm", "ops", "sec", "writer"];',
+            'export function EightAgentTodo() {',
+            '  return <section><h1>Lista de tarefas com 8 agentes</h1><ul>{AGENTS.map((a) => <li key={a}>{a}</li>)}</ul></section>;',
+            '}',
+          ].join('\n'),
+        },
+        {
+          path: 'src/components/PdfOnlyPaperReader.tsx',
+          content: [
+            'export function PdfOnlyPaperReader() {',
+            '  return <section><label htmlFor="pdf">Enviar artigo científico PDF</label><input id="pdf" type="file" accept=".pdf" /></section>;',
+            '}',
+          ].join('\n'),
+        },
+      ],
+    });
+
+    const facadeEval = evaluateSlopGates(facadeInput);
+    expect(facadeEval.passed).toBe(false);
+    expect(facadeEval.report.gates['SLOP-G7']).toBe('REJECTED_SUBSTANCE_SLOP');
+    const i31Violations = facadeEval.violations.filter((v) => v.invariantId === 'SLOP-I31');
+    expect(i31Violations.length).toBeGreaterThanOrEqual(5);
+    expect(i31Violations.every((v) => v.rejectionCode === 'REJECTED_FACADE_SURFACE')).toBe(true);
+
+    // Caso legítimo: seletor enxuto com handler real e módulo com consumidor + teste
+    const legitimate = evaluateSlopGates(
+      buildCanonicalArkheAuditInput({
+        moduleSurfaceAudits: [
+          {
+            path: 'src/components/ModelPicker.tsx',
+            hasRealConsumer: true,
+            hasExecutableTest: true,
+          },
+        ],
+        tsxFiles: [
+          {
+            path: 'src/components/ModelPicker.tsx',
+            content: [
+              'export function ModelPicker({ onSelectModel }: { onSelectModel: (id: string) => void }) {',
+              '  return (',
+              '    <select aria-label="Perfil de verificação" onChange={(e) => onSelectModel(e.target.value)}>',
+              '      <option value="local">Local</option>',
+              '      <option value="strict">Estrito</option>',
+              '    </select>',
+              '  );',
+              '}',
+            ].join('\n'),
+          },
+        ],
+      }),
+    );
+    expect(legitimate.violations.filter((v) => v.invariantId === 'SLOP-I31')).toEqual([]);
+  });
+
+  it('SLOP-I32 (REJECTED_UNVERIFIED_CLAIM): bloqueia retorno 3000% no backtest e slogans sem evidência, aprovando métricas com artefato reproduzível', () => {
+    const hypeInput = buildCanonicalArkheAuditInput({
+      docFiles: [
+        {
+          path: 'README.md',
+          content: [
+            '# Super UI OS',
+            'Nossa biblioteca beats Tailwind e replaces your OS diretamente no navegador.',
+            'Bot cripto com retorno anualizado de 3000% no backtest.',
+          ].join('\n'),
+        },
+      ],
+    });
+
+    const hypeEval = evaluateSlopGates(hypeInput);
+    expect(hypeEval.passed).toBe(false);
+    expect(hypeEval.report.gates['SLOP-G7']).toBe('REJECTED_SUBSTANCE_SLOP');
+    const i32Violations = hypeEval.violations.filter((v) => v.invariantId === 'SLOP-I32');
+    expect(i32Violations.length).toBeGreaterThanOrEqual(2);
+    expect(i32Violations.every((v) => v.rejectionCode === 'REJECTED_UNVERIFIED_CLAIM')).toBe(true);
+    expect(hypeEval.report.tell_score).toBeGreaterThanOrEqual(SLOP_INVARIANTS['SLOP-I32'].weight);
+
+    const strictFail = evaluateSlopRatchetGate(hypeInput, { mode: 'strict' });
+    expect(strictFail.passed).toBe(false);
+    expect(strictFail.hardGatesFailed).toContain('SLOP-G7');
+
+    // Caso legítimo: referência neutra ao Tailwind e métrica com artefato reproduzível
+    const verifiedInput = buildCanonicalArkheAuditInput({
+      docFiles: [
+        {
+          path: 'README.md',
+          content: [
+            '# Arkhe UI',
+            'Estilizado com Tailwind CSS v4 e tokens canônicos.',
+            'Relatório reproduzível de latência (sha256:abcdef0123456789): https://github.com/rafael-arkhe/arkhe/blob/main/benchmarks/report.json',
+          ].join('\n'),
+        },
+      ],
+    });
+    const verifiedEval = evaluateSlopGates(verifiedInput);
+    expect(verifiedEval.violations.filter((v) => v.invariantId === 'SLOP-I32')).toEqual([]);
   });
 });

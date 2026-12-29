@@ -74,7 +74,7 @@ export const CRAFT_DISALLOWED_PATTERNS = {
 } as const;
 
 // ============================================================================
-// Especificação Formal Anti-Slop: SLOP-I1..I28, SLOP-G0..G6 e slop_audit_report.yaml
+// Especificação Formal Anti-Slop: SLOP-I1..I32, SLOP-G0..G7 e slop_audit_report.yaml
 // ============================================================================
 
 export const SLOP_DIMENSIONS = [
@@ -118,7 +118,11 @@ export type SlopInvariantId =
   | 'SLOP-I25'
   | 'SLOP-I26'
   | 'SLOP-I27'
-  | 'SLOP-I28';
+  | 'SLOP-I28'
+  | 'SLOP-I29'
+  | 'SLOP-I30'
+  | 'SLOP-I31'
+  | 'SLOP-I32';
 
 export type SlopInvariantRejectionCode =
   // D1 — Tokens
@@ -156,16 +160,15 @@ export type SlopInvariantRejectionCode =
   | 'REJECTED_PATTERN_DUPLICATION'
   // D8 — Fragmentação e detecção
   | 'REJECTED_PATTERN_FRAGMENTATION'
-  | 'REJECTED_SLOP_SCORE';
+  | 'REJECTED_SLOP_SCORE'
+  // D9 — Anti-padrões de AI Slop 2026 (substância técnica)
+  | 'REJECTED_DECORATIVE_COSPLAY'
+  | 'REJECTED_PROSE_BLOAT'
+  | 'REJECTED_FACADE_SURFACE'
+  | 'REJECTED_UNVERIFIED_CLAIM';
 
 export type SlopGateId =
-  | 'SLOP-G0'
-  | 'SLOP-G1'
-  | 'SLOP-G2'
-  | 'SLOP-G3'
-  | 'SLOP-G4'
-  | 'SLOP-G5'
-  | 'SLOP-G6';
+  'SLOP-G0' | 'SLOP-G1' | 'SLOP-G2' | 'SLOP-G3' | 'SLOP-G4' | 'SLOP-G5' | 'SLOP-G6' | 'SLOP-G7';
 
 export type SlopGateRejectionCode =
   | 'REJECTED_BUILD'
@@ -174,7 +177,8 @@ export type SlopGateRejectionCode =
   | 'REJECTED_STRUCTURE_SLOP'
   | 'REJECTED_MOTION_VIOLATION'
   | 'REJECTED_A11Y_BLOCKER'
-  | 'REJECTED_SLOP_THRESHOLD';
+  | 'REJECTED_SLOP_THRESHOLD'
+  | 'REJECTED_SUBSTANCE_SLOP';
 
 export type SlopVerdict = 'PASS' | 'FAIL_SLOP' | 'FAIL_A11Y' | 'FAIL_STRUCTURE';
 
@@ -221,6 +225,7 @@ export const SLOP_HARD_GATES = [
   'SLOP-G0',
   'SLOP-G4',
   'SLOP-G5',
+  'SLOP-G7',
 ] as const satisfies readonly SlopGateId[];
 
 export const SLOP_SCORE_GATES = [
@@ -238,6 +243,10 @@ export interface SlopBaselineCounters {
   readonly micro_text: number;
   readonly off_scale_spacing: number;
   readonly radius_scales_max: number;
+  readonly decorative_cosplay: number;
+  readonly prose_bloat: number;
+  readonly facade_surfaces: number;
+  readonly unverified_claims: number;
 }
 
 export interface SlopBaseline {
@@ -339,6 +348,19 @@ export interface SlopComponentUsageSample {
   readonly file?: string;
 }
 
+export interface SlopProseMetrics {
+  readonly readmeLoc: number;
+  readonly executableCodeLoc: number;
+  readonly testLoc: number;
+}
+
+export interface SlopModuleSurfaceAudit {
+  readonly path: string;
+  readonly hasRealConsumer: boolean;
+  readonly hasExecutableTest: boolean;
+  readonly isEntryPoint?: boolean;
+}
+
 export interface SlopAuditInput {
   readonly commit: string;
   readonly buildOk: boolean;
@@ -346,6 +368,9 @@ export interface SlopAuditInput {
   readonly baselineRequiredTokens: readonly string[];
   readonly cssFiles: readonly SlopSourceFile[];
   readonly tsxFiles: readonly SlopSourceFile[];
+  readonly docFiles?: readonly SlopSourceFile[];
+  readonly proseMetrics?: SlopProseMetrics;
+  readonly moduleSurfaceAudits?: readonly SlopModuleSurfaceAudit[];
   readonly typeScalePx: readonly number[];
   readonly contrastSamples: readonly SlopContrastSample[];
   readonly darkModeHasToggle: boolean;
@@ -589,6 +614,42 @@ export const SLOP_INVARIANTS: Readonly<Record<SlopInvariantId, SlopInvariantSpec
     weight: 10,
     description: 'Tell Score (0–100) dentro do limiar de CI.',
   },
+  'SLOP-I29': {
+    id: 'SLOP-I29',
+    dimension: 'layout',
+    gate: 'SLOP-G7',
+    rejectionCode: 'REJECTED_DECORATIVE_COSPLAY',
+    weight: 8,
+    description:
+      'Proibição de cosmética excessiva (partículas/canvas decorativo acima da dobra) e desktop-cosplay macOS sem runtime desktop real.',
+  },
+  'SLOP-I30': {
+    id: 'SLOP-I30',
+    dimension: 'ownership',
+    gate: 'SLOP-G7',
+    rejectionCode: 'REJECTED_PROSE_BLOAT',
+    weight: 8,
+    description:
+      'Prosa/README não pode exceder código fonte executável sem cobertura de testes executáveis correspondente.',
+  },
+  'SLOP-I31': {
+    id: 'SLOP-I31',
+    dimension: 'ownership',
+    gate: 'SLOP-G7',
+    rejectionCode: 'REJECTED_FACADE_SURFACE',
+    weight: 8,
+    description:
+      'Proibição de superfícies de fachada sem consumidor real/testes, listas estáticas infladas de modelos/provedores e scaffolds decorativos.',
+  },
+  'SLOP-I32': {
+    id: 'SLOP-I32',
+    dimension: 'fragmentation',
+    gate: 'SLOP-G7',
+    rejectionCode: 'REJECTED_UNVERIFIED_CLAIM',
+    weight: 10,
+    description:
+      'Proibição de alegações numéricas de retorno/performance/superioridade ou substituição de SO sem artefato reproduzível.',
+  },
 } as const;
 
 export const SLOP_GATES: Readonly<Record<SlopGateId, SlopGateSpec>> = {
@@ -643,6 +704,13 @@ export const SLOP_GATES: Readonly<Record<SlopGateId, SlopGateSpec>> = {
     invariants: ['SLOP-I24', 'SLOP-I25', 'SLOP-I26', 'SLOP-I27', 'SLOP-I28'],
     description: 'Propriedade, ausência de fragmentação e Tell Score abaixo do limiar.',
   },
+  'SLOP-G7': {
+    id: 'SLOP-G7',
+    rejectionCode: 'REJECTED_SUBSTANCE_SLOP',
+    invariants: ['SLOP-I29', 'SLOP-I30', 'SLOP-I31', 'SLOP-I32'],
+    description:
+      'Substância técnica anti-AI-slop 2026: sem cosplay macOS/partículas, README inflado, fachadas sem consumidor ou alegações não verificadas.',
+  },
 } as const;
 
 export const SLOP_DESIGN_SPEC_CONTRACT = {
@@ -656,6 +724,15 @@ export const SLOP_DESIGN_SPEC_CONTRACT = {
   spacingGridPt: 8,
   reducedMotionMs: 0,
   defaultTellScoreThreshold: 15,
+  maxDecorativeParticles: 12,
+  maxAboveFoldDecorativeCanvases: 1,
+  maxProseToCodeRatio: 1.0,
+  maxStaticModelProviderItems: 15,
+  maxUnbackedAgentCount: 4,
+  macOsTrafficLightHexTrios: [
+    ['#ff5f56', '#ffbd2e', '#27c93f'],
+    ['#ff5f57', '#febc2e', '#28c840'],
+  ] as readonly (readonly [string, string, string])[],
   requiredCssTokens: [
     '--type-floor',
     '--space-unit',
@@ -851,6 +928,10 @@ export const SLOP_BASELINE: SlopBaseline = {
     micro_text: 0,
     off_scale_spacing: 0,
     radius_scales_max: 3,
+    decorative_cosplay: 0,
+    prose_bloat: 0,
+    facade_surfaces: 0,
+    unverified_claims: 0,
   },
   hard_gates_failed: [],
   score_gates_failed: [],
@@ -1757,6 +1838,7 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     'SLOP-G4',
     'SLOP-G5',
     'SLOP-G6',
+    'SLOP-G7',
   ];
 
   const gateResults: SlopGateResult[] = gateIds.map((gateId) => {
@@ -1892,6 +1974,10 @@ export function measureSlopBaselineCounters(input: SlopAuditInput): SlopBaseline
     micro_text: microText,
     off_scale_spacing: offScaleSpacing,
     radius_scales_max: radiusScalesMax,
+    decorative_cosplay: 0,
+    prose_bloat: 0,
+    facade_surfaces: 0,
+    unverified_claims: 0,
   };
 }
 
@@ -1919,12 +2005,16 @@ export function evaluateSlopRatchetGate(
     'micro_text',
     'off_scale_spacing',
     'radius_scales_max',
+    'decorative_cosplay',
+    'prose_bloat',
+    'facade_surfaces',
+    'unverified_claims',
   ];
 
   const counterRegressions: SlopRatchetCounterRegression[] = [];
   for (const counter of counterKeys) {
     const current = currentCounters[counter];
-    const base = baseline.counters[counter];
+    const base = baseline.counters[counter] ?? 0;
     if (current > base) {
       counterRegressions.push({
         counter,
@@ -2039,9 +2129,18 @@ export function serializeSlopAuditReportYaml(report: SlopAuditReport): string {
     ...SLOP_DIMENSIONS.map((dim) => `  ${dim}: ${report.dimensions[dim]}`),
     `verdict: ${report.verdict}`,
     'gates:',
-    ...(['SLOP-G0', 'SLOP-G1', 'SLOP-G2', 'SLOP-G3', 'SLOP-G4', 'SLOP-G5', 'SLOP-G6'] as const).map(
-      (gateId) => `  ${gateId}: ${report.gates[gateId]}`,
-    ),
+    ...(
+      [
+        'SLOP-G0',
+        'SLOP-G1',
+        'SLOP-G2',
+        'SLOP-G3',
+        'SLOP-G4',
+        'SLOP-G5',
+        'SLOP-G6',
+        'SLOP-G7',
+      ] as const
+    ).map((gateId) => `  ${gateId}: ${report.gates[gateId]}`),
   ];
   return `${lines.join('\n')}\n`;
 }
@@ -2056,6 +2155,7 @@ const VALID_GATE_VALUES = new Set<string>([
   'REJECTED_MOTION_VIOLATION',
   'REJECTED_A11Y_BLOCKER',
   'REJECTED_SLOP_THRESHOLD',
+  'REJECTED_SUBSTANCE_SLOP',
 ]);
 
 function unquoteYamlString(raw: string): string {
@@ -2282,6 +2382,7 @@ export function validateSlopAuditReportYaml(yaml: string): SlopYamlValidationRes
     'SLOP-G4',
     'SLOP-G5',
     'SLOP-G6',
+    'SLOP-G7',
   ];
   for (const gateId of gateIds) {
     if (!gates[gateId]) {

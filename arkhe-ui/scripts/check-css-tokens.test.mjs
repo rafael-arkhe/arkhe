@@ -564,4 +564,139 @@ describe('check-css-tokens static validation', () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('slop:gate aplica SLOP-I29..I32 em fixtures sintéticas (ratchet net-new e --strict) sem falsos-positivos em código legítimo', async () => {
+    const craft = await import('../src/tokens/craft.ts');
+    const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const vendorTgz = path.join(uiRoot, 'vendor', 'arkhe-tokens-0.1.0.tgz');
+
+    // (a) Código real do arkhe-ui deve aprovar SLOP-G7 com zero violações SLOP-I29..I32
+    const realInput = checkCssTokens.buildSlopGateInput(craft);
+    assert.ok(realInput.proseMetrics, 'buildSlopGateInput deve popular proseMetrics');
+    assert.ok(
+      realInput.proseMetrics.executableCodeLoc > realInput.proseMetrics.readmeLoc,
+      'arkhe-ui deve ter código executável maior que README.md',
+    );
+    const realStrict = craft.evaluateSlopRatchetGate(realInput, { mode: 'strict' });
+    assert.equal(realStrict.passed, true);
+    assert.equal(realStrict.evaluation.report.gates['SLOP-G7'], 'PASS');
+    assert.equal(realStrict.currentCounters.decorative_cosplay, 0);
+    assert.equal(realStrict.currentCounters.prose_bloat, 0);
+    assert.equal(realStrict.currentCounters.facade_surfaces, 0);
+    assert.equal(realStrict.currentCounters.unverified_claims, 0);
+
+    // (b) Fixture sintética com violações SLOP-I29..I32 falha em ratchet (net-new) e --strict
+    const badDir = mkdtempSync(path.join(os.tmpdir(), 'arkhe-slop-2026-bad-'));
+    const goodDir = mkdtempSync(path.join(os.tmpdir(), 'arkhe-slop-2026-good-'));
+    try {
+      mkdirSync(path.join(badDir, 'src'), { recursive: true });
+      mkdirSync(path.join(badDir, 'vendor'), { recursive: true });
+      writeFileSync(
+        path.join(badDir, 'package.json'),
+        JSON.stringify({
+          name: 'synthetic-slop-app',
+          dependencies: { '@arkhe/tokens': `file:${vendorTgz}` },
+        }),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(badDir, 'README.md'),
+        [
+          '# Synthetic Slop App',
+          'Esta biblioteca beats Tailwind e replaces your OS com retorno anualizado de 3000% no backtest.',
+          ...Array.from({ length: 120 }, (_, i) => `Linha de prosa inflada ${i + 1}.`),
+        ].join('\n'),
+        'utf8',
+      );
+      const modelOptions = Array.from(
+        { length: 18 },
+        (_, i) => `      <option value="m-${i + 1}">Model ${i + 1}</option>`,
+      ).join('\n');
+      writeFileSync(
+        path.join(badDir, 'src', 'SlopLanding.tsx'),
+        [
+          'export function SlopLanding() {',
+          '  const particleCount = 26;',
+          '  return (',
+          '    <section className="macos-window">',
+          '      <span style={{ color: "#ff5f56" }} />',
+          '      <span style={{ color: "#ffbd2e" }} />',
+          '      <span style={{ color: "#27c93f" }} />',
+          '      <canvas data-particles={particleCount} />',
+          '      <select aria-label="Modelos" onChange={() => {}}>',
+          modelOptions,
+          '      </select>',
+          '    </section>',
+          '  );',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const badRatchet = checkCssTokens.evaluateTargetSlopGate(craft, badDir, { strict: false });
+      assert.equal(badRatchet.passed, false, 'Fixture slop 2026 deve falhar em modo ratchet');
+      assert.equal(badRatchet.evaluation.report.gates['SLOP-G7'], 'REJECTED_SUBSTANCE_SLOP');
+      const badCodes = new Set(badRatchet.evaluation.violations.map((v) => v.rejectionCode));
+      assert.equal(badCodes.has('REJECTED_DECORATIVE_COSPLAY'), true);
+      assert.equal(badCodes.has('REJECTED_PROSE_BLOAT'), true);
+      assert.equal(badCodes.has('REJECTED_FACADE_SURFACE'), true);
+      assert.equal(badCodes.has('REJECTED_UNVERIFIED_CLAIM'), true);
+
+      const badStrict = checkCssTokens.evaluateTargetSlopGate(craft, badDir, { strict: true });
+      assert.equal(badStrict.passed, false, 'Fixture slop 2026 deve falhar em modo --strict');
+      assert.ok(badStrict.hardGatesFailed.includes('SLOP-G7'));
+
+      // (c) Fixture legítima sem violações passa em ratchet e --strict
+      mkdirSync(path.join(goodDir, 'src'), { recursive: true });
+      mkdirSync(path.join(goodDir, 'test'), { recursive: true });
+      writeFileSync(
+        path.join(goodDir, 'package.json'),
+        JSON.stringify({
+          name: 'synthetic-clean-app',
+          dependencies: { '@arkhe/tokens': `file:${vendorTgz}` },
+        }),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(goodDir, 'README.md'),
+        '# Clean App\nInterface técnica usando Tailwind CSS v4.\n',
+        'utf8',
+      );
+      writeFileSync(
+        path.join(goodDir, 'src', 'index.ts'),
+        'export { StatusPanel } from "./StatusPanel";\n',
+        'utf8',
+      );
+      writeFileSync(
+        path.join(goodDir, 'src', 'StatusPanel.tsx'),
+        [
+          'export function StatusPanel({ onRefresh }: { onRefresh: () => void }) {',
+          '  return (',
+          '    <section>',
+          '      <h1>Painel de Verificação</h1>',
+          '      <button type="button" onClick={onRefresh}>Atualizar</button>',
+          '    </section>',
+          '  );',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(goodDir, 'test', 'StatusPanel.test.tsx'),
+        'import { StatusPanel } from "../src/StatusPanel";\nconsole.log(typeof StatusPanel);\n',
+        'utf8',
+      );
+
+      const goodStrict = checkCssTokens.evaluateTargetSlopGate(craft, goodDir, { strict: true });
+      assert.equal(
+        goodStrict.passed,
+        true,
+        `Fixture legítima não deve falhar em --strict (reason=${goodStrict.reason})`,
+      );
+      assert.equal(goodStrict.evaluation.report.gates['SLOP-G7'], 'PASS');
+    } finally {
+      rmSync(badDir, { recursive: true, force: true });
+      rmSync(goodDir, { recursive: true, force: true });
+    }
+  });
 });
