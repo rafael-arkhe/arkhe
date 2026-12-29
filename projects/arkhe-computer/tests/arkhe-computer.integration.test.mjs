@@ -4296,3 +4296,242 @@ test("README.md lista todos os endpoints serverless reais de api/*.js e referenc
     "README.md não deve conter o ID antigo do projeto Vercel",
   );
 });
+
+test("consumer-failing: ArkheVerifyWorkbench.handleExportJson é fail-closed e CreatorPanel trava controles sob signing", async () => {
+  const ts = (await import("typescript")).default;
+
+  // 1. Verificar ArkheVerifyWorkbench.tsx — handleExportJson fail-closed
+  const verifyPath = path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx");
+  const verifySource = fs.readFileSync(verifyPath, "utf8");
+  const verifySf = ts.createSourceFile(
+    "ArkheVerifyWorkbench.tsx",
+    verifySource,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TSX,
+  );
+
+  let handleExportNode = null;
+  function findHandleExport(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "handleExportJson") {
+      handleExportNode = node;
+      return;
+    }
+    ts.forEachChild(node, findHandleExport);
+  }
+  findHandleExport(verifySf);
+  assert.ok(handleExportNode, "handleExportJson deve existir em ArkheVerifyWorkbench.tsx");
+
+  const handleExportSource = verifySource.slice(handleExportNode.pos, handleExportNode.end);
+  assert.match(
+    handleExportSource,
+    /setErrorAlert\(\s*null\s*\)/,
+    "handleExportJson deve limpar errorAlert ao iniciar nova exportação",
+  );
+  assert.match(
+    handleExportSource,
+    /typeof\s+URL\s*===\s*["']undefined["']\s*\|\|\s*typeof\s+URL\.createObjectURL\s*!==\s*["']function["']/,
+    "handleExportJson deve verificar disponibilidade de URL e URL.createObjectURL antes de criar o Blob",
+  );
+  assert.ok(
+    handleExportSource.indexOf("typeof URL") < handleExportSource.indexOf("new Blob("),
+    "Guarda de URL.createObjectURL deve executar antes de new Blob(...)",
+  );
+  assert.ok(
+    handleExportSource.includes(
+      "Exportação de arquivo indisponível neste navegador; copie o recibo JSON manualmente.",
+    ),
+    "handleExportJson deve informar indisponibilidade em pt-BR via setErrorAlert",
+  );
+  assert.match(
+    handleExportSource,
+    /\btry\s*\{[\s\S]*?new\s+Blob\([\s\S]*?URL\.createObjectURL\([\s\S]*?\.click\(\)[\s\S]*?\}\s*catch[\s\S]*?setErrorAlert\([\s\S]*?\}\s*finally\s*\{[\s\S]*?\.remove\(\)[\s\S]*?typeof\s+URL\.revokeObjectURL\s*===\s*["']function["'][\s\S]*?\}/,
+    "handleExportJson deve envolver Blob/URL/DOM em try/catch/finally, remover link e revogar objectUrl com guarda no finally",
+  );
+
+  // Execução comportamental da função transpilada em ambiente isolado
+  const transpiledHandleExport = ts.transpileModule(handleExportSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+
+  function runHandleExport(env) {
+    const fn = new Function(
+      "URL",
+      "Blob",
+      "document",
+      "setTimeout",
+      "serializeReceiptJson",
+      "setActionFeedback",
+      "setErrorAlert",
+      `${transpiledHandleExport}\nreturn handleExportJson;`,
+    )(
+      env.URL,
+      env.Blob,
+      env.document,
+      env.setTimeout,
+      env.serializeReceiptJson,
+      env.setActionFeedback,
+      env.setErrorAlert,
+    );
+    return fn({ operationId: "op-test-001" });
+  }
+
+  // Cenário A: URL.createObjectURL ausente -> fail-closed sem construir Blob
+  {
+    const errorAlerts = [];
+    const feedbacks = [];
+    let blobConstructed = false;
+    runHandleExport({
+      URL: {},
+      Blob: class MockBlob {
+        constructor() {
+          blobConstructed = true;
+        }
+      },
+      document: {},
+      setTimeout: () => {},
+      serializeReceiptJson: () => '{"ok":true}',
+      setActionFeedback: (msg) => feedbacks.push(msg),
+      setErrorAlert: (msg) => errorAlerts.push(msg),
+    });
+    assert.equal(blobConstructed, false, "Não deve construir Blob quando URL.createObjectURL está ausente");
+    assert.equal(
+      errorAlerts[errorAlerts.length - 1],
+      "Exportação de arquivo indisponível neste navegador; copie o recibo JSON manualmente.",
+    );
+    assert.deepEqual(feedbacks, [null]);
+  }
+
+  // Cenário B: falha em link.click() -> catch reporta erro pt-BR e finally remove link e revoga URL
+  {
+    const errorAlerts = [];
+    const feedbacks = [];
+    const revoked = [];
+    let removed = false;
+    const timers = [];
+    runHandleExport({
+      URL: {
+        createObjectURL: () => "blob:mock-1",
+        revokeObjectURL: (u) => revoked.push(u),
+      },
+      Blob: class MockBlob {
+        constructor(parts, opts) {
+          this.parts = parts;
+          this.opts = opts;
+        }
+      },
+      document: {
+        createElement: () => ({
+          href: "",
+          download: "",
+          click() {
+            throw new Error("download bloqueado");
+          },
+          remove() {
+            removed = true;
+          },
+        }),
+        body: {
+          appendChild() {},
+        },
+      },
+      setTimeout: (cb) => timers.push(cb),
+      serializeReceiptJson: () => '{"ok":true}',
+      setActionFeedback: (msg) => feedbacks.push(msg),
+      setErrorAlert: (msg) => errorAlerts.push(msg),
+    });
+    assert.equal(removed, true, "finally deve remover o elemento <a> mesmo em falha de click()");
+    assert.equal(errorAlerts[0], null, "errorAlert deve ser limpo no início da exportação");
+    assert.match(
+      String(errorAlerts[errorAlerts.length - 1]),
+      /exportar|recibo/i,
+      "catch deve reportar falha de exportação em pt-BR via setErrorAlert",
+    );
+    for (const cb of timers) cb();
+    assert.deepEqual(revoked, ["blob:mock-1"], "finally deve revogar objectUrl criado");
+  }
+
+  // 2. Verificar CreatorPanel.tsx — travamento de controles enquanto signing === true
+  const creatorPath = path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx");
+  const creatorSource = fs.readFileSync(creatorPath, "utf8");
+  const creatorSf = ts.createSourceFile(
+    "CreatorPanel.tsx",
+    creatorSource,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TSX,
+  );
+
+  function hasDisabledSigningAttr(attributes) {
+    return attributes.properties.some((prop) => {
+      if (!ts.isJsxAttribute(prop) || prop.name.getText(creatorSf) !== "disabled") {
+        return false;
+      }
+      if (!prop.initializer || !ts.isJsxExpression(prop.initializer) || !prop.initializer.expression) {
+        return false;
+      }
+      return prop.initializer.expression.getText(creatorSf) === "signing";
+    });
+  }
+
+  function getStringAttr(attributes, attrName) {
+    for (const prop of attributes.properties) {
+      if (ts.isJsxAttribute(prop) && prop.name.getText(creatorSf) === attrName) {
+        if (prop.initializer && ts.isStringLiteral(prop.initializer)) {
+          return prop.initializer.text;
+        }
+      }
+    }
+    return null;
+  }
+
+  const lockedControls = new Map([
+    ["creator-title-input", false],
+    ["creator-digest-input", false],
+    ["creator-memo-input", false],
+    ["btn-prepare-review", false],
+    ["btn-clear-draft", false],
+  ]);
+
+  function visitCreator(node, insideDisabledSigningFieldset) {
+    let fieldsetLocked = insideDisabledSigningFieldset;
+    if (ts.isJsxElement(node)) {
+      const tagName = node.openingElement.tagName.getText(creatorSf);
+      const attrs = node.openingElement.attributes;
+      if (tagName === "fieldset" && hasDisabledSigningAttr(attrs)) {
+        fieldsetLocked = true;
+      }
+      const isLocked = fieldsetLocked || hasDisabledSigningAttr(attrs);
+      const id = getStringAttr(attrs, "id");
+      if (id && lockedControls.has(id) && isLocked) {
+        lockedControls.set(id, true);
+      }
+      if (tagName === "button") {
+        const text = node.getText(creatorSf);
+        if (text.includes("Preparar revisão pré-assinatura") && isLocked) {
+          lockedControls.set("btn-prepare-review", true);
+        }
+        if (text.includes("Limpar rascunho") && isLocked) {
+          lockedControls.set("btn-clear-draft", true);
+        }
+      }
+    } else if (ts.isJsxSelfClosingElement(node)) {
+      const attrs = node.attributes;
+      const isLocked = fieldsetLocked || hasDisabledSigningAttr(attrs);
+      const id = getStringAttr(attrs, "id");
+      if (id && lockedControls.has(id) && isLocked) {
+        lockedControls.set(id, true);
+      }
+    }
+    ts.forEachChild(node, (child) => visitCreator(child, fieldsetLocked));
+  }
+  visitCreator(creatorSf, false);
+
+  for (const [controlName, locked] of lockedControls.entries()) {
+    assert.equal(
+      locked,
+      true,
+      `CreatorPanel.tsx deve travar controle "${controlName}" com disabled={signing} enquanto signing === true`,
+    );
+  }
+});
