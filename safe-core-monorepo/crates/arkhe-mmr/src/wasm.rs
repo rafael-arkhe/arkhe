@@ -5,8 +5,149 @@ use crate::{
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
+
+/// Desserializa JSON em modo estrito AACA-F0.1 (`UTF-8 -> NFC -> RFC 8785`),
+/// rejeitando chaves duplicadas, colisões Unicode NFC e tokens remanescentes
+/// recursivamente antes da desserialização tipada.
+fn from_strict_json_str<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
+    let mut duplicate_key: Option<String> = None;
+    let mut deserializer = serde_json::Deserializer::from_str(raw);
+
+    let scan_result = serde::de::DeserializeSeed::deserialize(
+        StrictJsonKeyChecker {
+            duplicate_key: &mut duplicate_key,
+        },
+        &mut deserializer,
+    );
+
+    if let Some(key) = duplicate_key {
+        return Err(format!(
+            "chave JSON duplicada ou colisão NFC rejeitada sob F0.1: {key}"
+        ));
+    }
+    scan_result.map_err(|e| format!("JSON inválido sob F0.1: {e}"))?;
+    deserializer
+        .end()
+        .map_err(|e| format!("tokens remanescentes proibidos sob F0.1: {e}"))?;
+
+    serde_json::from_str(raw).map_err(|e| format!("falha ao desserializar JSON: {e}"))
+}
+
+struct StrictJsonKeyChecker<'a> {
+    duplicate_key: &'a mut Option<String>,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for StrictJsonKeyChecker<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for StrictJsonKeyChecker<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("valor JSON válido sem chaves duplicadas (F0.1)")
+    }
+
+    fn visit_bool<E>(self, _value: bool) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _value: i64) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _value: u64) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_i128<E>(self, _value: i128) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_u128<E>(self, _value: u128) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, _value: f64) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_str<E>(self, _value: &str) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_string<E>(self, _value: String) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_bytes<E>(self, _value: &[u8]) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_byte_buf<E>(self, _value: Vec<u8>) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::SeqAccess<'de>,
+    {
+        while seq
+            .next_element_seed(StrictJsonKeyChecker {
+                duplicate_key: self.duplicate_key,
+            })?
+            .is_some()
+        {}
+        Ok(())
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::MapAccess<'de>,
+    {
+        let mut seen = HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            let norm_key: String = key.nfc().collect();
+            if !seen.insert(norm_key.clone()) {
+                *self.duplicate_key = Some(norm_key);
+                return Err(serde::de::Error::custom(
+                    "chave JSON duplicada ou colisão NFC",
+                ));
+            }
+            map.next_value_seed(StrictJsonKeyChecker {
+                duplicate_key: self.duplicate_key,
+            })?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Serialize)]
 struct RootAndProofOutput {
@@ -92,7 +233,7 @@ fn parse_hash_vec(values: &[serde_json::Value]) -> Result<Vec<[u8; 32]>, String>
 #[wasm_bindgen]
 pub fn compute_mmr_root_json(leaves_hex_json: &str) -> Result<String, String> {
     let leaves_hex: Vec<String> =
-        serde_json::from_str(leaves_hex_json).map_err(|e| format!("invalid leaves JSON: {e}"))?;
+        from_strict_json_str(leaves_hex_json).map_err(|e| format!("invalid leaves JSON: {e}"))?;
     let mut mmr = Mmr::new();
     for leaf_hex in leaves_hex {
         mmr.append(parse_hash_hex(&leaf_hex)?);
@@ -108,7 +249,7 @@ pub fn mmr_root_and_proof_json(
     target_index: usize,
 ) -> Result<String, String> {
     let leaves_hex: Vec<String> =
-        serde_json::from_str(leaves_hex_json).map_err(|e| format!("invalid leaves JSON: {e}"))?;
+        from_strict_json_str(leaves_hex_json).map_err(|e| format!("invalid leaves JSON: {e}"))?;
     let mut mmr = Mmr::new();
     for leaf_hex in leaves_hex {
         mmr.append(parse_hash_hex(&leaf_hex)?);
@@ -133,7 +274,7 @@ pub fn mmr_consistency_proof_json(
     old_size: usize,
 ) -> Result<String, String> {
     let leaves_hex: Vec<String> =
-        serde_json::from_str(leaves_hex_json).map_err(|e| format!("invalid leaves JSON: {e}"))?;
+        from_strict_json_str(leaves_hex_json).map_err(|e| format!("invalid leaves JSON: {e}"))?;
     if old_size > leaves_hex.len() {
         return Err(format!(
             "old_size ({old_size}) exceeds leaf count ({})",
@@ -182,7 +323,7 @@ pub fn verify_inclusion_proof_json(
     let Ok(expected_root) = parse_hash_hex(expected_root_hex) else {
         return false;
     };
-    let Ok(parsed) = serde_json::from_str::<ProofJsonInput>(proof_json) else {
+    let Ok(parsed) = from_strict_json_str::<ProofJsonInput>(proof_json) else {
         return false;
     };
     let Some(profile) = parsed.profile else {
@@ -221,7 +362,7 @@ pub fn verify_consistency_proof_json(
     let Ok(new_root) = parse_hash_hex(new_root_hex) else {
         return false;
     };
-    let Ok(parsed) = serde_json::from_str::<ConsistencyProofJsonInput>(proof_json) else {
+    let Ok(parsed) = from_strict_json_str::<ConsistencyProofJsonInput>(proof_json) else {
         return false;
     };
     let Some(profile) = parsed.profile else {
@@ -360,4 +501,3 @@ mod tests {
         );
     }
 }
-
