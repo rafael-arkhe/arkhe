@@ -33,165 +33,13 @@ const NAV_ITEMS = [
 
 export type PublicRoutePath = (typeof NAV_ITEMS)[number]["path"];
 
-export interface RouteSeoMetadata {
-  readonly title: string;
-  readonly description: string;
-  readonly canonical: string | null;
-  readonly robots: "index, follow" | "noindex, follow" | "noindex, nofollow";
-}
-
-export const SITE_ORIGIN = "https://arkhe.computer";
-
-export const ROUTE_SEO_METADATA: Record<PublicRoutePath, RouteSeoMetadata> = {
-  "/": {
-    title: "Arkhe Computer: Portal Verificável do Ecossistema Arkhe",
-    description:
-      "Portal oficial arkhe.computer: arquitetura verificável dos 5 repositórios do ecossistema Arkhe (USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS e RBB).",
-    canonical: `${SITE_ORIGIN}/`,
-    robots: "index, follow",
-  },
-  "/platform": {
-    title: "Plataforma e Camadas Arquiteturais | Arkhe Computer",
-    description:
-      "Visão estrutural das 5 camadas integradas do ecossistema Arkhe: provas formais Lean 4, USF P7, Arkhe-OS, AGIEVM e Rede Blockchain Brasil.",
-    canonical: `${SITE_ORIGIN}/platform`,
-    robots: "index, follow",
-  },
-  "/system": {
-    title: "Sistema Soberano e Contenção C | Arkhe Computer",
-    description:
-      "Integração entre o núcleo constitucional rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
-    canonical: `${SITE_ORIGIN}/system`,
-    robots: "index, follow",
-  },
-  "/chain": {
-    title: "Arkhe Chain: AGIEVM, PQC e Gates | Arkhe Computer",
-    description:
-      "Consenso, Checklist AGI Verificável 48/48 (100%), roteador PQC SignatureVerifierRouter, Firecracker/Landlock P0 e gates de release da Arkhe Chain.",
-    canonical: `${SITE_ORIGIN}/chain`,
-    robots: "index, follow",
-  },
-  "/usf": {
-    title: "USF P7: Painel Verificável F0-F12 | Arkhe Computer",
-    description:
-      "Universal Systems Foundry: matriz normativa AC-01..AC-16, 25/25 laboratórios reais LAB-01..LAB-25 e telemetria fail-closed somente leitura.",
-    canonical: `${SITE_ORIGIN}/usf`,
-    robots: "index, follow",
-  },
-  "/verify": {
-    title: "Verificação Fail-Closed Devnet | Arkhe Computer",
-    description:
-      "Inspeção determinística de artefatos via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
-    canonical: `${SITE_ORIGIN}/verify`,
-    robots: "index, follow",
-  },
-  "/creator": {
-    title: "Arkhe Creator (PROPOSED · Devnet) | Arkhe Computer",
-    description:
-      "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
-    canonical: `${SITE_ORIGIN}/creator`,
-    robots: "index, follow",
-  },
-  "/developers": {
-    title: "Desenvolvedores e APIs Fail-Closed | Arkhe Computer",
-    description:
-      "Contratos públicos de API v2, explorador interativo de endpoints serverless, política fail-closed e limites de confiança de arkhe.computer.",
-    canonical: `${SITE_ORIGIN}/developers`,
-    robots: "index, follow",
-  },
-  "/docs": {
-    title: "Documentação e Limites de Confiança | Arkhe Computer",
-    description:
-      "Referência técnica dos contratos públicos, cabeçalhos de segurança estritos, limites de confiança e esquema versionado v2 do portal Arkhe.",
-    canonical: `${SITE_ORIGIN}/docs`,
-    robots: "index, follow",
-  },
-  "/status": {
-    title: "Status Operacional e Gates Atuais | Arkhe Computer",
-    description:
-      "Saúde operacional da plataforma arkhe.computer, capacidades serverless, 5 repositórios conectados e estado atual dos gates de release.",
-    canonical: `${SITE_ORIGIN}/status`,
-    robots: "index, follow",
-  },
-};
-
-export const NOT_FOUND_SEO_METADATA: RouteSeoMetadata = {
-  title: "Página não encontrada (404) | Arkhe Computer",
-  description:
-    "A rota solicitada não existe no portal arkhe.computer. Retorne à página inicial para consultar a arquitetura verificável do ecossistema Arkhe.",
-  canonical: null,
-  robots: "noindex, nofollow",
-};
-
-export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
-  const normalized = normalizePath(pathname);
-  if (normalized in ROUTE_SEO_METADATA) {
-    return ROUTE_SEO_METADATA[normalized as PublicRoutePath];
-  }
-  if (normalized === "/creator") {
-    return {
-      title: "Arkhe Creator (PROPOSED) | Arkhe Computer",
-      description:
-        "Rota /creator em estado explícito PROPOSED: fluxo de criação e assinatura em Solana Devnet ainda em especificação, sem controles mortos.",
-      canonical: `${SITE_ORIGIN}/creator`,
-      robots: "noindex, follow",
-    };
-  }
-  return NOT_FOUND_SEO_METADATA;
-}
-
-function normalizePath(pathname: string): string {
-  if (!pathname || pathname === "/") return "/";
-  const withoutIndexHtml = pathname.trim().replace(/\/index\.html$/i, "") || "/";
-  return withoutIndexHtml.replace(/\/+$/, "") || "/";
-}
-
-function upsertMetaTag(
-  selector: string,
-  attrName: "name" | "property",
-  attrValue: string,
-  content: string,
-): void {
-  let tag = document.head.querySelector<HTMLMetaElement>(selector);
-  if (!tag) {
-    tag = document.createElement("meta");
-    tag.setAttribute(attrName, attrValue);
-    document.head.appendChild(tag);
-  }
-  tag.setAttribute("content", content);
-}
-
-function syncDocumentHead(meta: RouteSeoMetadata): void {
-  if (typeof document === "undefined" || !document.head) {
-    return;
-  }
-
-  document.title = meta.title;
-  upsertMetaTag('meta[name="description"]', "name", "description", meta.description);
-  upsertMetaTag('meta[name="robots"]', "name", "robots", meta.robots);
-
-  const existingCanonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (meta.canonical) {
-    if (existingCanonical) {
-      existingCanonical.setAttribute("href", meta.canonical);
-    } else {
-      const link = document.createElement("link");
-      link.setAttribute("rel", "canonical");
-      link.setAttribute("href", meta.canonical);
-      document.head.appendChild(link);
-    }
-  } else if (existingCanonical) {
-    existingCanonical.remove();
-  }
-
-  upsertMetaTag('meta[property="og:title"]', "property", "og:title", meta.title);
-  upsertMetaTag('meta[property="og:description"]', "property", "og:description", meta.description);
-  if (meta.canonical) {
-    upsertMetaTag('meta[property="og:url"]', "property", "og:url", meta.canonical);
-  }
-  upsertMetaTag('meta[name="twitter:title"]', "name", "twitter:title", meta.title);
-  upsertMetaTag('meta[name="twitter:description"]', "name", "twitter:description", meta.description);
-}
+export {
+  NOT_FOUND_SEO_METADATA,
+  ROUTE_SEO_METADATA,
+  SITE_ORIGIN,
+  resolveRouteSeoMetadata,
+  type RouteSeoMetadata,
+} from "./route-seo";
 
 interface BackendResource<T> {
   state: BackendHydrationState;
@@ -281,7 +129,6 @@ export function App() {
 
   useEffect(() => {
     applyRouteSeoToDocument(route);
-    syncDocumentHead(resolveRouteSeoMetadata(route));
   }, [route]);
 
   const hydrateBackend = useCallback(async (activeRoute: string) => {

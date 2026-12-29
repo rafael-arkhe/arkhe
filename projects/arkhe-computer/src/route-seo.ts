@@ -81,10 +81,11 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/creator",
     navLabel: "Creator",
-    title: "Arkhe Creator (Solana Devnet) | Arkhe Computer",
+    title: "Arkhe Creator (PROPOSED · Devnet) | Arkhe Computer",
     description:
       "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
     canonical: `${SITE_ORIGIN}/creator`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.7",
   },
@@ -135,9 +136,31 @@ export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   priority: "0.1",
 };
 
+export interface RouteSeoMetadata {
+  readonly title: string;
+  readonly description: string;
+  readonly canonical: string | null;
+  readonly robots: "index, follow" | "noindex, nofollow";
+}
+
+function toRouteSeoMetadata(entry: RouteSeoEntry): RouteSeoMetadata {
+  return {
+    title: entry.title,
+    description: entry.description,
+    canonical: entry.canonical,
+    robots: entry.robots,
+  };
+}
+
 export const ROUTE_SEO_MAP: Readonly<Record<string, RouteSeoEntry>> = Object.fromEntries(
   ROUTE_SEO_ENTRIES.map((entry) => [entry.path, entry]),
 );
+
+export const ROUTE_SEO_METADATA: Readonly<Record<string, RouteSeoMetadata>> = Object.fromEntries(
+  ROUTE_SEO_ENTRIES.map((entry) => [entry.path, toRouteSeoMetadata(entry)]),
+);
+
+export const NOT_FOUND_SEO_METADATA: RouteSeoMetadata = toRouteSeoMetadata(NOT_FOUND_ROUTE_SEO);
 
 export function normalizeRoutePath(pathname: string): string {
   if (!pathname || pathname === "/") return "/";
@@ -150,6 +173,11 @@ export function normalizeRoutePath(pathname: string): string {
 export function getRouteSeo(pathname: string): RouteSeoEntry {
   const normalized = normalizeRoutePath(pathname);
   return ROUTE_SEO_MAP[normalized] ?? NOT_FOUND_ROUTE_SEO;
+}
+
+export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
+  const normalized = normalizeRoutePath(pathname);
+  return ROUTE_SEO_METADATA[normalized] ?? NOT_FOUND_SEO_METADATA;
 }
 
 function escapeHtml(value: string): string {
