@@ -34,6 +34,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
 
     bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v2");
     bytes32 public constant PROPOSAL_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_PROPOSAL:v1");
+    bytes32 public constant DATASET_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_DATASET:v1");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant MAX_PROTOCOL_FEE_BPS = 1_000; // 10%
     uint16 public constant FLOOR_MIN_BRIDGING_SCORE_BPS = 5_000;
@@ -189,19 +190,30 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         );
     }
 
-    /// @notice Registra um dataset comunitário com partilha proporcional para distribuição de royalties.
-    function registerDataset(
-        bytes32 datasetId,
+    /// @notice Deriva deterministicamente o `datasetId` a partir de conteúdo, contribuidores, pesos e salt.
+    function computeDatasetId(
         bytes32 contentHash,
         address[] calldata contributors,
-        uint256[] calldata weights
-    ) external override {
-        require(datasetId != bytes32(0), "FAIL_CLOSED: zero dataset");
-        require(!datasets[datasetId].exists, "FAIL_CLOSED: dataset already registered");
+        uint256[] calldata weights,
+        bytes32 salt
+    ) public pure override returns (bytes32) {
+        return keccak256(abi.encode(DATASET_DOMAIN, contentHash, contributors, weights, salt));
+    }
+
+    /// @notice Registra um dataset comunitário com `datasetId` derivado deterministicamente e partilha proporcional de royalties.
+    function registerDataset(
+        bytes32 contentHash,
+        address[] calldata contributors,
+        uint256[] calldata weights,
+        bytes32 salt
+    ) external override returns (bytes32 datasetId) {
         require(contentHash != bytes32(0), "FAIL_CLOSED: zero content hash");
         uint256 len = contributors.length;
         require(len > 0, "FAIL_CLOSED: empty contributors");
         require(len == weights.length, "FAIL_CLOSED: contributors length mismatch");
+
+        datasetId = computeDatasetId(contentHash, contributors, weights, salt);
+        require(!datasets[datasetId].exists, "FAIL_CLOSED: dataset already registered");
 
         uint256 totalWeight = 0;
         for (uint256 i = 0; i < len; i++) {
@@ -343,6 +355,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         bytes32 datasetId,
         address licensee,
         uint256 minRoyalty,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external override nonReentrant {
@@ -351,6 +364,9 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         require(d.revokedConsentCount == 0, "FAIL_CLOSED: dataset consent revoked");
         require(licensee != address(0), "FAIL_CLOSED: zero licensee");
         require(minRoyalty > 0, "FAIL_CLOSED: zero min royalty");
+
+        bytes32 expectedProposalId = computeProposalId(datasetId, licensee, address(0), minRoyalty, proposalSalt);
+        require(attestation.proposalId == expectedProposalId, "FAIL_CLOSED: proposal preimage mismatch");
 
         bytes32 digest = _verifyAndConsumeAttestation(
             attestation, signature, computeExecutionDigest(datasetId, licensee, address(0), minRoyalty)
