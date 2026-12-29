@@ -38,7 +38,8 @@ contract DataCoalitionTreasuryTest {
         bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222));
     bytes32 constant DATASET_ID = keccak256("dataset:clinico-comunitario-v1");
     bytes32 constant PROPOSAL_SALT = keccak256("COALITION-LIC-001-SALT");
-    bytes32 constant DISSENT_HASH = bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333));
+    bytes32 constant DISSENT_HASH =
+        bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333));
 
     AlloPool pool;
     DataCoalitionTreasury treasury;

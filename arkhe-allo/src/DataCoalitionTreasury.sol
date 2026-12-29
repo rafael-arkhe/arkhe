@@ -28,12 +28,7 @@ interface IAlloPool {
 ///            fail-closed, bloqueando novas aprovações e distribuições de royalties sobre o dataset.
 ///         3. Toda receita líquida de royalties é distribuída proporcionalmente com conservação exata
 ///            (`sum(shares) == netRevenue`, `sum(shares) + protocolFee == grossRevenue`, zero wei retido).
-contract DataCoalitionTreasury is
-    AccessControl,
-    ReentrancyGuard,
-    IPluralDeliberationVerifier,
-    IDataCoalitionTreasury
-{
+contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliberationVerifier, IDataCoalitionTreasury {
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
 
@@ -202,8 +197,9 @@ contract DataCoalitionTreasury is
         uint256 releaseAmount,
         bytes32 proposalSalt
     ) public pure override returns (bytes32) {
-        return
-            keccak256(abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt));
+        return keccak256(
+            abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt)
+        );
     }
 
     /// @notice Registra um dataset comunitário com partilha proporcional para distribuição de royalties.
