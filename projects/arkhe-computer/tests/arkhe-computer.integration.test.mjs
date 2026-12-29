@@ -3348,3 +3348,221 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
     "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
   );
 });
+
+function extractSmokeH1HeadingNames(smokeSource) {
+  const names = [];
+  const roleCallPattern = /getByRole\(\s*["']heading["']\s*,\s*\{([\s\S]*?)\}\s*\)/g;
+  for (const match of smokeSource.matchAll(roleCallPattern)) {
+    const optionsBlock = match[1];
+    if (!/\blevel\s*:\s*1\b/.test(optionsBlock)) {
+      continue;
+    }
+    const nameMatch = optionsBlock.match(/\bname\s*:\s*["']([^"']+)["']/);
+    if (nameMatch) {
+      names.push(nameMatch[1]);
+    }
+  }
+  return names;
+}
+
+test("e2e/smoke.spec.ts H1 heading assertions match literal headings in src/App.tsx (fail-closed anti-drift)", () => {
+  const smokeSource = fs.readFileSync(path.join(PROJECT_ROOT, "e2e", "smoke.spec.ts"), "utf8");
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  const smokeH1Names = extractSmokeH1HeadingNames(smokeSource);
+  assert.ok(
+    smokeH1Names.length >= 2,
+    `e2e/smoke.spec.ts deve declarar ao menos 2 asserções getByRole("heading", { level: 1, name: ... }) (encontradas: ${smokeH1Names.length})`,
+  );
+
+  for (const headingName of smokeH1Names) {
+    assert.ok(
+      appSource.includes(headingName),
+      `Drift detectado: heading H1 "${headingName}" exigido em e2e/smoke.spec.ts não existe literalmente em src/App.tsx`,
+    );
+  }
+
+  // Teste negativo sintético: garante que divergência com travessão (em-dash) falha fechado
+  const syntheticDriftSmoke = `
+    await expect(page.getByRole("heading", {
+      level: 1,
+      name: "Universal Systems Foundry — Painel Verificável USF P7",
+    })).toBeVisible();
+  `;
+  const syntheticNames = extractSmokeH1HeadingNames(syntheticDriftSmoke);
+  assert.deepEqual(syntheticNames, ["Universal Systems Foundry — Painel Verificável USF P7"]);
+  assert.equal(
+    appSource.includes(syntheticNames[0]),
+    false,
+    "O detector anti-drift deve rejeitar heading com em-dash ausente em src/App.tsx",
+  );
+});
+
+test("src/route-seo.ts emits meta[name=robots] noindex, nofollow and omits canonical pointing to / on 404 routes", async () => {
+  const routeSeo = await import("../src/route-seo.ts");
+  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+
+  // 1. Contrato de dados: rotas canônicas são indexáveis; 404 é noindex, nofollow sem canonical
+  for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
+    assert.equal(
+      entry.robots,
+      "index, follow",
+      `Rota canônica ${entry.path} deve declarar robots="index, follow"`,
+    );
+    assert.ok(
+      typeof entry.canonical === "string" && entry.canonical.startsWith(`${routeSeo.SITE_ORIGIN}/`),
+      `Rota canônica ${entry.path} deve declarar canonical absoluto`,
+    );
+  }
+
+  assert.equal(
+    routeSeo.NOT_FOUND_ROUTE_SEO.robots,
+    "noindex, nofollow",
+    'NOT_FOUND_ROUTE_SEO.robots deve ser "noindex, nofollow"',
+  );
+  assert.equal(
+    routeSeo.NOT_FOUND_ROUTE_SEO.canonical,
+    null,
+    "NOT_FOUND_ROUTE_SEO.canonical deve ser null (não apontar para /)",
+  );
+  assert.notEqual(
+    routeSeo.NOT_FOUND_ROUTE_SEO.canonical,
+    `${routeSeo.SITE_ORIGIN}/`,
+    "NOT_FOUND_ROUTE_SEO não deve emitir canonical apontando para a raiz /",
+  );
+
+  // 2. renderRouteSeoHtml: emite meta[name="robots"] em rotas canônicas e 404; omite canonical/og:url/JSON-LD url em 404
+  const homeHtml = routeSeo.renderRouteSeoHtml(indexHtml, routeSeo.ROUTE_SEO_ENTRIES[0]);
+  assert.match(
+    homeHtml,
+    /<meta\s+name="robots"\s+content="index, follow"\s*\/>/,
+    'HTML renderizado de / deve emitir <meta name="robots" content="index, follow" />',
+  );
+  assert.match(
+    homeHtml,
+    /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"\s*\/>/,
+    "HTML renderizado de / deve manter link canonical autorreferente",
+  );
+
+  const notFoundHtml = routeSeo.renderRouteSeoHtml(indexHtml, routeSeo.NOT_FOUND_ROUTE_SEO);
+  assert.match(
+    notFoundHtml,
+    /<meta\s+name="robots"\s+content="noindex, nofollow"\s*\/>/,
+    'HTML renderizado de /404 deve emitir <meta name="robots" content="noindex, nofollow" />',
+  );
+  assert.doesNotMatch(
+    notFoundHtml,
+    /<link\b[^>]*\brel=["']canonical["']/i,
+    "HTML renderizado de /404 não deve conter <link rel='canonical'> apontando para /",
+  );
+  assert.doesNotMatch(
+    notFoundHtml,
+    /<meta\b[^>]*\bproperty=["']og:url["']/i,
+    "HTML renderizado de /404 não deve conter og:url apontando para /",
+  );
+  const notFoundJsonLdMatch = notFoundHtml.match(
+    /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+  );
+  assert.ok(notFoundJsonLdMatch, "HTML renderizado de /404 deve manter JSON-LD válido");
+  const notFoundJsonLd = JSON.parse(notFoundJsonLdMatch[1]);
+  assert.equal(
+    notFoundJsonLd.url,
+    undefined,
+    "JSON-LD de /404 não deve declarar url apontando para /",
+  );
+
+  // 3. applyRouteSeoToDocument: sincroniza meta[name="robots"], remove canonical em 404 e restaura ao navegar para rota válida
+  const createFakeElement = (tagName, initialAttrs = {}) => {
+    const attrs = new Map(Object.entries(initialAttrs));
+    const el = {
+      tagName: tagName.toUpperCase(),
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      remove() {
+        const idx = headChildren.indexOf(el);
+        if (idx !== -1) {
+          headChildren.splice(idx, 1);
+        }
+      },
+    };
+    return el;
+  };
+
+  const headChildren = [
+    createFakeElement("meta", { name: "description", content: "initial" }),
+    createFakeElement("meta", { property: "og:title", content: "initial" }),
+    createFakeElement("meta", { property: "og:description", content: "initial" }),
+    createFakeElement("meta", { property: "og:url", content: "https://arkhe.computer/" }),
+    createFakeElement("meta", { name: "twitter:title", content: "initial" }),
+    createFakeElement("meta", { name: "twitter:description", content: "initial" }),
+    createFakeElement("link", { rel: "canonical", href: "https://arkhe.computer/" }),
+  ];
+
+  const matchesSelector = (el, selector) => {
+    const attrMatch = selector.match(/^([a-z]+)\[([a-z-]+)="([^"]+)"\]$/i);
+    if (!attrMatch) return false;
+    const [, tag, attrName, attrVal] = attrMatch;
+    return el.tagName === tag.toUpperCase() && el.getAttribute(attrName) === attrVal;
+  };
+
+  const fakeDocument = {
+    title: "",
+    head: {
+      appendChild(el) {
+        headChildren.push(el);
+        return el;
+      },
+      querySelector(selector) {
+        return headChildren.find((el) => matchesSelector(el, selector)) ?? null;
+      },
+    },
+    querySelector(selector) {
+      return headChildren.find((el) => matchesSelector(el, selector)) ?? null;
+    },
+    createElement(tagName) {
+      return createFakeElement(tagName);
+    },
+  };
+
+  const previousDocument = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    routeSeo.applyRouteSeoToDocument("/rota-inexistente-404");
+    const robots404 = fakeDocument.querySelector('meta[name="robots"]');
+    assert.ok(robots404, 'applyRouteSeoToDocument(/404) deve criar/atualizar meta[name="robots"]');
+    assert.equal(robots404.getAttribute("content"), "noindex, nofollow");
+    assert.equal(
+      fakeDocument.querySelector('link[rel="canonical"]'),
+      null,
+      'applyRouteSeoToDocument(/404) deve remover link[rel="canonical"]',
+    );
+    assert.equal(
+      fakeDocument.querySelector('meta[property="og:url"]'),
+      null,
+      'applyRouteSeoToDocument(/404) deve remover meta[property="og:url"]',
+    );
+
+    // Navegar de 404 para /usf deve restaurar robots=index, follow e recriar canonical
+    routeSeo.applyRouteSeoToDocument("/usf");
+    const robotsUsf = fakeDocument.querySelector('meta[name="robots"]');
+    assert.equal(robotsUsf?.getAttribute("content"), "index, follow");
+    const canonicalUsf = fakeDocument.querySelector('link[rel="canonical"]');
+    assert.equal(
+      canonicalUsf?.getAttribute("href"),
+      "https://arkhe.computer/usf",
+      'applyRouteSeoToDocument(/usf) deve recriar link[rel="canonical"] após saída de 404',
+    );
+    const ogUrlUsf = fakeDocument.querySelector('meta[property="og:url"]');
+    assert.equal(ogUrlUsf?.getAttribute("content"), "https://arkhe.computer/usf");
+  } finally {
+    if (previousDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = previousDocument;
+    }
+  }
+});

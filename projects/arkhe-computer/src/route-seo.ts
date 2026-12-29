@@ -5,7 +5,8 @@ export interface RouteSeoEntry {
   readonly navLabel: string;
   readonly title: string;
   readonly description: string;
-  readonly canonical: string;
+  readonly canonical: string | null;
+  readonly robots: "index, follow" | "noindex, nofollow";
   readonly changefreq: "daily" | "weekly" | "monthly";
   readonly priority: string;
 }
@@ -18,6 +19,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Portal oficial arkhe.computer: arquitetura verificável dos 5 repositórios do ecossistema Arkhe (USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS e RBB).",
     canonical: `${SITE_ORIGIN}/`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "1.0",
   },
@@ -28,6 +30,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Visão estrutural das 5 camadas arquiteturais do ecossistema Arkhe, de provas formais Lean 4 até interoperabilidade institucional na RBB.",
     canonical: `${SITE_ORIGIN}/platform`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
   },
@@ -38,6 +41,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Integração entre o núcleo constitucional rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
     canonical: `${SITE_ORIGIN}/system`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -48,6 +52,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Consenso, AGIEVM, criptografia pós-quântica (PQC), Checklist AGI Verificável 48/48 (100%) e transparência operacional em Rattle M1-A.",
     canonical: `${SITE_ORIGIN}/chain`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
   },
@@ -58,6 +63,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25 e fronteira fail-closed somente leitura.",
     canonical: `${SITE_ORIGIN}/usf`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
   },
@@ -68,6 +74,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Inspeção determinística de artefatos via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
     canonical: `${SITE_ORIGIN}/verify`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -78,6 +85,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Contratos públicos de API serverless v2 do portal arkhe.computer com política fail-closed, limites de confiança e cabeçalhos de segurança estritos.",
     canonical: `${SITE_ORIGIN}/developers`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -88,6 +96,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Documentação técnica dos limites de confiança, contratos de API v2 e garantias fail-closed do ecossistema verificável Arkhe Computer.",
     canonical: `${SITE_ORIGIN}/docs`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -98,6 +107,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Saúde operacional da plataforma arkhe.computer, estado dos 5 repositórios conectados e situação atual dos gates de release.",
     canonical: `${SITE_ORIGIN}/status`,
+    robots: "index, follow",
     changefreq: "daily",
     priority: "0.8",
   },
@@ -110,6 +120,7 @@ export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   description:
     "A rota solicitada não faz parte do portal verificável arkhe.computer. Retorne à página inicial para explorar os repositórios e APIs.",
   canonical: `${SITE_ORIGIN}/`,
+  robots: "index, follow",
   changefreq: "monthly",
   priority: "0.1",
 };
@@ -154,7 +165,7 @@ function replaceRequiredTag(
 export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): string {
   const safeTitle = escapeHtml(seo.title);
   const safeDescription = escapeHtml(seo.description);
-  const safeCanonical = escapeHtml(seo.canonical);
+  const safeCanonical = escapeHtml(seo.canonical ?? "");
 
   let output = templateHtml;
 
@@ -252,13 +263,13 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
   setMetaContent('meta[name="description"]', seo.description);
   setMetaContent('meta[property="og:title"]', seo.title);
   setMetaContent('meta[property="og:description"]', seo.description);
-  setMetaContent('meta[property="og:url"]', seo.canonical);
+  setMetaContent('meta[property="og:url"]', seo.canonical ?? "");
   setMetaContent('meta[name="twitter:title"]', seo.title);
   setMetaContent('meta[name="twitter:description"]', seo.description);
 
   const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (canonicalLink) {
-    canonicalLink.setAttribute("href", seo.canonical);
+    canonicalLink.setAttribute("href", seo.canonical ?? "");
   }
 
   return seo;
