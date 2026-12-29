@@ -72,7 +72,7 @@ pub fn encapsulate_chk_key(
     let recipient_key = encaps_key_from_bytes(recipient_encaps_key_bytes)?;
     let (symmetric_key, kem_ciphertext) = kem_encapsulate(&recipient_key)?;
 
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&symmetric_key));
+    let cipher = ChaCha20Poly1305::new(&Key::from(symmetric_key));
     // A random nonce would need a CSPRNG dependency this crate doesn't
     // otherwise need. `try_encaps` draws fresh internal randomness on
     // every call (confirmed by arkhe-crypto-pqc's own KEM tests: repeated
@@ -81,10 +81,10 @@ pub fn encapsulate_chk_key(
     // deriving the nonce from it avoids (symmetric_key, nonce) reuse
     // without adding a new randomness source.
     let nonce_bytes = derive_nonce(&kem_ciphertext);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     let ciphertext = cipher
-        .encrypt(nonce, key.0.as_slice())
+        .encrypt(&nonce, key.0.as_slice())
         .map_err(|_| EncapsulationError::Encrypt)?;
 
     Ok(EncapsulatedChkKey {
@@ -100,10 +100,10 @@ pub fn decapsulate_chk_key(
     encapsulated: &EncapsulatedChkKey,
 ) -> Result<ChkKey, EncapsulationError> {
     let symmetric_key = kem_decapsulate(recipient, &encapsulated.kem_ciphertext)?;
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&symmetric_key));
-    let nonce = Nonce::from_slice(&encapsulated.nonce);
+    let cipher = ChaCha20Poly1305::new(&Key::from(symmetric_key));
+    let nonce = Nonce::from(encapsulated.nonce);
     let plaintext = cipher
-        .decrypt(nonce, encapsulated.ciphertext.as_slice())
+        .decrypt(&nonce, encapsulated.ciphertext.as_slice())
         .map_err(|_| EncapsulationError::Decrypt)?;
     let key_bytes: [u8; 32] = plaintext
         .try_into()

@@ -536,7 +536,7 @@ export function ChainWorkbench() {
           </p>
         </div>
 
-        <div className="card" role="region" aria-labelledby="workbench-verdict-heading">
+        <section className="card" aria-labelledby="workbench-verdict-heading">
           <div className="card-title-row">
             <h3 id="workbench-verdict-heading">Veredito Determinístico e Evidência</h3>
             <span className={verdictBadgeClass} data-testid="workbench-verdict">
@@ -594,7 +594,7 @@ export function ChainWorkbench() {
           </dl>
 
           {result.errors.length > 0 && (
-            <div className="workbench-errors" role="group" aria-label="Erros de validação estruturados">
+            <div className="workbench-errors" role="region" aria-label="Erros de validação estruturados">
               <h4>Erros de validação ({result.errors.length})</h4>
               <ul className="details-list">
                 {result.errors.map((err, index) => (
@@ -610,7 +610,7 @@ export function ChainWorkbench() {
           <pre className="code-panel" tabIndex={0}>
             <code>{result.rawJson}</code>
           </pre>
-        </div>
+        </section>
       </div>
     </section>
   );

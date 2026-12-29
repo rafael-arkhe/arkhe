@@ -23,7 +23,9 @@ use arkhe_pqc_core::generate_ml_dsa_65_keypair;
 #[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
 use arkhe_pqc_core::MlDsa65PrivateKey;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
-use rcgen::{BasicConstraints, CertificateParams, CustomExtension, DnType, IsCa, KeyPair, SanType};
+use rcgen::{
+    BasicConstraints, CertificateParams, CustomExtension, DnType, IsCa, Issuer, KeyPair, SanType,
+};
 use rustls::client::WebPkiServerVerifier;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::WebPkiClientVerifier;
@@ -388,6 +390,7 @@ fn spiffe_tls_handshake_rejects_spoofed_der_multi_uri_and_wrong_spiffe_id() {
     let ca_key = KeyPair::generate().unwrap();
     let ca_cert = ca_params.self_signed(&ca_key).unwrap();
     let ca_der = CertificateDer::from(ca_cert.der().to_vec());
+    let ca_issuer = Issuer::new(ca_params, ca_key);
 
     let sign_cert = |sans: Vec<SanType>, custom_exts: Vec<CustomExtension>| {
         let mut params = CertificateParams::default();
@@ -397,7 +400,7 @@ fn spiffe_tls_handshake_rejects_spoofed_der_multi_uri_and_wrong_spiffe_id() {
         params.subject_alt_names = sans;
         params.custom_extensions = custom_exts;
         let key = KeyPair::generate().unwrap();
-        let cert = params.signed_by(&key, &ca_cert, &ca_key).unwrap();
+        let cert = params.signed_by(&key, &ca_issuer).unwrap();
         let cert_der = CertificateDer::from(cert.der().to_vec());
         let key_der = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
         (cert_der, key_der)

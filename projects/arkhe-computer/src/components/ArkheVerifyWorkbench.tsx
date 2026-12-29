@@ -604,7 +604,7 @@ export function ArkheVerifyWorkbench() {
       )}
 
       {history.length > 0 && (
-        <div className="card" role="region" aria-labelledby="receipt-history-heading">
+        <section className="card" aria-labelledby="receipt-history-heading">
           <div className="card-title-row">
             <h3 id="receipt-history-heading">
               Histórico Local de Recibos ({history.length})
@@ -638,7 +638,7 @@ export function ArkheVerifyWorkbench() {
               );
             })}
           </div>
-        </div>
+        </section>
       )}
     </section>
   );
