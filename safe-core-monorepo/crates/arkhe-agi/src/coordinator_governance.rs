@@ -12,7 +12,7 @@ use crate::executor::{
 };
 use crate::prompt_guard::RULE_SELF_REPLICATION;
 use crate::red_arkhe_p12::{
-    CautionEvent, ContainmentSignal, ContainmentSignalSource, EnforcementResponse,
+    CautionEvent, ContainmentSignal, ContainmentSignalSource, EnforcementResponse, ExecutionState,
     ExitCriteriaEvidence, GovernanceThresholdProfile, ObservationStatus, OffensiveTripwireKind,
     OffensiveTripwireOutcome, OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger,
     TelemetryIntegrityOutcome, TelemetrySignal, P12_AUDIT_TARGET_V1,
@@ -596,6 +596,49 @@ where
         self.p12_containment.read().await.caution_events().to_vec()
     }
 
+    /// Retorna o [`GovernanceThresholdProfile`] governado ativo no pilar P12 (`R-I43`).
+    pub async fn p12_threshold_profile(&self) -> GovernanceThresholdProfile {
+        self.p12_containment
+            .read()
+            .await
+            .threshold_profile()
+            .clone()
+    }
+
+    /// Avalia um lote de [`TelemetrySignal`] sob o contrato v4.2 (`R-I41..R-I43`),
+    /// compondo [`ExecutionState`] e [`EnforcementResponse`] via `max()`,
+    /// elevando monotonicamente o [`Ring3Level`] compartilhado e auditando em `V1`.
+    pub async fn evaluate_telemetry_signals_p12(
+        &self,
+        signals: &[TelemetrySignal],
+    ) -> ArkheResult<(ExecutionState, EnforcementResponse)> {
+        let current_level = self.ring3_level().await;
+        let current_state = ExecutionState::from_level_and_caution(current_level, false);
+        let current_response = EnforcementResponse::from_level(current_level);
+        let (next_state, next_response) = self
+            .p12_containment
+            .read()
+            .await
+            .evaluate_telemetry_signals(current_state, current_response, signals);
+        let target_level = next_response.to_level();
+        {
+            let mut level = self.ring3_level.write().await;
+            if target_level > *level {
+                *level = target_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:R-I41..R-I43:TELEMETRY:state={}:response={}:signals={}",
+                next_state.as_str(),
+                next_response.as_str(),
+                signals.len()
+            ));
+        }
+        Ok((next_state, next_response))
+    }
+
     /// Registra uma observação no pilar P12 (`R-I29`), convertendo qualquer omissão
     /// ou expiração em evento explícito `CAUTION` com registro obrigatório em `V1`
     /// e atualização monotônica do [`Ring3Level`] compartilhado.
@@ -832,23 +875,14 @@ where
         Err(ArkheError::PermissionDenied(err.to_string()))
     }
 
-    /// Retorna o [`GovernanceThresholdProfile`] ativo do pilar P12 (`R-I43`).
-    pub async fn p12_threshold_profile(&self) -> GovernanceThresholdProfile {
-        self.p12_containment
-            .read()
-            .await
-            .threshold_profile()
-            .clone()
-    }
-
     /// Instala um novo [`GovernanceThresholdProfile`] no pilar P12 após validação
-    /// fail-closed contra ausência/adulteração de `policy_hash` ou limiares fora
-    /// de faixa calibrada (`R-I43`), registrando o resultado em `V1`.
+    /// fail-closed contra emissor inválido, ausência/adulteração de `policy_hash` ou
+    /// limiares fora de faixa calibrada (`R-I43`), registrando o resultado em `V1`.
     pub async fn set_p12_threshold_profile(
         &self,
         profile: GovernanceThresholdProfile,
     ) -> ArkheResult<()> {
-        let version = profile.version.clone();
+        let profile_id = profile.profile_id.clone();
         let result = self
             .p12_containment
             .write()
@@ -859,14 +893,14 @@ where
             Ok(()) => {
                 let mut fs = self.finality_substrate.write().await;
                 fs.v1_replica.push(format!(
-                    "P12:R-I43:THRESHOLD_PROFILE_APPLIED:version={version}"
+                    "P12:R-I43:THRESHOLD_PROFILE_APPLIED:profile_id={profile_id}"
                 ));
                 Ok(())
             }
             Err(err) => {
                 let mut fs = self.finality_substrate.write().await;
                 fs.v1_replica.push(format!(
-                    "P12:R-I43:THRESHOLD_PROFILE_REJECTED:version={version}:err={err}"
+                    "P12:R-I43:THRESHOLD_PROFILE_REJECTED:profile_id={profile_id}:err={err}"
                 ));
                 Err(ArkheError::PermissionDenied(err.to_string()))
             }
@@ -875,8 +909,8 @@ where
 
     /// Avalia um [`TelemetrySignal`] no pilar P12 (`R-I42`), tratando
     /// [`TelemetrySignal::Missing`] como *integrity signal* com resposta mínima
-    /// [`EnforcementResponse::L2`] (`>= CAUTION`) e nunca `CONTINUE`, atualizando
-    /// o [`Ring3Level`] compartilhado monotonicamente e registrando em `V1`.
+    /// `>= CAUTION` e nunca `CONTINUE`, atualizando o [`Ring3Level`] compartilhado
+    /// monotonicamente e registrando em `V1`.
     pub async fn evaluate_telemetry_signal_p12(
         &self,
         source: ContainmentSignalSource,
