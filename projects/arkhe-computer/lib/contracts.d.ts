@@ -238,6 +238,13 @@ export interface UsfAcMatrixSummary {
   declared_or_not_run_labs: number;
 }
 
+export interface ArkheUsfViewOptions {
+  gate?: string | null;
+  status?: string | null;
+  lab?: string | null;
+  nowMs?: number;
+}
+
 export interface ArkheUsfResponse {
   schema: "arkhe.usf.v1";
   contractVersion: "usf-p7-contract/v1";
