@@ -179,6 +179,31 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     cspReportOnly.includes("require-trusted-types-for 'script'"),
     "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
   );
+  assert.ok(
+    cspReportOnly.includes("trusted-types 'none'"),
+    "Content-Security-Policy-Report-Only deve incluir \"trusted-types 'none'\"",
+  );
+  assert.ok(
+    cspReportOnly.includes("report-uri /api/csp-report"),
+    'Content-Security-Policy-Report-Only deve incluir "report-uri /api/csp-report"',
+  );
+  assert.ok(
+    cspReportOnly.includes("report-to csp-endpoint"),
+    'Content-Security-Policy-Report-Only deve incluir "report-to csp-endpoint"',
+  );
+  assert.ok(
+    !cspReportOnly.includes("allow-duplicates"),
+    "Content-Security-Policy-Report-Only não deve declarar allow-duplicates",
+  );
+  assert.ok(
+    !/\bdefault\b/i.test(cspReportOnly),
+    "Content-Security-Policy-Report-Only não deve declarar política Trusted Types 'default'",
+  );
+  assert.equal(
+    headerMap["Reporting-Endpoints"],
+    'csp-endpoint="/api/csp-report"',
+    'vercel.json deve declarar Reporting-Endpoints apontando para "/api/csp-report"',
+  );
 
   assert.equal(headerMap["X-Content-Type-Options"], "nosniff");
   assert.equal(headerMap["Referrer-Policy"], "strict-origin-when-cross-origin");
@@ -242,6 +267,7 @@ test("index.html and public assets satisfy fail-closed SEO on-page and PWA contr
 
   const sitemap = fs.readFileSync(sitemapPath, "utf8");
   assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/usf<\/loc>/);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.lang, "pt-BR");
@@ -324,7 +350,12 @@ test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to
   assert.match(workflow, /\bnpm test\b/);
   assert.match(workflow, /\bnpm run check:types\b/);
   assert.match(workflow, /\bnpm run build\b/);
-  assert.match(workflow, /lhci.*autorun/);
+  assert.match(workflow, /\bnpm run test:e2e:lint\b/);
+  assert.match(workflow, /\bnpm run test:e2e\b/);
+  assert.match(workflow, /\bnpm run check:lhci\b/);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.match(pkg.scripts?.["check:lhci"] || "", /lhci.*autorun/);
 
   const usesMatches = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
   assert.ok(usesMatches.length >= 2, "Workflow must use actions/checkout and actions/setup-node");
@@ -1099,6 +1130,132 @@ test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_s
   }
 });
 
+test("verifyRouteExposesSolanaDevnetVerifyAction", async () => {
+  const explorerSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ApiExplorer.tsx"),
+    "utf8",
+  );
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  // 1. EXPLORABLE_PATHS expõe /api/verify e /api/rpc somente leitura
+  const pathsMatch = explorerSource.match(
+    /const\s+EXPLORABLE_PATHS\s*=\s*\[[\s\S]*?\]\s*as\s*const;/,
+  );
+  assert.ok(pathsMatch, "EXPLORABLE_PATHS must exist in ApiExplorer.tsx");
+  assert.match(pathsMatch[0], /"\/api\/verify"/, "EXPLORABLE_PATHS must include /api/verify");
+  assert.match(pathsMatch[0], /"\/api\/rpc"/, "EXPLORABLE_PATHS must include /api/rpc");
+
+  // 2. Campo signature Devnet e fallback offline verified: false para /api/verify
+  assert.match(
+    explorerSource,
+    /id="verify-signature-input"[\s\S]*?disabled=\{loading\}/,
+    "ApiExplorer.tsx must render a Solana Devnet signature input disabled during loading",
+  );
+  assert.match(
+    explorerSource,
+    /case\s+"\/api\/verify":[\s\S]*?verified\s*:\s*false/,
+    "buildLocalFallback('/api/verify') must fail closed with verified: false",
+  );
+
+  // 3. Rota /verify pré-seleciona /api/verify no ApiExplorer
+  assert.match(
+    appSource,
+    /case\s+"\/verify":[\s\S]*?<ApiExplorer\s+initialPath="\/api\/verify"\s*\/>/,
+    "App.tsx /verify route must preselect initialPath='/api/verify' in ApiExplorer",
+  );
+
+  // 4. Handler real POST /api/verify (Solana Devnet fail-closed)
+  const { default: verifyHandler } = await import("../api/verify.js");
+
+  const validPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    validPostRes,
+  );
+  const validPostOut = validPostRes._dump();
+  assert.equal(validPostOut.statusCode, 200);
+  assertSecurityHeaders(validPostOut.headers);
+  assert.equal(validPostOut.json.schema, "arkhe.verify.v2");
+  assert.equal(validPostOut.json.network, "devnet");
+  assert.equal(validPostOut.json.verified, false);
+  assert.equal(validPostOut.json.mode, "offline_fallback");
+
+  // POST /api/verify rejeita mainnet-beta (fail-closed 400)
+  const badNetPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "mainnet-beta",
+      },
+    }),
+    badNetPostRes,
+  );
+  assert.equal(badNetPostRes._dump().statusCode, 400);
+
+  // POST /api/verify rejeita assinatura inválida (fail-closed 400)
+  const badSigPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "invalid!",
+        network: "devnet",
+      },
+    }),
+    badSigPostRes,
+  );
+  assert.equal(badSigPostRes._dump().statusCode, 400);
+
+  // POST /api/verify rejeita JSON malformado (fail-closed 400)
+  const badJsonPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: "{bad-json",
+    }),
+    badJsonPostRes,
+  );
+  assert.equal(badJsonPostRes._dump().statusCode, 400);
+
+  // POST /api/verify rejeita cross-origin (fail-closed 403)
+  const crossPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      headers: { origin: "https://evil.example" },
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    crossPostRes,
+  );
+  assert.equal(crossPostRes._dump().statusCode, 403);
+
+  // Método não permitido PUT -> 405
+  const putRes = createMockRes();
+  await verifyHandler(
+    createMockReq({ method: "PUT", url: "/api/verify" }),
+    putRes,
+  );
+  assert.equal(putRes._dump().statusCode, 405);
+});
+
 test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits RFC 8785 JCS digest", async () => {
   const ecosystem = await import("../lib/ecosystem.js");
 
@@ -1282,11 +1439,21 @@ test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
   const source = fs.readFileSync(explorerPath, "utf8");
   const contractsSource = fs.readFileSync(contractsPath, "utf8");
 
-  // Contract types must define fail-closed HOLD fallback
+  // Contract types must define fail-closed HOLD fallback, RequestFeedback, and initialPath
   assert.match(
     contractsSource,
     /interface\s+ArkheChainInspectFallbackResponse[\s\S]*?valid:\s*false;[\s\S]*?epistemicStatus:\s*"HOLD";/,
     "lib/contracts.d.ts must define ArkheChainInspectFallbackResponse with valid: false and epistemicStatus: HOLD",
+  );
+  assert.match(
+    source,
+    /type\s+RequestFeedback\s*=\s*\{[\s\S]*?"ok"[\s\S]*?"offline"[\s\S]*?"validation_error"[\s\S]*?"http_error"/,
+    "ApiExplorer.tsx must define RequestFeedback union with ok|offline|validation_error|http_error",
+  );
+  assert.match(
+    source,
+    /initialPath\?:\s*ExplorablePath/,
+    "ApiExplorer.tsx must expose optional initialPath prop",
   );
 
   // buildLocalFallback must never emit valid: true for /api/chain-inspect
@@ -1302,8 +1469,8 @@ test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
   );
   assert.match(
     fallbackBody,
-    /case\s+"\/api\/chain-inspect":[\s\S]*?valid:\s*false[\s\S]*?epistemicStatus:\s*"HOLD"/,
-    "buildLocalFallback('/api/chain-inspect') must fail closed with valid: false and epistemicStatus: 'HOLD'",
+    /case\s+"\/api\/chain-inspect":[\s\S]*?valid:\s*false[\s\S]*?verified:\s*false[\s\S]*?offline:\s*true[\s\S]*?status:\s*"HOLD"[\s\S]*?epistemicStatus:\s*"HOLD"[\s\S]*?reason:\s*"OFFLINE_UNVERIFIED"/,
+    "buildLocalFallback('/api/chain-inspect') must fail closed with valid: false, verified: false, offline: true, status/epistemicStatus: 'HOLD', reason: 'OFFLINE_UNVERIFIED'",
   );
 
   // JSON.parse(inspectPayload) must happen BEFORE fetch() and report errors in role="alert"
@@ -1323,11 +1490,42 @@ test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
     /Array\.isArray\(/,
     "runRequest must reject non-object/array JSON payloads before fetch",
   );
+  assert.match(
+    runRequestBody,
+    /validation_error/,
+    "runRequest must emit validation_error feedback on malformed or non-object JSON",
+  );
+  assert.match(
+    runRequestBody,
+    /http_error/,
+    "runRequest must emit http_error feedback on HTTP 4xx/5xx responses",
+  );
 
-  // AbortController, role="alert", and disabled={loading} on all interactive controls
+  // AbortController (ref + cleanup), role="alert"/"status", and disabled={loading} on all interactive controls
   assert.match(source, /new\s+AbortController\(\)/, "ApiExplorer must instantiate AbortController");
   assert.match(source, /signal:\s*controller\.signal/, "ApiExplorer must pass AbortController signal to fetch");
+  assert.match(
+    source,
+    /useEffect\([\s\S]*?\.abort\(\)/,
+    "ApiExplorer.tsx must abort in-flight requests on unmount/cleanup via useEffect",
+  );
   assert.match(source, /role="alert"/, "ApiExplorer must render validation/network errors in role='alert'");
+  assert.match(source, /role="status"/, "ApiExplorer must keep role='status' for progress/success/offline updates");
+  assert.match(
+    source,
+    /className="endpoint-btn"[\s\S]*?disabled=\{loading\}/,
+    "Endpoint buttons must be disabled while loading === true",
+  );
+  assert.match(
+    source,
+    /id="inspect-kind-select"[\s\S]*?disabled=\{loading\}/,
+    "inspect-kind-select must be disabled while loading === true",
+  );
+  assert.match(
+    source,
+    /id="inspect-payload-input"[\s\S]*?disabled=\{loading\}/,
+    "inspect-payload-input must be disabled while loading === true",
+  );
 
   const disabledLoadingMatches = source.match(/disabled=\{loading\}/g) || [];
   assert.ok(
@@ -1445,7 +1643,73 @@ test("devnetVerifyFormValidatesSignatureAndFailsClosed", async () => {
   );
 });
 
-test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
+test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
+  const {
+    USF_P7_SNAPSHOT,
+    degradeUsfSnapshotToHold,
+    parseUsfUrlFilters,
+    buildUsfUrlSearch,
+  } = await import("../src/data/snapshot.ts");
+
+  // Pure fail-closed degradation contract in snapshot.ts: degrades fallback and VERIFIED payloads to HOLD / HIPÓTESE without mutating inputs
+  assert.equal(USF_P7_SNAPSHOT.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  const degradedFallback = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
+  assert.equal(degradedFallback.telemetry.status, "HOLD");
+  assert.equal(degradedFallback.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(degradedFallback.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(degradedFallback.summary.passed_ac_gates, 0);
+  assert.equal(degradedFallback.summary.verified_labs, 0);
+  assert.equal(
+    USF_P7_SNAPSHOT.telemetry.status,
+    "FAIL_CLOSED_EXPIRED",
+    "degradeUsfSnapshotToHold must not mutate USF_P7_SNAPSHOT",
+  );
+  assert.equal(degradedFallback.telemetry.jcs_sha256, USF_P7_SNAPSHOT.telemetry.jcs_sha256);
+  assert.equal(degradedFallback.telemetry.ac_gates.length, 16);
+  assert.equal(degradedFallback.telemetry.labs.length, 25);
+
+  const verifiedInput = {
+    ...USF_P7_SNAPSHOT,
+    epistemicTauLabelPtBr: "CONFIRMADO",
+    canonicalTauPtBr: "CONFIRMADO",
+    telemetry: {
+      ...USF_P7_SNAPSHOT.telemetry,
+      status: "VERIFIED",
+    },
+  };
+  const degradedVerified = degradeUsfSnapshotToHold(verifiedInput);
+  assert.equal(degradedVerified.telemetry.status, "HOLD");
+  assert.equal(degradedVerified.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(degradedVerified.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(
+    verifiedInput.telemetry.status,
+    "VERIFIED",
+    "degradeUsfSnapshotToHold must not mutate verified input snapshot",
+  );
+
+  // Pure URL filter parsing & serialization contract (?gate= and ?status=)
+  assert.deepEqual(parseUsfUrlFilters("?gate=AC-06&status=PASS"), {
+    gate: "AC-06",
+    status: "PASS",
+  });
+  assert.deepEqual(parseUsfUrlFilters("?gate=ac-06&status=pass"), {
+    gate: "AC-06",
+    status: "PASS",
+  });
+  assert.deepEqual(parseUsfUrlFilters("?gate=AC-99&status=BOGUS"), {
+    gate: "ALL",
+    status: "ALL",
+  });
+  assert.equal(
+    buildUsfUrlSearch("?ref=audit", { gate: "AC-06", status: "PASS" }),
+    "?ref=audit&gate=AC-06&status=PASS",
+  );
+  assert.equal(
+    buildUsfUrlSearch("?ref=audit&gate=AC-06&status=PASS", { gate: "ALL", status: "ALL" }),
+    "?ref=audit",
+  );
+  assert.equal(buildUsfUrlSearch("?gate=AC-06", { gate: "ALL", status: "ALL" }), "");
+
   const contractsSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "contracts.d.ts"), "utf8");
   const digestSource = fs.readFileSync(
     path.join(PROJECT_ROOT, "src", "components", "DigestCopyButton.tsx"),
@@ -1493,7 +1757,7 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
     "DigestCopyButton must announce clipboard errors in a role='alert' region",
   );
 
-  // Degradação fail-closed VERIFIED -> HOLD em UsfPanel
+  // Degradação fail-closed VERIFIED -> HOLD e AbortController em UsfPanel
   assert.match(
     usfSource,
     /export function degradeUsfSnapshotToHold\s*\(/,
@@ -1509,6 +1773,8 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
     /catch\s*\{\s*(\/\/[^\n]*\n\s*)?\}/,
     "UsfPanel must not contain a silent empty catch {} block",
   );
+  assert.match(usfSource, /new AbortController\(/, "UsfPanel must use AbortController for live fetches");
+  assert.match(usfSource, /signal:\s*controller\.signal/, "UsfPanel must pass AbortController signal to fetch");
   assert.match(
     usfSource,
     /role="alert"/,
@@ -1560,6 +1826,11 @@ test("verificationPanelRendersEmptyStateAndStatusCount", () => {
     verificationSource,
     /role="status"/,
     "VerificationPanel must render a role='status' region announcing visible gate count",
+  );
+  assert.match(
+    verificationSource,
+    /<tr\s+role="status">/,
+    "VerificationPanel must render <tr role='status'> when visibleGates.length === 0",
   );
   assert.match(
     verificationSource,
@@ -1988,3 +2259,274 @@ test("UsfPanel.tsx registra e limpa listeners online/offline com degradação fa
   );
 });
 
+test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {
+  const { default: handler } = await import("../api/csp-report.js");
+  const { classifyCspViolation } = await import("../lib/backend.js");
+
+  // Classificação determinística unitária
+  assert.equal(
+    classifyCspViolation({
+      documentUri: "https://arkhe.computer/usf",
+      blockedUri: "trusted-types-sink",
+      sourceFile: "https://arkhe.computer/assets/index.js",
+    }),
+    "first_party_legitimate",
+  );
+  assert.equal(
+    classifyCspViolation({
+      documentUri: "http://localhost:4173/usf",
+      blockedUri: "trusted-types-sink",
+      sourceFile: "",
+    }),
+    "first_party_legitimate",
+  );
+  for (const extScheme of ["chrome-extension:", "moz-extension:", "safari-extension:"]) {
+    assert.equal(
+      classifyCspViolation({
+        documentUri: "https://arkhe.computer/",
+        blockedUri: "trusted-types-sink",
+        sourceFile: `${extScheme}//ext-id-123/content.js`,
+      }),
+      "extension_noise",
+    );
+  }
+
+  // Captura de logs estruturados JSON
+  const loggedLines = [];
+  const originalInfo = console.info;
+  console.info = (...args) => {
+    loggedLines.push(args.map(String).join(" "));
+  };
+
+  try {
+    // 1. Legado application/csp-report (first-party legítimo + redação LGPD)
+    const legacyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/csp-report; charset=utf-8",
+          origin: "https://arkhe.computer",
+        },
+        body: {
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/usf?session=secret-123&email=a@b.com#frag",
+            "violated-directive": "require-trusted-types-for",
+            "effective-directive": "require-trusted-types-for",
+            "blocked-uri": "trusted-types-sink",
+            "source-file": "https://arkhe.computer/assets/app.js?token=abc999#line1",
+            "script-sample":
+              "Element innerHTML|<script>alert('0123456789abcdefghijklmnopqrstuvwxyz')</script>",
+            disposition: "report",
+            "line-number": 42,
+            "column-number": 7,
+          },
+        },
+      }),
+      legacyRes,
+    );
+    const legacyOut = legacyRes._dump();
+    assert.equal(legacyOut.statusCode, 204);
+    assert.equal(legacyOut.bodyText, "");
+    assert.equal(legacyOut.headers["cache-control"], "no-store");
+    assertSecurityHeaders(legacyOut.headers);
+
+    assert.equal(loggedLines.length, 1);
+    const legacyRecord = JSON.parse(loggedLines[0]);
+    assert.equal(legacyRecord.schema, "arkhe.csp-report.v1");
+    assert.equal(legacyRecord.format, "csp-report-legacy");
+    assert.equal(legacyRecord.classification, "first_party_legitimate");
+    assert.equal(legacyRecord.isNoise, false);
+    assert.equal(legacyRecord.documentUri, "https://arkhe.computer/usf");
+    assert.equal(legacyRecord.sourceFile, "https://arkhe.computer/assets/app.js");
+    assert.ok(!legacyRecord.documentUri.includes("secret-123"));
+    assert.ok(!legacyRecord.documentUri.includes("#frag"));
+    assert.ok(!legacyRecord.sourceFile.includes("token=abc999"));
+    assert.ok(legacyRecord.scriptSample.length <= 40);
+
+    // 2. Reporting API v1 array (application/reports+json) com ruído de extensão + first-party
+    const reportingRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/reports+json",
+          origin: "https://arkhe.computer",
+        },
+        body: [
+          {
+            type: "csp-violation",
+            age: 10,
+            url: "https://arkhe.computer/?utm_source=test#top",
+            body: {
+              documentURL: "https://arkhe.computer/chain?api_key=leakme#hash",
+              effectiveDirective: "trusted-types",
+              violatedDirective: "trusted-types",
+              blockedURL: "trusted-types-policy",
+              sourceFile: "chrome-extension://abcdef123456/inject.js?secret=xyz#s",
+              sample: "default|policy-name-exceeding-forty-characters-total-length-12345",
+              disposition: "report",
+              lineNumber: 9,
+              columnNumber: 2,
+            },
+          },
+          {
+            type: "csp-violation",
+            age: 12,
+            url: "https://arkhe.computer/verify",
+            body: {
+              documentURL: "https://arkhe.computer/verify?token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.sig12345678",
+              effectiveDirective: "require-trusted-types-for",
+              violatedDirective: "require-trusted-types-for",
+              blockedURL: "trusted-types-sink",
+              sourceFile: "moz-extension://99887766/hook.js?k=v",
+              sample: "eval",
+              disposition: "report",
+            },
+          },
+        ],
+      }),
+      reportingRes,
+    );
+    const reportingOut = reportingRes._dump();
+    assert.equal(reportingOut.statusCode, 204);
+    assert.equal(reportingOut.headers["cache-control"], "no-store");
+    assertSecurityHeaders(reportingOut.headers);
+
+    assert.equal(loggedLines.length, 3);
+    const extRecord1 = JSON.parse(loggedLines[1]);
+    assert.equal(extRecord1.format, "reporting-api-v1");
+    assert.equal(extRecord1.classification, "extension_noise");
+    assert.equal(extRecord1.isNoise, true);
+    assert.equal(extRecord1.documentUri, "https://arkhe.computer/chain");
+    assert.equal(extRecord1.sourceFile, "chrome-extension://abcdef123456/inject.js");
+    assert.ok(!extRecord1.sourceFile.includes("secret=xyz"));
+    assert.ok(extRecord1.scriptSample.length <= 40);
+
+    const extRecord2 = JSON.parse(loggedLines[2]);
+    assert.equal(extRecord2.classification, "extension_noise");
+    assert.equal(extRecord2.documentUri, "https://arkhe.computer/verify");
+    assert.ok(!extRecord2.documentUri.includes("eyJhbGci"));
+    assert.equal(extRecord2.sourceFile, "moz-extension://99887766/hook.js");
+
+    // 3. application/json também aceito
+    const appJsonRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: {
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/token=inlineSecret/path",
+            "effective-directive": "trusted-types",
+            "blocked-uri": "trusted-types-policy",
+            "source-file": "safari-extension://com.example.ext/script.js?q=1",
+          },
+        },
+      }),
+      appJsonRes,
+    );
+    assert.equal(appJsonRes._dump().statusCode, 204);
+    const appJsonRecord = JSON.parse(loggedLines[3]);
+    assert.equal(appJsonRecord.classification, "extension_noise");
+    assert.ok(!appJsonRecord.documentUri.includes("inlineSecret"));
+  } finally {
+    console.info = originalInfo;
+  }
+
+  // 4. Método não permitido -> 405
+  const getRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+    }),
+    getRes,
+  );
+  assert.equal(getRes._dump().statusCode, 405);
+  assert.equal(getRes._dump().headers.allow, "POST");
+  assertSecurityHeaders(getRes._dump().headers);
+
+  // 5. Content-Type inválido ou ausente -> 415
+  for (const badContentType of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+    const badCtRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: badContentType ? { "content-type": badContentType } : {},
+        body: { "csp-report": { "document-uri": "https://arkhe.computer/" } },
+      }),
+      badCtRes,
+    );
+    assert.equal(
+      badCtRes._dump().statusCode,
+      415,
+      `Content-Type "${badContentType}" deve retornar 415`,
+    );
+    assertSecurityHeaders(badCtRes._dump().headers);
+  }
+
+  // 6. Payload > 16384 bytes -> 413
+  const oversizeRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+      body: JSON.stringify({
+        "csp-report": {
+          "document-uri": "https://arkhe.computer/",
+          "script-sample": "x".repeat(17000),
+        },
+      }),
+    }),
+    oversizeRes,
+  );
+  assert.equal(oversizeRes._dump().statusCode, 413);
+  assertSecurityHeaders(oversizeRes._dump().headers);
+
+  // 7. JSON malformado / estrutura inválida / chave duplicada -> 400
+  for (const badBody of ["{bad-json", "[]", "{}", '{"csp-report":{"document-uri":"a","document-uri":"b"}}']) {
+    const badBodyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: { "content-type": "application/csp-report" },
+        body: badBody,
+      }),
+      badBodyRes,
+    );
+    assert.equal(badBodyRes._dump().statusCode, 400);
+    assertSecurityHeaders(badBodyRes._dump().headers);
+  }
+
+  // 8. Origem cruzada -> 403
+  const crossOriginRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: {
+        "content-type": "application/csp-report",
+        origin: "https://evil.example",
+      },
+      body: {
+        "csp-report": {
+          "document-uri": "https://arkhe.computer/",
+          "effective-directive": "require-trusted-types-for",
+        },
+      },
+    }),
+    crossOriginRes,
+  );
+  assert.equal(crossOriginRes._dump().statusCode, 403);
+  assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+});

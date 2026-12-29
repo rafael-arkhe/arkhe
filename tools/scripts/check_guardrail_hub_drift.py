@@ -62,6 +62,42 @@ class WorkflowSpec:
     check_ci_parity: bool = True
 
 
+@dataclass(frozen=True)
+class OptionalWorkflowSpec:
+    reusable_workflow: str
+    hub_paths: tuple[str, ...]
+    ref_input: str = ""
+
+
+def _load_optional_workflow_specs(
+    manifest: dict[str, object],
+) -> list[OptionalWorkflowSpec]:
+    raw_optional = manifest.get("optional_reusable_workflows")
+    if not isinstance(raw_optional, list):
+        return []
+    specs: list[OptionalWorkflowSpec] = []
+    for entry in raw_optional:
+        if not isinstance(entry, dict):
+            continue
+        reusable = str(entry.get("reusable_workflow", "")).strip()
+        if not reusable:
+            continue
+        raw_paths = entry.get("hub_paths", [])
+        paths = (
+            tuple(str(p).strip() for p in raw_paths if str(p).strip())
+            if isinstance(raw_paths, list)
+            else ()
+        )
+        specs.append(
+            OptionalWorkflowSpec(
+                reusable_workflow=reusable,
+                hub_paths=paths,
+                ref_input=str(entry.get("ref_input", "")).strip(),
+            )
+        )
+    return specs
+
+
 def _load_workflow_specs(
     manifest: dict[str, object],
     cli_hub_paths: list[str] | None,
@@ -708,6 +744,74 @@ def inspect_workflow_text(
     return findings
 
 
+def inspect_optional_reusable_workflow(
+    repo: str,
+    workflows: dict[str, str],
+    reusable_workflow: str,
+    hub_sha: str,
+    max_lag_commits: int,
+    hub_repo_root: Path | None = None,
+    required_hub_sha: str | None = None,
+    hub_paths: list[str] | None = None,
+) -> list[DriftFinding]:
+    """Audit optional references to `reusable_workflow` across all loaded repo workflows.
+
+    Returns no findings when a satellite repository does not invoke `reusable_workflow`.
+    When invoked, validates SHA-40 pinning and hub-path commit lag/ancestry fail-closed.
+    """
+    findings: list[DriftFinding] = []
+    target_sha = required_hub_sha or hub_sha
+    active_hub_paths = hub_paths or None
+
+    for wf_path, text in sorted(workflows.items()):
+        for idx, line in enumerate(text.splitlines(), start=1):
+            uses_match = USES_RE.match(line)
+            if not uses_match or uses_match.group(1) != reusable_workflow:
+                continue
+            uses_sha = _strip_scalar(uses_match.group(2))
+            if not SHA40_RE.match(uses_sha):
+                findings.append(
+                    DriftFinding(
+                        repo=repo,
+                        category="non-sha-pin",
+                        file=wf_path,
+                        line=idx,
+                        message=(
+                            f"Repository '{repo}' pins '{reusable_workflow}' to "
+                            f"non-40-char ref '{uses_sha}'."
+                        ),
+                    )
+                )
+                continue
+            if uses_sha != hub_sha:
+                if hub_repo_root is not None:
+                    lag = _commit_lag(hub_repo_root, uses_sha, hub_sha, active_hub_paths)
+                else:
+                    lag = 0 if uses_sha == target_sha else None
+                if lag is None or lag > max_lag_commits:
+                    if lag is None:
+                        lag_desc = (
+                            "not an ancestor of hub HEAD (or unavailable in local git history)"
+                        )
+                    elif active_hub_paths:
+                        lag_desc = f"{lag} hub-path commit(s) behind {target_sha[:12]}"
+                    else:
+                        lag_desc = f"{lag} commit(s) behind hub HEAD"
+                    findings.append(
+                        DriftFinding(
+                            repo=repo,
+                            category="hub-sha-drift",
+                            file=wf_path,
+                            line=idx,
+                            message=(
+                                f"Repository '{repo}' pins '{uses_sha}' ({lag_desc}; "
+                                f"expected '{target_sha}', max lag {max_lag_commits})."
+                            ),
+                        )
+                    )
+    return findings
+
+
 def sync_workflow_text(
     text: str,
     reusable_workflow: str,
@@ -990,6 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     workflow_specs = _load_workflow_specs(manifest, args.hub_paths)
+    optional_workflow_specs = _load_optional_workflow_specs(manifest)
     is_legacy_single = "workflows" not in manifest and len(workflow_specs) == 1
     workflow_specs, workflow_err = _select_workflows(workflow_specs, args.workflow)
     if workflow_err is not None:
@@ -1055,6 +1160,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             req_sha, filter_active = hub_sha, False
         resolved_specs.append((spec, req_sha, filter_active))
+
+    resolved_optional_specs: list[tuple[OptionalWorkflowSpec, str, bool]] = []
+    for opt_spec in optional_workflow_specs:
+        opt_paths = list(opt_spec.hub_paths)
+        if hub_repo_root is not None:
+            opt_req_sha, opt_filter_active = _resolve_required_hub_sha(
+                hub_repo_root, hub_sha, opt_paths
+            )
+        else:
+            opt_req_sha, opt_filter_active = hub_sha, False
+        resolved_optional_specs.append((opt_spec, opt_req_sha, opt_filter_active))
 
     required_hub_sha = resolved_specs[0][1] if resolved_specs else hub_sha
 
@@ -1283,6 +1399,63 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
             else:
+                if args.sync_local and resolved_optional_specs:
+                    for opt_spec, opt_required_sha, opt_filter_active in resolved_optional_specs:
+                        for wf_path in sorted(all_workflows.keys()):
+                            current_text = all_workflows[wf_path]
+                            pre_opt_findings = inspect_optional_reusable_workflow(
+                                repo=repo_full,
+                                workflows={wf_path: current_text},
+                                reusable_workflow=opt_spec.reusable_workflow,
+                                hub_sha=hub_sha,
+                                max_lag_commits=max_lag,
+                                hub_repo_root=hub_repo_root,
+                                required_hub_sha=opt_required_sha,
+                                hub_paths=list(opt_spec.hub_paths) if opt_filter_active else None,
+                            )
+                            needs_opt_sync = any(
+                                f.category in {"hub-sha-drift", "non-sha-pin"}
+                                for f in pre_opt_findings
+                            )
+                            if needs_opt_sync:
+                                updated_text, changed = sync_workflow_text(
+                                    text=current_text,
+                                    reusable_workflow=opt_spec.reusable_workflow,
+                                    target_sha=opt_required_sha,
+                                    ref_input=opt_spec.ref_input,
+                                )
+                                if changed:
+                                    local_file = _resolve_local_workflow_path(
+                                        repo_entry, wf_path, workspace_root
+                                    )
+                                    local_file.write_text(updated_text, encoding="utf-8")
+                                    all_workflows[wf_path] = updated_text
+                                    synced_files.append(
+                                        {
+                                            "repo": repo_full,
+                                            "file": wf_path,
+                                            "target_sha": opt_required_sha,
+                                        }
+                                    )
+                                    print(
+                                        f"sync: updated '{local_file}' ({repo_full}) -> "
+                                        f"{opt_required_sha}"
+                                    )
+
+                for opt_spec, opt_required_sha, opt_filter_active in resolved_optional_specs:
+                    findings.extend(
+                        inspect_optional_reusable_workflow(
+                            repo=repo_full,
+                            workflows=all_workflows,
+                            reusable_workflow=opt_spec.reusable_workflow,
+                            hub_sha=hub_sha,
+                            max_lag_commits=max_lag,
+                            hub_repo_root=hub_repo_root,
+                            required_hub_sha=opt_required_sha,
+                            hub_paths=list(opt_spec.hub_paths) if opt_filter_active else None,
+                        )
+                    )
+
                 findings.extend(
                     inspect_repo_pin_consistency(
                         repo=repo_full,
@@ -1346,6 +1519,15 @@ def main(argv: list[str] | None = None) -> int:
                 "required_hub_sha": spec_required_sha,
             }
             for spec, spec_required_sha, _ in resolved_specs
+        ],
+        "optional_reusable_workflows": [
+            {
+                "reusable_workflow": opt_spec.reusable_workflow,
+                "ref_input": opt_spec.ref_input,
+                "hub_paths": list(opt_spec.hub_paths),
+                "required_hub_sha": opt_required_sha,
+            }
+            for opt_spec, opt_required_sha, _ in resolved_optional_specs
         ],
         "max_lag_commits": max_lag,
         "checked_repositories": checked_repos,

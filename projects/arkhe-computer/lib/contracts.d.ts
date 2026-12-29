@@ -431,3 +431,27 @@ export interface ArkheRpcRequest {
   params?: unknown[];
   network?: "devnet";
 }
+
+export type CspReportFormat = "csp-report-legacy" | "reporting-api-v1";
+
+export type CspViolationClassification =
+  | "extension_noise"
+  | "first_party_legitimate"
+  | "third_party_noise";
+
+export interface CspReportRecord {
+  schema: "arkhe.csp-report.v1";
+  receivedAt: string;
+  format: CspReportFormat;
+  classification: CspViolationClassification;
+  isNoise: boolean;
+  disposition: string;
+  effectiveDirective: string;
+  violatedDirective: string;
+  documentUri: string;
+  blockedUri: string;
+  sourceFile: string;
+  scriptSample: string;
+  lineNumber: number | null;
+  columnNumber: number | null;
+}
