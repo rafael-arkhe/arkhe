@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { ROUTE_SEO_ENTRIES } from "../src/route-seo";
 
 async function runWcag22AaAudit(page: Page, routeLabel: string): Promise<void> {
   const axeResults = await new AxeBuilder({ page })
@@ -592,7 +593,10 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         linkCount: linkRects.length,
       };
     });
-    expect(navLayout.linkCount, "Barra de navegação deve conter os 12 links públicos").toBe(12);
+    expect(
+      navLayout.linkCount,
+      `Barra de navegação deve conter os ${ROUTE_SEO_ENTRIES.length} links públicos`,
+    ).toBe(ROUTE_SEO_ENTRIES.length);
     expect(
       navLayout.uniqueTops.length,
       `Links da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,

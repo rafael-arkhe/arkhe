@@ -221,7 +221,7 @@
   }
 
   .header-inner {
-    width: min(78rem, 100% - 2rem);
+    width: min(79rem, 100% - 1rem);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -259,7 +259,7 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    gap: 0.25rem;
+    gap: 0;
   }
 
   .nav-link {
