@@ -1,0 +1,2 @@
+# Configuração canônica do Trivy para carregar supressões restritas por caminho em .trivyignore.yaml
+ignorefile: .trivyignore.yaml

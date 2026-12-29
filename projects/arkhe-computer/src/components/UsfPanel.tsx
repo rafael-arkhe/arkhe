@@ -177,12 +177,16 @@ export function UsfPanel() {
   const activeRef = useRef<boolean>(true);
   const requestSeqRef = useRef<number>(0);
   const payloadRef = useRef<ArkheUsfResponse>(payload);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     payloadRef.current = payload;
   }, [payload]);
 
   const loadLiveUsf = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const requestSeq = ++requestSeqRef.current;
 
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -199,7 +203,10 @@ export function UsfPanel() {
 
     setIsRetrying(true);
     try {
-      const response = await fetch("/api/usf", { method: "GET" });
+      const response = await fetch("/api/usf", {
+        method: "GET",
+        signal: controller.signal,
+      });
       const contentType = response.headers.get("content-type") || "";
       if (!response.ok || !contentType.includes("application/json")) {
         throw new Error(`HTTP ${response.status} (${contentType || "sem content-type"})`);
@@ -218,6 +225,9 @@ export function UsfPanel() {
         setFetchError(null);
       }
     } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
         if (typeof navigator !== "undefined" && navigator.onLine === false) {
           const offlineState = resolveUsfConnectivityState(payloadRef.current, false);
@@ -251,11 +261,13 @@ export function UsfPanel() {
     void loadLiveUsf();
     return () => {
       activeRef.current = false;
+      abortControllerRef.current?.abort();
     };
   }, [loadLiveUsf]);
 
   useEffect(() => {
     function handleOffline() {
+      abortControllerRef.current?.abort();
       requestSeqRef.current += 1;
       const offlineState = resolveUsfConnectivityState(payloadRef.current, false);
       payloadRef.current = offlineState.payload;
@@ -377,7 +389,6 @@ export function UsfPanel() {
           </button>
         </div>
       )}
-
       <section className="section" aria-labelledby="usf-summary-heading">
         <div className="section-header">
           <h2 id="usf-summary-heading">Resumo Verificável USF P7 (Fases F0–F12)</h2>
