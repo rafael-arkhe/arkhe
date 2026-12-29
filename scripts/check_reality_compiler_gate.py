@@ -41,7 +41,7 @@ ACAL_EPISTEMIC_SOURCE = "lean-llm-agi/AcalEpistemic.lean"
 ACAL_VECTORS_SCHEMA_VERSION = "arkhe-acal-epistemic-vectors-v1"
 
 RC_AC21_VECTOR_EXPORTER_TARGET = ACAL_EPISTEMIC_SOURCE
-RC_AC21_VECTOR_EXPORTER_STATUS = "DEFERRED"
+RC_AC21_VECTOR_EXPORTER_STATUS = "ACTIVE"
 
 RC_AC21_FORMAL_PROOF_LABEL = "FORMAL_SOFTWARE_PROOF_ONLY"
 RC_AC21_EMPIRICAL_VALIDITY_LABEL = "EMPIRICAL_VALIDITY"
@@ -717,6 +717,8 @@ def _catalog_for_id(item_id: str) -> tuple[str, str]:
 
 def evaluate_reality_compiler_matrix(
     entries: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    acal_vectors_path: Path = DEFAULT_ACAL_VECTORS_PATH,
 ) -> dict[str, Any]:
     """Agrega `RC-M01..M12`, `RC-I01..I16` e `RC-AC01..AC25` e emite veredito fail-closed."""
     normalized_entries: dict[str, dict[str, Any]] = {}
@@ -814,20 +816,33 @@ def evaluate_reality_compiler_matrix(
             f"Declaração de `VERIFIED_IN_SCOPE` sem evidência auditável rejeitada para: "
             f"{', '.join(missing_evidence_ids)}."
         )
-    blocking_reasons.append(
-        f"Exportador de vetores estruturais `RC-AC21` para `{RC_AC21_VECTOR_EXPORTER_TARGET}` "
-        f"permanece adiado (`{RC_AC21_VECTOR_EXPORTER_STATUS}`) no modo agregador de matriz; "
-        "freeze bloqueado em modo fail-closed."
+    parity_vectors = build_rc_ac21_parity_vectors(acal_vectors_path=acal_vectors_path)
+    parity_verified = bool(parity_vectors["acal_lean_parity_verified"])
+    if not parity_verified:
+        blocking_reasons.append(
+            f"Falha de paridade estrutural `RC-AC21` com `{RC_AC21_VECTOR_EXPORTER_TARGET}` "
+            "no modo agregador de matriz; freeze bloqueado em modo fail-closed."
+        )
+
+    freeze_status = (
+        FREEZE_AUTHORIZED
+        if matrix_complete and parity_verified and not blocking_reasons
+        else FREEZE_NOT_AUTHORIZED
     )
 
     return {
         "schema_version": GATE_REPORT_SCHEMA_VERSION,
-        "freeze_status": FREEZE_NOT_AUTHORIZED,
+        "freeze_status": freeze_status,
         "matrix_complete": matrix_complete,
         "rc_ac21_vector_exporter": {
             "criterion": "RC-AC21",
             "status": RC_AC21_VECTOR_EXPORTER_STATUS,
             "target": RC_AC21_VECTOR_EXPORTER_TARGET,
+            "schema_version": parity_vectors["schema_version"],
+            "rc_ac21_rule": parity_vectors["rc_ac21_rule"],
+            "acal_lean_parity_verified": parity_verified,
+            "acal_lean_vector_count": parity_vectors["acal_lean_vector_count"],
+            "rc_ac21_separation_vector_count": len(parity_vectors["rc_ac21_separation_vectors"]),
         },
         "summary": {
             "total_items": len(ALL_CANONICAL_IDS),
@@ -873,8 +888,11 @@ def format_human_report(report: Mapping[str, Any]) -> str:
         ),
         "Motivos de bloqueio:",
     ]
-    for reason in report["blocking_reasons"]:
-        lines.append(f"  - {reason}")
+    if report["blocking_reasons"]:
+        for reason in report["blocking_reasons"]:
+            lines.append(f"  - {reason}")
+    else:
+        lines.append("  - Nenhum.")
     return "\n".join(lines)
 
 

@@ -360,11 +360,11 @@ def test_freeze_remains_not_authorized_on_incomplete_matrix() -> None:
     assert "RC-M02" in report["missing_ids"]
     assert "RC-I16" in report["missing_ids"]
     assert "RC-AC25" in report["missing_ids"]
-    assert report["rc_ac21_vector_exporter"] == {
-        "criterion": "RC-AC21",
-        "status": "DEFERRED",
-        "target": "lean-llm-agi/AcalEpistemic.lean",
-    }
+    assert report["rc_ac21_vector_exporter"]["criterion"] == "RC-AC21"
+    assert report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
+    assert report["rc_ac21_vector_exporter"]["target"] == "lean-llm-agi/AcalEpistemic.lean"
+    assert report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is True
+    assert report["rc_ac21_vector_exporter"]["acal_lean_vector_count"] == 175
     assert any("matriz incompleta" in reason.lower() for reason in report["blocking_reasons"])
 
 
@@ -409,8 +409,9 @@ def test_verified_without_evidence_does_not_count_as_verified() -> None:
     assert any("RC-I04" in reason for reason in report["blocking_reasons"])
 
 
-def test_complete_matrix_still_emits_freeze_not_authorized_while_rc_ac21_deferred() -> None:
-    """Modo agregador de matriz mantém FREEZE_NOT_AUTHORIZED enquanto RC-AC21 permanecer adiado."""
+def test_matrix_mode_reports_active_rc_ac21_exporter(tmp_path: Path) -> None:
+    """Teste consumidor: modo matriz ativa exportador RC-AC21 com paridade Lean verificada e fail-closed."""
+    assert rc_gate.RC_AC21_VECTOR_EXPORTER_STATUS == "ACTIVE"
     entries = _build_complete_verified_entries()
 
     report = rc_gate.evaluate_reality_compiler_matrix(entries)
@@ -419,10 +420,59 @@ def test_complete_matrix_still_emits_freeze_not_authorized_while_rc_ac21_deferre
     assert report["summary"]["verified_items"] == 53
     assert report["missing_ids"] == []
     assert report["unverified_ids"] == []
-    assert report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
-    assert report["rc_ac21_vector_exporter"]["status"] == "DEFERRED"
-    assert report["rc_ac21_vector_exporter"]["target"] == "lean-llm-agi/AcalEpistemic.lean"
-    assert any("RC-AC21" in reason for reason in report["blocking_reasons"])
+    assert report["freeze_status"] == rc_gate.FREEZE_AUTHORIZED
+    assert report["blocking_reasons"] == []
+    assert report["rc_ac21_vector_exporter"] == {
+        "criterion": "RC-AC21",
+        "status": "ACTIVE",
+        "target": "lean-llm-agi/AcalEpistemic.lean",
+        "schema_version": rc_gate.PARITY_VECTORS_SCHEMA_VERSION,
+        "rc_ac21_rule": rc_gate.RC_AC21_RULE,
+        "acal_lean_parity_verified": True,
+        "acal_lean_vector_count": 175,
+        "rc_ac21_separation_vector_count": 5,
+    }
+
+    # Fail-closed: ausência dos vetores Lean bloqueia freeze mesmo com matriz completa.
+    missing_vectors = tmp_path / "missing_acal_vectors.json"
+    blocked_report = rc_gate.evaluate_reality_compiler_matrix(
+        entries,
+        acal_vectors_path=missing_vectors,
+    )
+    assert blocked_report["matrix_complete"] is True
+    assert blocked_report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
+    assert blocked_report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
+    assert blocked_report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is False
+    assert any("RC-AC21" in reason for reason in blocked_report["blocking_reasons"])
+
+    # CLI `--matrix --json` com matriz completa e paridade válida retorna 0 e FREEZE_AUTHORIZED.
+    matrix_path = tmp_path / "complete_matrix.json"
+    matrix_path.write_text(
+        json.dumps(
+            {
+                "schema_version": rc_gate.MATRIX_INPUT_SCHEMA_VERSION,
+                "items": entries,
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS_DIR / "check_reality_compiler_gate.py"),
+            "--matrix",
+            str(matrix_path),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    cli_report = json.loads(proc.stdout)
+    assert cli_report["freeze_status"] == rc_gate.FREEZE_AUTHORIZED
+    assert cli_report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
+    assert cli_report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is True
 
 
 def test_rejects_unknown_id_invalid_state_and_non_strict_json(tmp_path: Path) -> None:
