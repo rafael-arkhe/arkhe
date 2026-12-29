@@ -555,7 +555,7 @@ pub struct SandboxOutcome {
 }
 
 struct SandboxStoreState {
-    wasi: wasmtime_wasi::preview1::WasiP1Ctx,
+    wasi: wasmtime_wasi::p1::WasiP1Ctx,
     limits: wasmtime::StoreLimits,
     memory_limit_exceeded: bool,
 }
@@ -666,8 +666,8 @@ fn run_in_sandbox_process_with_limits_and_timeout(
     timeout: Option<Duration>,
 ) -> Result<SandboxOutcome, RsiError> {
     use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
+    use wasmtime_wasi::p1::{self as preview1, WasiP1Ctx};
     use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
-    use wasmtime_wasi::preview1::{self, WasiP1Ctx};
     use wasmtime_wasi::WasiCtxBuilder;
 
     let mut config = Config::new();
