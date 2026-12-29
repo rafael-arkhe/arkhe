@@ -623,12 +623,20 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     // Executa preset válido em AACA & Claims
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("PASS");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "DERIVADO",
+    );
     await expect(page.getByRole("button", { name: /Copiar jcsSha256/i })).toBeVisible();
 
     // Executa preset adversarial em AACA & Claims -> HOLD com erros por campo
     await page.getByRole("button", { name: "Carregar preset adversarial" }).click();
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("HOLD");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "HIPÓTESE",
+    );
     await expect(page.locator("[data-governance-errors]")).toContainText("proofArtifactUri");
 
     // Alterna para RED-ARKHE P9-P12 e valida preset adversarial -> REJECT
@@ -636,13 +644,21 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await page.getByRole("button", { name: "Carregar preset adversarial" }).click();
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("REJECT");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "HIPÓTESE",
+    );
     await expect(page.locator("[data-governance-errors]")).toContainText("bypassDetected");
 
-    // Alterna para Model Registry L2 e valida preset válido -> PASS
+    // Alterna para Model Registry L2 e valida preset válido -> PASS (teto DERIVADO em stateless PROPOSED)
     await page.getByRole("tab", { name: "Model Registry L2" }).click();
     await page.getByRole("button", { name: "Carregar preset válido" }).click();
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("PASS");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "DERIVADO",
+    );
 
     await runWcag22AaAudit(page, "/governance");
 

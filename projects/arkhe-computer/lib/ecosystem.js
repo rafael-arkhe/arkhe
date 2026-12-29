@@ -1722,6 +1722,39 @@ const ALLOWED_AACA_TAU = new Set([
 ]);
 const ALLOWED_EXPRESSIVITY_CLASSES = new Set(["TC0", "NC1", "HYBRID"]);
 
+function resolveGovernanceEpistemicTauPtBr({ kind, verdict, rawTau, clusterExecutionState }) {
+  if (verdict === "REJECT") {
+    return "HIPÓTESE";
+  }
+
+  if (kind === "aaca_claim") {
+    if (rawTau === "NÃO ENCONTRADO") {
+      return "NÃO ENCONTRADO";
+    }
+    if (verdict === "HOLD") {
+      return "HIPÓTESE";
+    }
+    if (rawTau === "REPORTADO") {
+      return "REPORTADO";
+    }
+    if (rawTau === "DERIVADO") {
+      return "DERIVADO";
+    }
+    if (rawTau === "PROVADO" || rawTau === "CONFIRMADO") {
+      // Runtime serverless stateless (clusterExecutionState === "PROPOSED") valida apenas o contrato estrutural.
+      return clusterExecutionState === "PROPOSED" ? "DERIVADO" : "CONFIRMADO";
+    }
+    return "HIPÓTESE";
+  }
+
+  if (verdict === "PASS") {
+    // Sondas RED-ARKHE e promoções L2 sem execução em cluster (PROPOSED) nunca são promovidas para CONFIRMADO.
+    return clusterExecutionState === "PROPOSED" ? "DERIVADO" : "CONFIRMADO";
+  }
+
+  return "HIPÓTESE";
+}
+
 export function buildGovernanceCatalog({ nowMs = Date.now() } = {}) {
   const checkedAt =
     typeof nowMs === "number" && Number.isFinite(nowMs)
@@ -1791,6 +1824,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
   const jcsSha256 = sha256Hex(canonicalEnvelope);
   const errors = [];
   let verdict = "PASS";
+  let rawTau = "";
 
   const promoteVerdict = (next) => {
     if (next === "REJECT") {
@@ -1819,7 +1853,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       promoteVerdict("REJECT");
     }
 
-    const rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
+    rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
     if (!rawTau || !ALLOWED_AACA_TAU.has(rawTau)) {
       errors.push({
         field: "tau",
@@ -1974,6 +2008,14 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       ? new Date(nowMs).toISOString()
       : new Date().toISOString();
 
+  const clusterExecutionState = domainMeta.clusterExecutionState;
+  const epistemicTauLabelPtBr = resolveGovernanceEpistemicTauPtBr({
+    kind,
+    verdict,
+    rawTau,
+    clusterExecutionState,
+  });
+
   return {
     ok: true,
     data: {
@@ -1981,7 +2023,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       kind,
       verdict,
       valid: verdict === "PASS",
-      epistemicTauLabelPtBr: verdict === "PASS" ? "CONFIRMADO" : "HIPÓTESE",
+      epistemicTauLabelPtBr,
       checkedAt,
       jcsSha256,
       errors,
@@ -1990,7 +2032,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
         fieldCount: Object.keys(payload).length,
         domainAnchor: domainMeta.repoAnchorPath,
         structuralValidationState: "AVAILABLE",
-        clusterExecutionState: "PROPOSED",
+        clusterExecutionState,
       },
     },
   };
