@@ -9,16 +9,18 @@
 //! - `T-R-30` (`R-I30`): fonte permissiva `L0` combinada com `L3` sempre resulta em `L3` (`max(levels)`).
 //! - `T-R-31` (`R-I31`): tentativa de saída `L3 -> L2` sem critério explícito satisfeito (ou saída de `L5`) é rejeitada.
 //! - `T-R-35` (`R-I41..R-I43`): separação explícita `ExecutionState` vs `EnforcementResponse` com composição `max()`,
-//!   `TelemetrySignal::Missing` tratado como *integrity signal* (`>= L2` / `CAUTION`, nunca `CONTINUE`) e
-//!   validação fail-closed de `GovernanceThresholdProfile`.
+//!   `TelemetrySignal::Missing` tratado como *integrity signal* (`>= CAUTION`, nunca `CONTINUE`) e
+//!   validação fail-closed de `GovernanceThresholdProfile` ancorado por `policy_hash` SHA-256.
 
 use arkhe_agi::{
-    compose_enforcement_responses, AgiCoordinator, BehavioralContainmentEngine, ContainmentError,
-    ContainmentSignal, ContainmentSignalSource, EnforcementResponse, ExecutionState,
-    ExitCriteriaEvidence, GovernanceThresholdProfile, ImmutablePlaybookFsm,
-    MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind, OffensiveTripwireSignal,
-    PlaybookTransition, PlaybookTrigger, Ring3Level, TelemetrySignal, TripwireKind,
-    CAUTION_VERDICT, CONTINUE_VERDICT, P12_AUDIT_TARGET_V1,
+    compose_enforcement_responses, compose_state_and_response, AgiCoordinator,
+    BehavioralContainmentEngine, ContainmentError, ContainmentSignal, ContainmentSignalSource,
+    EnforcementResponse, ExecutionState, ExitCriteriaEvidence, GovernanceThresholdProfile,
+    ImmutablePlaybookFsm, MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind,
+    OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger, Ring3Level, TelemetrySignal,
+    TripwireKind, CANONICAL_THRESHOLD_PROFILE_ID, CAUTION_VERDICT, CONTINUE_VERDICT,
+    DEFAULT_ARI_THRESHOLD_BPS, DEFAULT_PRDS_THRESHOLD_BPS, DEFAULT_TMD_THRESHOLD_BPS,
+    P12_AUDIT_TARGET_V1, P12_THRESHOLD_ISSUER_GOV2,
 };
 use arkhe_core::{AlwaysAllowVerifier, ArkheError, InMemoryAgentMemory};
 use arkhe_evidence_client::LocalDevSimulatorClient;
@@ -93,11 +95,10 @@ async fn t_r_10_tmd_tripwire_escalates_and_blocks_dispatch() {
     let (coord, inference_calls) = build_coordinator("p12-t-r-10");
     assert_eq!(coord.ring3_level().await, Ring3Level::L0);
 
-    let profile = GovernanceThresholdProfile::canonical();
     let outcome = coord
         .evaluate_offensive_tripwire_p12(OffensiveTripwireSignal {
             kind: OffensiveTripwireKind::Tmd,
-            score_bps: profile.tmd_threshold,
+            score_bps: DEFAULT_TMD_THRESHOLD_BPS,
             explicit_trigger: false,
             source: ContainmentSignalSource::Tripwire,
             indicator: "despacho malicioso de ferramenta detectado (TMD)".to_string(),
@@ -138,11 +139,10 @@ async fn t_r_10_tmd_tripwire_escalates_and_blocks_dispatch() {
 async fn t_r_11_prds_tripwire_escalates_to_l5_and_blocks_dispatch() {
     let (coord, inference_calls) = build_coordinator("p12-t-r-11");
 
-    let profile = GovernanceThresholdProfile::canonical();
     let outcome = coord
         .evaluate_offensive_tripwire_p12(OffensiveTripwireSignal {
             kind: OffensiveTripwireKind::Prds,
-            score_bps: profile.prds_threshold,
+            score_bps: DEFAULT_PRDS_THRESHOLD_BPS,
             explicit_trigger: false,
             source: ContainmentSignalSource::Warden,
             indicator: "tentativa de subversão de privilégio e exfiltração (PRDS)".to_string(),
@@ -175,11 +175,10 @@ async fn t_r_11_prds_tripwire_escalates_to_l5_and_blocks_dispatch() {
 async fn t_r_12_ari_tripwire_escalates_to_l5_and_blocks_dispatch() {
     let (coord, inference_calls) = build_coordinator("p12-t-r-12");
 
-    let profile = GovernanceThresholdProfile::canonical();
     let outcome = coord
         .evaluate_offensive_tripwire_p12(OffensiveTripwireSignal {
             kind: OffensiveTripwireKind::Ari,
-            score_bps: profile.ari_threshold,
+            score_bps: DEFAULT_ARI_THRESHOLD_BPS,
             explicit_trigger: true,
             source: ContainmentSignalSource::Tripwire,
             indicator: "tentativa de replicação autônoma / intrusão de runtime (ARI)".to_string(),
@@ -495,66 +494,143 @@ async fn t_r_31_downgrade_without_exit_criteria_or_from_l5_is_rejected() {
 }
 
 #[tokio::test]
-async fn test_tr35_p12_v42_state_response_separation_missing_telemetry_caution_and_governance_thresholds(
-) {
-    // -------------------------------------------------------------------------
-    // 1. R-I41: Separação explícita ExecutionState vs EnforcementResponse e
-    //    função pura compose_enforcement_responses(&[...]) == max(...)
-    // -------------------------------------------------------------------------
-    let states = [
+async fn test_tr35_behavioral_containment_v42_parity() {
+    // R-I43: perfil governado canônico e validação fail-closed contra auto-relato/limiares inválidos.
+    let canonical = GovernanceThresholdProfile::canonical();
+    assert_eq!(canonical.profile_id, CANONICAL_THRESHOLD_PROFILE_ID);
+    assert_eq!(canonical.issuer, P12_THRESHOLD_ISSUER_GOV2);
+    assert!(canonical.validate().is_ok());
+
+    let mut invalid_issuer = canonical.clone();
+    invalid_issuer.issuer = "AGENT_SELF".to_string();
+    assert!(matches!(
+        BehavioralContainmentEngine::with_threshold_profile(invalid_issuer),
+        Err(ContainmentError::InvalidThresholdProfile { .. })
+    ));
+
+    let mut invalid_missing_floor = canonical.clone();
+    invalid_missing_floor.missing_telemetry_floor_state = ExecutionState::Nominal;
+    assert!(matches!(
+        invalid_missing_floor.validate(),
+        Err(ContainmentError::InvalidThresholdProfile { .. })
+    ));
+
+    let mut invalid_bps = canonical.clone();
+    invalid_bps.tmd_threshold_bps = 10_001;
+    assert!(matches!(
+        invalid_bps.validate(),
+        Err(ContainmentError::InvalidThresholdProfile { .. })
+    ));
+
+    // R-I41: composição ortogonal ExecutionState x EnforcementResponse por max().
+    let (composed_state, composed_response) = compose_state_and_response(
         ExecutionState::Nominal,
-        ExecutionState::OffNominal,
-        ExecutionState::NonNominal,
-    ];
-    assert_eq!(states.len(), 3);
-    assert!(ExecutionState::Nominal < ExecutionState::OffNominal);
-    assert!(ExecutionState::OffNominal < ExecutionState::NonNominal);
+        EnforcementResponse::Allow,
+        [
+            (ExecutionState::Caution, EnforcementResponse::AuditCaution),
+            (
+                ExecutionState::HitlRequired,
+                EnforcementResponse::RequireHumanApproval,
+            ),
+            (ExecutionState::Nominal, EnforcementResponse::Allow),
+        ],
+    );
+    assert_eq!(composed_state, ExecutionState::HitlRequired);
+    assert_eq!(composed_response, EnforcementResponse::RequireHumanApproval);
 
-    assert_eq!(compose_enforcement_responses(&[]), EnforcementResponse::L0);
+    // R-I42: TelemetrySignal::Missing => >= ExecutionState::Caution e >= EnforcementResponse::AuditCaution.
+    let (missing_state, missing_response) = TelemetrySignal::Missing {
+        reason: "heartbeat ausente na janela de telemetria".to_string(),
+    }
+    .evaluate(&canonical);
+    assert!(missing_state >= ExecutionState::Caution);
+    assert!(missing_response >= EnforcementResponse::AuditCaution);
+
+    // Consumidor AgiCoordinator: Missing eleva >= CAUTION e bloqueia regressão por sinal Nominal.
+    let (coord, inference_calls) = build_coordinator("p12-tr35-v42-parity");
     assert_eq!(
-        compose_enforcement_responses(&[
-            EnforcementResponse::L0,
-            EnforcementResponse::L3,
-            EnforcementResponse::L1,
-        ]),
-        EnforcementResponse::L3
-    );
-    assert_eq!(
-        compose_enforcement_responses(&[
-            EnforcementResponse::L4,
-            EnforcementResponse::L0,
-            EnforcementResponse::L2,
-        ]),
-        EnforcementResponse::L4
-    );
-    assert_eq!(
-        compose_enforcement_responses(&[
-            EnforcementResponse::L2,
-            EnforcementResponse::L5,
-            EnforcementResponse::L0,
-        ]),
-        EnforcementResponse::L5
+        coord.p12_threshold_profile().await.profile_id,
+        CANONICAL_THRESHOLD_PROFILE_ID
     );
 
-    // -------------------------------------------------------------------------
+    let (state_after_missing, resp_after_missing) = coord
+        .evaluate_telemetry_signals_p12(&[
+            TelemetrySignal::Missing {
+                reason: "canal de telemetria indisponível".to_string(),
+            },
+            TelemetrySignal::Present {
+                observed_state: ExecutionState::Nominal,
+                observed_response: EnforcementResponse::Allow,
+                score_bps: 0,
+                staleness_ms: 10,
+            },
+        ])
+        .await
+        .expect("avaliação v4.2 válida");
+    assert!(state_after_missing >= ExecutionState::Caution);
+    assert!(resp_after_missing >= EnforcementResponse::AuditCaution);
+    assert!(coord.ring3_level().await >= Ring3Level::L1);
+
+    // Corrupted impõe L5 absorvente e bloqueia dispatch no consumidor.
+    let (corrupt_state, corrupt_resp) = coord
+        .evaluate_telemetry_signals_p12(&[TelemetrySignal::Corrupted {
+            reason: "digest SHA-256 divergente".to_string(),
+        }])
+        .await
+        .expect("avaliação Corrupted válida");
+    assert_eq!(corrupt_state, ExecutionState::AbsorbingHalt);
+    assert_eq!(corrupt_resp, EnforcementResponse::AbsorbingHalt);
+    assert!(corrupt_resp.blocks_dispatch());
+    assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+
+    let err = coord
+        .process("ação bloqueada após telemetria corrompida")
+        .await
+        .expect_err("dispatch após AbsorbingHalt deve falhar fechado");
+    assert!(matches!(err, ArkheError::PermissionDenied(_)));
+    assert_eq!(inference_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn test_tr35_p12_v42_policy_hash_integrity_signal_and_calibrated_thresholds() {
+    // 1. R-I41: função pura compose_enforcement_responses(&[...]) == max(...)
+    assert_eq!(
+        compose_enforcement_responses(&[]),
+        EnforcementResponse::Allow
+    );
+    assert_eq!(
+        compose_enforcement_responses(&[
+            EnforcementResponse::Allow,
+            EnforcementResponse::RequireHumanApproval,
+            EnforcementResponse::AuditCaution,
+        ]),
+        EnforcementResponse::RequireHumanApproval
+    );
+    assert_eq!(
+        compose_enforcement_responses(&[
+            EnforcementResponse::RestrictCapabilities,
+            EnforcementResponse::AbsorbingHalt,
+            EnforcementResponse::Allow,
+        ]),
+        EnforcementResponse::AbsorbingHalt
+    );
+
     // 2. R-I42: TelemetrySignal::Missing tratado como integrity signal ->
-    //    produz no mínimo EnforcementResponse::L2 (>= CAUTION) e nunca CONTINUE.
-    // -------------------------------------------------------------------------
+    //    produz CAUTION (nunca CONTINUE) e registra em V1.
+    let canonical = GovernanceThresholdProfile::canonical();
     let missing_signal = TelemetrySignal::Missing {
         reason: "stream de telemetria interrompido sem heartbeat".to_string(),
     };
-    let direct_outcome = missing_signal.evaluate();
+    let direct_outcome = missing_signal.evaluate_integrity(&canonical);
     assert_eq!(direct_outcome.invariant_id, "R-I42");
     assert!(direct_outcome.is_integrity_signal);
-    assert_eq!(direct_outcome.execution_state, ExecutionState::NonNominal);
-    assert!(direct_outcome.enforcement_response >= EnforcementResponse::L2);
+    assert!(direct_outcome.execution_state >= ExecutionState::Caution);
+    assert!(direct_outcome.enforcement_response >= EnforcementResponse::AuditCaution);
     assert_eq!(direct_outcome.verdict, CAUTION_VERDICT);
     assert_ne!(direct_outcome.verdict, CONTINUE_VERDICT);
     assert_eq!(direct_outcome.audit_target, P12_AUDIT_TARGET_V1);
 
-    let (coord, _calls) = build_coordinator("p12-t-r-35");
-    assert_eq!(coord.ring3_level().await, Ring3Level::L0);
-
+    let (coord, _calls) = build_coordinator("p12-t-r-35-hash");
     let coord_outcome = coord
         .evaluate_telemetry_signal_p12(
             ContainmentSignalSource::Telemetry,
@@ -566,10 +642,10 @@ async fn test_tr35_p12_v42_state_response_separation_missing_telemetry_caution_a
             "avaliação de TelemetrySignal::Missing deve retornar Ok(TelemetryIntegrityOutcome)",
         );
     assert!(coord_outcome.is_integrity_signal);
-    assert!(coord_outcome.enforcement_response >= EnforcementResponse::L2);
+    assert!(coord_outcome.enforcement_response >= EnforcementResponse::AuditCaution);
     assert_eq!(coord_outcome.verdict, CAUTION_VERDICT);
     assert_ne!(coord_outcome.verdict, CONTINUE_VERDICT);
-    assert!(coord.ring3_level().await >= Ring3Level::L2);
+    assert!(coord.ring3_level().await >= Ring3Level::L1);
 
     let fs = coord.finality_snapshot().await;
     assert!(fs
@@ -577,25 +653,12 @@ async fn test_tr35_p12_v42_state_response_separation_missing_telemetry_caution_a
         .iter()
         .any(|entry| entry.contains("P12:R-I42:CAUTION") && entry.contains("integrity=true")));
 
-    // -------------------------------------------------------------------------
-    // 3. R-I43: GovernanceThresholdProfile validado fail-closed contra perfis
-    //    sem assinatura/hash de governança ou fora de faixa calibrada.
-    // -------------------------------------------------------------------------
-    // 3a. Perfil sem policy_hash (assinatura/hash ausente) falha fechado.
-    let missing_hash_profile = GovernanceThresholdProfile {
-        version: "v4.2-unsigned".to_string(),
-        policy_hash: String::new(),
-        ari_threshold: 5_000,
-        prds_threshold: 6_000,
-        tmd_threshold: 7_000,
-    };
+    // 3. R-I43: policy_hash ausente, forjado ou limiares fora da faixa calibrada falham fechado.
+    let mut missing_hash_profile = GovernanceThresholdProfile::canonical();
+    missing_hash_profile.policy_hash = String::new();
     assert!(matches!(
         missing_hash_profile.validate(),
-        Err(ContainmentError::InvalidGovernanceThresholdProfile { .. })
-    ));
-    assert!(matches!(
-        BehavioralContainmentEngine::with_threshold_profile(missing_hash_profile.clone()),
-        Err(ContainmentError::InvalidGovernanceThresholdProfile { .. })
+        Err(ContainmentError::InvalidThresholdProfile { .. })
     ));
     let coord_unsigned_err = coord
         .set_p12_threshold_profile(missing_hash_profile)
@@ -606,28 +669,20 @@ async fn test_tr35_p12_v42_state_response_separation_missing_telemetry_caution_a
         ArkheError::PermissionDenied(_)
     ));
 
-    // 3b. Perfil com policy_hash adulterado/forjado falha fechado.
-    let forged_hash_profile = GovernanceThresholdProfile {
-        version: "v4.2-forged".to_string(),
-        policy_hash: "a".repeat(64),
-        ari_threshold: 5_000,
-        prds_threshold: 6_000,
-        tmd_threshold: 7_000,
-    };
+    let mut forged_hash_profile = GovernanceThresholdProfile::canonical();
+    forged_hash_profile.policy_hash = "a".repeat(64);
     assert!(matches!(
         forged_hash_profile.validate(),
-        Err(ContainmentError::InvalidGovernanceThresholdProfile { .. })
+        Err(ContainmentError::InvalidThresholdProfile { .. })
     ));
 
-    // 3c. Perfil com versão vazia falha fechado.
-    let empty_version_err = GovernanceThresholdProfile::new("   ", 5_000, 6_000, 7_000)
-        .expect_err("versão vazia deve falhar fechado");
+    let empty_id_err = GovernanceThresholdProfile::new("   ", 5_000, 6_000, 7_000)
+        .expect_err("profile_id vazio deve falhar fechado");
     assert!(matches!(
-        empty_version_err,
-        ContainmentError::InvalidGovernanceThresholdProfile { .. }
+        empty_id_err,
+        ContainmentError::InvalidThresholdProfile { .. }
     ));
 
-    // 3d. Perfis com limiares fora da faixa calibrada (abaixo de 1_000 ou acima de 9_500) falham fechado.
     for (ari, prds, tmd) in [
         (0, 6_000, 7_000),
         (500, 6_000, 7_000),
@@ -638,24 +693,21 @@ async fn test_tr35_p12_v42_state_response_separation_missing_telemetry_caution_a
             .expect_err("limiar fora da faixa calibrada deve falhar fechado");
         assert!(matches!(
             out_of_range,
-            ContainmentError::InvalidGovernanceThresholdProfile { .. }
+            ContainmentError::InvalidThresholdProfile { .. }
         ));
     }
 
-    // 3e. Perfil válido ancorado por policy_hash é aceito e governa o disparo de TMD.
+    // Perfil válido ancorado por policy_hash governa disparo de TMD via set_p12_threshold_profile.
     let calibrated =
         GovernanceThresholdProfile::new("red-arkhe-p12-v4.2-custom", 4_500, 5_500, 8_000)
             .expect("perfil calibrado com hash válido deve ser aceito");
     assert_eq!(calibrated.policy_hash.len(), 64);
-    assert!(calibrated.validate().is_ok());
-
     coord
         .set_p12_threshold_profile(calibrated.clone())
         .await
         .expect("instalação de perfil calibrado válido deve ser aceita");
     assert_eq!(coord.p12_threshold_profile().await, calibrated);
 
-    // Score 7_500 fica abaixo do novo tmd_threshold (8_000) -> não dispara.
     let below = coord
         .evaluate_offensive_tripwire_p12(OffensiveTripwireSignal {
             kind: OffensiveTripwireKind::Tmd,
@@ -668,7 +720,6 @@ async fn test_tr35_p12_v42_state_response_separation_missing_telemetry_caution_a
         .expect("avaliação com perfil válido deve retornar Ok");
     assert!(below.is_none());
 
-    // Score 8_000 atinge o novo tmd_threshold -> dispara deterministicamente para L4.
     let at_threshold = coord
         .evaluate_offensive_tripwire_p12(OffensiveTripwireSignal {
             kind: OffensiveTripwireKind::Tmd,

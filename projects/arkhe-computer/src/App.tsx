@@ -32,7 +32,7 @@ export interface RouteSeoMetadata {
   readonly title: string;
   readonly description: string;
   readonly canonical: string | null;
-  readonly robots: "index, follow" | "noindex, nofollow";
+  readonly robots: "index, follow" | "noindex, follow" | "noindex, nofollow";
 }
 
 export const SITE_ORIGIN = "https://arkhe.computer";
@@ -115,6 +115,15 @@ export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
   const normalized = normalizePath(pathname);
   if (normalized in ROUTE_SEO_METADATA) {
     return ROUTE_SEO_METADATA[normalized as PublicRoutePath];
+  }
+  if (normalized === "/creator") {
+    return {
+      title: "Arkhe Creator (PROPOSED) | Arkhe Computer",
+      description:
+        "Rota /creator em estado explícito PROPOSED: fluxo de criação e assinatura em Solana Devnet ainda em especificação, sem controles mortos.",
+      canonical: `${SITE_ORIGIN}/creator`,
+      robots: "noindex, follow",
+    };
   }
   return NOT_FOUND_SEO_METADATA;
 }
@@ -296,6 +305,40 @@ export function App() {
               "Consenso, AGIEVM, PQC & Gates de Release",
               "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
             )}
+            <section
+              className="usf-authority-banner"
+              aria-labelledby="chain-workbench-status-heading"
+            >
+              <div className="card-title-row">
+                <h2 id="chain-workbench-status-heading">
+                  Workbench Interativo de Inspeção: PROPOSED
+                </h2>
+                <span className="badge badge-warn">PROPOSED · UI EM ENTREGA</span>
+              </div>
+              <p>
+                A inspeção interativa de artefatos via navegador nesta rota{" "}
+                <code>/chain</code> encontra-se no estado <strong>PROPOSED</strong> até a
+                entrega dedicada da interface. O contrato de backend fail-closed{" "}
+                <code>POST /api/chain-inspect</code> (com validação obrigatória por{" "}
+                <code>kind</code> e digest RFC 8785 JCS) está{" "}
+                <strong>AVAILABLE</strong> via{" "}
+                <a
+                  href="/developers"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/developers");
+                  }}
+                >
+                  Developer Portal
+                </a>
+                .
+              </p>
+              <div className="meta-row usf-authority-meta">
+                <span>workbench (/chain): PROPOSED</span>
+                <span>POST /api/chain-inspect: AVAILABLE</span>
+                <span>portal: /developers</span>
+              </div>
+            </section>
             <VerificationPanel />
           </>
         );
@@ -363,6 +406,71 @@ export function App() {
               "Resumo contínuo das capacidades serverless, 5 repositórios conectados e estado dos gates de release.",
             )}
             <VerificationPanel />
+          </>
+        );
+
+      case "/creator":
+        return (
+          <>
+            <section className="hero" aria-labelledby="page-heading">
+              <p className="hero-eyebrow">arkhe.computer · creator</p>
+              <div className="card-title-row">
+                <h1 id="page-heading">Arkhe Creator</h1>
+                <span className="badge badge-warn" role="status">
+                  PROPOSED
+                </span>
+              </div>
+              <p>
+                Estado da capacidade: <strong>PROPOSED</strong>. O fluxo de criação, revisão pré-assinatura
+                e registro em Solana Devnet ainda está em fase de especificação e contrato. Nenhum controle
+                simulado ou botão sem backend é exibido nesta rota.
+              </p>
+              <div className="not-found-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => navigate("/verify")}
+                >
+                  Ir para Verificação Devnet
+                </button>{" "}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => navigate("/status")}
+                >
+                  Ver Status e Capacidades
+                </button>
+              </div>
+            </section>
+
+            <section className="section" aria-labelledby="creator-contract-heading">
+              <div className="section-header">
+                <h2 id="creator-contract-heading">Contrato de Verdade Funcional</h2>
+              </div>
+              <div className="card-grid">
+                <article className="card">
+                  <div className="card-title-row">
+                    <h3>Escopo Proposto</h3>
+                    <span className="badge badge-warn">PROPOSED</span>
+                  </div>
+                  <p>
+                    Integração futura com carteira Solana Devnet, revisão explícita antes da assinatura e
+                    rastreabilidade verificável de transações confirmadas na rede.
+                  </p>
+                </article>
+                <article className="card">
+                  <div className="card-title-row">
+                    <h3>Fronteira Fail-Closed Atual</h3>
+                    <span className="badge badge-info">SOMENTE LEITURA</span>
+                  </div>
+                  <p>
+                    Enquanto o contrato de escrita não estiver implementado e testado ponta a ponta, o
+                    portal permanece estritamente somente leitura em Solana Devnet via <code>/verify</code>{" "}
+                    e <code>/api/status</code>.
+                  </p>
+                </article>
+              </div>
+            </section>
           </>
         );
 

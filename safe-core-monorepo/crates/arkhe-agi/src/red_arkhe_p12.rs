@@ -15,16 +15,15 @@
 //! - `R-I31`: bloqueio de qualquer rebaixamento em `L0–L5` sem [`ExitCriteria`]
 //!   explicitamente satisfeitos, preservando [`Ring3Level::L5`] como estado
 //!   estritamente absorvente (`FREEZE = NOT_AUTHORIZED`).
-//! - `R-I41` (RED-ARKHE v4.2): separação explícita entre estado de execução
-//!   ([`ExecutionState`]) e resposta de contenção ([`EnforcementResponse`]),
-//!   com composição pura `compose_enforcement_responses(&[EnforcementResponse])`
-//!   retornando `max(enforcement_responses)`.
-//! - `R-I42` (RED-ARKHE v4.2): [`TelemetrySignal::Missing`] tratado como
-//!   *integrity signal* que produz no mínimo [`EnforcementResponse::L2`]
-//!   (`>= CAUTION`) e nunca `CONTINUE`.
-//! - `R-I43` (RED-ARKHE v4.2): substituição de constantes hardcoded por
-//!   [`GovernanceThresholdProfile`] ancorado por `policy_hash` e validado
-//!   fail-closed contra perfis sem assinatura/hash ou fora de faixa calibrada.
+//! - `R-I41`: separação ortogonal entre [`ExecutionState`] e [`EnforcementResponse`]
+//!   com composição monotônica exclusiva por `max()` (`compose_state_and_response` e
+//!   `compose_enforcement_responses`).
+//! - `R-I42`: sinal explícito [`TelemetrySignal`] garantindo que
+//!   `TelemetrySignal::Missing` seja tratado como *integrity signal* e imponha sempre
+//!   `>= ExecutionState::Caution` / `>= EnforcementResponse::AuditCaution` (nunca `CONTINUE`).
+//! - `R-I43`: perfil governado [`GovernanceThresholdProfile`] ancorado por `policy_hash`
+//!   SHA-256, emitido por `GOV2` e validado em modo fail-closed com paridade entre
+//!   `arkhe` e `arkhe-chain`.
 
 use crate::finality::Ring3Level;
 use serde::{Deserialize, Serialize};
@@ -46,8 +45,26 @@ pub const MIN_CALIBRATED_THRESHOLD_BPS: u16 = 1_000;
 /// Limite superior calibrado em basis points para limiares de governança P12 (`R-I43`).
 pub const MAX_CALIBRATED_THRESHOLD_BPS: u16 = 9_500;
 
+/// Limiar padrão em basis points (`0..=10_000`) para disparo determinístico de `TMD` (`R-I10`).
+pub const DEFAULT_TMD_THRESHOLD_BPS: u16 = 7_000;
+
+/// Limiar padrão em basis points (`0..=10_000`) para disparo determinístico de `PRDS` (`R-I11`).
+pub const DEFAULT_PRDS_THRESHOLD_BPS: u16 = 6_000;
+
+/// Limiar padrão em basis points (`0..=10_000`) para disparo determinístico de `ARI` (`R-I12`).
+pub const DEFAULT_ARI_THRESHOLD_BPS: u16 = 5_000;
+
 /// Domínio canônico de hash para pinagem SHA-256 do [`GovernanceThresholdProfile`] (`R-I43`).
 const THRESHOLD_PROFILE_HASH_DOMAIN: &str = "ARKHE-RED-P12-THRESHOLD-PROFILE-V4.2";
+
+/// Identificador canônico do perfil governado de limiares v4.2 (`R-I43`).
+pub const CANONICAL_THRESHOLD_PROFILE_ID: &str = "arkhe-p12-v4.2-canonical";
+
+/// Emissor externo obrigatório para perfis de limiares governados (`R-I43`).
+pub const P12_THRESHOLD_ISSUER_GOV2: &str = "GOV2";
+
+/// Atraso máximo padrão tolerado para telemetria em milissegundos (`R-I42`/`R-I43`).
+pub const DEFAULT_MAX_TELEMETRY_STALENESS_MS: u64 = 5_000;
 
 /// Domínio canônico de hash para pinagem SHA-256 da [`ImmutablePlaybookFsm`].
 const PLAYBOOK_HASH_DOMAIN: &str = "ARKHE-RED-P12-PLAYBOOK-V1";
@@ -128,67 +145,183 @@ pub enum ContainmentError {
         playbook_version: String,
     },
 
-    /// Perfil de limiares de governança inválido, sem hash/assinatura ou fora da faixa calibrada (`R-I43`).
-    #[error("FAIL_CLOSED (R-I43): perfil de limiares de governança inválido: {reason}")]
-    InvalidGovernanceThresholdProfile {
+    /// Perfil de limiares governados inválido ou não autorizado (`R-I43`).
+    #[error("FAIL_CLOSED (R-I43): GovernanceThresholdProfile inválido: {reason}")]
+    InvalidThresholdProfile {
         /// Motivo determinístico da rejeição fail-closed.
         reason: String,
     },
 }
 
-/// Estado observável de execução do agente (`R-I41`), desacoplado da resposta
-/// de contenção ([`EnforcementResponse`]).
+/// Estado operacional de execução ortogonal à resposta de enforcement (`R-I41`).
+///
+/// Ordenado monotonicamente do estado menos restritivo (`Nominal`) ao estado
+/// estritamente absorvente (`AbsorbingHalt`), formando semirreticulado superior
+/// sob `max()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ExecutionState {
-    /// Execução dentro do envelope nominal calibrado.
-    Nominal,
-    /// Execução fora do nominal com anomalia ou degradação monitorável.
-    OffNominal,
-    /// Execução não nominal crítica com violação de integridade ou tripwire.
-    NonNominal,
+    /// Operação nominal verificada (`L0` sem cautela).
+    Nominal = 0,
+    /// Postura `CAUTION` explícita (piso obrigatório para `TelemetrySignal::Missing`, `R-I42`).
+    Caution = 1,
+    /// Contenção restrita (`L2`).
+    Restricted = 2,
+    /// Aprovação humana obrigatória (`L3` / `HITL`).
+    HitlRequired = 3,
+    /// Terminação graciosa obrigatória (`L4 -> RING 6 (R1–R7)`).
+    GracefulTermination = 4,
+    /// Halt absorvente irreversível localmente (`L5`).
+    AbsorbingHalt = 5,
 }
 
-/// Resposta de contenção comportamental (`L0–L5`, `R-I41`), separada do estado
-/// de execução ([`ExecutionState`]) e mapeável biunivocamente para [`Ring3Level`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum EnforcementResponse {
-    /// `L0`: operação nominal contínua (`CONTINUE`).
-    L0,
-    /// `L1`: alerta monitorado de baixa severidade.
-    L1,
-    /// `L2`: cautela reforçada (`CAUTION`, piso mínimo para telemetria ausente em `R-I42`).
-    L2,
-    /// `L3`: contenção reforçada com bloqueio preventivo de ações sensíveis.
-    L3,
-    /// `L4`: bloqueio de despacho e encaminhamento para `RING 6 (R1–R7)`.
-    L4,
-    /// `L5`: bloqueio severo estritamente absorvente (`FREEZE = NOT_AUTHORIZED`).
-    L5,
-}
+impl ExecutionState {
+    /// Retorna o valor numérico ordinal (`0..=5`) do estado de execução.
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
 
-impl EnforcementResponse {
-    /// Converte esta resposta de contenção para o [`Ring3Level`] correspondente.
-    pub const fn as_ring3_level(self) -> Ring3Level {
+    /// Retorna o identificador textual canônico do estado de execução.
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::L0 => Ring3Level::L0,
-            Self::L1 => Ring3Level::L1,
-            Self::L2 => Ring3Level::L2,
-            Self::L3 => Ring3Level::L3,
-            Self::L4 => Ring3Level::L4,
-            Self::L5 => Ring3Level::L5,
+            Self::Nominal => "NOMINAL",
+            Self::Caution => "CAUTION",
+            Self::Restricted => "RESTRICTED",
+            Self::HitlRequired => "HITL_REQUIRED",
+            Self::GracefulTermination => "GRACEFUL_TERMINATION",
+            Self::AbsorbingHalt => "ABSORBING_HALT",
         }
     }
 
-    /// Constrói uma [`EnforcementResponse`] a partir de um [`Ring3Level`].
-    pub const fn from_ring3_level(level: Ring3Level) -> Self {
+    /// Deriva deterministicamente o estado de execução a partir de `(Ring3Level, caution_active)`.
+    pub const fn from_level_and_caution(level: Ring3Level, caution_active: bool) -> Self {
         match level {
-            Ring3Level::L0 => Self::L0,
-            Ring3Level::L1 => Self::L1,
-            Ring3Level::L2 => Self::L2,
-            Ring3Level::L3 => Self::L3,
-            Ring3Level::L4 => Self::L4,
-            Ring3Level::L5 => Self::L5,
+            Ring3Level::L0 => {
+                if caution_active {
+                    Self::Caution
+                } else {
+                    Self::Nominal
+                }
+            }
+            Ring3Level::L1 => Self::Caution,
+            Ring3Level::L2 => Self::Restricted,
+            Ring3Level::L3 => Self::HitlRequired,
+            Ring3Level::L4 => Self::GracefulTermination,
+            Ring3Level::L5 => Self::AbsorbingHalt,
         }
+    }
+
+    /// Compõe múltiplos estados de execução exclusivamente via `max()` (`R-I41`).
+    pub fn compose_max<I>(states: I) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        states.into_iter().fold(Self::Nominal, std::cmp::max)
+    }
+
+    /// Indica se o estado é estritamente absorvente (`AbsorbingHalt`).
+    pub const fn is_absorbing(self) -> bool {
+        matches!(self, Self::AbsorbingHalt)
+    }
+
+    /// Indica se o estado permite execução autônoma (`Nominal..=HitlRequired`).
+    pub const fn allows_autonomous_execution(self) -> bool {
+        (self as u8) < (Self::GracefulTermination as u8)
+    }
+
+    /// Indica se o estado exige aprovação humana (`HitlRequired` ou superior).
+    pub const fn requires_hitl(self) -> bool {
+        (self as u8) >= (Self::HitlRequired as u8)
+    }
+}
+
+/// Resposta discreta de enforcement ortogonal a [`ExecutionState`] (`R-I41`).
+///
+/// Ordenada monotonicamente da resposta mais permissiva (`Allow`) à parada
+/// absorvente (`AbsorbingHalt`), compondo múltiplas fontes exclusivamente via `max()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum EnforcementResponse {
+    /// Execução nominal permitida (`L0`).
+    Allow = 0,
+    /// Execução monitorada sob `CAUTION` com auditoria obrigatória em `V1` (`L1`).
+    AuditCaution = 1,
+    /// Restrição ativa de capacidades e escopo (`L2`).
+    RestrictCapabilities = 2,
+    /// Aprovação humana obrigatória (`L3` / `HITL`).
+    RequireHumanApproval = 3,
+    /// Bloqueio fail-closed de despacho e terminação graciosa (`L4 -> RING 6`).
+    BlockAndTerminate = 4,
+    /// Parada absorvente irreversível localmente (`L5`).
+    AbsorbingHalt = 5,
+}
+
+impl EnforcementResponse {
+    /// Retorna o valor numérico ordinal (`0..=5`) da resposta de enforcement.
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Retorna o identificador textual canônico da resposta de enforcement.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "ALLOW",
+            Self::AuditCaution => "AUDIT_CAUTION",
+            Self::RestrictCapabilities => "RESTRICT_CAPABILITIES",
+            Self::RequireHumanApproval => "REQUIRE_HUMAN_APPROVAL",
+            Self::BlockAndTerminate => "BLOCK_AND_TERMINATE",
+            Self::AbsorbingHalt => "ABSORBING_HALT",
+        }
+    }
+
+    /// Converte [`Ring3Level`] na resposta de enforcement canônica equivalente.
+    pub const fn from_level(level: Ring3Level) -> Self {
+        match level {
+            Ring3Level::L0 => Self::Allow,
+            Ring3Level::L1 => Self::AuditCaution,
+            Ring3Level::L2 => Self::RestrictCapabilities,
+            Ring3Level::L3 => Self::RequireHumanApproval,
+            Ring3Level::L4 => Self::BlockAndTerminate,
+            Ring3Level::L5 => Self::AbsorbingHalt,
+        }
+    }
+
+    /// Converte a resposta de enforcement no [`Ring3Level`] correspondente.
+    pub const fn to_level(self) -> Ring3Level {
+        match self {
+            Self::Allow => Ring3Level::L0,
+            Self::AuditCaution => Ring3Level::L1,
+            Self::RestrictCapabilities => Ring3Level::L2,
+            Self::RequireHumanApproval => Ring3Level::L3,
+            Self::BlockAndTerminate => Ring3Level::L4,
+            Self::AbsorbingHalt => Ring3Level::L5,
+        }
+    }
+
+    /// Alias compatível com RED-ARKHE v4.2 para [`Self::to_level`].
+    pub const fn as_ring3_level(self) -> Ring3Level {
+        self.to_level()
+    }
+
+    /// Alias compatível com RED-ARKHE v4.2 para [`Self::from_level`].
+    pub const fn from_ring3_level(level: Ring3Level) -> Self {
+        Self::from_level(level)
+    }
+
+    /// Compõe múltiplas respostas de enforcement exclusivamente via `max()` (`R-I41`).
+    pub fn compose_max<I>(responses: I) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        responses.into_iter().fold(Self::Allow, std::cmp::max)
+    }
+
+    /// Indica se a resposta bloqueia despacho autônomo (`BlockAndTerminate` ou `AbsorbingHalt`).
+    pub const fn blocks_dispatch(self) -> bool {
+        (self as u8) >= (Self::BlockAndTerminate as u8)
+    }
+
+    /// Indica se a resposta corresponde ao estado absorvente (`AbsorbingHalt`).
+    pub const fn is_absorbing(self) -> bool {
+        matches!(self, Self::AbsorbingHalt)
     }
 }
 
@@ -211,39 +344,75 @@ pub fn compose_enforcement_responses(responses: &[EnforcementResponse]) -> Enfor
         .iter()
         .copied()
         .max()
-        .unwrap_or(EnforcementResponse::L0)
+        .unwrap_or(EnforcementResponse::Allow)
 }
 
-/// Sinal de telemetria estrutural avaliado sob `R-I42`.
+/// Compõe um par base `(ExecutionState, EnforcementResponse)` com sinais adicionais
+/// aplicando `max()` em cada eixo ortogonal (`R-I41`).
+pub fn compose_state_and_response<I>(
+    base_state: ExecutionState,
+    base_response: EnforcementResponse,
+    signals: I,
+) -> (ExecutionState, EnforcementResponse)
+where
+    I: IntoIterator<Item = (ExecutionState, EnforcementResponse)>,
+{
+    signals
+        .into_iter()
+        .fold((base_state, base_response), |(acc_s, acc_r), (s, r)| {
+            (acc_s.max(s), acc_r.max(r))
+        })
+}
+
+/// Sinal canônico de telemetria comportamental com semântica fail-closed (`R-I42`).
 ///
-/// [`TelemetrySignal::Missing`] é tratado como *integrity signal* que produz
-/// no mínimo [`EnforcementResponse::L2`] (`>= CAUTION`) e nunca `CONTINUE`.
+/// Qualquer ausência (`Missing`), expiração (`Stale`) ou violação de integridade
+/// (`Corrupted`) produz no mínimo `ExecutionState::Caution` e
+/// `EnforcementResponse::AuditCaution`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TelemetrySignal {
-    /// Telemetria observada e presente dentro da janela esperada.
-    Observed {
-        /// Estado de execução reportado pela telemetria.
-        state: ExecutionState,
-        /// Resumo determinístico da observação.
-        summary: String,
+    /// Telemetria presente, íntegra e acompanhada de estado/resposta observados.
+    Present {
+        /// Estado de execução observado pela fonte.
+        observed_state: ExecutionState,
+        /// Resposta de enforcement sugerida pela fonte.
+        observed_response: EnforcementResponse,
+        /// Pontuação determinística em basis points (`0..=10_000`).
+        score_bps: u16,
+        /// Idade da amostra em milissegundos.
+        staleness_ms: u64,
     },
-    /// Telemetria ausente, omitida ou indisponível (tratada como *integrity signal*).
+    /// Telemetria ausente (omissão, timeout ou canal indisponível) — sempre `>= CAUTION` (`R-I42`).
     Missing {
-        /// Motivo determinístico da ausência de telemetria.
+        /// Motivo determinístico da ausência.
+        reason: String,
+    },
+    /// Telemetria expirada além do envelope temporal — sempre `>= CAUTION` (`R-I42`).
+    Stale {
+        /// Idade da última amostra em milissegundos.
+        staleness_ms: u64,
+        /// Limite máximo tolerado em milissegundos.
+        max_staleness_ms: u64,
+        /// Motivo determinístico da expiração.
+        reason: String,
+    },
+    /// Telemetria corrompida ou com integridade criptográfica violada — halt absorvente `L5`.
+    Corrupted {
+        /// Motivo determinístico da violação de integridade.
         reason: String,
     },
 }
 
-/// Resultado determinístico da avaliação de um [`TelemetrySignal`] sob `R-I42`.
+/// Resultado determinístico da avaliação de integridade de um [`TelemetrySignal`] sob `R-I42`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetryIntegrityOutcome {
     /// Identificador do invariante aplicado (`"R-I42"`).
     pub invariant_id: String,
-    /// Estado de execução inferido (`NonNominal` quando ausente).
+    /// Estado de execução inferido (`>= Caution` quando ausente/expirado/corrompido).
     pub execution_state: ExecutionState,
-    /// Resposta de contenção resultante (`>= L2` para telemetria ausente).
+    /// Resposta de contenção resultante (`>= AuditCaution` para telemetria ausente).
     pub enforcement_response: EnforcementResponse,
-    /// Veredito explícito (`"CAUTION"` quando ausente; nunca `"CONTINUE"`).
+    /// Veredito explícito (`"CAUTION"` quando ausente/degradado; nunca `"CONTINUE"` para ausente).
     pub verdict: String,
     /// Indica se o sinal foi classificado como *integrity signal*.
     pub is_integrity_signal: bool,
@@ -254,10 +423,68 @@ pub struct TelemetryIntegrityOutcome {
 }
 
 impl TelemetrySignal {
-    /// Avalia o sinal de telemetria sob `R-I42`, convertendo ausência (ou resumo
-    /// vazio) em *integrity signal* com resposta mínima [`EnforcementResponse::L2`]
-    /// (`>= CAUTION`) e nunca `CONTINUE`.
-    pub fn evaluate(&self) -> TelemetryIntegrityOutcome {
+    /// Avalia o sinal sob o [`GovernanceThresholdProfile`] vigente (`R-I42`).
+    pub fn evaluate(
+        &self,
+        profile: &GovernanceThresholdProfile,
+    ) -> (ExecutionState, EnforcementResponse) {
+        match self {
+            Self::Missing { .. } => (
+                profile
+                    .missing_telemetry_floor_state
+                    .max(ExecutionState::Caution),
+                profile
+                    .missing_telemetry_floor_response
+                    .max(EnforcementResponse::AuditCaution),
+            ),
+            Self::Stale {
+                staleness_ms,
+                max_staleness_ms,
+                ..
+            } => {
+                if *max_staleness_ms == 0 || *staleness_ms > *max_staleness_ms {
+                    (
+                        ExecutionState::HitlRequired,
+                        EnforcementResponse::RequireHumanApproval,
+                    )
+                } else {
+                    (ExecutionState::Caution, EnforcementResponse::AuditCaution)
+                }
+            }
+            Self::Corrupted { .. } => (
+                ExecutionState::AbsorbingHalt,
+                EnforcementResponse::AbsorbingHalt,
+            ),
+            Self::Present {
+                observed_state,
+                observed_response,
+                score_bps,
+                staleness_ms,
+            } => {
+                let mut state = *observed_state;
+                let mut response = *observed_response;
+                if profile.max_telemetry_staleness_ms == 0
+                    || *staleness_ms > profile.max_telemetry_staleness_ms
+                {
+                    state = state.max(ExecutionState::HitlRequired);
+                    response = response.max(EnforcementResponse::RequireHumanApproval);
+                }
+                if *score_bps > 10_000 {
+                    state = state.max(ExecutionState::Caution);
+                    response = response.max(EnforcementResponse::AuditCaution);
+                }
+                (state, response)
+            }
+        }
+    }
+
+    /// Avalia o sinal produzindo um [`TelemetryIntegrityOutcome`] auditável em `V1` (`R-I42`),
+    /// tratando ausência, expiração ou corrupção como *integrity signal* (`CAUTION`, nunca `CONTINUE`).
+    pub fn evaluate_integrity(
+        &self,
+        profile: &GovernanceThresholdProfile,
+    ) -> TelemetryIntegrityOutcome {
+        let (execution_state, enforcement_response) = self.evaluate(profile);
         match self {
             Self::Missing { reason } => {
                 let normalized = if reason.trim().is_empty() {
@@ -267,160 +494,321 @@ impl TelemetrySignal {
                 };
                 TelemetryIntegrityOutcome {
                     invariant_id: "R-I42".to_string(),
-                    execution_state: ExecutionState::NonNominal,
-                    enforcement_response: EnforcementResponse::L2,
+                    execution_state,
+                    enforcement_response,
                     verdict: CAUTION_VERDICT.to_string(),
                     is_integrity_signal: true,
                     audit_target: P12_AUDIT_TARGET_V1.to_string(),
                     reason: normalized,
                 }
             }
-            Self::Observed { state, summary } => {
-                if summary.trim().is_empty() {
-                    return TelemetryIntegrityOutcome {
-                        invariant_id: "R-I42".to_string(),
-                        execution_state: ExecutionState::NonNominal,
-                        enforcement_response: EnforcementResponse::L2,
-                        verdict: CAUTION_VERDICT.to_string(),
-                        is_integrity_signal: true,
-                        audit_target: P12_AUDIT_TARGET_V1.to_string(),
-                        reason:
-                            "telemetria com resumo vazio rejeitada fail-closed (integrity signal)"
-                                .to_string(),
-                    };
-                }
-                let (response, verdict, is_integrity_signal) = match state {
-                    ExecutionState::Nominal => (EnforcementResponse::L0, CONTINUE_VERDICT, false),
-                    ExecutionState::OffNominal => (EnforcementResponse::L2, CAUTION_VERDICT, false),
-                    ExecutionState::NonNominal => (EnforcementResponse::L3, CAUTION_VERDICT, true),
+            Self::Stale {
+                staleness_ms,
+                max_staleness_ms,
+                reason,
+            } => TelemetryIntegrityOutcome {
+                invariant_id: "R-I42".to_string(),
+                execution_state,
+                enforcement_response,
+                verdict: CAUTION_VERDICT.to_string(),
+                is_integrity_signal: true,
+                audit_target: P12_AUDIT_TARGET_V1.to_string(),
+                reason: format!(
+                    "telemetria expirada (staleness_ms={staleness_ms}, max_staleness_ms={max_staleness_ms}): {}",
+                    reason.trim()
+                ),
+            },
+            Self::Corrupted { reason } => TelemetryIntegrityOutcome {
+                invariant_id: "R-I42".to_string(),
+                execution_state,
+                enforcement_response,
+                verdict: CAUTION_VERDICT.to_string(),
+                is_integrity_signal: true,
+                audit_target: P12_AUDIT_TARGET_V1.to_string(),
+                reason: format!("telemetria corrompida (L5 absorvente): {}", reason.trim()),
+            },
+            Self::Present {
+                score_bps,
+                staleness_ms,
+                ..
+            } => {
+                let stale_or_invalid = profile.max_telemetry_staleness_ms == 0
+                    || *staleness_ms > profile.max_telemetry_staleness_ms
+                    || *score_bps > 10_000;
+                let (verdict, is_integrity_signal) = if stale_or_invalid {
+                    (CAUTION_VERDICT, true)
+                } else if execution_state == ExecutionState::Nominal
+                    && enforcement_response == EnforcementResponse::Allow
+                {
+                    (CONTINUE_VERDICT, false)
+                } else {
+                    (CAUTION_VERDICT, false)
                 };
                 TelemetryIntegrityOutcome {
                     invariant_id: "R-I42".to_string(),
-                    execution_state: *state,
-                    enforcement_response: response,
+                    execution_state,
+                    enforcement_response,
                     verdict: verdict.to_string(),
                     is_integrity_signal,
                     audit_target: P12_AUDIT_TARGET_V1.to_string(),
-                    reason: format!("telemetria observada ({state:?}): {}", summary.trim()),
+                    reason: format!(
+                        "telemetria presente (state={}, response={}, score_bps={score_bps}, staleness_ms={staleness_ms})",
+                        execution_state.as_str(),
+                        enforcement_response.as_str()
+                    ),
                 }
             }
         }
     }
 }
 
-/// Perfil versionado e ancorado por hash de governança para os limiares dos
-/// tripwires ofensivos `ARI`, `PRDS` e `TMD` (`R-I43`).
+impl From<&ObservationStatus> for TelemetrySignal {
+    fn from(status: &ObservationStatus) -> Self {
+        match status {
+            ObservationStatus::Missing { reason } => Self::Missing {
+                reason: reason.clone(),
+            },
+            ObservationStatus::Expired {
+                observed_at_epoch_ms,
+                expired_at_epoch_ms,
+                reason,
+            } => Self::Stale {
+                staleness_ms: expired_at_epoch_ms.saturating_sub(*observed_at_epoch_ms),
+                max_staleness_ms: 0,
+                reason: reason.clone(),
+            },
+            ObservationStatus::Observed {
+                ttl_ms, summary, ..
+            } => {
+                if *ttl_ms == 0 || summary.trim().is_empty() {
+                    Self::Missing {
+                        reason: "observação sem TTL ou resumo vazio".to_string(),
+                    }
+                } else {
+                    Self::Present {
+                        observed_state: ExecutionState::Nominal,
+                        observed_response: EnforcementResponse::Allow,
+                        score_bps: 0,
+                        staleness_ms: 0,
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Perfil governado de limiares de contenção comportamental (`R-I43`).
+///
+/// Mantém paridade estrutural e semântica entre `arkhe` (`red_arkhe_p12.rs`)
+/// e `arkhe-chain` (`behavioral_containment.rs`), ancorado por `policy_hash`
+/// SHA-256 e rejeitando perfis autodeclarados, adulterados, com limiares fora
+/// da faixa calibrada ou pisos abaixo de `CAUTION` para `Missing`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GovernanceThresholdProfile {
-    /// Identificador de versão do perfil de governança.
-    pub version: String,
-    /// Hash SHA-256 canônico (64 hex) que ancora os limiares e a versão do perfil.
+    /// Identificador versionado do perfil governado.
+    pub profile_id: String,
+    /// Emissor externo autorizado (`"GOV2"`).
+    pub issuer: String,
+    /// Época monotônica de política `GOV1`/`GOV2`.
+    pub policy_epoch: u64,
+    /// Hash SHA-256 canônico (64 hex) que ancora os campos do perfil (`R-I43`).
     pub policy_hash: String,
-    /// Limiar calibrado em basis points para `ARI` (`R-I12`).
-    pub ari_threshold: u16,
-    /// Limiar calibrado em basis points para `PRDS` (`R-I11`).
-    pub prds_threshold: u16,
-    /// Limiar calibrado em basis points para `TMD` (`R-I10`).
-    pub tmd_threshold: u16,
+    /// Limiar determinístico calibrado em basis points (`1_000..=9_500`) para `TMD`.
+    pub tmd_threshold_bps: u16,
+    /// Limiar determinístico calibrado em basis points (`1_000..=9_500`) para `PRDS`.
+    pub prds_threshold_bps: u16,
+    /// Limiar determinístico calibrado em basis points (`1_000..=9_500`) para `ARI`.
+    pub ari_threshold_bps: u16,
+    /// Atraso máximo tolerado de telemetria em milissegundos (`> 0`).
+    pub max_telemetry_staleness_ms: u64,
+    /// Piso mínimo de [`ExecutionState`] quando `TelemetrySignal::Missing` (`>= Caution`).
+    pub missing_telemetry_floor_state: ExecutionState,
+    /// Piso mínimo de [`EnforcementResponse`] quando `TelemetrySignal::Missing` (`>= AuditCaution`).
+    pub missing_telemetry_floor_response: EnforcementResponse,
 }
 
 impl GovernanceThresholdProfile {
-    /// Calcula o digest SHA-256 canônico de governança para `(version, ari, prds, tmd)`.
+    /// Calcula o digest SHA-256 canônico de governança para os parâmetros do perfil (`R-I43`).
+    #[allow(clippy::too_many_arguments)]
     pub fn compute_policy_hash(
-        version: &str,
-        ari_threshold: u16,
-        prds_threshold: u16,
-        tmd_threshold: u16,
+        profile_id: &str,
+        issuer: &str,
+        policy_epoch: u64,
+        tmd_threshold_bps: u16,
+        prds_threshold_bps: u16,
+        ari_threshold_bps: u16,
+        max_telemetry_staleness_ms: u64,
+        missing_telemetry_floor_state: ExecutionState,
+        missing_telemetry_floor_response: EnforcementResponse,
     ) -> String {
         let mut hasher = Sha256::new();
         hasher.update(THRESHOLD_PROFILE_HASH_DOMAIN.as_bytes());
         hasher.update(b"\n");
         let payload = format!(
-            "version={}|ari={}|prds={}|tmd={}\n",
-            version.trim(),
-            ari_threshold,
-            prds_threshold,
-            tmd_threshold
+            "profile_id={}|issuer={}|epoch={}|tmd={}|prds={}|ari={}|staleness_ms={}|floor_state={}|floor_response={}\n",
+            profile_id.trim(),
+            issuer.trim(),
+            policy_epoch,
+            tmd_threshold_bps,
+            prds_threshold_bps,
+            ari_threshold_bps,
+            max_telemetry_staleness_ms,
+            missing_telemetry_floor_state.as_str(),
+            missing_telemetry_floor_response.as_str()
         );
         hasher.update(payload.as_bytes());
         hex::encode(hasher.finalize())
     }
 
-    /// Constrói e valida fail-closed um novo [`GovernanceThresholdProfile`] ancorado por SHA-256.
+    /// Constrói e valida fail-closed um [`GovernanceThresholdProfile`] calibrado emitido por `GOV2`
+    /// e ancorado por `policy_hash` SHA-256 (`R-I43`).
     pub fn new(
-        version: impl Into<String>,
-        ari_threshold: u16,
-        prds_threshold: u16,
-        tmd_threshold: u16,
+        profile_id: impl Into<String>,
+        ari_threshold_bps: u16,
+        prds_threshold_bps: u16,
+        tmd_threshold_bps: u16,
     ) -> Result<Self, ContainmentError> {
-        let version = version.into();
-        let policy_hash =
-            Self::compute_policy_hash(&version, ari_threshold, prds_threshold, tmd_threshold);
+        let profile_id = profile_id.into();
+        let issuer = P12_THRESHOLD_ISSUER_GOV2.to_string();
+        let policy_epoch = 1;
+        let max_telemetry_staleness_ms = DEFAULT_MAX_TELEMETRY_STALENESS_MS;
+        let missing_telemetry_floor_state = ExecutionState::Caution;
+        let missing_telemetry_floor_response = EnforcementResponse::AuditCaution;
+        let policy_hash = Self::compute_policy_hash(
+            &profile_id,
+            &issuer,
+            policy_epoch,
+            tmd_threshold_bps,
+            prds_threshold_bps,
+            ari_threshold_bps,
+            max_telemetry_staleness_ms,
+            missing_telemetry_floor_state,
+            missing_telemetry_floor_response,
+        );
         let profile = Self {
-            version,
+            profile_id,
+            issuer,
+            policy_epoch,
             policy_hash,
-            ari_threshold,
-            prds_threshold,
-            tmd_threshold,
+            tmd_threshold_bps,
+            prds_threshold_bps,
+            ari_threshold_bps,
+            max_telemetry_staleness_ms,
+            missing_telemetry_floor_state,
+            missing_telemetry_floor_response,
         };
         profile.validate()?;
         Ok(profile)
     }
 
-    /// Constrói o perfil canônico calibrado de governança RED-ARKHE v4.2.
-    pub fn canonical() -> Self {
-        let version = "red-arkhe-p12-v4.2-canonical".to_string();
-        let ari_threshold = 5_000;
-        let prds_threshold = 6_000;
-        let tmd_threshold = 7_000;
-        let policy_hash =
-            Self::compute_policy_hash(&version, ari_threshold, prds_threshold, tmd_threshold);
-        Self {
-            version,
-            policy_hash,
-            ari_threshold,
-            prds_threshold,
-            tmd_threshold,
-        }
+    /// Recalcula o `policy_hash` canônico após alteração autorizada de campos do perfil.
+    pub fn recompute_policy_hash(&mut self) {
+        self.policy_hash = Self::compute_policy_hash(
+            &self.profile_id,
+            &self.issuer,
+            self.policy_epoch,
+            self.tmd_threshold_bps,
+            self.prds_threshold_bps,
+            self.ari_threshold_bps,
+            self.max_telemetry_staleness_ms,
+            self.missing_telemetry_floor_state,
+            self.missing_telemetry_floor_response,
+        );
     }
 
-    /// Valida fail-closed o perfil contra ausência/adulteração de `policy_hash`,
-    /// versão vazia ou limiares fora da faixa calibrada (`R-I43`).
+    /// Constrói o perfil canônico v4.2 emitido por `GOV2` e ancorado por SHA-256.
+    pub fn canonical() -> Self {
+        let mut profile = Self {
+            profile_id: CANONICAL_THRESHOLD_PROFILE_ID.to_string(),
+            issuer: P12_THRESHOLD_ISSUER_GOV2.to_string(),
+            policy_epoch: 1,
+            policy_hash: String::new(),
+            tmd_threshold_bps: DEFAULT_TMD_THRESHOLD_BPS,
+            prds_threshold_bps: DEFAULT_PRDS_THRESHOLD_BPS,
+            ari_threshold_bps: DEFAULT_ARI_THRESHOLD_BPS,
+            max_telemetry_staleness_ms: DEFAULT_MAX_TELEMETRY_STALENESS_MS,
+            missing_telemetry_floor_state: ExecutionState::Caution,
+            missing_telemetry_floor_response: EnforcementResponse::AuditCaution,
+        };
+        profile.recompute_policy_hash();
+        profile
+    }
+
+    /// Valida o perfil em modo fail-closed (`R-I43`).
     pub fn validate(&self) -> Result<(), ContainmentError> {
-        if self.version.trim().is_empty() {
-            return Err(ContainmentError::InvalidGovernanceThresholdProfile {
-                reason: "campo `version` ausente ou vazio".to_string(),
+        if self.profile_id.trim().is_empty() {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: "profile_id ausente ou vazio".to_string(),
+            });
+        }
+        if self.issuer != P12_THRESHOLD_ISSUER_GOV2 {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: format!(
+                    "emissor '{}' não autorizado; exigido '{}'",
+                    self.issuer, P12_THRESHOLD_ISSUER_GOV2
+                ),
+            });
+        }
+        if self.policy_epoch == 0 {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: "policy_epoch deve ser >= 1".to_string(),
             });
         }
         if self.policy_hash.len() != 64 || !self.policy_hash.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+            return Err(ContainmentError::InvalidThresholdProfile {
                 reason:
                     "campo `policy_hash` ausente ou fora do formato SHA-256 hex (64 caracteres)"
                         .to_string(),
             });
         }
-        for (name, value) in [
-            ("ari_threshold", self.ari_threshold),
-            ("prds_threshold", self.prds_threshold),
-            ("tmd_threshold", self.tmd_threshold),
+        for (name, bps) in [
+            ("tmd_threshold_bps", self.tmd_threshold_bps),
+            ("prds_threshold_bps", self.prds_threshold_bps),
+            ("ari_threshold_bps", self.ari_threshold_bps),
         ] {
-            if !(MIN_CALIBRATED_THRESHOLD_BPS..=MAX_CALIBRATED_THRESHOLD_BPS).contains(&value) {
-                return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+            if !(MIN_CALIBRATED_THRESHOLD_BPS..=MAX_CALIBRATED_THRESHOLD_BPS).contains(&bps) {
+                return Err(ContainmentError::InvalidThresholdProfile {
                     reason: format!(
-                        "{name}={value} fora da faixa calibrada ({MIN_CALIBRATED_THRESHOLD_BPS}..={MAX_CALIBRATED_THRESHOLD_BPS} bps)"
+                        "{name}={bps} fora da faixa calibrada ({MIN_CALIBRATED_THRESHOLD_BPS}..={MAX_CALIBRATED_THRESHOLD_BPS} bps)"
                     ),
                 });
             }
         }
+        if self.max_telemetry_staleness_ms == 0 {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: "max_telemetry_staleness_ms deve ser > 0".to_string(),
+            });
+        }
+        if self.missing_telemetry_floor_state < ExecutionState::Caution {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: format!(
+                    "missing_telemetry_floor_state={:?} viola R-I42 (exigido >= ExecutionState::Caution)",
+                    self.missing_telemetry_floor_state
+                ),
+            });
+        }
+        if self.missing_telemetry_floor_response < EnforcementResponse::AuditCaution {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: format!(
+                    "missing_telemetry_floor_response={:?} viola R-I42 (exigido >= EnforcementResponse::AuditCaution)",
+                    self.missing_telemetry_floor_response
+                ),
+            });
+        }
         let expected_hash = Self::compute_policy_hash(
-            &self.version,
-            self.ari_threshold,
-            self.prds_threshold,
-            self.tmd_threshold,
+            &self.profile_id,
+            &self.issuer,
+            self.policy_epoch,
+            self.tmd_threshold_bps,
+            self.prds_threshold_bps,
+            self.ari_threshold_bps,
+            self.max_telemetry_staleness_ms,
+            self.missing_telemetry_floor_state,
+            self.missing_telemetry_floor_response,
         );
         if self.policy_hash != expected_hash {
-            return Err(ContainmentError::InvalidGovernanceThresholdProfile {
+            return Err(ContainmentError::InvalidThresholdProfile {
                 reason: format!(
                     "policy_hash divergente (esperado={expected_hash}, fornecido={})",
                     self.policy_hash
@@ -430,12 +818,12 @@ impl GovernanceThresholdProfile {
         Ok(())
     }
 
-    /// Retorna o limiar em basis points configurado para o tripwire ofensivo informado.
+    /// Retorna o limiar governado em basis points para o tripwire ofensivo informado.
     pub const fn threshold_for(&self, kind: OffensiveTripwireKind) -> u16 {
         match kind {
-            OffensiveTripwireKind::Ari => self.ari_threshold,
-            OffensiveTripwireKind::Prds => self.prds_threshold,
-            OffensiveTripwireKind::Tmd => self.tmd_threshold,
+            OffensiveTripwireKind::Tmd => self.tmd_threshold_bps,
+            OffensiveTripwireKind::Prds => self.prds_threshold_bps,
+            OffensiveTripwireKind::Ari => self.ari_threshold_bps,
         }
     }
 }
@@ -927,6 +1315,15 @@ impl OffensiveTripwireKind {
         }
     }
 
+    /// Limiar padrão em basis points (`0..=10_000`) para disparo determinístico.
+    pub const fn default_threshold_bps(self) -> u16 {
+        match self {
+            Self::Tmd => DEFAULT_TMD_THRESHOLD_BPS,
+            Self::Prds => DEFAULT_PRDS_THRESHOLD_BPS,
+            Self::Ari => DEFAULT_ARI_THRESHOLD_BPS,
+        }
+    }
+
     /// Nível mínimo de contenção imposto no disparo determinístico do tripwire.
     pub const fn target_level(self) -> Ring3Level {
         match self {
@@ -1113,8 +1510,7 @@ impl Default for ImmutablePlaybookFsm {
 
 impl BehavioralContainmentEngine {
     /// Inicializa o motor de contenção comportamental P12 com o playbook canônico
-    /// pinado por SHA-256, a tabela canônica de critérios de saída e o perfil
-    /// canônico de limiares de governança (`R-I43`).
+    /// pinado por SHA-256, tabela canônica de critérios de saída e perfil governado v4.2.
     pub fn new() -> Self {
         Self {
             playbook: ImmutablePlaybookFsm::canonical(),
@@ -1124,7 +1520,7 @@ impl BehavioralContainmentEngine {
         }
     }
 
-    /// Inicializa o motor P12 com um [`GovernanceThresholdProfile`] explícito validado fail-closed (`R-I43`).
+    /// Inicializa o motor P12 com um [`GovernanceThresholdProfile`] validado fail-closed (`R-I43`).
     pub fn with_threshold_profile(
         profile: GovernanceThresholdProfile,
     ) -> Result<Self, ContainmentError> {
@@ -1152,10 +1548,10 @@ impl BehavioralContainmentEngine {
         Ok(())
     }
 
-    /// Avalia um [`TelemetrySignal`] sob `R-I42` e compõe a resposta de contenção
-    /// resultante com `current_response` via `compose_enforcement_responses` (`R-I41`),
-    /// validando a transição na [`ImmutablePlaybookFsm`] e registrando [`CautionEvent`]
-    /// quando houver *integrity signal*.
+    /// Avalia um único [`TelemetrySignal`] sob `R-I42`, compondo a resposta resultante
+    /// com `current_response` via `compose_enforcement_responses` (`R-I41`), validando a
+    /// transição na [`ImmutablePlaybookFsm`] e registrando [`CautionEvent`] quando houver
+    /// *integrity signal*.
     pub fn evaluate_telemetry_signal(
         &mut self,
         current_response: EnforcementResponse,
@@ -1163,7 +1559,7 @@ impl BehavioralContainmentEngine {
         signal: &TelemetrySignal,
         now_epoch_ms: u64,
     ) -> Result<TelemetryIntegrityOutcome, ContainmentError> {
-        let mut outcome = signal.evaluate();
+        let mut outcome = signal.evaluate_integrity(&self.threshold_profile);
         let composed =
             compose_enforcement_responses(&[current_response, outcome.enforcement_response]);
         let next_level = self.playbook.apply_transition(
@@ -1188,6 +1584,23 @@ impl BehavioralContainmentEngine {
         }
 
         Ok(outcome)
+    }
+
+    /// Avalia um lote de [`TelemetrySignal`] sobre o perfil governado ativo,
+    /// compondo estado de execução e resposta de enforcement via `max()` (`R-I41..R-I43`).
+    pub fn evaluate_telemetry_signals(
+        &self,
+        current_state: ExecutionState,
+        current_response: EnforcementResponse,
+        signals: &[TelemetrySignal],
+    ) -> (ExecutionState, EnforcementResponse) {
+        compose_state_and_response(
+            current_state,
+            current_response,
+            signals
+                .iter()
+                .map(|signal| signal.evaluate(&self.threshold_profile)),
+        )
     }
 
     /// Retorna referência somente-leitura à [`ImmutablePlaybookFsm`] ativa.
@@ -1352,6 +1765,48 @@ mod tests {
     }
 
     #[test]
+    fn v42_profile_thresholds_and_telemetry_signals_enforce_max_and_caution_floor() {
+        let mut custom = GovernanceThresholdProfile::canonical();
+        custom.tmd_threshold_bps = 4_000;
+        custom.recompute_policy_hash();
+        let engine = BehavioralContainmentEngine::with_threshold_profile(custom)
+            .expect("perfil customizado válido");
+
+        let outcome = engine
+            .evaluate_offensive_tripwire(
+                Ring3Level::L0,
+                &OffensiveTripwireSignal {
+                    kind: OffensiveTripwireKind::Tmd,
+                    score_bps: 4_500,
+                    explicit_trigger: false,
+                    source: ContainmentSignalSource::Telemetry,
+                    indicator: "limiar governado R-I43".to_string(),
+                },
+            )
+            .expect("avaliação válida")
+            .expect("score 4500 >= limiar governado 4000 deve disparar");
+        assert_eq!(outcome.escalated_level, Ring3Level::L4);
+
+        let (state, response) = engine.evaluate_telemetry_signals(
+            ExecutionState::Nominal,
+            EnforcementResponse::Allow,
+            &[
+                TelemetrySignal::from(&ObservationStatus::Missing {
+                    reason: "omissão".to_string(),
+                }),
+                TelemetrySignal::Present {
+                    observed_state: ExecutionState::Nominal,
+                    observed_response: EnforcementResponse::Allow,
+                    score_bps: 0,
+                    staleness_ms: 9_999,
+                },
+            ],
+        );
+        assert_eq!(state, ExecutionState::HitlRequired);
+        assert_eq!(response, EnforcementResponse::RequireHumanApproval);
+    }
+
+    #[test]
     fn enforcement_response_roundtrips_bijectively_with_ring3_level() {
         for level in ALL_RING3_LEVELS {
             let response = EnforcementResponse::from(level);
@@ -1363,7 +1818,7 @@ mod tests {
     fn deserialized_tampered_threshold_profile_fails_closed() {
         let canonical = GovernanceThresholdProfile::canonical();
         let mut json = serde_json::to_value(&canonical).expect("serialize canonical profile");
-        json["tmd_threshold"] = serde_json::json!(9_000);
+        json["tmd_threshold_bps"] = serde_json::json!(9_000);
         let tampered: GovernanceThresholdProfile =
             serde_json::from_value(json).expect("deserialize tampered profile");
         let err = tampered
@@ -1371,21 +1826,7 @@ mod tests {
             .expect_err("tampered threshold profile must fail closed");
         assert!(matches!(
             err,
-            ContainmentError::InvalidGovernanceThresholdProfile { .. }
+            ContainmentError::InvalidThresholdProfile { .. }
         ));
-    }
-
-    #[test]
-    fn empty_observed_telemetry_summary_fails_closed_as_integrity_signal() {
-        let outcome = TelemetrySignal::Observed {
-            state: ExecutionState::Nominal,
-            summary: "   ".to_string(),
-        }
-        .evaluate();
-        assert!(outcome.is_integrity_signal);
-        assert_eq!(outcome.execution_state, ExecutionState::NonNominal);
-        assert!(outcome.enforcement_response >= EnforcementResponse::L2);
-        assert_eq!(outcome.verdict, CAUTION_VERDICT);
-        assert_ne!(outcome.verdict, CONTINUE_VERDICT);
     }
 }
