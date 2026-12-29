@@ -1127,13 +1127,36 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   assert.equal(telemetry.ac_gates[0].ac_id, "AC-01");
   assert.equal(telemetry.ac_gates[15].ac_id, "AC-16");
   assert.equal(out.json.summary.total_ac_gates, 16);
-  assert.equal(out.json.summary.passed_ac_gates, 16);
+  const expectedPassedGates = expectedFreshnessStatus === "VERIFIED" ? 16 : 0;
+  assert.equal(out.json.summary.passed_ac_gates, expectedPassedGates);
+  assert.ok(
+    telemetry.ac_gates.every((g) => g.evidence_digest === null),
+    "GET /api/usf must emit null evidence_digest instead of synthetic sha256Hex template hashes",
+  );
 
   assert.equal(telemetry.labs.length, 25);
   assert.equal(telemetry.labs[0].lab_id, "LAB-01");
   assert.equal(telemetry.labs[24].lab_id, "LAB-25");
   assert.equal(out.json.summary.total_labs, 25);
-  assert.equal(out.json.summary.verified_labs, 25);
+  const expectedVerifiedLabs = expectedFreshnessStatus === "VERIFIED" ? 25 : 0;
+  assert.equal(out.json.summary.verified_labs, expectedVerifiedLabs);
+  assert.ok(
+    telemetry.labs.every((l) => l.probe_digest === null),
+    "GET /api/usf must emit null probe_digest instead of synthetic sha256Hex template hashes",
+  );
+
+  // Separação explícita live_verification vs historical_snapshot
+  assert.equal(
+    out.json.live_verification.status,
+    expectedFreshnessStatus === "VERIFIED" ? "VERIFIED" : "UNKNOWN",
+  );
+  assert.equal(out.json.live_verification.passed_ac_gates, expectedPassedGates);
+  assert.equal(out.json.live_verification.verified_labs, expectedVerifiedLabs);
+  assert.equal(out.json.live_verification.live_evidence_digests_present, 0);
+  assert.equal(out.json.live_verification.live_probe_digests_present, 0);
+  assert.equal(out.json.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(out.json.historical_snapshot.total_ac_gates, 16);
+  assert.equal(out.json.historical_snapshot.total_labs, 25);
 
   // Filtro por gate=AC-06
   const gateRes = createMockRes();
@@ -1151,7 +1174,7 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   assert.equal(gateOut.json.filteredGates.length, 1);
   assert.equal(gateOut.json.filteredGates[0].ac_id, "AC-06");
 
-  // Filtro por status=PASS
+  // Filtro por status=PASS (fora do TTL não pode retornar portões PASS)
   const statusRes = createMockRes();
   await handler(
     createMockReq({
@@ -1164,7 +1187,7 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   const statusOut = statusRes._dump();
   assert.equal(statusOut.statusCode, 200);
   assert.equal(statusOut.json.filters.status, "PASS");
-  assert.equal(statusOut.json.filteredGates.length, 16);
+  assert.equal(statusOut.json.filteredGates.length, expectedPassedGates);
   assert.ok(statusOut.json.filteredGates.every((g) => g.verdict === "PASS"));
 
   // Filtro inválido (fail-closed -> HTTP 400)
@@ -1296,8 +1319,8 @@ test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_s
   );
   assert.equal(
     freshView.data.telemetry.jcs_sha256,
-    "sha256:8e417ead794811a3aba18ac61eac49fdee436da8542c618cff4badf35b2a0ddd",
-    "Fresh telemetry jcs_sha256 must match canonical RFC 8785 JCS golden vector",
+    "sha256:6fedc9fa0e5e137fe5643707290de970288d44c0b4b9cb960fb43a5af62b3d31",
+    "Fresh telemetry jcs_sha256 must match canonical RFC 8785 JCS golden vector with null digests",
   );
   assert.notEqual(
     freshView.data.telemetry.jcs_sha256,
@@ -1521,9 +1544,18 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   );
   assert.equal(
     fresh.data.telemetry.jcs_sha256,
-    "sha256:8e417ead794811a3aba18ac61eac49fdee436da8542c618cff4badf35b2a0ddd",
-    "Fresh telemetry jcs_sha256 must match arkhe-ui RFC 8785 JCS canonical digest",
+    "sha256:6fedc9fa0e5e137fe5643707290de970288d44c0b4b9cb960fb43a5af62b3d31",
+    "Fresh telemetry jcs_sha256 must match canonical RFC 8785 JCS digest with null digests",
   );
+  assert.equal(fresh.data.live_verification.status, "VERIFIED");
+  assert.equal(fresh.data.live_verification.within_ttl, true);
+  assert.equal(fresh.data.live_verification.passed_ac_gates, 16);
+  assert.equal(fresh.data.live_verification.verified_labs, 25);
+  assert.equal(fresh.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(fresh.data.historical_snapshot.freshness, "WITHIN_TTL");
+  assert.ok(fresh.data.telemetry.ac_gates.every((g) => g.evidence_digest === null));
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.probe_digest === null));
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.epistemic_claim === "VERIFIED"));
 
   // Expired window: 21 hours after 2026-12-28T00:00:00.000Z (> max_age_seconds=900)
   const expired = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-28T21:00:00.000Z") });
@@ -1531,6 +1563,24 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   assert.equal(expired.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
   assert.equal(expired.data.epistemicTauLabelPtBr, "HIPÓTESE");
   assert.equal(expired.data.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(expired.data.live_verification.status, "UNKNOWN");
+  assert.equal(expired.data.live_verification.within_ttl, false);
+  assert.equal(expired.data.live_verification.passed_ac_gates, 0);
+  assert.equal(expired.data.live_verification.verified_labs, 0);
+  assert.equal(expired.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(expired.data.historical_snapshot.freshness, "EXPIRED");
+  assert.equal(expired.data.summary.passed_ac_gates, 0);
+  assert.equal(expired.data.summary.verified_labs, 0);
+  assert.ok(
+    expired.data.telemetry.ac_gates.every((g) => g.evidence_digest === null && g.verdict !== "PASS"),
+    "Expired telemetry ac_gates must have null evidence_digest and never emit PASS verdict",
+  );
+  assert.ok(
+    expired.data.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "EXPIRED" && l.verdict !== "PASS",
+    ),
+    "Expired telemetry labs must downgrade epistemic_claim to EXPIRED, verdict != PASS, and probe_digest to null",
+  );
   assert.equal(
     expired.data.telemetry.jcs_sha256,
     refJcsSha256(expired.data.telemetry),
@@ -1547,15 +1597,41 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   assert.equal(futureClock.ok, true);
   assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_INVALID");
   assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(futureClock.data.live_verification.status, "UNKNOWN");
+  assert.equal(futureClock.data.live_verification.passed_ac_gates, 0);
+  assert.equal(futureClock.data.live_verification.verified_labs, 0);
+  assert.equal(futureClock.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(futureClock.data.historical_snapshot.freshness, "INVALID");
+  assert.ok(
+    futureClock.data.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "HYPOTHESIS" && l.verdict !== "PASS",
+    ),
+    "Invalid telemetry labs must downgrade epistemic_claim to HYPOTHESIS, verdict != PASS, and probe_digest to null",
+  );
   assert.equal(futureClock.data.telemetry.jcs_sha256, refJcsSha256(futureClock.data.telemetry));
 
   // Pure mapping check
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("VERIFIED"), "CONFIRMADO");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_EXPIRED"), "HIPÓTESE");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_INVALID"), "HIPÓTESE");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("EXPIRED"), "HIPÓTESE");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("HYPOTHESIS"), "HIPÓTESE");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_MISSING"), "NÃO ENCONTRADO");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("IMPLEMENTED"), "DERIVADO");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("DECLARED"), "REPORTADO");
+
+  // Source-level guardrail: lib/ecosystem.js must not compute synthetic sha256Hex over USF template strings
+  const ecosystemSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "ecosystem.js"), "utf8");
+  assert.doesNotMatch(
+    ecosystemSource,
+    /evidence_digest:\s*`sha256:\$\{sha256Hex/,
+    "lib/ecosystem.js must not synthesize evidence_digest via sha256Hex over template strings",
+  );
+  assert.doesNotMatch(
+    ecosystemSource,
+    /probe_digest:\s*`sha256:\$\{sha256Hex/,
+    "lib/ecosystem.js must not synthesize probe_digest via sha256Hex over template strings",
+  );
 });
 
 test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without synthetic VERIFIED placeholders", async () => {
@@ -1640,6 +1716,88 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
     /NÃO ENCONTRADO/,
     "UsfPanel.tsx must map missing status to canonical pt-BR NÃO ENCONTRADO",
   );
+});
+
+test("GET /api/usf separa live_verification de historical_snapshot, remove digests sintéticos e garante coerência entre telemetry.status e labs[*].epistemic_claim", async () => {
+  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+  const { USF_P7_SNAPSHOT, degradeUsfSnapshotToHold } = await import("../src/data/snapshot.ts");
+  const usfPanelSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
+  const maxAgeMs = USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds * 1000;
+
+  // 1. Dentro do TTL: live_verification VERIFIED, digests continuam null (sem hashes sintéticos)
+  const fresh = buildUsfView({ nowMs: measuredAtMs });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.data.telemetry.status, "VERIFIED");
+  assert.equal(fresh.data.live_verification.status, "VERIFIED");
+  assert.equal(fresh.data.live_verification.within_ttl, true);
+  assert.equal(fresh.data.live_verification.passed_ac_gates, 16);
+  assert.equal(fresh.data.live_verification.verified_labs, 25);
+  assert.equal(fresh.data.live_verification.live_evidence_digests_present, 0);
+  assert.equal(fresh.data.live_verification.live_probe_digests_present, 0);
+  assert.equal(fresh.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(fresh.data.historical_snapshot.freshness, "WITHIN_TTL");
+  assert.ok(fresh.data.telemetry.ac_gates.every((g) => g.evidence_digest === null));
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.probe_digest === null));
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.epistemic_claim === "VERIFIED"));
+
+  // 2. Expirado fora do TTL: live_verification zerado/UNKNOWN, historical_snapshot LOCAL_BUILD/EXPIRED, labs[*].epistemic_claim=EXPIRED
+  const expired = buildUsfView({ nowMs: measuredAtMs + maxAgeMs + 60_000 });
+  assert.equal(expired.ok, true);
+  assert.equal(expired.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(expired.data.live_verification.status, "UNKNOWN");
+  assert.equal(expired.data.live_verification.within_ttl, false);
+  assert.equal(expired.data.live_verification.passed_ac_gates, 0);
+  assert.equal(expired.data.live_verification.verified_labs, 0);
+  assert.equal(expired.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(expired.data.historical_snapshot.freshness, "EXPIRED");
+  assert.equal(expired.data.historical_snapshot.snapshot_passed_ac_gates, 16);
+  assert.equal(expired.data.historical_snapshot.snapshot_implemented_labs, 25);
+  assert.ok(
+    expired.data.telemetry.ac_gates.every((g) => g.evidence_digest === null && g.verdict !== "PASS"),
+    "Portões expirados não podem emitir evidence_digest sintético nem veredito PASS",
+  );
+  assert.ok(
+    expired.data.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "EXPIRED" && l.verdict !== "PASS",
+    ),
+    "Laboratórios expirados devem rebaixar epistemic_claim para EXPIRED e não emitir PASS",
+  );
+
+  // 3. Snapshot local e degradação HOLD: sem digests sintéticos, sem VERIFIED/PASS
+  assert.equal(USF_P7_SNAPSHOT.live_verification.status, "UNKNOWN");
+  assert.equal(USF_P7_SNAPSHOT.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(USF_P7_SNAPSHOT.historical_snapshot.freshness, "EXPIRED");
+  assert.ok(USF_P7_SNAPSHOT.telemetry.ac_gates.every((g) => g.evidence_digest === null && g.verdict !== "PASS"));
+  assert.ok(
+    USF_P7_SNAPSHOT.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "EXPIRED" && l.verdict !== "PASS",
+    ),
+  );
+  assert.equal(
+    USF_P7_SNAPSHOT.telemetry.jcs_sha256,
+    independentJcsSha256(USF_P7_SNAPSHOT.telemetry),
+    "USF_P7_SNAPSHOT.telemetry.jcs_sha256 must match real RFC 8785 JCS SHA-256",
+  );
+
+  const degradedFromFresh = degradeUsfSnapshotToHold(fresh.data);
+  assert.equal(degradedFromFresh.live_verification.status, "UNKNOWN");
+  assert.equal(degradedFromFresh.live_verification.passed_ac_gates, 0);
+  assert.equal(degradedFromFresh.live_verification.verified_labs, 0);
+  assert.ok(degradedFromFresh.telemetry.ac_gates.every((g) => g.verdict !== "PASS" && g.evidence_digest === null));
+  assert.ok(
+    degradedFromFresh.telemetry.labs.every(
+      (l) => l.epistemic_claim === "HYPOTHESIS" && l.verdict !== "PASS" && l.probe_digest === null,
+    ),
+  );
+
+  // 4. UsfPanel.tsx condiciona selos PASS/badge-ok a isWithinTtl
+  assert.match(usfPanelSource, /const\s+isWithinTtl\s*=/);
+  assert.match(usfPanelSource, /const\s+showOkBadge\s*=\s*isWithinTtl\s*&&\s*effectiveVerdict\s*===\s*"PASS"/);
 });
 
 test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
