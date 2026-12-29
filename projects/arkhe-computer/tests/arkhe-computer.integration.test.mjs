@@ -2204,6 +2204,13 @@ test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and 
     assert.equal(meta.robots, "index, follow", `Route ${route} must be indexable`);
   }
 
+  // /index.html (servidores estáticos / LHCI staticDistDir) deve canonicalizar para a rota raiz "/"
+  assert.deepEqual(
+    resolveRouteSeoMetadata("/index.html"),
+    ROUTE_SEO_METADATA["/"],
+    "/index.html must resolve to root route SEO metadata instead of 404 noindex",
+  );
+
   // Rota desconhecida (404) deve aplicar noindex, nofollow e não emitir canonical enganoso
   const notFoundMeta = resolveRouteSeoMetadata("/rota-inexistente-404");
   assert.deepEqual(notFoundMeta, NOT_FOUND_SEO_METADATA);

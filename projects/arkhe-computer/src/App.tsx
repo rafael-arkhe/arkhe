@@ -119,7 +119,7 @@ export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
 }
 
 function normalizePath(pathname: string): string {
-  if (!pathname || pathname === "/") return "/";
+  if (!pathname || pathname === "/" || pathname === "/index.html") return "/";
   return pathname.replace(/\/+$/, "") || "/";
 }
 
