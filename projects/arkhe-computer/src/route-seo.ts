@@ -119,8 +119,8 @@ export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   title: "Página não encontrada | Arkhe Computer",
   description:
     "A rota solicitada não faz parte do portal verificável arkhe.computer. Retorne à página inicial para explorar os repositórios e APIs.",
-  canonical: `${SITE_ORIGIN}/`,
-  robots: "index, follow",
+  canonical: null,
+  robots: "noindex, nofollow",
   changefreq: "monthly",
   priority: "0.1",
 };
@@ -165,7 +165,8 @@ function replaceRequiredTag(
 export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): string {
   const safeTitle = escapeHtml(seo.title);
   const safeDescription = escapeHtml(seo.description);
-  const safeCanonical = escapeHtml(seo.canonical ?? "");
+  const safeRobots = escapeHtml(seo.robots);
+  const safeCanonical = seo.canonical ? escapeHtml(seo.canonical) : null;
 
   let output = templateHtml;
 
@@ -181,12 +182,37 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta name="description" content="${safeDescription}" />`,
     'meta[name="description"]',
   );
-  output = replaceRequiredTag(
-    output,
-    /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i,
-    `<link rel="canonical" href="${safeCanonical}" />`,
-    'link[rel="canonical"]',
-  );
+
+  const robotsPattern = /<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i;
+  if (robotsPattern.test(output)) {
+    output = output.replace(robotsPattern, () => `<meta name="robots" content="${safeRobots}" />`);
+  } else {
+    output = output.replace(
+      /<meta\b[^>]*\bname=["']description["'][^>]*\/?>/i,
+      (match) => `${match}\n    <meta name="robots" content="${safeRobots}" />`,
+    );
+  }
+
+  const canonicalPattern = /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i;
+  const ogUrlPattern = /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i;
+  if (safeCanonical) {
+    output = replaceRequiredTag(
+      output,
+      canonicalPattern,
+      `<link rel="canonical" href="${safeCanonical}" />`,
+      'link[rel="canonical"]',
+    );
+    output = replaceRequiredTag(
+      output,
+      ogUrlPattern,
+      `<meta property="og:url" content="${safeCanonical}" />`,
+      'meta[property="og:url"]',
+    );
+  } else {
+    output = output.replace(/\n?[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i, "");
+    output = output.replace(/\n?[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i, "");
+  }
+
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\/?>/i,
@@ -198,12 +224,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     /<meta\b[^>]*\bproperty=["']og:description["'][^>]*\/?>/i,
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
-  );
-  output = replaceRequiredTag(
-    output,
-    /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i,
-    `<meta property="og:url" content="${safeCanonical}" />`,
-    'meta[property="og:url"]',
   );
   output = replaceRequiredTag(
     output,
@@ -227,15 +247,19 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     );
   }
   const parsedJsonLd = JSON.parse(jsonLdMatch[2]) as Record<string, unknown>;
-  const updatedJsonLd = {
+  const updatedJsonLd: Record<string, unknown> = {
     ...parsedJsonLd,
     "@context": "https://schema.org",
     "@type": seo.path === "/" ? "WebSite" : "WebPage",
     name: seo.path === "/" ? "Arkhe Computer" : seo.title,
-    url: seo.canonical,
     inLanguage: "pt-BR",
     description: seo.description,
   };
+  if (seo.canonical) {
+    updatedJsonLd.url = seo.canonical;
+  } else {
+    delete updatedJsonLd.url;
+  }
   const serializedJsonLd = JSON.stringify(updatedJsonLd, null, 2).replace(/</g, "\\u003c");
   output = output.replace(
     jsonLdPattern,
@@ -253,23 +277,49 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
 
   document.title = seo.title;
 
-  const setMetaContent = (selector: string, content: string) => {
-    const element = document.querySelector<HTMLMetaElement>(selector);
+  const upsertMetaContent = (
+    selector: string,
+    attrName: "name" | "property",
+    attrValue: string,
+    content: string,
+  ) => {
+    let element = document.querySelector<HTMLMetaElement>(selector);
+    if (!element && document.head) {
+      element = document.createElement("meta");
+      element.setAttribute(attrName, attrValue);
+      document.head.appendChild(element);
+    }
     if (element) {
       element.setAttribute("content", content);
     }
   };
 
-  setMetaContent('meta[name="description"]', seo.description);
-  setMetaContent('meta[property="og:title"]', seo.title);
-  setMetaContent('meta[property="og:description"]', seo.description);
-  setMetaContent('meta[property="og:url"]', seo.canonical ?? "");
-  setMetaContent('meta[name="twitter:title"]', seo.title);
-  setMetaContent('meta[name="twitter:description"]', seo.description);
+  upsertMetaContent('meta[name="description"]', "name", "description", seo.description);
+  upsertMetaContent('meta[name="robots"]', "name", "robots", seo.robots);
+  upsertMetaContent('meta[property="og:title"]', "property", "og:title", seo.title);
+  upsertMetaContent('meta[property="og:description"]', "property", "og:description", seo.description);
+  upsertMetaContent('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
+  upsertMetaContent('meta[name="twitter:description"]', "name", "twitter:description", seo.description);
+
+  const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+  if (seo.canonical) {
+    upsertMetaContent('meta[property="og:url"]', "property", "og:url", seo.canonical);
+  } else if (ogUrlMeta) {
+    ogUrlMeta.remove();
+  }
 
   const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (canonicalLink) {
-    canonicalLink.setAttribute("href", seo.canonical ?? "");
+  if (seo.canonical) {
+    if (canonicalLink) {
+      canonicalLink.setAttribute("href", seo.canonical);
+    } else if (document.head) {
+      const link = document.createElement("link");
+      link.setAttribute("rel", "canonical");
+      link.setAttribute("href", seo.canonical);
+      document.head.appendChild(link);
+    }
+  } else if (canonicalLink) {
+    canonicalLink.remove();
   }
 
   return seo;

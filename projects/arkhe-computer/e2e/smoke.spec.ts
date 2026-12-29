@@ -169,7 +169,26 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       }),
     ).toBeVisible();
 
-    // 5. Garante 0 violações de CSP, 0 erros de console/página e 0 requisições externas
+    // 5. Rota 404 aplica noindex, nofollow e omite canonical; retorno para / restaura index, follow e canonical
+    await page.goto("/rota-inexistente-404", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Página não encontrada",
+      }),
+    ).toBeVisible();
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
+    await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Voltar para o início" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "index, follow");
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      "href",
+      "https://arkhe.computer/",
+    );
+
+    // 6. Garante 0 violações de CSP, 0 erros de console/página e 0 requisições externas
     const cspViolations = await page.evaluate(
       () => (window as InstrumentedWindow).__arkheComputerCspViolations ?? [],
     );
