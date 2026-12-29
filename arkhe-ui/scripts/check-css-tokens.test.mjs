@@ -668,6 +668,36 @@ describe('check-css-tokens static validation', () => {
         'utf8',
       );
       writeFileSync(
+        path.join(goodDir, 'src', 'styles.css'),
+        [
+          ':root {',
+          '  --type-floor: 13px;',
+          '  --space-unit: 8px;',
+          '  --shape-lock-max-radii: 3;',
+          '  --radius-sm: 4px;',
+          '  --radius-md: 8px;',
+          '  --radius-lg: 12px;',
+          '  --motion-duration-instant: 90ms;',
+          '  --motion-duration-fast: 140ms;',
+          '  --motion-duration-base: 180ms;',
+          '  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);',
+          '  --motion-ease-tactile: cubic-bezier(0.25, 1, 0.5, 1);',
+          '  --motion-press-scale: 0.985;',
+          '  --elevation-flat: none;',
+          '  --elevation-surface: 0 1px 2px var(--arkhe-border);',
+          '  --elevation-raised: 0 4px 12px var(--arkhe-border);',
+          '}',
+          '@media (prefers-reduced-motion: reduce) {',
+          '  :root {',
+          '    --motion-duration-instant: 0ms;',
+          '    --motion-duration-fast: 0ms;',
+          '    --motion-duration-base: 0ms;',
+          '  }',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
         path.join(goodDir, 'src', 'StatusPanel.tsx'),
         [
           'export function StatusPanel({ onRefresh }: { onRefresh: () => void }) {',

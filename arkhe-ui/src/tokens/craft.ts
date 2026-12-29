@@ -1130,6 +1130,325 @@ function hasOvershootBezier(source: string): boolean {
   return false;
 }
 
+function collectSlopI29Violations(files: readonly SlopSourceFile[]): SlopViolation[] {
+  const found: SlopViolation[] = [];
+  const pseudoOsChromeRe =
+    /\b(?:macos-window|mac-window|traffic-lights|desktop-cosplay|fake-os-window|os-desktop-shell|MacOSWindow|TrafficLights)\b/;
+  const realDesktopRuntimeRe = /@tauri-apps\/|__TAURI__|\belectron\b/i;
+  const particleContextRe = /\b(?:particle|particles|tsparticles|starfield|confetti|sparkle)\b/i;
+
+  for (const file of files) {
+    const clean = stripComments(file.content);
+    const lower = clean.toLowerCase();
+
+    const hasTrafficLightHexTrio = SLOP_DESIGN_SPEC_CONTRACT.macOsTrafficLightHexTrios.some(
+      (trio) => trio.every((hex) => lower.includes(hex)),
+    );
+    if (hasTrafficLightHexTrio) {
+      found.push(
+        makeViolation(
+          'SLOP-I29',
+          'Cosplay de window chrome macOS detectado (trio de cores traffic lights #ff5f56/#ffbd2e/#27c93f).',
+          file.path,
+          'macos-traffic-lights',
+        ),
+      );
+    }
+
+    const pseudoChromeMatch = clean.match(pseudoOsChromeRe);
+    if (pseudoChromeMatch && !realDesktopRuntimeRe.test(clean)) {
+      found.push(
+        makeViolation(
+          'SLOP-I29',
+          `Classe/componente de pseudo-OS window chrome sem runtime desktop real: ${pseudoChromeMatch[0]}`,
+          file.path,
+          pseudoChromeMatch[0],
+        ),
+      );
+    }
+
+    let particleViolationAdded = false;
+    for (const match of clean.matchAll(
+      /\b(?:particleCount|particlesCount|numParticles|particle_count)\s*[:=]\s*\{?\s*(\d+)/gi,
+    )) {
+      const count = Number(match[1]);
+      if (count > SLOP_DESIGN_SPEC_CONTRACT.maxDecorativeParticles) {
+        found.push(
+          makeViolation(
+            'SLOP-I29',
+            `Excesso de partículas decorativas (${count} > ${SLOP_DESIGN_SPEC_CONTRACT.maxDecorativeParticles}).`,
+            file.path,
+            `particles=${count}`,
+          ),
+        );
+        particleViolationAdded = true;
+        break;
+      }
+    }
+
+    if (!particleViolationAdded && particleContextRe.test(clean)) {
+      for (const match of clean.matchAll(
+        /(?:Array\.from\(\s*\{\s*length\s*:\s*(\d+)\s*\}|new\s+Array\(\s*(\d+)\s*\))/g,
+      )) {
+        const count = Number(match[1] ?? match[2]);
+        if (count > SLOP_DESIGN_SPEC_CONTRACT.maxDecorativeParticles) {
+          found.push(
+            makeViolation(
+              'SLOP-I29',
+              `Excesso de partículas geradas na primeira dobra (${count} > ${SLOP_DESIGN_SPEC_CONTRACT.maxDecorativeParticles}).`,
+              file.path,
+              `particles=${count}`,
+            ),
+          );
+          break;
+        }
+      }
+    }
+
+    const canvasMatches = clean.match(/<canvas\b/gi);
+    if (
+      canvasMatches &&
+      canvasMatches.length > SLOP_DESIGN_SPEC_CONTRACT.maxAboveFoldDecorativeCanvases &&
+      (particleContextRe.test(clean) || /\b(?:blur-3xl|glow|ornamental|hero)\b/i.test(clean))
+    ) {
+      found.push(
+        makeViolation(
+          'SLOP-I29',
+          `Múltiplos elementos <canvas> decorativos acima da dobra (${canvasMatches.length} > ${SLOP_DESIGN_SPEC_CONTRACT.maxAboveFoldDecorativeCanvases}).`,
+          file.path,
+          `canvas=${canvasMatches.length}`,
+        ),
+      );
+    }
+  }
+
+  return found;
+}
+
+function collectSlopI30Violations(proseMetrics?: SlopProseMetrics): SlopViolation[] {
+  if (!proseMetrics || proseMetrics.readmeLoc <= 0) {
+    return [];
+  }
+  const { readmeLoc, executableCodeLoc, testLoc } = proseMetrics;
+  if (executableCodeLoc <= 0) {
+    return [
+      makeViolation(
+        'SLOP-I30',
+        `README inflado (${readmeLoc} LOC) sem código fonte executável correspondente.`,
+        'README.md',
+        `readme=${readmeLoc},code=0`,
+      ),
+    ];
+  }
+  const ratio = readmeLoc / executableCodeLoc;
+  if (ratio > SLOP_DESIGN_SPEC_CONTRACT.maxProseToCodeRatio && testLoc < readmeLoc) {
+    return [
+      makeViolation(
+        'SLOP-I30',
+        `README (${readmeLoc} LOC) excede código executável (${executableCodeLoc} LOC) sem cobertura de testes correspondente (${testLoc} LOC).`,
+        'README.md',
+        `readme=${readmeLoc},code=${executableCodeLoc},tests=${testLoc}`,
+      ),
+    ];
+  }
+  return [];
+}
+
+function collectSlopI31Violations(
+  tsxFiles: readonly SlopSourceFile[],
+  moduleSurfaceAudits?: readonly SlopModuleSurfaceAudit[],
+): SlopViolation[] {
+  const found: SlopViolation[] = [];
+
+  if (moduleSurfaceAudits) {
+    for (const entry of moduleSurfaceAudits) {
+      if (!entry.isEntryPoint && !entry.hasRealConsumer && !entry.hasExecutableTest) {
+        found.push(
+          makeViolation(
+            'SLOP-I31',
+            `Superfície de fachada sem consumidor real nem teste executável: ${entry.path}`,
+            entry.path,
+            'unconsumed-untested-module',
+          ),
+        );
+      }
+    }
+  }
+
+  const realBackendHandlerRe =
+    /\b(?:fetch\s*\(|invoke\s*\(|apiClient|onSelectModel|onSubmit|sendMessage|request\s*\()/;
+
+  for (const file of tsxFiles) {
+    const clean = stripComments(file.content);
+
+    // 1. Listas/dropdowns estáticos inflados de modelos/provedores (> 15) sem handler real
+    const optionMatches = clean.match(/<option\b/gi);
+    const hasModelContext = /\b(?:model|modelo|provider|provedor|llm)\b/i.test(clean);
+    const hasNoopChange = /\bonChange=\{\s*\(\s*\)\s*=>\s*\{\s*\}\s*\}/.test(clean);
+    if (
+      optionMatches &&
+      optionMatches.length > SLOP_DESIGN_SPEC_CONTRACT.maxStaticModelProviderItems &&
+      hasModelContext &&
+      (hasNoopChange || !realBackendHandlerRe.test(clean))
+    ) {
+      found.push(
+        makeViolation(
+          'SLOP-I31',
+          `Lista estática inflada de modelos/provedores (${optionMatches.length} > ${SLOP_DESIGN_SPEC_CONTRACT.maxStaticModelProviderItems}) sem handler/backend real.`,
+          file.path,
+          `options=${optionMatches.length}`,
+        ),
+      );
+    }
+
+    for (const match of clean.matchAll(
+      /\b(?:MODELS|PROVIDERS|LLM_MODELS|AI_MODELS|SUPPORTED_MODELS)\s*=\s*\[([\s\S]*?)\]/g,
+    )) {
+      const items = match[1].split(',').filter((part) => part.trim().length > 0);
+      if (
+        items.length > SLOP_DESIGN_SPEC_CONTRACT.maxStaticModelProviderItems &&
+        !realBackendHandlerRe.test(clean)
+      ) {
+        found.push(
+          makeViolation(
+            'SLOP-I31',
+            `Catálogo estático inflado de modelos/provedores (${items.length} > ${SLOP_DESIGN_SPEC_CONTRACT.maxStaticModelProviderItems}) sem integração real.`,
+            file.path,
+            `catalog=${items.length}`,
+          ),
+        );
+        break;
+      }
+    }
+
+    // 2. Scaffold Three.js de jogo sem progressão de fase/estado
+    const importsThree =
+      /from\s+["'](?:three|@react-three\/fiber)["']/.test(clean) || /\bTHREE\.Scene\b/.test(clean);
+    const isGameContext = /\b(?:game|jogo|level|fase|stage|score)\b/i.test(clean);
+    const hasProgressionState =
+      /\b(?:nextLevel|setLevel|levelIndex|levels\.length|currentLevel|stageIndex|phaseTransition)\b/.test(
+        clean,
+      );
+    if (importsThree && isGameContext && !hasProgressionState) {
+      found.push(
+        makeViolation(
+          'SLOP-I31',
+          'Scaffold de jogo Three.js sem estado de progressão de fases/níveis.',
+          file.path,
+          'threejs-single-scene-scaffold',
+        ),
+      );
+    }
+
+    // 3. Wrapper multi-agente em lista de tarefas sem orquestração real
+    const isTodoContext = /\b(?:todo|todos|tarefa|tarefas|taskList|task-list)\b/i.test(clean);
+    const hasRealOrchestration =
+      /\b(?:executeStep|runPipeline|verifyTransition|toolCall|orchestrate|dispatchTask)\b/.test(
+        clean,
+      );
+    if (isTodoContext && !hasRealOrchestration) {
+      const agentsArrayMatch = clean.match(/\bAGENTS\s*=\s*\[([\s\S]*?)\]/);
+      const agentsCount = agentsArrayMatch
+        ? agentsArrayMatch[1].split(',').filter((part) => part.trim().length > 0).length
+        : 0;
+      const numericAgentsMatch = clean.match(/\b([5-9]|\d{2,})\s+(?:agents|agentes)\b/i);
+      if (
+        agentsCount > SLOP_DESIGN_SPEC_CONTRACT.maxUnbackedAgentCount ||
+        numericAgentsMatch !== null
+      ) {
+        found.push(
+          makeViolation(
+            'SLOP-I31',
+            'Scaffold multi-agente acoplado a lista de tarefas sem orquestração/verificação real.',
+            file.path,
+            `agents=${agentsCount || numericAgentsMatch?.[1] || 'many'}`,
+          ),
+        );
+      }
+    }
+
+    // 4. Leitor de artigos científicos PDF-only sem parsing/extração/estado
+    const isPaperReaderContext = /\b(?:paper|artigo|arxiv|scholar|cient[íi]fico)\b/i.test(clean);
+    const hasPdfUpload = /<input\b[^>]*type=["']file["'][^>]*accept=["'][^"']*\.pdf/i.test(clean);
+    const hasPdfAnalysisLogic =
+      /\b(?:pdfjs|extractText|parsePdf|citations|summarize|analyzeDocument|fetch\s*\()\b/i.test(
+        clean,
+      );
+    if (isPaperReaderContext && hasPdfUpload && !hasPdfAnalysisLogic) {
+      found.push(
+        makeViolation(
+          'SLOP-I31',
+          'Leitor de artigos científicos limitado a upload de PDF sem parsing, extração ou estado de análise.',
+          file.path,
+          'pdf-only-wrapper',
+        ),
+      );
+    }
+  }
+
+  return found;
+}
+
+function collectSlopI32Violations(files: readonly SlopSourceFile[]): SlopViolation[] {
+  const found: SlopViolation[] = [];
+  const evidenceRe =
+    /https?:\/\/|sha256:|benchmarks\/|\.json\b|\.csv\b|audit_report|repro|evid[êe]ncia reproduz[íi]vel/i;
+  const backtestReturnRe =
+    /\b\d{3,}(?:[.,]\d+)?%\s*(?:apy|apr|roi|return|retorno|anualizado|annualized|backtest|yield|profit|lucro)\b|\b(?:backtest|apy|apr|retorno\s+anualizado|annualized\s+return)[^.\n]{0,45}\b\d{3,}(?:[.,]\d+)?%/i;
+  const unverifiedSloganRe =
+    /\b(?:beats\s+tailwind|supera\s+o\s+tailwind|faster\s+than\s+tailwind|tailwind\s+killer|replaces\s+your\s+os|substitui\s+o\s+sistema\s+operacional|substitui\s+seu\s+so|replaces\s+(?:macos|windows)|os\s+replacement)\b/i;
+  const unverifiedSpeedMultiplierRe = /\b\d{2,}x\s+(?:faster|mais\s+r[áa]pido)\b/i;
+
+  for (const file of files) {
+    const clean = file.path.endsWith('.md') ? file.content : stripComments(file.content);
+    const lines = clean.split(/\r?\n/);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!line.trim()) continue;
+      const hasEvidence = evidenceRe.test(line);
+
+      const backtestMatch = line.match(backtestReturnRe);
+      if (backtestMatch && !hasEvidence) {
+        found.push(
+          makeViolation(
+            'SLOP-I32',
+            `Alegação numérica de retorno/backtest sem artefato reproduzível: "${backtestMatch[0]}"`,
+            file.path,
+            backtestMatch[0],
+          ),
+        );
+      }
+
+      const sloganMatch = line.match(unverifiedSloganRe);
+      if (sloganMatch && !hasEvidence) {
+        found.push(
+          makeViolation(
+            'SLOP-I32',
+            `Slogan de superioridade ou substituição de SO sem evidência reproduzível: "${sloganMatch[0]}"`,
+            file.path,
+            sloganMatch[0],
+          ),
+        );
+      }
+
+      const speedMatch = line.match(unverifiedSpeedMultiplierRe);
+      if (speedMatch && !hasEvidence) {
+        found.push(
+          makeViolation(
+            'SLOP-I32',
+            `Alegação de ganho de performance (${speedMatch[0]}) sem link ou artefato reproduzível de benchmark.`,
+            file.path,
+            speedMatch[0],
+          ),
+        );
+      }
+    }
+  }
+
+  return found;
+}
+
 /**
  * Avaliador determinístico e fail-closed dos 7 gates (`SLOP-G0`..`SLOP-G6`)
  * e das 28 invariantes (`SLOP-I1`..`SLOP-I28`) da especificação anti-slop.
@@ -1769,6 +2088,14 @@ export function evaluateSlopGates(input: SlopAuditInput): SlopAuditEvaluation {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // D9 — Anti-padrões de AI Slop 2026 (SLOP-I29..I32) -> SLOP-G7
+  // -------------------------------------------------------------------------
+  violations.push(...collectSlopI29Violations(allSourceFiles));
+  violations.push(...collectSlopI30Violations(input.proseMetrics));
+  violations.push(...collectSlopI31Violations(input.tsxFiles, input.moduleSurfaceAudits));
+  violations.push(...collectSlopI32Violations([...(input.docFiles ?? []), ...input.tsxFiles]));
+
   const threshold = input.tellScoreThreshold ?? SLOP_DESIGN_SPEC_CONTRACT.defaultTellScoreThreshold;
   const formulaWeights: Record<string, number> = {};
   const formulaTerms: string[] = [];
@@ -1968,16 +2295,28 @@ export function measureSlopBaselineCounters(input: SlopAuditInput): SlopBaseline
     }
   }
 
+  const allSourceFiles: readonly SlopSourceFile[] = [...input.cssFiles, ...input.tsxFiles];
+  const decorativeCosplayCount = collectSlopI29Violations(allSourceFiles).length;
+  const proseBloatCount = collectSlopI30Violations(input.proseMetrics).length;
+  const facadeSurfacesCount = collectSlopI31Violations(
+    input.tsxFiles,
+    input.moduleSurfaceAudits,
+  ).length;
+  const unverifiedClaimsCount = collectSlopI32Violations([
+    ...(input.docFiles ?? []),
+    ...input.tsxFiles,
+  ]).length;
+
   return {
     hardcoded,
     distinct_uncontracted_hex: uncontractedHexes.size,
     micro_text: microText,
     off_scale_spacing: offScaleSpacing,
     radius_scales_max: radiusScalesMax,
-    decorative_cosplay: 0,
-    prose_bloat: 0,
-    facade_surfaces: 0,
-    unverified_claims: 0,
+    decorative_cosplay: decorativeCosplayCount,
+    prose_bloat: proseBloatCount,
+    facade_surfaces: facadeSurfacesCount,
+    unverified_claims: unverifiedClaimsCount,
   };
 }
 
