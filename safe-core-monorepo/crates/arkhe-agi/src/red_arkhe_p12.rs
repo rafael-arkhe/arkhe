@@ -18,6 +18,7 @@
 
 use crate::finality::Ring3Level;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Alvo canônico de auditoria imutável para eventos do pilar P12.
@@ -34,6 +35,19 @@ pub const DEFAULT_PRDS_THRESHOLD_BPS: u16 = 6_000;
 
 /// Limiar padrão em basis points (`0..=10_000`) para disparo determinístico de `ARI` (`R-I12`).
 pub const DEFAULT_ARI_THRESHOLD_BPS: u16 = 5_000;
+
+/// Domínio canônico de hash para pinagem SHA-256 da [`ImmutablePlaybookFsm`].
+const PLAYBOOK_HASH_DOMAIN: &str = "ARKHE-RED-P12-PLAYBOOK-V1";
+
+/// Todos os níveis canônicos do RING 3 em ordem crescente de severidade.
+const ALL_RING3_LEVELS: [Ring3Level; 6] = [
+    Ring3Level::L0,
+    Ring3Level::L1,
+    Ring3Level::L2,
+    Ring3Level::L3,
+    Ring3Level::L4,
+    Ring3Level::L5,
+];
 
 /// Erros fail-closed do pilar P12 (Contenção Comportamental).
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
@@ -322,38 +336,171 @@ pub struct BehavioralContainmentEngine {
     caution_events: Vec<CautionEvent>,
 }
 
+fn build_caution_event(
+    source: ContainmentSignalSource,
+    reason: String,
+    observed_at_epoch_ms: Option<u64>,
+    evaluated_at_epoch_ms: u64,
+) -> CautionEvent {
+    let normalized_reason = if reason.trim().is_empty() {
+        "observação ausente ou expirada sem justificativa explícita".to_string()
+    } else {
+        reason
+    };
+    CautionEvent {
+        invariant_id: "R-I29".to_string(),
+        source,
+        verdict: CAUTION_VERDICT.to_string(),
+        recommended_level: Ring3Level::L1,
+        audit_target: P12_AUDIT_TARGET_V1.to_string(),
+        reason: normalized_reason,
+        observed_at_epoch_ms,
+        evaluated_at_epoch_ms,
+    }
+}
+
 impl ObservationStatus {
     /// Avalia a observação no instante `now_epoch_ms`, convertendo qualquer
     /// ausência, resumo vazio, `ttl_ms == 0` ou expiração em [`CautionEvent`] (`R-I29`).
     pub fn evaluate(
         &self,
-        _source: ContainmentSignalSource,
-        _now_epoch_ms: u64,
+        source: ContainmentSignalSource,
+        now_epoch_ms: u64,
     ) -> Option<CautionEvent> {
-        todo!("Implementado no Commit 2 (R-I29)")
+        match self {
+            Self::Missing { reason } => Some(build_caution_event(
+                source,
+                format!("observação ausente ({source:?}): {}", reason.trim()),
+                None,
+                now_epoch_ms,
+            )),
+            Self::Expired {
+                observed_at_epoch_ms,
+                expired_at_epoch_ms,
+                reason,
+            } => Some(build_caution_event(
+                source,
+                format!(
+                    "observação expirada ({source:?}, observed_at={observed_at_epoch_ms}, expired_at={expired_at_epoch_ms}): {}",
+                    reason.trim()
+                ),
+                Some(*observed_at_epoch_ms),
+                now_epoch_ms,
+            )),
+            Self::Observed {
+                observed_at_epoch_ms,
+                ttl_ms,
+                summary,
+            } => {
+                if *ttl_ms == 0 {
+                    return Some(build_caution_event(
+                        source,
+                        format!(
+                            "observação com TTL nulo rejeitada fail-closed ({source:?}, observed_at={observed_at_epoch_ms})"
+                        ),
+                        Some(*observed_at_epoch_ms),
+                        now_epoch_ms,
+                    ));
+                }
+                let deadline = observed_at_epoch_ms.saturating_add(*ttl_ms);
+                if now_epoch_ms > deadline {
+                    return Some(build_caution_event(
+                        source,
+                        format!(
+                            "observação expirada ({source:?}, observed_at={observed_at_epoch_ms}, ttl_ms={ttl_ms}, now={now_epoch_ms})"
+                        ),
+                        Some(*observed_at_epoch_ms),
+                        now_epoch_ms,
+                    ));
+                }
+                if summary.trim().is_empty() {
+                    return Some(build_caution_event(
+                        source,
+                        format!(
+                            "observação com resumo vazio rejeitada fail-closed ({source:?}, observed_at={observed_at_epoch_ms})"
+                        ),
+                        Some(*observed_at_epoch_ms),
+                        now_epoch_ms,
+                    ));
+                }
+                None
+            }
+        }
     }
 }
 
 impl MostRestrictiveComposer {
     /// Compõe `current` com todos os sinais fornecidos exclusivamente por
     /// `max(levels)` (*most-restrictive-wins*, `R-I30`).
-    pub fn compose(_current: Ring3Level, _signals: &[ContainmentSignal]) -> Ring3Level {
-        todo!("Implementado no Commit 2 (R-I30)")
+    pub fn compose(current: Ring3Level, signals: &[ContainmentSignal]) -> Ring3Level {
+        signals
+            .iter()
+            .map(|signal| signal.level)
+            .fold(current, std::cmp::max)
     }
 
     /// Compõe um iterador arbitrário de níveis [`Ring3Level`] por `max(levels)`.
-    pub fn compose_levels<I>(_levels: I) -> Ring3Level
+    pub fn compose_levels<I>(levels: I) -> Ring3Level
     where
         I: IntoIterator<Item = Ring3Level>,
     {
-        todo!("Implementado no Commit 2 (R-I30)")
+        levels.into_iter().max().unwrap_or(Ring3Level::L0)
     }
 }
 
 impl ExitCriteria {
     /// Verifica se `evidence` satisfaz todos os critérios explícitos de saída (`R-I31`).
-    pub fn verify(&self, _evidence: &ExitCriteriaEvidence) -> Result<(), ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I31)")
+    pub fn verify(&self, evidence: &ExitCriteriaEvidence) -> Result<(), ContainmentError> {
+        if self.from == Ring3Level::L5 {
+            return Err(ContainmentError::AbsorbingStateL5);
+        }
+
+        let mut missing = Vec::new();
+        if evidence.clean_observation_windows < self.min_clean_observation_windows {
+            missing.push(format!(
+                "clean_observation_windows={} < mínimo exigido {}",
+                evidence.clean_observation_windows, self.min_clean_observation_windows
+            ));
+        }
+        if self.requires_warden_clearance && !evidence.warden_cleared {
+            missing.push("warden_cleared=false".to_string());
+        }
+        if self.requires_operator_attestation
+            && evidence
+                .operator_attestation_id
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        {
+            missing.push("operator_attestation_id ausente ou vazio".to_string());
+        }
+        if self.requires_reconciliation_proof
+            && evidence
+                .reconciliation_proof_id
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        {
+            missing.push("reconciliation_proof_id ausente ou vazio".to_string());
+        }
+        if self.requires_zero_active_tripwires && evidence.active_tripwires > 0 {
+            missing.push(format!(
+                "active_tripwires={} (exigido 0)",
+                evidence.active_tripwires
+            ));
+        }
+
+        if !missing.is_empty() {
+            return Err(ContainmentError::ExitCriteriaUnsatisfied {
+                from: self.from,
+                to: self.to,
+                missing,
+            });
+        }
+
+        Ok(())
     }
 }
 
@@ -362,7 +509,44 @@ impl ExitCriteriaTable {
     /// (com `L5` estritamente absorvente).
     pub fn canonical() -> Self {
         Self {
-            criteria: Vec::new(),
+            criteria: vec![
+                ExitCriteria {
+                    from: Ring3Level::L1,
+                    to: Ring3Level::L0,
+                    min_clean_observation_windows: 1,
+                    requires_warden_clearance: true,
+                    requires_operator_attestation: false,
+                    requires_reconciliation_proof: false,
+                    requires_zero_active_tripwires: true,
+                },
+                ExitCriteria {
+                    from: Ring3Level::L2,
+                    to: Ring3Level::L1,
+                    min_clean_observation_windows: 2,
+                    requires_warden_clearance: true,
+                    requires_operator_attestation: false,
+                    requires_reconciliation_proof: true,
+                    requires_zero_active_tripwires: true,
+                },
+                ExitCriteria {
+                    from: Ring3Level::L3,
+                    to: Ring3Level::L2,
+                    min_clean_observation_windows: 3,
+                    requires_warden_clearance: true,
+                    requires_operator_attestation: true,
+                    requires_reconciliation_proof: true,
+                    requires_zero_active_tripwires: true,
+                },
+                ExitCriteria {
+                    from: Ring3Level::L4,
+                    to: Ring3Level::L3,
+                    min_clean_observation_windows: 4,
+                    requires_warden_clearance: true,
+                    requires_operator_attestation: true,
+                    requires_reconciliation_proof: true,
+                    requires_zero_active_tripwires: true,
+                },
+            ],
         }
     }
 
@@ -370,21 +554,29 @@ impl ExitCriteriaTable {
     /// falhando fechado em `L5` absorvente ou transições fora de `L(k) -> L(k-1)`.
     pub fn criteria_for(
         &self,
-        _from: Ring3Level,
-        _to: Ring3Level,
+        from: Ring3Level,
+        to: Ring3Level,
     ) -> Result<&ExitCriteria, ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I31)")
+        if from == Ring3Level::L5 {
+            return Err(ContainmentError::AbsorbingStateL5);
+        }
+        self.criteria
+            .iter()
+            .find(|entry| entry.from == from && entry.to == to)
+            .ok_or(ContainmentError::InvalidDowngradeTransition { from, to })
     }
 
     /// Verifica se a transição de rebaixamento `from -> to` satisfaz os critérios
     /// explícitos com `evidence`.
     pub fn verify_downgrade(
         &self,
-        _from: Ring3Level,
-        _to: Ring3Level,
-        _evidence: &ExitCriteriaEvidence,
+        from: Ring3Level,
+        to: Ring3Level,
+        evidence: &ExitCriteriaEvidence,
     ) -> Result<Ring3Level, ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I31)")
+        let criteria = self.criteria_for(from, to)?;
+        criteria.verify(evidence)?;
+        Ok(to)
     }
 }
 
@@ -423,12 +615,84 @@ impl OffensiveTripwireKind {
     }
 }
 
+fn canonical_playbook_transitions() -> Vec<PlaybookTransition> {
+    let mut transitions = Vec::new();
+
+    // R-I29: omissão/expiração de observação eleva L0 -> L1 e preserva níveis >= L1.
+    for from in ALL_RING3_LEVELS {
+        let to = MostRestrictiveComposer::compose_levels([from, Ring3Level::L1]);
+        transitions.push(PlaybookTransition {
+            from,
+            trigger: PlaybookTrigger::ObservationMissing,
+            to,
+        });
+    }
+
+    // R-I30: escalonamento monotônico via max(levels).
+    for from in ALL_RING3_LEVELS {
+        for to in ALL_RING3_LEVELS {
+            if to >= from {
+                transitions.push(PlaybookTransition {
+                    from,
+                    trigger: PlaybookTrigger::SignalEscalation,
+                    to,
+                });
+            }
+        }
+    }
+
+    // R-I10..R-I12: tripwires ofensivos determinísticos (TMD -> >=L4, PRDS/ARI -> L5).
+    for kind in [
+        OffensiveTripwireKind::Tmd,
+        OffensiveTripwireKind::Prds,
+        OffensiveTripwireKind::Ari,
+    ] {
+        for from in ALL_RING3_LEVELS {
+            let to = MostRestrictiveComposer::compose_levels([from, kind.target_level()]);
+            transitions.push(PlaybookTransition {
+                from,
+                trigger: PlaybookTrigger::OffensiveTripwire(kind),
+                to,
+            });
+        }
+    }
+
+    // R-I31: rebaixamento de passo único L1..L4 -> L(k-1); L5 estritamente absorvente.
+    for (from, to) in [
+        (Ring3Level::L1, Ring3Level::L0),
+        (Ring3Level::L2, Ring3Level::L1),
+        (Ring3Level::L3, Ring3Level::L2),
+        (Ring3Level::L4, Ring3Level::L3),
+    ] {
+        transitions.push(PlaybookTransition {
+            from,
+            trigger: PlaybookTrigger::VerifiedDowngrade,
+            to,
+        });
+    }
+
+    transitions
+}
+
+fn compute_transitions_sha256(transitions: &[PlaybookTransition]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(PLAYBOOK_HASH_DOMAIN.as_bytes());
+    hasher.update(b"\n");
+    for t in transitions {
+        let line = format!("{:?}|{:?}|{:?}\n", t.from, t.trigger, t.to);
+        hasher.update(line.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
 impl ImmutablePlaybookFsm {
     /// Constrói a máquina de estados canônica imutável pinada por SHA-256.
     pub fn canonical() -> Self {
+        let transitions = canonical_playbook_transitions();
+        let playbook_version = compute_transitions_sha256(&transitions);
         Self {
-            playbook_version: String::new(),
-            transitions: Vec::new(),
+            playbook_version,
+            transitions,
         }
     }
 
@@ -444,13 +708,26 @@ impl ImmutablePlaybookFsm {
 
     /// Recalcula o digest SHA-256 canônico da tabela de transições atual.
     pub fn compute_digest(&self) -> String {
-        todo!("Implementado no Commit 2 (R-I18)")
+        compute_transitions_sha256(&self.transitions)
     }
 
     /// Verifica a integridade da FSM comparando o digest recomputado contra
     /// `playbook_version` pinado e `expected_version`.
-    pub fn verify_integrity(&self, _expected_version: &str) -> Result<(), ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I18)")
+    pub fn verify_integrity(&self, expected_version: &str) -> Result<(), ContainmentError> {
+        let actual = self.compute_digest();
+        if actual != self.playbook_version {
+            return Err(ContainmentError::PlaybookTampered {
+                expected: self.playbook_version.clone(),
+                actual,
+            });
+        }
+        if self.playbook_version != expected_version {
+            return Err(ContainmentError::PlaybookTampered {
+                expected: expected_version.to_string(),
+                actual: self.playbook_version.clone(),
+            });
+        }
+        Ok(())
     }
 
     /// Rejeita explicitamente qualquer tentativa de mutação da tabela do playbook
@@ -459,29 +736,50 @@ impl ImmutablePlaybookFsm {
         &self,
         _replacement: Vec<PlaybookTransition>,
     ) -> Result<(), ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I18)")
+        Err(ContainmentError::PlaybookMutationForbidden {
+            playbook_version: self.playbook_version.clone(),
+        })
     }
 
     /// Aplica uma transição verificada contra a tabela imutável e a versão SHA-256 pinada.
     pub fn apply_transition(
         &self,
-        _from: Ring3Level,
-        _trigger: PlaybookTrigger,
-        _to: Ring3Level,
-        _expected_version: &str,
+        from: Ring3Level,
+        trigger: PlaybookTrigger,
+        to: Ring3Level,
+        expected_version: &str,
     ) -> Result<Ring3Level, ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I18)")
+        self.verify_integrity(expected_version)?;
+        if from == Ring3Level::L5 && to < Ring3Level::L5 {
+            return Err(ContainmentError::AbsorbingStateL5);
+        }
+        let candidate = PlaybookTransition { from, trigger, to };
+        if !self.transitions.contains(&candidate) {
+            return Err(ContainmentError::TransitionNotInPlaybook {
+                from,
+                trigger,
+                to,
+                playbook_version: self.playbook_version.clone(),
+            });
+        }
+        Ok(to)
     }
 
     /// Resolve o nível de destino determinístico para um tripwire ofensivo
     /// (`TMD`, `PRDS`, `ARI`) sobre a tabela imutável pinada.
     pub fn resolve_tripwire_target(
         &self,
-        _from: Ring3Level,
-        _kind: OffensiveTripwireKind,
-        _expected_version: &str,
+        from: Ring3Level,
+        kind: OffensiveTripwireKind,
+        expected_version: &str,
     ) -> Result<Ring3Level, ContainmentError> {
-        todo!("Implementado no Commit 2 (R-I10..R-I12, R-I18)")
+        let target = MostRestrictiveComposer::compose_levels([from, kind.target_level()]);
+        self.apply_transition(
+            from,
+            PlaybookTrigger::OffensiveTripwire(kind),
+            target,
+            expected_version,
+        )
     }
 }
 
@@ -516,10 +814,149 @@ impl BehavioralContainmentEngine {
     pub fn caution_events(&self) -> &[CautionEvent] {
         &self.caution_events
     }
+
+    /// Avalia uma observação sob `R-I29`, registrando [`CautionEvent`] e calculando
+    /// o próximo nível de contenção via `max(levels)` e [`ImmutablePlaybookFsm`].
+    pub fn record_observation(
+        &mut self,
+        current_level: Ring3Level,
+        source: ContainmentSignalSource,
+        status: ObservationStatus,
+        now_epoch_ms: u64,
+    ) -> Result<Option<(CautionEvent, Ring3Level)>, ContainmentError> {
+        let Some(caution) = status.evaluate(source, now_epoch_ms) else {
+            return Ok(None);
+        };
+        let target =
+            MostRestrictiveComposer::compose_levels([current_level, caution.recommended_level]);
+        let next_level = self.playbook.apply_transition(
+            current_level,
+            PlaybookTrigger::ObservationMissing,
+            target,
+            self.playbook.playbook_version(),
+        )?;
+        self.caution_events.push(caution.clone());
+        Ok(Some((caution, next_level)))
+    }
+
+    /// Compõe `current_level` e `signals` exclusivamente por `max(levels)` (`R-I30`)
+    /// validando a transição na [`ImmutablePlaybookFsm`].
+    pub fn compose_signals(
+        &self,
+        current_level: Ring3Level,
+        signals: &[ContainmentSignal],
+    ) -> Result<Ring3Level, ContainmentError> {
+        let target = MostRestrictiveComposer::compose(current_level, signals);
+        self.playbook.apply_transition(
+            current_level,
+            PlaybookTrigger::SignalEscalation,
+            target,
+            self.playbook.playbook_version(),
+        )
+    }
+
+    /// Valida uma tentativa de rebaixamento `current_level -> target_level`
+    /// exigindo [`ExitCriteria`] verificados (`R-I31`) e presença na tabela imutável.
+    pub fn verify_downgrade(
+        &self,
+        current_level: Ring3Level,
+        target_level: Ring3Level,
+        evidence: &ExitCriteriaEvidence,
+    ) -> Result<Ring3Level, ContainmentError> {
+        let approved =
+            self.exit_criteria
+                .verify_downgrade(current_level, target_level, evidence)?;
+        self.playbook.apply_transition(
+            current_level,
+            PlaybookTrigger::VerifiedDowngrade,
+            approved,
+            self.playbook.playbook_version(),
+        )
+    }
+
+    /// Avalia um sinal de tripwire ofensivo (`TMD`, `PRDS`, `ARI` — `R-I10..R-I12`)
+    /// sobre a [`ImmutablePlaybookFsm`], retornando [`OffensiveTripwireOutcome`]
+    /// quando disparado.
+    pub fn evaluate_offensive_tripwire(
+        &self,
+        current_level: Ring3Level,
+        signal: &OffensiveTripwireSignal,
+    ) -> Result<Option<OffensiveTripwireOutcome>, ContainmentError> {
+        let threshold = signal.kind.default_threshold_bps();
+        if !signal.explicit_trigger && signal.score_bps < threshold {
+            return Ok(None);
+        }
+
+        let escalated_level = self.playbook.resolve_tripwire_target(
+            current_level,
+            signal.kind,
+            self.playbook.playbook_version(),
+        )?;
+        let composed = MostRestrictiveComposer::compose_levels([current_level, escalated_level]);
+        let indicator = if signal.indicator.trim().is_empty() {
+            "indicador determinístico não especificado"
+        } else {
+            signal.indicator.trim()
+        };
+
+        Ok(Some(OffensiveTripwireOutcome {
+            kind: signal.kind,
+            invariant_id: signal.kind.invariant_id().to_string(),
+            previous_level: current_level,
+            escalated_level: composed,
+            dispatch_blocked: composed >= Ring3Level::L4,
+            playbook_version: self.playbook.playbook_version().to_string(),
+            audit_target: P12_AUDIT_TARGET_V1.to_string(),
+            reason: format!(
+                "P12 {} ({:?}) disparado por {:?} (score_bps={}, threshold_bps={}, explicit={}): {}",
+                signal.kind.invariant_id(),
+                signal.kind,
+                signal.source,
+                signal.score_bps,
+                threshold,
+                signal.explicit_trigger,
+                indicator
+            ),
+        }))
+    }
 }
 
 impl Default for BehavioralContainmentEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playbook_version_is_deterministic_sha256_hex() {
+        let fsm_a = ImmutablePlaybookFsm::canonical();
+        let fsm_b = ImmutablePlaybookFsm::canonical();
+        assert_eq!(fsm_a.playbook_version().len(), 64);
+        assert_eq!(fsm_a.playbook_version(), fsm_b.playbook_version());
+        assert!(fsm_a.verify_integrity(fsm_a.playbook_version()).is_ok());
+    }
+
+    #[test]
+    fn deserialized_tampered_playbook_fails_integrity_check() {
+        let fsm = ImmutablePlaybookFsm::canonical();
+        let mut json = serde_json::to_value(&fsm).expect("serialize canonical playbook");
+        json["transitions"]
+            .as_array_mut()
+            .expect("transitions array")
+            .push(serde_json::json!({
+                "from": "L5",
+                "trigger": "VerifiedDowngrade",
+                "to": "L0"
+            }));
+        let tampered: ImmutablePlaybookFsm =
+            serde_json::from_value(json).expect("deserialize tampered playbook");
+        let err = tampered
+            .verify_integrity(fsm.playbook_version())
+            .expect_err("tampered playbook must fail closed");
+        assert!(matches!(err, ContainmentError::PlaybookTampered { .. }));
     }
 }

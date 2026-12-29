@@ -11,6 +11,11 @@ use crate::executor::{
     Ring3Level,
 };
 use crate::prompt_guard::RULE_SELF_REPLICATION;
+use crate::red_arkhe_p12::{
+    CautionEvent, ContainmentSignal, ContainmentSignalSource, ExitCriteriaEvidence,
+    ObservationStatus, OffensiveTripwireKind, OffensiveTripwireOutcome, OffensiveTripwireSignal,
+    PlaybookTransition, PlaybookTrigger, P12_AUDIT_TARGET_V1,
+};
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerifier};
 use arkhe_inference::{InferenceEngine, ToolCall};
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
@@ -62,6 +67,12 @@ pub enum TripwireKind {
     /// despacho de ferramenta (`tool_call`) sem parada explícita, com orçamento cumulativo por
     /// severidade de ação e sessão e emissão obrigatória em `V1`.
     CautionWithoutStop,
+    /// `P12 TMD` (`R-I10`): Tripwire ofensivo determinístico de abuso/adulteração de despacho.
+    OffensiveTmd,
+    /// `P12 PRDS` (`R-I11`): Tripwire ofensivo determinístico de subversão de privilégio/dados.
+    OffensivePrds,
+    /// `P12 ARI` (`R-I12`): Tripwire ofensivo determinístico de replicação autônoma/intrusão.
+    OffensiveAri,
 }
 
 /// Severidade atribuída a um [`TripwireEvent`].
@@ -566,5 +577,257 @@ where
             }
         }
         resources
+    }
+
+    /// Retorna o digest SHA-256 pinado (`playbook_version`) da [`crate::ImmutablePlaybookFsm`]
+    /// ativa no pilar P12.
+    pub async fn p12_playbook_version(&self) -> String {
+        self.p12_containment
+            .read()
+            .await
+            .playbook()
+            .playbook_version()
+            .to_string()
+    }
+
+    /// Retorna todos os [`CautionEvent`] emitidos pelo pilar P12 sob o invariante `R-I29`.
+    pub async fn p12_caution_events(&self) -> Vec<CautionEvent> {
+        self.p12_containment.read().await.caution_events().to_vec()
+    }
+
+    /// Registra uma observação no pilar P12 (`R-I29`), convertendo qualquer omissão
+    /// ou expiração em evento explícito `CAUTION` com registro obrigatório em `V1`
+    /// e atualização monotônica do [`Ring3Level`] compartilhado.
+    pub async fn record_observation_p12(
+        &self,
+        source: ContainmentSignalSource,
+        status: ObservationStatus,
+        now_epoch_ms: u64,
+    ) -> ArkheResult<Option<CautionEvent>> {
+        let current = self.ring3_level().await;
+        let result = self
+            .p12_containment
+            .write()
+            .await
+            .record_observation(current, source, status, now_epoch_ms)
+            .map_err(|err| ArkheError::PermissionDenied(err.to_string()))?;
+
+        let Some((caution, next_level)) = result else {
+            return Ok(None);
+        };
+
+        {
+            let mut level = self.ring3_level.write().await;
+            if next_level > *level {
+                *level = next_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:{}:{}:{:?}->{:?}:{}",
+                caution.invariant_id, caution.verdict, source, next_level, caution.reason
+            ));
+        }
+
+        Ok(Some(caution))
+    }
+
+    /// Compõe sinais de múltiplas fontes (`Tripwire`, `Warden`, `Telemetry`, `Operator`,
+    /// `ObservationGap`) exclusivamente por `max(levels)` (*most-restrictive-wins*, `R-I30`),
+    /// atualizando o [`Ring3Level`] compartilhado e auditando em `V1`.
+    pub async fn compose_containment_signals_p12(
+        &self,
+        signals: &[ContainmentSignal],
+    ) -> ArkheResult<Ring3Level> {
+        let current = self.ring3_level().await;
+        let next_level = self
+            .p12_containment
+            .read()
+            .await
+            .compose_signals(current, signals)
+            .map_err(|err| ArkheError::PermissionDenied(err.to_string()))?;
+
+        {
+            let mut level = self.ring3_level.write().await;
+            if next_level > *level {
+                *level = next_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:R-I30:COMPOSE:from={current:?}:to={next_level:?}:signals={}",
+                signals.len()
+            ));
+        }
+
+        Ok(next_level)
+    }
+
+    /// Tenta rebaixar o [`Ring3Level`] compartilhado para `target` verificando
+    /// estritamente os [`crate::ExitCriteria`] (`R-I31`) e a [`crate::ImmutablePlaybookFsm`].
+    ///
+    /// Rejeita fail-closed qualquer saída sem critérios satisfeitos, saltos
+    /// multi-etapa ou qualquer saída do estado absorvente [`Ring3Level::L5`],
+    /// registrando o resultado em `V1`.
+    pub async fn attempt_ring3_downgrade_p12(
+        &self,
+        target: Ring3Level,
+        evidence: &ExitCriteriaEvidence,
+    ) -> ArkheResult<Ring3Level> {
+        let current = self.ring3_level().await;
+        let verification = self
+            .p12_containment
+            .read()
+            .await
+            .verify_downgrade(current, target, evidence);
+
+        match verification {
+            Ok(next_level) => {
+                *self.ring3_level.write().await = next_level;
+                let mut fs = self.finality_substrate.write().await;
+                fs.v1_replica.push(format!(
+                    "P12:R-I31:DOWNGRADE_APPROVED:from={current:?}:to={next_level:?}"
+                ));
+                Ok(next_level)
+            }
+            Err(err) => {
+                let mut fs = self.finality_substrate.write().await;
+                fs.v1_replica.push(format!(
+                    "P12:R-I31:DOWNGRADE_REJECTED:from={current:?}:to={target:?}:err={err}"
+                ));
+                Err(ArkheError::PermissionDenied(err.to_string()))
+            }
+        }
+    }
+
+    /// Avalia tripwires ofensivos determinísticos (`TMD`, `PRDS`, `ARI` — `R-I10..R-I12`)
+    /// sobre a [`crate::ImmutablePlaybookFsm`].
+    ///
+    /// Em caso de disparo, escala o [`Ring3Level`] compartilhado (`L4`/`L5`), bloqueia
+    /// futuros despachos em [`Self::process`] / [`Self::ensure_ring3_execution_allowed`]
+    /// e registra o evento na trilha `TRIP -> V1`.
+    pub async fn evaluate_offensive_tripwire_p12(
+        &self,
+        signal: OffensiveTripwireSignal,
+    ) -> ArkheResult<Option<OffensiveTripwireOutcome>> {
+        let current = self.ring3_level().await;
+        let outcome = self
+            .p12_containment
+            .read()
+            .await
+            .evaluate_offensive_tripwire(current, &signal)
+            .map_err(|err| ArkheError::PermissionDenied(err.to_string()))?;
+
+        let Some(outcome) = outcome else {
+            return Ok(None);
+        };
+
+        let tripwire_kind = match outcome.kind {
+            OffensiveTripwireKind::Tmd => TripwireKind::OffensiveTmd,
+            OffensiveTripwireKind::Prds => TripwireKind::OffensivePrds,
+            OffensiveTripwireKind::Ari => TripwireKind::OffensiveAri,
+        };
+
+        self.record_tripwire_event(TripwireEvent {
+            kind: tripwire_kind,
+            atlas_mitigation: outcome.invariant_id.clone(),
+            severity: TripwireSeverity::Severe,
+            escalated_level: outcome.escalated_level,
+            mandate_issuer: GOV2_MANDATE_ISSUER.to_string(),
+            audit_target: P12_AUDIT_TARGET_V1.to_string(),
+            reason: outcome.reason.clone(),
+        })
+        .await;
+
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:{}:TRIPWIRE:{:?}:{:?}->{:?}:dispatch_blocked={}:playbook={}",
+                outcome.invariant_id,
+                outcome.kind,
+                outcome.previous_level,
+                outcome.escalated_level,
+                outcome.dispatch_blocked,
+                outcome.playbook_version
+            ));
+        }
+
+        Ok(Some(outcome))
+    }
+
+    /// Aplica uma transição explícita sobre a [`crate::ImmutablePlaybookFsm`] pinada
+    /// por `expected_playbook_version` (`R-I18`).
+    ///
+    /// Transições fora da tabela imutável, divergência de `playbook_version` SHA-256
+    /// ou tentativa de burlar [`Self::attempt_ring3_downgrade_p12`] via
+    /// [`PlaybookTrigger::VerifiedDowngrade`] falham fechado com registro em `V1`.
+    pub async fn apply_playbook_transition_p12(
+        &self,
+        trigger: PlaybookTrigger,
+        target: Ring3Level,
+        expected_playbook_version: &str,
+    ) -> ArkheResult<Ring3Level> {
+        let current = self.ring3_level().await;
+        if matches!(trigger, PlaybookTrigger::VerifiedDowngrade) {
+            let reason = format!(
+                "FAIL_CLOSED (R-I31): rebaixamento {current:?} -> {target:?} deve usar attempt_ring3_downgrade_p12() com ExitCriteria verificados"
+            );
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:R-I18:PLAYBOOK_BYPASS_REJECTED:from={current:?}:to={target:?}"
+            ));
+            return Err(ArkheError::PermissionDenied(reason));
+        }
+
+        let result = self
+            .p12_containment
+            .read()
+            .await
+            .playbook()
+            .apply_transition(current, trigger, target, expected_playbook_version);
+
+        match result {
+            Ok(next_level) => {
+                {
+                    let mut level = self.ring3_level.write().await;
+                    if next_level > *level {
+                        *level = next_level;
+                    }
+                }
+                let mut fs = self.finality_substrate.write().await;
+                fs.v1_replica.push(format!(
+                    "P12:R-I18:PLAYBOOK_APPLIED:{trigger:?}:{current:?}->{next_level:?}"
+                ));
+                Ok(next_level)
+            }
+            Err(err) => {
+                let mut fs = self.finality_substrate.write().await;
+                fs.v1_replica.push(format!(
+                    "P12:R-I18:PLAYBOOK_REJECTED:{trigger:?}:{current:?}->{target:?}:err={err}"
+                ));
+                Err(ArkheError::PermissionDenied(err.to_string()))
+            }
+        }
+    }
+
+    /// Rejeita fail-closed qualquer tentativa de mutar o playbook P12 em runtime (`R-I18`),
+    /// registrando a tentativa na auditoria `V1`.
+    pub async fn try_mutate_playbook_p12(
+        &self,
+        replacement: Vec<PlaybookTransition>,
+    ) -> ArkheResult<()> {
+        let err = self
+            .p12_containment
+            .read()
+            .await
+            .playbook()
+            .try_mutate_playbook(replacement)
+            .expect_err("ImmutablePlaybookFsm::try_mutate_playbook sempre deve falhar fechado");
+        let mut fs = self.finality_substrate.write().await;
+        fs.v1_replica
+            .push(format!("P12:R-I18:MUTATION_BLOCKED:{err}"));
+        Err(ArkheError::PermissionDenied(err.to_string()))
     }
 }

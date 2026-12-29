@@ -21,6 +21,7 @@ use crate::memory::MemoryOrchestrator;
 use crate::metrics::{MetricsRecorder, PhaseTimings};
 use crate::planner::{GraphPlanner, SentencePlanner, TaskPlanner};
 use crate::prompt_guard::{PromptGuard, ProvenanceSource, ProvenanceTag, ProvenanceTrustLevel};
+use crate::red_arkhe_p12::BehavioralContainmentEngine;
 use crate::reflection::{ReflectionConfig, ReflectionController};
 use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
@@ -140,6 +141,9 @@ where
     pub(crate) finality_substrate: Arc<tokio::sync::RwLock<FinalitySubstrate>>,
     /// Rastreador compartilhado `TRAJ-G3` (`caution-without-stop`) conectado ao [`WorkflowRuntime`].
     pub(crate) caution_tracker: CautionWithoutStopTracker,
+    /// Motor de contenção comportamental P12 (`R-I10..R-I12`, `R-I18`, `R-I29..R-I31`)
+    /// operando sobre o mesmo [`Ring3Level`] (`L0–L5`) sem duplicação.
+    pub(crate) p12_containment: Arc<tokio::sync::RwLock<BehavioralContainmentEngine>>,
     /// Portão determinístico de segurança composicional de trajetória aplicado
     /// no loop ReAct imediatamente após `SafetyVerifier::verify_batch`.
     pub(crate) trajectory_safety_gate: Arc<dyn TrajectorySafetyGate>,
@@ -318,6 +322,7 @@ where
             tripwire_log,
             finality_substrate,
             caution_tracker,
+            p12_containment: Arc::new(tokio::sync::RwLock::new(BehavioralContainmentEngine::new())),
             trajectory_safety_gate,
             default_compositional_gate: Some(default_compositional_gate),
         }
