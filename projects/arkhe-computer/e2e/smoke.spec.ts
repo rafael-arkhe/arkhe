@@ -646,32 +646,87 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
 
     await runWcag22AaAudit(page, "/governance");
 
-    // Verifica barra de navegação desktop em linha única com /governance e /lab juntos
+    // Verifica barra de navegação desktop em linha única (9 links primários + menu disclosure para 4 rotas secundárias)
     await page.setViewportSize({ width: 1280, height: 800 });
     const navLayout = await page.evaluate(() => {
       const brandRect = document.querySelector(".brand")?.getBoundingClientRect();
-      const linkRects = Array.from(document.querySelectorAll(".nav-link")).map((el) => ({
+      const primaryLinkRects = Array.from(document.querySelectorAll(".nav-link")).map((el) => ({
         text: el.textContent?.trim() ?? "",
         top: Math.round(el.getBoundingClientRect().top),
         bottom: Math.round(el.getBoundingClientRect().bottom),
       }));
-      const uniqueTops = [...new Set(linkRects.map((item) => item.top))];
+      const disclosureToggle = document.querySelector(".nav-disclosure-toggle");
+      const toggleRect = disclosureToggle?.getBoundingClientRect();
+      const allHeaderItems = [
+        ...primaryLinkRects,
+        ...(toggleRect
+          ? [
+              {
+                text: disclosureToggle?.textContent?.trim() ?? "",
+                top: Math.round(toggleRect.top),
+                bottom: Math.round(toggleRect.bottom),
+              },
+            ]
+          : []),
+      ];
+      const uniqueTops = [...new Set(allHeaderItems.map((item) => item.top))];
       return {
         brandBottom: brandRect ? Math.round(brandRect.bottom) : 0,
         uniqueTops,
-        firstLinkTop: linkRects[0]?.top ?? 0,
-        linkCount: linkRects.length,
+        firstLinkTop: allHeaderItems[0]?.top ?? 0,
+        primaryLinkCount: primaryLinkRects.length,
+        hasDisclosureToggle: Boolean(disclosureToggle),
+        overflowPx: document.documentElement.scrollWidth - window.innerWidth,
       };
     });
-    expect(navLayout.linkCount, "Barra de navegação deve conter os 13 links públicos").toBe(13);
+    expect(
+      navLayout.primaryLinkCount,
+      "Barra de navegação deve exibir exatamente os 9 links primários no header",
+    ).toBe(9);
+    expect(
+      navLayout.hasDisclosureToggle,
+      "Barra de navegação deve expor botão disclosure para rotas secundárias",
+    ).toBe(true);
     expect(
       navLayout.uniqueTops.length,
-      `Links da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,
+      `Itens da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,
     ).toBe(1);
     expect(
       navLayout.firstLinkTop,
       `Navegação desktop não deve quebrar abaixo da marca (.brand bottom=${navLayout.brandBottom}, nav top=${navLayout.firstLinkTop})`,
     ).toBeLessThan(navLayout.brandBottom);
+    expect(
+      navLayout.overflowPx,
+      `Overflow horizontal detectado em /governance no desktop 1280px (${navLayout.overflowPx}px)`,
+    ).toBeLessThanOrEqual(0);
+
+    // Verifica menu disclosure acessível (aria-expanded, 4 rotas secundárias, WCAG 2.2 AA aberto e Escape)
+    const primaryNav = page.getByRole("navigation", { name: "Navegação principal" });
+    const moreToggle = primaryNav.getByRole("button", { name: "Mais" });
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(moreToggle).toHaveAttribute("aria-controls", "nav-secondary-menu");
+    const secondaryMenu = primaryNav.locator("#nav-secondary-menu");
+    await expect(secondaryMenu).toBeHidden();
+
+    await moreToggle.click();
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(secondaryMenu).toBeVisible();
+    for (const label of ["Creator", "Desenvolvedores", "Documentação", "Status"]) {
+      await expect(secondaryMenu.getByRole("link", { name: label })).toBeVisible();
+    }
+    await runWcag22AaAudit(page, "/governance (menu disclosure aberto)");
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({
+        path: "/tmp/e2e-arkhe-computer-governance-menu-open.png",
+        fullPage: false,
+      });
+    }
+
+    await page.keyboard.press("Escape");
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(secondaryMenu).toBeHidden();
+    await expect(moreToggle).toBeFocused();
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-governance.png", fullPage: true });
@@ -683,16 +738,28 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     );
     expect(cls, `CLS em /governance excedeu 0.1 (valor medido: ${cls})`).toBeLessThanOrEqual(0.1);
 
-    // Verifica zero overflow horizontal em viewports mobile (360px e 390px)
+    // Verifica zero overflow horizontal em viewports mobile (360px e 390px), fechado e com menu aberto
     for (const width of [360, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      const overflow = await page.evaluate(
+      const overflowClosed = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
       expect(
-        overflow,
-        `Overflow horizontal detectado em /governance na largura ${width}px (${overflow}px)`,
+        overflowClosed,
+        `Overflow horizontal detectado em /governance na largura ${width}px (${overflowClosed}px)`,
       ).toBeLessThanOrEqual(0);
+
+      await moreToggle.click();
+      await expect(secondaryMenu).toBeVisible();
+      const overflowOpen = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(
+        overflowOpen,
+        `Overflow horizontal detectado em /governance com menu disclosure aberto na largura ${width}px (${overflowOpen}px)`,
+      ).toBeLessThanOrEqual(0);
+      await page.keyboard.press("Escape");
+      await expect(secondaryMenu).toBeHidden();
     }
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
