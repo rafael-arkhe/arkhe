@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkHtmlApp } from "../../../arkhe-ui/scripts/check-seo-onpage.mjs";
+import {
+  ARKHE_COMPUTER_SLOP_BASELINE,
+  evaluateArkheComputerSlopGate,
+  findMicroTextDeclarations,
+  splitRootTokensBlock,
+} from "../scripts/check-slop-gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -320,6 +327,7 @@ test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to
   assert.match(workflow, /working-directory:\s*projects\/arkhe-computer/);
   assert.match(workflow, /\bnpm ci\b/);
   assert.match(workflow, /\bnpm test\b/);
+  assert.match(workflow, /\bnpm run slop:gate\b/);
   assert.match(workflow, /\bnpm run check:types\b/);
   assert.match(workflow, /\bnpm run build\b/);
   assert.match(workflow, /lhci.*autorun/);
@@ -1818,4 +1826,178 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   );
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+});
+
+test("styles.css e slop:gate em modo ratchet zeram hexes hardcoded fora de :root, zeram micro-textos < 13px e aplicam tabular-nums", () => {
+  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const stylesCss = fs.readFileSync(stylesPath, "utf8");
+  const { rootCss, surfaceCss } = splitRootTokensBlock(stylesCss);
+
+  // Tokens promovidos em :root
+  for (const token of [
+    "--text-on-accent",
+    "--bg-code",
+    "--text-code",
+    "--status-err-bg",
+    "--status-err-border",
+    "--status-err-text",
+  ]) {
+    assert.ok(
+      rootCss.includes(`${token}:`),
+      `src/styles.css deve declarar ${token} em :root`,
+    );
+  }
+
+  // Zero hexes hardcoded fora de :root e zero micro-textos < 13px
+  const hardcodedHexes = [...surfaceCss.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
+  assert.deepEqual(
+    hardcodedHexes,
+    [],
+    `Nenhum hex literal deve permanecer fora de :root em src/styles.css (encontrados: ${hardcodedHexes.join(", ")})`,
+  );
+  assert.deepEqual(
+    findMicroTextDeclarations(surfaceCss),
+    [],
+    "Nenhuma declaração font-size < 13px (< 0.8125rem) deve permanecer em src/styles.css",
+  );
+
+  // tabular-nums obrigatório em .kpi-value e table
+  assert.match(
+    surfaceCss,
+    /\.kpi-value\s*\{[^}]*font-variant-numeric\s*:\s*tabular-nums\s*;/s,
+    ".kpi-value deve declarar font-variant-numeric: tabular-nums",
+  );
+  assert.match(
+    surfaceCss,
+    /\btable\s*\{[^}]*font-variant-numeric\s*:\s*tabular-nums\s*;/s,
+    "table deve declarar font-variant-numeric: tabular-nums",
+  );
+
+  // Script slop:gate declarado em package.json e aprovado via API e CLI
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.equal(
+    pkg.scripts?.["slop:gate"],
+    "node scripts/check-slop-gate.mjs",
+    'package.json deve declarar script "slop:gate"',
+  );
+
+  const ratchetResult = evaluateArkheComputerSlopGate({ mode: "ratchet" });
+  assert.equal(
+    ratchetResult.passed,
+    true,
+    `slop:gate em modo ratchet deve aprovar o estado atual (motivo: ${ratchetResult.reason})`,
+  );
+  assert.equal(ratchetResult.currentCounters.hardcoded, 0);
+  assert.equal(ratchetResult.currentCounters.micro_text, 0);
+  assert.equal(
+    ratchetResult.currentCounters.distinct_uncontracted_hex,
+    ARKHE_COMPUTER_SLOP_BASELINE.counters.distinct_uncontracted_hex,
+  );
+  assert.equal(
+    ratchetResult.currentCounters.off_scale_spacing,
+    ARKHE_COMPUTER_SLOP_BASELINE.counters.off_scale_spacing,
+  );
+  assert.equal(ratchetResult.currentCounters.radius_scales_max, 3);
+  assert.deepEqual(ratchetResult.undefinedTokenViolations, []);
+
+  const cli = spawnSync(process.execPath, [path.join(PROJECT_ROOT, "scripts", "check-slop-gate.mjs")], {
+    cwd: PROJECT_ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(cli.status, 0, `CLI slop:gate falhou: ${cli.stderr || cli.stdout}`);
+  assert.match(cli.stdout, /\[slop:gate\] modo=ratchet status=PASS/);
+});
+
+test("slop:gate em modo ratchet falha fechado (fail-closed) em regressões net-new de hexes, micro-textos, espaçamento e tokens indefinidos", () => {
+  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const baseCss = fs.readFileSync(stylesPath, "utf8");
+
+  // 1. Novo hex hardcoded fora de :root -> hardcoded=1 > 0
+  const withHardcodedHex = evaluateArkheComputerSlopGate({
+    mode: "ratchet",
+    rawCssFiles: [
+      {
+        path: "src/styles.css",
+        content: `${baseCss}\n.regressao-hex { color: #06101f; }\n`,
+      },
+    ],
+  });
+  assert.equal(withHardcodedHex.passed, false);
+  assert.ok(
+    withHardcodedHex.counterRegressions.some((r) => r.counter === "hardcoded" && r.current === 1),
+    "Novo hex hardcoded fora de :root deve reprovar ratchet com hardcoded=1",
+  );
+
+  // 2. Novo hex não contratado mesmo dentro de :root -> distinct_uncontracted_hex=19 > 18
+  const withNewUncontractedRootHex = evaluateArkheComputerSlopGate({
+    mode: "ratchet",
+    rawCssFiles: [
+      {
+        path: "src/styles.css",
+        content: baseCss.replace(
+          "--focus-ring: #38bdf8;",
+          "--focus-ring: #38bdf8;\n    --regressao-cor: #123456;",
+        ),
+      },
+    ],
+  });
+  assert.equal(withNewUncontractedRootHex.passed, false);
+  assert.ok(
+    withNewUncontractedRootHex.counterRegressions.some(
+      (r) => r.counter === "distinct_uncontracted_hex" && r.current === 19,
+    ),
+    "Novo hex não contratado em :root deve reprovar ratchet com distinct_uncontracted_hex=19",
+  );
+
+  // 3. Novo micro-texto em rem (< 0.8125rem) e em px (< 13px) -> micro_text > 0
+  for (const snippet of [".regressao-rem { font-size: 0.75rem; }", ".regressao-px { font-size: 12px; }"]) {
+    const withMicroText = evaluateArkheComputerSlopGate({
+      mode: "ratchet",
+      rawCssFiles: [
+        {
+          path: "src/styles.css",
+          content: `${baseCss}\n${snippet}\n`,
+        },
+      ],
+    });
+    assert.equal(withMicroText.passed, false);
+    assert.ok(
+      withMicroText.counterRegressions.some((r) => r.counter === "micro_text" && r.current === 1),
+      `Micro-texto (${snippet}) deve reprovar ratchet com micro_text=1`,
+    );
+  }
+
+  // 4. Novo espaçamento fora de múltiplos de 4px -> off_scale_spacing=32 > 31
+  const withOffScaleSpacing = evaluateArkheComputerSlopGate({
+    mode: "ratchet",
+    rawCssFiles: [
+      {
+        path: "src/styles.css",
+        content: `${baseCss}\n.regressao-space { padding: 0.3rem; }\n`,
+      },
+    ],
+  });
+  assert.equal(withOffScaleSpacing.passed, false);
+  assert.ok(
+    withOffScaleSpacing.counterRegressions.some(
+      (r) => r.counter === "off_scale_spacing" && r.current === 32,
+    ),
+    "Novo espaçamento fora de 4px deve reprovar ratchet com off_scale_spacing=32",
+  );
+
+  // 5. Referência var(--*) indefinida -> SLOP-I2 fail-closed
+  const withUndefinedToken = evaluateArkheComputerSlopGate({
+    mode: "ratchet",
+    rawCssFiles: [
+      {
+        path: "src/styles.css",
+        content: `${baseCss}\n.regressao-var { color: var(--token-inexistente); }\n`,
+      },
+    ],
+  });
+  assert.equal(withUndefinedToken.passed, false);
+  assert.ok(
+    withUndefinedToken.undefinedTokenViolations.some((v) => v.invariantId === "SLOP-I2"),
+    "Referência var(--*) indefinida deve falhar fechado via SLOP-I2",
+  );
 });
