@@ -21,7 +21,7 @@ export function EcosystemPanel({
   const isDegradedOrUnavailable = sourceState === "degraded" || sourceState === "unavailable";
 
   return (
-    <section className="section ecosystem-panel" aria-labelledby="ecosystem-heading">
+    <section className="section ecosystem-section" aria-labelledby="ecosystem-heading">
       <div className="section-header">
         <h2 id="ecosystem-heading">Repositórios Conectados aos Loops</h2>
         <p className="section-subtitle">
@@ -32,6 +32,20 @@ export function EcosystemPanel({
               : "Estado de backend indisponível ou degradado (I-07 fail-closed)."}
         </p>
       </div>
+
+      {sourceState === "loading" && (
+        <div className="usf-degraded-alert" role="status" aria-live="polite">
+          <div className="usf-degraded-alert-body">
+            <strong>Consultando backend:</strong> Carregando repositórios conectados a partir de{" "}
+            <code>GET /api/overview</code> ou <code>GET /api/architecture</code>.
+          </div>
+          {onRetry && (
+            <button type="button" className="btn" disabled>
+              Consultando...
+            </button>
+          )}
+        </div>
+      )}
 
       {isDegradedOrUnavailable && (
         <div className="usf-degraded-alert" role="alert">
@@ -50,16 +64,22 @@ export function EcosystemPanel({
         </div>
       )}
 
-      {sourceState === "loading" && !hasLiveRepos ? (
-        <p role="status" aria-live="polite" className="section-subtitle">
-          Carregando repositórios conectados a partir do backend...
-        </p>
-      ) : !hasLiveRepos ? (
-        <div className="card" role="status">
+      {!hasLiveRepos ? (
+        <div className="card" role="status" aria-live="polite">
           <div className="card-title-row">
-            <h3>Nenhum dado vivo de repositório disponível</h3>
-            <span className="badge badge-error">
-              {sourceState === "degraded" ? "DEGRADED" : "UNAVAILABLE"}
+            <h3>
+              {sourceState === "loading"
+                ? "Consultando repositórios conectados..."
+                : "Nenhum dado vivo de repositório disponível"}
+            </h3>
+            <span
+              className={`badge ${sourceState === "loading" ? "badge-info" : "badge-error"}`}
+            >
+              {sourceState === "loading"
+                ? "UNKNOWN"
+                : sourceState === "degraded"
+                  ? "DEGRADED"
+                  : "UNAVAILABLE"}
             </span>
           </div>
           <p>

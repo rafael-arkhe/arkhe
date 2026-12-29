@@ -68,6 +68,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.9",
   },
   {
+    path: "/lab",
+    navLabel: "Lab",
+    title: "Experiment Lab e Cognitive Runtime | Arkhe Computer",
+    description:
+      "Auditoria determinística fail-closed para protocolos ACAL multi-seed, traços ASM de working memory e linhagem Data Foundry com digest RFC 8785 JCS.",
+    canonical: `${SITE_ORIGIN}/lab`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.9",
+  },
+  {
     path: "/verify",
     navLabel: "Verificar",
     title: "Verificação Fail-Closed Devnet | Arkhe Computer",

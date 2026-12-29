@@ -288,4 +288,148 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /creator").toEqual([]);
     expect(consoleErrors, "Nenhum erro de console deve ocorrer em /creator").toEqual([]);
   });
+
+  test("renderiza /lab em pt-BR, executa auditoria real via POST /api/lab, cumpre WCAG 2.2 AA, zero overflow em 360px/390px, CSP estrita e CLS <= 0.1", async ({
+    page,
+    browserName,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await installCspViolationCollector(page);
+
+    // Conecta /api/lab diretamente ao handler serverless real api/lab.js (sem mocks)
+    const { default: labHandler } = await import("../api/lab.js");
+    const externalRequests: string[] = [];
+    await page.route("**/*", async (route) => {
+      const req = route.request();
+      const url = req.url();
+      if (!isAllowedHermeticUrl(url)) {
+        externalRequests.push(url);
+        await route.abort("blockedbyclient");
+        return;
+      }
+      const parsedUrl = new URL(url);
+      if (parsedUrl.pathname === "/api/lab") {
+        const headers: Record<string, string> = {};
+        let statusCode = 200;
+        let bodyText = "";
+        const mockRes = {
+          setHeader(name: string, value: string) {
+            headers[name.toLowerCase()] = String(value);
+          },
+          status(code: number) {
+            statusCode = code;
+            return mockRes;
+          },
+          json(payload: unknown) {
+            headers["content-type"] = "application/json; charset=utf-8";
+            bodyText = JSON.stringify(payload);
+            return mockRes;
+          },
+        };
+        await labHandler(
+          {
+            method: req.method(),
+            url: parsedUrl.pathname + parsedUrl.search,
+            headers: req.headers(),
+            body: req.postData() ?? undefined,
+          },
+          mockRes,
+        );
+        await route.fulfill({
+          status: statusCode,
+          headers,
+          body: bodyText,
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.addInitScript(() => {
+      let clsValue = 0;
+      (window as Window & { __arkheLabCls?: number }).__arkheLabCls = 0;
+      if (typeof PerformanceObserver !== "undefined") {
+        try {
+          const observer = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries() as Array<
+              PerformanceEntry & { value?: number; hadRecentInput?: boolean }
+            >) {
+              if (!entry.hadRecentInput && typeof entry.value === "number") {
+                clsValue += entry.value;
+                (window as Window & { __arkheLabCls?: number }).__arkheLabCls = clsValue;
+              }
+            }
+          });
+          observer.observe({ type: "layout-shift", buffered: true });
+        } catch {
+          // Layout-shift unsupported in environment
+        }
+      }
+    });
+
+    const labResponse = await page.goto("/lab", { waitUntil: "domcontentloaded" });
+    expect(labResponse, "Resposta HTTP ausente para /lab").not.toBeNull();
+    expect(labResponse?.status(), "Rota /lab deve retornar HTTP 200").toBe(200);
+
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Cognitive Runtime, Experiment Lab e Data Foundry",
+      }),
+    ).toBeVisible();
+    await expect(page.getByText("AVAILABLE", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("UNAVAILABLE", { exact: true }).first()).toBeVisible();
+
+    // Executa auditoria real com preset válido
+    await page.getByRole("button", { name: "Auditar artefato" }).click();
+    await expect(page.getByTestId("lab-verdict-badge")).toHaveText("VALIDATED_CONTRACT");
+    await expect(page.getByRole("button", { name: /Copiar jcsSha256/i })).toBeVisible();
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-lab.png", fullPage: true });
+    }
+
+    // Executa auditoria real com preset adversarial (fail-closed REJECT)
+    await page.getByRole("button", { name: /Preset adversarial/i }).click();
+    await page.getByRole("button", { name: "Auditar artefato" }).click();
+    await expect(page.getByTestId("lab-verdict-badge")).toHaveText("REJECT");
+
+    await runWcag22AaAudit(page, "/lab");
+
+    // Verifica zero overflow horizontal em 360px e 390px
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflowPx = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(
+        overflowPx,
+        `Overflow horizontal detectado em /lab na largura ${width}px (${overflowPx}px)`,
+      ).toBeLessThanOrEqual(0);
+    }
+
+    const cls = await page.evaluate(
+      () => (window as Window & { __arkheLabCls?: number }).__arkheLabCls ?? 0,
+    );
+    expect(cls, "CLS em /lab deve ser <= 0.1").toBeLessThanOrEqual(0.1);
+
+    const cspViolations = await page.evaluate(
+      () => (window as InstrumentedWindow).__arkheComputerCspViolations ?? [],
+    );
+    expect(externalRequests, "Nenhuma requisição externa deve ser disparada em /lab").toEqual([]);
+    expect(cspViolations, "Nenhuma violação de CSP deve ocorrer em /lab").toEqual([]);
+    expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /lab").toEqual([]);
+    expect(consoleErrors, "Nenhum erro de console deve ocorrer em /lab").toEqual([]);
+  });
 });
