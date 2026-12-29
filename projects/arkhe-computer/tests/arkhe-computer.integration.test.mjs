@@ -1819,3 +1819,282 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
+
+const CANONICAL_PUBLIC_ROUTES = [
+  "/",
+  "/platform",
+  "/system",
+  "/chain",
+  "/usf",
+  "/verify",
+  "/developers",
+  "/docs",
+  "/status",
+];
+
+test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS without omissions or duplicates", () => {
+  const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
+  const sitemapXml = fs.readFileSync(sitemapPath, "utf8");
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  // Extrai todas as rotas declaradas em NAV_ITEMS de App.tsx
+  const navMatch = appSource.match(/const\s+NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/);
+  assert.ok(navMatch, "App.tsx must declare NAV_ITEMS");
+  const navRoutes = [...navMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    navRoutes,
+    CANONICAL_PUBLIC_ROUTES,
+    "NAV_ITEMS must match the 9 canonical public routes",
+  );
+
+  // Parseia todas as tags <loc>...</loc> de public/sitemap.xml
+  const locMatches = [...sitemapXml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) =>
+    m[1].trim(),
+  );
+  const expectedLocs = CANONICAL_PUBLIC_ROUTES.map((route) =>
+    route === "/" ? "https://arkhe.computer/" : `https://arkhe.computer${route}`,
+  );
+
+  assert.equal(
+    new Set(locMatches).size,
+    locMatches.length,
+    "public/sitemap.xml must not contain duplicate <loc> entries",
+  );
+  assert.deepEqual(
+    locMatches,
+    expectedLocs,
+    `public/sitemap.xml must cover all 9 canonical routes exactly (found ${locMatches.length}: ${locMatches.join(", ")})`,
+  );
+});
+
+test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and syncs document head on route changes", async () => {
+  const ts = (await import("typescript")).default;
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  assert.match(appSource, /export\s+interface\s+RouteSeoMetadata/, "App.tsx must export RouteSeoMetadata");
+  assert.match(appSource, /export\s+const\s+ROUTE_SEO_METADATA/, "App.tsx must export ROUTE_SEO_METADATA");
+  assert.match(
+    appSource,
+    /export\s+const\s+NOT_FOUND_SEO_METADATA/,
+    "App.tsx must export NOT_FOUND_SEO_METADATA",
+  );
+  assert.match(
+    appSource,
+    /export\s+function\s+resolveRouteSeoMetadata\s*\(/,
+    "App.tsx must export resolveRouteSeoMetadata",
+  );
+
+  // Avalia as constantes puras de metadados SEO transpilando o bloco puro de App.tsx
+  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const neededNames = new Set([
+    "normalizePath",
+    "SITE_ORIGIN",
+    "ROUTE_SEO_METADATA",
+    "NOT_FOUND_SEO_METADATA",
+    "resolveRouteSeoMetadata",
+  ]);
+  const snippets = [];
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
+      snippets.push(appSource.slice(stmt.pos, stmt.end));
+    } else if (ts.isVariableStatement(stmt)) {
+      const hasNeeded = stmt.declarationList.declarations.some(
+        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
+      );
+      if (hasNeeded) {
+        snippets.push(appSource.slice(stmt.pos, stmt.end));
+      }
+    }
+  }
+  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
+  const compiled = ts.transpileModule(pureTs, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
+    `${compiled}\nreturn { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
+  )();
+
+  assert.deepEqual(
+    Object.keys(ROUTE_SEO_METADATA),
+    CANONICAL_PUBLIC_ROUTES,
+    "ROUTE_SEO_METADATA must define metadata for all 9 canonical routes",
+  );
+
+  for (const route of CANONICAL_PUBLIC_ROUTES) {
+    const meta = resolveRouteSeoMetadata(route);
+    assert.ok(
+      meta.title.length > 0 && meta.title.length <= 60,
+      `Route ${route} title must be 1..60 chars (got ${meta.title.length}: "${meta.title}")`,
+    );
+    assert.ok(
+      meta.description.length >= 30 && meta.description.length <= 160,
+      `Route ${route} description must be 30..160 chars (got ${meta.description.length})`,
+    );
+    const expectedCanonical =
+      route === "/" ? "https://arkhe.computer/" : `https://arkhe.computer${route}`;
+    assert.equal(
+      meta.canonical,
+      expectedCanonical,
+      `Route ${route} must define self-referencing canonical URL`,
+    );
+    assert.equal(meta.robots, "index, follow", `Route ${route} must be indexable`);
+  }
+
+  // Rota desconhecida (404) deve aplicar noindex, nofollow e não emitir canonical enganoso
+  const notFoundMeta = resolveRouteSeoMetadata("/rota-inexistente-404");
+  assert.deepEqual(notFoundMeta, NOT_FOUND_SEO_METADATA);
+  assert.ok(notFoundMeta.title.length > 0 && notFoundMeta.title.length <= 60);
+  assert.ok(notFoundMeta.description.length >= 30 && notFoundMeta.description.length <= 160);
+  assert.equal(notFoundMeta.robots, "noindex, nofollow");
+  assert.equal(notFoundMeta.canonical, null);
+
+  // Verifica sincronização real de <head> em useEffect([route])
+  assert.match(
+    appSource,
+    /function\s+syncDocumentHead\s*\(/,
+    "App.tsx must implement syncDocumentHead to update document head tags",
+  );
+  assert.match(
+    appSource,
+    /useEffect\(\s*\(\)\s*=>\s*\{[\s\S]*?syncDocumentHead\(\s*resolveRouteSeoMetadata\(route\)\s*\)[\s\S]*?\},\s*\[route\]\s*\)/,
+    "App.tsx must sync document head inside useEffect([route])",
+  );
+  assert.match(appSource, /document\.title\s*=/, "syncDocumentHead must update document.title");
+  assert.match(
+    appSource,
+    /meta\[name="description"\]/,
+    "syncDocumentHead must update <meta name='description'>",
+  );
+  assert.match(
+    appSource,
+    /link\[rel="canonical"\]/,
+    "syncDocumentHead must synchronize <link rel='canonical'>",
+  );
+  assert.match(
+    appSource,
+    /meta\[name="robots"\]/,
+    "syncDocumentHead must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
+  );
+});
+
+test("UsfPanel exports resolveUsfConnectivityState and wires online/offline listeners with fail-closed HOLD degradation", async () => {
+  const ts = (await import("typescript")).default;
+  const usfSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  // Contrato da função pura e listeners reativos com cleanup
+  assert.match(
+    usfSource,
+    /export\s+function\s+resolveUsfConnectivityState\s*\(/,
+    "UsfPanel.tsx must export pure function resolveUsfConnectivityState",
+  );
+  assert.match(
+    usfSource,
+    /CONEXAO_OFFLINE_DADOS_EM_CACHE/,
+    "UsfPanel.tsx must surface CONEXAO_OFFLINE_DADOS_EM_CACHE reason code when offline",
+  );
+  assert.match(
+    usfSource,
+    /navigator\.onLine/,
+    "UsfPanel.tsx must check navigator.onLine for initial/retry offline state",
+  );
+  assert.match(
+    usfSource,
+    /window\.addEventListener\(\s*"offline"/,
+    "UsfPanel.tsx must register window.addEventListener('offline', ...)",
+  );
+  assert.match(
+    usfSource,
+    /window\.addEventListener\(\s*"online"/,
+    "UsfPanel.tsx must register window.addEventListener('online', ...)",
+  );
+  assert.match(
+    usfSource,
+    /window\.removeEventListener\(\s*"offline"/,
+    "UsfPanel.tsx must clean up window.removeEventListener('offline', ...)",
+  );
+  assert.match(
+    usfSource,
+    /window\.removeEventListener\(\s*"online"/,
+    "UsfPanel.tsx must clean up window.removeEventListener('online', ...)",
+  );
+
+  // Executa a função pura real resolveUsfConnectivityState sobre snapshot VERIFIED, EXPIRED e INVALID
+  const sf = ts.createSourceFile(
+    "UsfPanel.tsx",
+    usfSource,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const neededNames = new Set([
+    "degradeUsfSnapshotToHold",
+    "NON_PROMOTABLE_FAIL_CLOSED_STATUSES",
+    "resolveUsfConnectivityState",
+  ]);
+  const snippets = [];
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
+      snippets.push(usfSource.slice(stmt.pos, stmt.end));
+    } else if (ts.isVariableStatement(stmt)) {
+      const hasNeeded = stmt.declarationList.declarations.some(
+        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
+      );
+      if (hasNeeded) {
+        snippets.push(usfSource.slice(stmt.pos, stmt.end));
+      }
+    }
+  }
+  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
+  const compiled = ts.transpileModule(pureTs, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  const { resolveUsfConnectivityState } = new Function(
+    `${compiled}\nreturn { resolveUsfConnectivityState };`,
+  )();
+
+  const { buildUsfView } = await import("../lib/usf.js");
+  const liveSnapshot = buildUsfView({});
+  assert.equal(liveSnapshot.telemetry.status, "VERIFIED");
+
+  // 1. Offline a partir de telemetria VERIFIED -> degrada imediatamente para HOLD sem mascarar cache
+  const offlineFromLive = resolveUsfConnectivityState(liveSnapshot, false);
+  assert.equal(offlineFromLive.payload.telemetry.status, "HOLD");
+  assert.equal(offlineFromLive.payload.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(offlineFromLive.payload.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(offlineFromLive.payload.summary.passed_ac_gates, 0);
+  assert.equal(offlineFromLive.payload.summary.verified_labs, 0);
+  assert.equal(offlineFromLive.dataSource, "degraded-hold");
+  assert.equal(offlineFromLive.reasonCode, "CONEXAO_OFFLINE_DADOS_EM_CACHE");
+  assert.match(offlineFromLive.alertMessage ?? "", /CONEXAO_OFFLINE_DADOS_EM_CACHE/);
+  assert.equal(offlineFromLive.shouldRevalidate, false);
+
+  // 2. Retorno online a partir de HOLD -> solicita revalidação sem promover cache a VERIFIED
+  const onlineFromHold = resolveUsfConnectivityState(offlineFromLive.payload, true);
+  assert.equal(onlineFromHold.payload.telemetry.status, "HOLD");
+  assert.equal(onlineFromHold.shouldRevalidate, true);
+  assert.equal(onlineFromHold.reasonCode, null);
+
+  // 3. Estados FAIL_CLOSED_EXPIRED e FAIL_CLOSED_INVALID nunca são promovidos nem suavizados
+  for (const strictStatus of ["FAIL_CLOSED_EXPIRED", "FAIL_CLOSED_INVALID"]) {
+    const strictSnapshot = {
+      ...liveSnapshot,
+      epistemicTauLabelPtBr: "HIPÓTESE",
+      canonicalTauPtBr: "HIPÓTESE",
+      summary: { ...liveSnapshot.summary, passed_ac_gates: 0, verified_labs: 0 },
+      telemetry: { ...liveSnapshot.telemetry, status: strictStatus },
+    };
+
+    const offlineStrict = resolveUsfConnectivityState(strictSnapshot, false);
+    assert.equal(offlineStrict.payload.telemetry.status, strictStatus);
+    assert.equal(offlineStrict.reasonCode, "CONEXAO_OFFLINE_DADOS_EM_CACHE");
+    assert.equal(offlineStrict.shouldRevalidate, false);
+
+    const onlineStrict = resolveUsfConnectivityState(offlineStrict.payload, true);
+    assert.equal(onlineStrict.payload.telemetry.status, strictStatus);
+    assert.notEqual(onlineStrict.payload.telemetry.status, "VERIFIED");
+    assert.equal(onlineStrict.shouldRevalidate, true);
+  }
+});
