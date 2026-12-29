@@ -146,7 +146,17 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
                 if file.is_dir() {
                     continue;
                 }
-                let name = file.name().to_string();
+                let name = match file.name() {
+                    Ok(n) => n.into_owned(),
+                    Err(err) => {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ZIP_ENTRY_READ_FAILED",
+                            [("index", i.to_string()), ("reason", err.to_string())],
+                            format!("Failed to read ZIP entry #{i}: {err}"),
+                        ));
+                        break;
+                    }
+                };
                 if !is_safe_archive_path(&name) {
                     limit_err = Some(OvbDiag::with_params(
                         "OVB_UNSAFE_ARCHIVE_PATH",
