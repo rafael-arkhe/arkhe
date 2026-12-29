@@ -191,6 +191,7 @@ export function CreatorPanel({
 
   function handlePrepareReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (signing) return;
     setValidationError(null);
     setSignatureProofHex(null);
 
@@ -222,6 +223,7 @@ export function CreatorPanel({
   }
 
   function handleClearDraft() {
+    if (signing) return;
     setDraft(EMPTY_DRAFT);
     setValidationError(null);
     setSignatureProofHex(null);
@@ -392,6 +394,7 @@ export function CreatorPanel({
                   className="field-input"
                   placeholder="Ex.: Especificação USF P7 v1"
                   value={draft.assetTitle}
+                  disabled={signing}
                   onChange={(e) =>
                     setDraft((prev) => ({
                       ...prev,
@@ -424,6 +427,7 @@ export function CreatorPanel({
                 className="field-input field-input-full"
                 placeholder="Ex.: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                 value={draft.contentDigestSha256}
+                disabled={signing}
                 onChange={(e) =>
                   setDraft((prev) => ({
                     ...prev,
@@ -442,6 +446,7 @@ export function CreatorPanel({
                 maxLength={240}
                 placeholder="Contexto verificável da atestação na Devnet..."
                 value={draft.memoNote}
+                disabled={signing}
                 onChange={(e) =>
                   setDraft((prev) => ({
                     ...prev,
@@ -453,10 +458,10 @@ export function CreatorPanel({
             </div>
 
             <div className="form-row form-row-spaced">
-              <button type="submit" className="btn btn-primary">
+              <button type="submit" className="btn btn-primary" disabled={signing}>
                 Preparar revisão pré-assinatura
               </button>
-              <button type="button" className="btn" onClick={handleClearDraft}>
+              <button type="button" className="btn" disabled={signing} onClick={handleClearDraft}>
                 Limpar rascunho
               </button>
               {canSignOffchainPreCheck && (
