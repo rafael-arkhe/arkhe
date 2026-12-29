@@ -2055,8 +2055,11 @@ test("UsfPanel exports resolveUsfConnectivityState and wires online/offline list
     `${compiled}\nreturn { resolveUsfConnectivityState };`,
   )();
 
-  const { buildUsfView } = await import("../lib/usf.js");
-  const liveSnapshot = buildUsfView({});
+  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
+  const liveView = buildUsfView({ nowMs: measuredAtMs });
+  assert.equal(liveView.ok, true);
+  const liveSnapshot = liveView.data;
   assert.equal(liveSnapshot.telemetry.status, "VERIFIED");
 
   // 1. Offline a partir de telemetria VERIFIED -> degrada imediatamente para HOLD sem mascarar cache

@@ -123,6 +123,53 @@ function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";
 }
 
+function upsertMetaTag(
+  selector: string,
+  attrName: "name" | "property",
+  attrValue: string,
+  content: string,
+): void {
+  let tag = document.head.querySelector<HTMLMetaElement>(selector);
+  if (!tag) {
+    tag = document.createElement("meta");
+    tag.setAttribute(attrName, attrValue);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute("content", content);
+}
+
+function syncDocumentHead(meta: RouteSeoMetadata): void {
+  if (typeof document === "undefined" || !document.head) {
+    return;
+  }
+
+  document.title = meta.title;
+  upsertMetaTag('meta[name="description"]', "name", "description", meta.description);
+  upsertMetaTag('meta[name="robots"]', "name", "robots", meta.robots);
+
+  const existingCanonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (meta.canonical) {
+    if (existingCanonical) {
+      existingCanonical.setAttribute("href", meta.canonical);
+    } else {
+      const link = document.createElement("link");
+      link.setAttribute("rel", "canonical");
+      link.setAttribute("href", meta.canonical);
+      document.head.appendChild(link);
+    }
+  } else if (existingCanonical) {
+    existingCanonical.remove();
+  }
+
+  upsertMetaTag('meta[property="og:title"]', "property", "og:title", meta.title);
+  upsertMetaTag('meta[property="og:description"]', "property", "og:description", meta.description);
+  if (meta.canonical) {
+    upsertMetaTag('meta[property="og:url"]', "property", "og:url", meta.canonical);
+  }
+  upsertMetaTag('meta[name="twitter:title"]', "name", "twitter:title", meta.title);
+  upsertMetaTag('meta[name="twitter:description"]', "name", "twitter:description", meta.description);
+}
+
 export function App() {
   const [route, setRoute] = useState<string>(() => normalizePath(window.location.pathname));
 
@@ -131,6 +178,10 @@ export function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    syncDocumentHead(resolveRouteSeoMetadata(route));
+  }, [route]);
 
   function navigate(targetPath: string) {
     const next = normalizePath(targetPath);
