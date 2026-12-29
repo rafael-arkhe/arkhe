@@ -204,3 +204,40 @@ def test_synthetic_generator_uses_explicit_rng_without_mutating_global_state() -
     assert before == after_1
     assert snap_1.sha256 == snap_2.sha256
     assert snap_1.data.index[0] == mod.DEFAULT_ANCHOR_UTC
+
+
+def test_duplicate_scripts_removed_and_no_forbidden_patterns() -> None:
+    """Garante consolidação em módulo único sem avisos suprimidos, datetime.now ou yfinance."""
+    monorepo_dir = REPO_ROOT / "arkhe-monorepo"
+    for removed in ("arkhe_trader_v3.1_final.py", "arkhe_v5_mono.py", "arkhe_v52_real.py"):
+        assert not (monorepo_dir / removed).exists(), f"Cópia duplicada ainda existe: {removed}"
+
+    source = ARKHE_TRADER_PATH.read_text(encoding="utf-8")
+    assert "warnings.filterwarnings" not in source
+    assert "datetime.now" not in source
+    assert "np.random.seed" not in source
+    assert "import yfinance" not in source
+    assert "from yfinance" not in source
+
+
+def test_cli_runs_deterministically_offline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CLI executa de forma determinística tanto no modo sintético quanto com snapshot local."""
+    mod = _load_arkhe_trader_module()
+
+    res_1 = mod.main(["--seed", "42", "--n-days", "120"])
+    out_1 = capsys.readouterr().out
+    res_2 = mod.main(["--seed", "42", "--n-days", "120"])
+    out_2 = capsys.readouterr().out
+    assert out_1 == out_2
+    assert res_1.final_equity == res_2.final_equity
+
+    snap = mod.generate_synthetic_snapshot(seed=42, n_days=120)
+    csv_path = tmp_path / "cli_snapshot.csv"
+    sha = _write_snapshot_csv(snap.data, csv_path)
+
+    res_csv = mod.main(["--snapshot", str(csv_path), "--expected-sha256", sha])
+    out_csv = capsys.readouterr().out
+    assert sha in out_csv
+    assert res_csv.final_equity == res_1.final_equity

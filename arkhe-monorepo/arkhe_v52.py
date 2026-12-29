@@ -1,5 +1,9 @@
+"""Benchmark de pesquisa consolidado ArkheTrader (execução 100% offline e determinística)."""
+
+from __future__ import annotations
+
+import argparse
 import hashlib
-import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -8,8 +12,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy.stats import ttest_1samp
-
-warnings.filterwarnings("ignore")
 
 DEFAULT_SYMBOLS: tuple[str, ...] = ("AAPL", "MSFT", "GOOG", "AMZN", "TSLA")
 DEFAULT_ANCHOR_UTC: pd.Timestamp = pd.Timestamp("2025-01-02T00:00:00Z")
@@ -524,60 +526,88 @@ def run_backtest(
 
 
 # ==============================================================
-# EXECUÇÃO
+# EXECUÇÃO CLI (100% OFFLINE E DETERMINÍSTICA)
 # ==============================================================
-if __name__ == "__main__":
-    # Gerar dados sintéticos (substituir por yfinance para dados reais)
-    np.random.seed(42)
-    nd, mu, sg = (
-        756,
-        np.array([0.12, 0.10, 0.08, 0.09, 0.15]),
-        np.array([0.28, 0.25, 0.30, 0.32, 0.45]),
-    )
-    cr = np.array(
-        [
-            [1, 0.75, 0.7, 0.65, 0.55],
-            [0.75, 1, 0.72, 0.68, 0.5],
-            [0.7, 0.72, 1, 0.6, 0.58],
-            [0.65, 0.68, 0.6, 1, 0.52],
-            [0.55, 0.5, 0.58, 0.52, 1],
-        ]
-    )
-    pr = (
-        np.vstack(
-            [
-                np.ones(5),
-                np.exp(
-                    np.cumsum(
-                        (mu - 0.5 * sg**2) * (1 / 252)
-                        + sg
-                        * np.sqrt(1 / 252)
-                        * np.random.normal(size=(nd, 5))
-                        @ np.linalg.cholesky(cr).T,
-                        axis=0,
-                    )
-                ),
-            ]
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Executa o benchmark consolidado ArkheTrader de forma 100% offline, "
+            "consumindo snapshot local validado por SHA-256 ou gerador sintético determinístico."
         )
-        * 100
     )
-    dt = pd.date_range(end=datetime.now(), periods=nd + 1, freq="B")
-    data = pd.DataFrame(pr, index=dt, columns=["AAPL", "MSFT", "GOOG", "AMZN", "TSLA"])
+    parser.add_argument(
+        "--snapshot",
+        type=Path,
+        default=None,
+        help="Caminho para arquivo CSV local com coluna 'date' em ISO-8601 UTC.",
+    )
+    parser.add_argument(
+        "--expected-sha256",
+        type=str,
+        default=None,
+        help="Hash SHA-256 (64 hex) obrigatório quando --snapshot for informado.",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"Semente explícita para np.random.default_rng (padrão: {DEFAULT_SEED}).",
+    )
+    parser.add_argument(
+        "--n-days",
+        type=int,
+        default=756,
+        help="Número de dias úteis sintéticos quando --snapshot não é fornecido (padrão: 756).",
+    )
+    parser.add_argument(
+        "--anchor-utc",
+        type=str,
+        default=DEFAULT_ANCHOR_UTC.isoformat(),
+        help=f"Data âncora fixa em UTC (padrão: {DEFAULT_ANCHOR_UTC.isoformat()}).",
+    )
+    parser.add_argument(
+        "--warmup-days",
+        type=int,
+        default=60,
+        help="Janela inicial de aquecimento antes da primeira decisão (padrão: 60).",
+    )
+    return parser
 
-    syms = list(data.columns)
-    trader = ArkheTrader(syms)
-    for i in range(60, len(dt) - 1):
-        pd_ = {s: data[s].iloc[: i + 1].values for s in syms}
-        rd_ = {s: (data[s].iloc[i + 1] - data[s].iloc[i]) / data[s].iloc[i] for s in syms}
-        if trader.run_day(pd_, rd_):
-            print(f"KALI_YUGA em {dt[i].date()}")
-            break
 
-    eq_s = pd.Series(trader.hist, index=dt[60 : len(trader.hist) + 60])
-    r_s = eq_s.pct_change().dropna()
-    ar, av = r_s.mean() * 252, r_s.std() * np.sqrt(252)
-    sh = ar / av if av > 0 else 0
-    dd = (eq_s / eq_s.expanding().max() - 1).min()
+def main(argv: Sequence[str] | None = None) -> BacktestResult:
+    """Ponto de entrada CLI determinístico e offline."""
+    args = _build_arg_parser().parse_args(argv)
+    if args.snapshot is not None:
+        if not args.expected_sha256:
+            raise SnapshotValidationError(
+                "--expected-sha256 é obrigatório ao carregar um --snapshot local."
+            )
+        snapshot = load_validated_snapshot(
+            args.snapshot,
+            expected_sha256=args.expected_sha256,
+        )
+    else:
+        snapshot = generate_synthetic_snapshot(
+            seed=args.seed,
+            n_days=args.n_days,
+            anchor_utc=args.anchor_utc,
+        )
+
+    result = run_backtest(snapshot, warmup_days=args.warmup_days)
+    if result.halted_by_drawdown and result.halt_timestamp_utc is not None:
+        print(f"KALI_YUGA em {result.halt_timestamp_utc.date().isoformat()}")
     print(
-        f"Ret: {ar * 100:+.2f}% | Vol: {av * 100:.2f}% | Sharpe: {sh:.2f} | DD: {dd * 100:.2f}% | Eq: {eq_s.iloc[-1]:.4f} | Zeros/Polos: {len(trader.geom.zeros)}/{len(trader.geom.poles)} | dias: {len(trader.hist)}"
+        f"Snapshot SHA-256: {result.snapshot_sha256} | "
+        f"Ret: {result.annual_return * 100:+.2f}% | "
+        f"Vol: {result.annual_volatility * 100:.2f}% | "
+        f"Sharpe: {result.sharpe_ratio:.2f} | "
+        f"DD: {result.max_drawdown * 100:.2f}% | "
+        f"Eq: {result.final_equity:.4f} | "
+        f"Zeros/Polos: {result.zeros_count}/{result.poles_count} | "
+        f"dias: {result.days_traded}"
     )
+    return result
+
+
+if __name__ == "__main__":
+    main()
