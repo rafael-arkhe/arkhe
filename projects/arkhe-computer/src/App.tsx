@@ -836,7 +836,7 @@ export function App() {
             {renderHero(
               "arkhe.computer · desenvolvedores",
               "Catálogo de Endpoints e Explorador de APIs",
-              "Contratos públicos dos 10 endpoints serverless v2 com validação estrita de mesma origem, limites de tamanho e política fail-closed.",
+              "Contratos públicos dos 11 endpoints serverless v2 com validação estrita de mesma origem, limites de tamanho e política fail-closed.",
             )}
             <section className="section" aria-labelledby="dev-endpoints-heading">
               <div className="section-header">

@@ -96,7 +96,7 @@ export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = [
     path: "/api/spec",
     method: "GET",
     description:
-      "Especificação pública ARKHE_API_SPEC com contratos dos 10 endpoints e limites de confiança.",
+      "Especificação pública ARKHE_API_SPEC com contratos dos 11 endpoints e limites de confiança.",
     failClosed: true,
     dataBoundary: "AVAILABLE",
   },
@@ -125,6 +125,7 @@ export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = [
       "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
     maxBytes: 65536,
     failClosed: true,
+    dataBoundary: "AVAILABLE",
   },
   {
     path: "/api/verify",

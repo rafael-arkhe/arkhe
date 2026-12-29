@@ -522,9 +522,15 @@ test("GET /api/status returns platform capabilities, 5 repositories, latencyMs, 
   assert.equal(out.json.arkheChain.devnetRpc.latencyMs, null);
   assert.ok(
     Array.isArray(out.json.platform.capabilitiesRegistry) &&
-      out.json.platform.capabilitiesRegistry.length >= 10,
-    "GET /api/status must expose capabilitiesRegistry covering all 10 endpoints",
+      out.json.platform.capabilitiesRegistry.length >= 11,
+    "GET /api/status must expose capabilitiesRegistry covering all 11 endpoints",
   );
+  const labCap = out.json.platform.capabilitiesRegistry.find(
+    (entry) => entry.endpoint === "/api/lab",
+  );
+  assert.ok(labCap, "capabilitiesRegistry must document /api/lab");
+  assert.equal(labCap.status, "AVAILABLE");
+  assert.equal(labCap.persistence, "stateless");
   const cspCap = out.json.platform.capabilitiesRegistry.find(
     (entry) => entry.endpoint === "/api/csp-report",
   );
@@ -4141,7 +4147,7 @@ test("README.md mantém paridade 100% com todos os endpoints em api/*.js e decla
     .filter((file) => file.endsWith(".js"))
     .sort();
 
-  assert.ok(apiFiles.length >= 10, `Esperados >= 10 endpoints em api/*.js (encontrados ${apiFiles.length})`);
+  assert.ok(apiFiles.length >= 11, `Esperados >= 11 endpoints em api/*.js (encontrados ${apiFiles.length})`);
   for (const file of apiFiles) {
     const endpointPath = `/api/${file.replace(/\.js$/, "")}`;
     assert.ok(
