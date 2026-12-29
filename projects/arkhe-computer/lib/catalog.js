@@ -323,6 +323,14 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     failClosed: true,
   }),
   Object.freeze({
+    path: "/api/lab",
+    method: "POST",
+    description:
+      "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+  }),
+  Object.freeze({
     path: "/api/verify",
     method: "POST",
     description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",

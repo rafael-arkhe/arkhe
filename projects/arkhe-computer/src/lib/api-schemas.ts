@@ -40,6 +40,7 @@ export type ValidatedEndpointPath =
   | "/api/architecture"
   | "/api/chain"
   | "/api/usf"
+  | "/api/lab"
   | "/api/spec"
   | "/api/status"
   | "/api/chain-inspect"
@@ -293,6 +294,14 @@ export function validateEndpointResponse(
       }
       if (!isPlainObject(raw.summary)) {
         violations.push('campo "summary" deve ser objeto');
+      }
+      break;
+    case "/api/lab":
+      if (raw.schema !== "arkhe.lab.catalog.v1" && raw.schema !== "arkhe.lab.audit.v1") {
+        violations.push('campo "schema" deve ser "arkhe.lab.catalog.v1" ou "arkhe.lab.audit.v1"');
+      }
+      if (!isNonEmptyString(raw.checkedAt)) {
+        violations.push('campo "checkedAt" deve ser string não vazia');
       }
       break;
     case "/api/spec":
