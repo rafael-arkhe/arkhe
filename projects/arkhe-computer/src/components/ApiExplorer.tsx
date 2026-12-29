@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArkheChainInspectKind } from "../../lib/contracts";
+import type {
+  ArkheApiErrorPayload,
+  ArkheChainInspectFallbackResponse,
+  ArkheChainInspectKind,
+} from "../../lib/contracts";
 import {
   ARCHITECTURE_LAYERS,
   CHAIN_SPEC,
@@ -134,18 +138,25 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
           rattleM1A: CHAIN_SPEC.rattleM1A,
         },
       };
-    case "/api/chain-inspect":
-      return {
+    case "/api/chain-inspect": {
+      const failClosedFallback: ArkheChainInspectFallbackResponse & {
+        verified: false;
+        offline: true;
+        status: "HOLD";
+      } = {
         schema: "arkhe.chain-inspect.v2",
         valid: false,
         verified: false,
         offline: true,
         status: "HOLD",
+        epistemicStatus: "HOLD",
         reason: "OFFLINE_UNVERIFIED",
         kind: ctx.inspectKind,
         checkedAt,
         source: "static-preview-fallback",
       };
+      return failClosedFallback;
+    }
     case "/api/verify":
       return {
         schema: "arkhe.verify.v2",
@@ -154,6 +165,7 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
         verified: false,
         offline: true,
         status: "HOLD",
+        epistemicStatus: "HOLD",
         mode: "offline_fallback",
         checkedAt,
         reason: "OFFLINE_UNVERIFIED",
@@ -166,6 +178,7 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
         verified: false,
         offline: true,
         status: "HOLD",
+        epistemicStatus: "HOLD",
         reason: "OFFLINE_UNVERIFIED",
         result: {
           mode: "offline_fallback",
@@ -206,7 +219,6 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       2,
     ),
   );
-
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -250,18 +262,16 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       try {
         parsed = JSON.parse(inspectPayload);
       } catch {
-        setResponseText(
-          JSON.stringify(
-            {
-              error: {
-                code: "MALFORMED_JSON",
-                message: "JSON malformado no campo de payload.",
-              },
-            },
-            null,
-            2,
-          ),
-        );
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "MALFORMED_JSON",
+            message: "JSON malformado no campo de payload.",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
         setFeedback({
           kind: "validation_error",
           message: "Erro de validação: JSON malformado no campo de payload.",
@@ -270,18 +280,16 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       }
 
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        setResponseText(
-          JSON.stringify(
-            {
-              error: {
-                code: "INVALID_ARTIFACT_PAYLOAD",
-                message: "O payload deve ser um objeto JSON não nulo (ex.: { ... }).",
-              },
-            },
-            null,
-            2,
-          ),
-        );
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "INVALID_ARTIFACT_PAYLOAD",
+            message: "O payload deve ser um objeto JSON não nulo (ex.: { ... }).",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
         setFeedback({
           kind: "validation_error",
           message: "Erro de validação: o payload deve ser um objeto JSON não nulo.",
@@ -300,18 +308,16 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
     } else if (selectedPath === "/api/verify") {
       const trimmedSig = verifySignature.trim();
       if (!trimmedSig || !BASE58_SIG_RE.test(trimmedSig)) {
-        setResponseText(
-          JSON.stringify(
-            {
-              error: {
-                code: "INVALID_SIGNATURE",
-                message: "Informe uma assinatura base58 válida da Solana Devnet (32 a 88 caracteres).",
-              },
-            },
-            null,
-            2,
-          ),
-        );
+        const errorPayload: ArkheApiErrorPayload = {
+          verified: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "INVALID_SIGNATURE",
+            message: "Informe uma assinatura base58 válida da Solana Devnet (32 a 88 caracteres).",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
         setFeedback({
           kind: "validation_error",
           message: "Erro de validação: assinatura Solana Devnet base58 inválida.",
@@ -332,18 +338,16 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       try {
         parsedParams = JSON.parse(rpcParams);
       } catch {
-        setResponseText(
-          JSON.stringify(
-            {
-              error: {
-                code: "MALFORMED_JSON",
-                message: "JSON malformado no campo de parâmetros RPC.",
-              },
-            },
-            null,
-            2,
-          ),
-        );
+        const errorPayload: ArkheApiErrorPayload = {
+          verified: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "MALFORMED_JSON",
+            message: "JSON malformado no campo de parâmetros RPC.",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
         setFeedback({
           kind: "validation_error",
           message: "Erro de validação: parâmetros JSON-RPC malformados.",
@@ -355,6 +359,9 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         setResponseText(
           JSON.stringify(
             {
+              verified: false,
+              epistemicStatus: "HOLD",
+              checkedAt: new Date().toISOString(),
               error: {
                 code: "INVALID_RPC_PARAMS",
                 message: "O campo 'params' deve ser um array JSON (ex.: []).",
@@ -424,6 +431,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
     } catch (err) {
       if (
         controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError") ||
         (err instanceof DOMException && err.name === "AbortError")
       ) {
         return;
@@ -463,8 +471,8 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 key={epPath}
                 type="button"
                 className="endpoint-btn"
-                disabled={loading}
                 aria-pressed={selectedPath === epPath}
+                disabled={loading}
                 onClick={() => {
                   setSelectedPath(epPath);
                   setResponseText(
@@ -528,6 +536,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 className="field-textarea"
                 value={inspectPayload}
                 disabled={loading}
+                aria-invalid={feedback.kind === "validation_error"}
                 onChange={(e) => setInspectPayload(e.target.value)}
               />
             </div>
@@ -547,6 +556,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 style={{ width: "100%" }}
                 value={verifySignature}
                 disabled={loading}
+                aria-invalid={feedback.kind === "validation_error"}
                 placeholder="Ex.: 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
                 onChange={(e) => setVerifySignature(e.target.value)}
               />
@@ -579,6 +589,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 className="field-textarea"
                 value={rpcParams}
                 disabled={loading}
+                aria-invalid={feedback.kind === "validation_error"}
                 onChange={(e) => setRpcParams(e.target.value)}
               />
             </div>

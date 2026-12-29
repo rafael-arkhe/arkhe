@@ -1,8 +1,14 @@
-import { getQueryParams, prepareResponse, readJsonBody, sendError, sendJson } from "../lib/backend.js";
+import {
+  getQueryParams,
+  prepareResponse,
+  readJsonBody,
+  sendError,
+  sendJson,
+} from "../lib/backend.js";
 
 const SOLANA_DEVNET_RPC = "https://api.devnet.solana.com";
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
-const MAX_VERIFY_BYTES = 4096;
+const MAX_VERIFY_BODY_BYTES = 4096;
 
 export default async function handler(req, res) {
   const prep = prepareResponse(req, res, { allowedMethods: ["GET", "POST"] });
@@ -10,8 +16,9 @@ export default async function handler(req, res) {
 
   const query = getQueryParams(req);
   let body = {};
+
   if (prep.method === "POST") {
-    const parsed = await readJsonBody(req, { maxBytes: MAX_VERIFY_BYTES });
+    const parsed = await readJsonBody(req, { maxBytes: MAX_VERIFY_BODY_BYTES });
     if (!parsed.ok) {
       sendError(res, parsed.status, parsed.code, parsed.message);
       return;

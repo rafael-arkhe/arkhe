@@ -9,10 +9,98 @@ export const SECURITY_HEADERS = Object.freeze({
 
 const ALLOWED_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ALLOWED_CANONICAL_HOSTS = new Set(["arkhe.computer", "www.arkhe.computer"]);
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function normalizeHost(rawHost) {
   if (!rawHost || typeof rawHost !== "string") return "";
   return rawHost.trim().toLowerCase().replace(/:\d+$/, "");
+}
+
+function findStrictJsonKeyViolation(rawJson) {
+  const stack = [];
+  const len = rawJson.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = rawJson[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push({ type: "object", keys: new Set(), expectKey: true });
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      stack.push({ type: "array" });
+      i++;
+      continue;
+    }
+    if (ch === "]") {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.type === "object") {
+        top.expectKey = true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === ":") {
+      const top = stack[stack.length - 1];
+      if (top?.type === "object") {
+        top.expectKey = false;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      const start = i;
+      i++;
+      while (i < len) {
+        if (rawJson[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (rawJson[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      const top = stack[stack.length - 1];
+      if (top?.type === "object" && top.expectKey) {
+        const key = JSON.parse(rawJson.slice(start, i));
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
+          return {
+            code: "FORBIDDEN_JSON_KEY",
+            message: `Chave JSON proibida detectada: '${key}'.`,
+          };
+        }
+        if (top.keys.has(key)) {
+          return {
+            code: "DUPLICATE_JSON_KEY",
+            message: `Chave JSON duplicada detectada: '${key}'.`,
+          };
+        }
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+      continue;
+    }
+    i++;
+  }
+
+  return null;
 }
 
 export function isSameOriginAllowed(req) {
@@ -27,16 +115,25 @@ export function isSameOriginAllowed(req) {
     return false;
   }
 
+  const protocol = parsed.protocol.toLowerCase();
   const originHost = parsed.hostname.toLowerCase();
-  const requestHost = normalizeHost(headers["x-forwarded-host"] || headers.host || "");
+  const requestHost = normalizeHost(headers.host || headers.Host || "");
+
+  if (ALLOWED_LOCAL_HOSTS.has(originHost)) {
+    if (protocol !== "http:" && protocol !== "https:") {
+      return false;
+    }
+    return !requestHost || ALLOWED_LOCAL_HOSTS.has(requestHost);
+  }
+
+  if (protocol !== "https:") {
+    return false;
+  }
 
   if (requestHost && originHost === requestHost) {
     return true;
   }
   if (ALLOWED_CANONICAL_HOSTS.has(originHost)) {
-    return true;
-  }
-  if (ALLOWED_LOCAL_HOSTS.has(originHost) && (!requestHost || ALLOWED_LOCAL_HOSTS.has(requestHost))) {
     return true;
   }
   return false;
@@ -179,6 +276,15 @@ export async function readJsonBody(req, { maxBytes = 65536 } = {}) {
         status: 400,
         code: "INVALID_JSON_OBJECT",
         message: "O payload deve ser um objeto JSON.",
+      };
+    }
+    const keyViolation = findStrictJsonKeyViolation(rawText);
+    if (keyViolation) {
+      return {
+        ok: false,
+        status: 400,
+        code: keyViolation.code,
+        message: keyViolation.message,
       };
     }
     return { ok: true, data, rawText, byteLength };
