@@ -26,9 +26,34 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, BinaryIO, TextIO
 
 import numpy as np
+
+try:
+    from mcp_strict_jsonrpc import (
+        DEFAULT_MAX_FRAME_BYTES,
+        JSONRPC_INTERNAL_ERROR,
+        JSONRPC_METHOD_NOT_FOUND,
+        JsonRpcId,
+        StrictJsonRpcError,
+        format_jsonrpc_error,
+        format_jsonrpc_result,
+        parse_strict_jsonrpc_request,
+        read_bounded_line,
+    )
+except ImportError:
+    from lib.mcp_strict_jsonrpc import (
+        DEFAULT_MAX_FRAME_BYTES,
+        JSONRPC_INTERNAL_ERROR,
+        JSONRPC_METHOD_NOT_FOUND,
+        JsonRpcId,
+        StrictJsonRpcError,
+        format_jsonrpc_error,
+        format_jsonrpc_result,
+        parse_strict_jsonrpc_request,
+        read_bounded_line,
+    )
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES CANÔNICAS
@@ -1429,60 +1454,91 @@ class GooseMCPCathedralServer:
             }
         return {"error": "Unknown prompt"}
 
-    def run_stdio_server(self):
-        """Executa servidor MCP via stdio (protocolo JSON-RPC)."""
-        import sys
+    def run_stdio_server(
+        self,
+        *,
+        input_stream: TextIO | BinaryIO | None = None,
+        output_stream: TextIO | None = None,
+        error_stream: TextIO | None = None,
+        max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+    ) -> None:
+        """Executa servidor MCP via stdio (protocolo JSON-RPC 2.0 estrito F0.1)."""
+        in_stream = sys.stdin if input_stream is None else input_stream
+        out_stream = sys.stdout if output_stream is None else output_stream
+        err_stream = sys.stderr if error_stream is None else error_stream
 
-        print(f"Cathedral MCP Server v{self.server_info['version']} starting...", file=sys.stderr)
-        print(f"Seal: {self.seal}", file=sys.stderr)
+        print(f"Cathedral MCP Server v{self.server_info['version']} starting...", file=err_stream)
+        print(f"Seal: {self.seal}", file=err_stream)
         print(
             f"Tools: {len(self.tools)} | Resources: {len(self.resources)} | Prompts: {len(self.prompts)}",
-            file=sys.stderr,
+            file=err_stream,
         )
 
         while True:
+            req_id: JsonRpcId | None = None
             try:
-                line = input()
-                request = json.loads(line)
-                method = request.get("method", "")
-                req_id = request.get("id")
+                line = read_bounded_line(in_stream, max_bytes=max_frame_bytes)
+                if line is None:
+                    break
+                if not line.strip():
+                    continue
+
+                request = parse_strict_jsonrpc_request(line)
+                req_id = request.req_id
+                method = request.method
+                params = request.params
 
                 if method == "initialize":
-                    response = self.handle_initialize()
+                    response: Any = self.handle_initialize()
                 elif method == "tools/list":
                     response = self.handle_tools_list()
                 elif method == "tools/call":
-                    params = request.get("params", {})
                     response = self.handle_tools_call(
                         params.get("name"), params.get("arguments", {})
                     )
                 elif method == "resources/list":
                     response = self.handle_resources_list()
                 elif method == "resources/read":
-                    response = self.handle_resources_read(request.get("params", {}).get("uri", ""))
+                    response = self.handle_resources_read(params.get("uri", ""))
                 elif method == "prompts/list":
                     response = self.handle_prompts_list()
                 elif method == "prompts/get":
-                    params = request.get("params", {})
                     response = self.handle_prompts_get(params.get("name"), params.get("arguments"))
+                elif request.is_notification:
+                    continue
                 else:
-                    response = {"error": f"Unknown method: {method}"}
-
-                if req_id is not None:
-                    print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": response}))
-                else:
-                    print(json.dumps({"jsonrpc": "2.0", "result": response}))
-
-            except EOFError:
-                break
-            except json.JSONDecodeError:
-                print(
-                    json.dumps(
-                        {"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}
+                    out_stream.write(
+                        format_jsonrpc_error(
+                            JSONRPC_METHOD_NOT_FOUND,
+                            "Método JSON-RPC não encontrado",
+                            req_id=req_id,
+                        )
+                        + "\n"
                     )
+                    out_stream.flush()
+                    continue
+
+                if request.is_notification or req_id is None:
+                    continue
+
+                out_stream.write(format_jsonrpc_result(req_id, response) + "\n")
+                out_stream.flush()
+
+            except StrictJsonRpcError as exc:
+                out_stream.write(
+                    format_jsonrpc_error(exc.code, exc.message, req_id=exc.req_id) + "\n"
                 )
-            except Exception as e:
-                print(json.dumps({"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}}))
+                out_stream.flush()
+            except Exception:
+                out_stream.write(
+                    format_jsonrpc_error(
+                        JSONRPC_INTERNAL_ERROR,
+                        "Erro interno ao processar requisição MCP",
+                        req_id=req_id,
+                    )
+                    + "\n"
+                )
+                out_stream.flush()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
