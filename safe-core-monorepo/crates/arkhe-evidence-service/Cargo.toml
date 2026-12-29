@@ -63,7 +63,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
 tokio-stream = "0.1"
-tonic = { version = "0.12", features = ["transport", "tls"] }
+tonic = { version = "0.14", features = ["transport", "tls-ring"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
