@@ -473,16 +473,23 @@ export function ExperimentLabWorkbench() {
         <section className="section" aria-labelledby="lab-result-heading">
           <div className="section-header">
             <h2 id="lab-result-heading">Resultado da Auditoria</h2>
-            <span
-              data-testid="lab-verdict-badge"
-              className={getVerdictBadgeClass(auditResult.verdict)}
-            >
-              {auditResult.verdict}
-            </span>
+            <div className="meta-row">
+              <span
+                data-testid="lab-verdict-badge"
+                className={getVerdictBadgeClass(auditResult.verdict)}
+              >
+                {auditResult.verdict}
+              </span>
+              <span className="badge badge-info">
+                validação estrutural stateless · cluster: PROPOSED
+              </span>
+            </div>
           </div>
 
           <div className="card">
             <div className="meta-row">
+              <span>disciplina tau: {auditResult.epistemicTauLabelPtBr}</span>
+              <span>escopo: {auditResult.epistemicScope}</span>
               <span>kind: {auditResult.kind}</span>
               <span>valid: {String(auditResult.valid)}</span>
               <span>campos: {auditResult.summary.fieldCount}</span>

@@ -708,12 +708,15 @@ export interface GovernanceInspectRequest {
   payload: Record<string, unknown>;
 }
 
+export type EpistemicValidationScope = "STRUCTURAL_VALIDATION_ONLY";
+
 export interface GovernanceInspectResult {
   schema: "arkhe.governance-inspect.v1";
   kind: GovernanceDomainKind;
   verdict: GovernanceVerdict;
   valid: boolean;
   epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  epistemicScope: EpistemicValidationScope;
   checkedAt: string;
   jcsSha256: string;
   errors: GovernanceValidationError[];
@@ -747,6 +750,8 @@ export interface LabAuditResult {
   kind: LabArtifactKind;
   valid: boolean;
   verdict: LabAuditVerdict;
+  epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  epistemicScope: EpistemicValidationScope;
   checkedAt: string;
   jcsSha256: string;
   errors: LabAuditError[];

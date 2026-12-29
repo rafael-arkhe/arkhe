@@ -33,17 +33,17 @@ const DOMAIN_PRESETS: readonly DomainPresetConfig[] = [
     tabLabel: "AACA & Claims",
     repoAnchorPath: "lean-llm-agi/AacaFormalVerification.lean",
     summary:
-      "Disciplina epistêmica tau: afirmações PROVADO/CONFIRMADO exigem proofArtifactUri e digestSha256 SHA-256 (64 hex); em modo stateless PROPOSED o teto epistêmico é DERIVADO (sem promoção a CONFIRMADO).",
+      "Disciplina epistêmica tau (taxonomia canônica pt-BR): afirmações CONFIRMADO exigem proofArtifactUri e digestSha256 SHA-256 não-placeholder; em modo stateless PROPOSED o teto epistêmico é DERIVADO (sem promoção a CONFIRMADO).",
     validPayload: {
       claimId: "AACA-CLAIM-01",
-      tau: "PROVADO",
+      tau: "CONFIRMADO",
       statement: "Teorema de disciplina tau sem axiomas fenomenais.",
       proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
-      digestSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      digestSha256: "4b1cd989071a918689e81c6e201d3d8676fcf57d055a9e4cf9c7a2a03bfa1d96",
     },
     adversarialPayload: {
       claimId: "AACA-CLAIM-ADV-01",
-      tau: "PROVADO",
+      tau: "CONFIRMADO",
       statement: "Afirmação sem proofArtifactUri nem digestSha256 (deve degradar para HOLD).",
     },
   },
@@ -76,7 +76,7 @@ const DOMAIN_PRESETS: readonly DomainPresetConfig[] = [
       modelId: "arkhe-l2-hybrid-v1",
       expressivityClass: "HYBRID",
       negativeTestsPassed: true,
-      weightsDigestSha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      weightsDigestSha256: "4a4b4510204e23463cb80e5e0858544935c6e42690657b267ddd0369e3e19df1",
     },
     adversarialPayload: {
       modelId: "arkhe-l2-nao-verificado",
@@ -513,6 +513,10 @@ export function GovernanceWorkbench() {
                 <div className="meta-row">
                   <span data-governance-tau={result.epistemicTauLabelPtBr}>
                     disciplina tau: {result.epistemicTauLabelPtBr}
+                  </span>
+                  <span>
+                    escopo: validação estrutural stateless (cluster:{" "}
+                    {result.summary.clusterExecutionState})
                   </span>
                   <span>evidência: {result.evidenceRef}</span>
                   <span>campos: {result.summary.fieldCount}</span>
