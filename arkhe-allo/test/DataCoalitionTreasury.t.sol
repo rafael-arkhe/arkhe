@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {AlloPool} from "../src/AlloPool.sol";
 import {
     DataCoalitionTreasury,
@@ -36,10 +37,8 @@ contract DataCoalitionTreasuryTest {
     bytes32 constant POLICY_DIGEST =
         bytes32(uint256(0x2222222222222222222222222222222222222222222222222222222222222222));
     bytes32 constant DATASET_ID = keccak256("dataset:clinico-comunitario-v1");
-    bytes32 constant PROPOSAL_ID = keccak256("COALITION-LIC-001");
     bytes32 constant PROPOSAL_SALT = keccak256("COALITION-LIC-001-SALT");
-    bytes32 constant DISSENT_HASH =
-        bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333));
+    bytes32 constant DISSENT_HASH = bytes32(uint256(0x3333333333333333333333333333333333333333333333333333333333333333));
 
     AlloPool pool;
     DataCoalitionTreasury treasury;
@@ -76,15 +75,20 @@ contract DataCoalitionTreasuryTest {
         });
     }
 
-    function _validAttestationFor(bytes32 datasetId, address licensee, address recipient, uint256 amount)
-        internal
-        view
-        returns (PluralDeliberationAttestation memory)
-    {
+    function _validCoalitionAttestation(
+        bytes32 datasetId,
+        bytes32 datasetCommitment,
+        address licensee,
+        address recipient,
+        uint256 amount,
+        bytes32 proposalSalt
+    ) internal view returns (PluralDeliberationAttestation memory) {
         return PluralDeliberationAttestation({
-            proposalId: PROPOSAL_ID,
+            proposalId: treasury.computeProposalId(datasetId, licensee, recipient, amount, proposalSalt),
             policyDigest: POLICY_DIGEST,
-            executionDigest: treasury.computeExecutionDigest(datasetId, licensee, recipient, amount),
+            executionDigest: treasury.computeCoalitionExecutionDigest(
+                datasetId, datasetCommitment, licensee, recipient, amount
+            ),
             bridgingScoreBps: 7_500,
             groupCount: 2,
             minGroupSupportBps: 7_500,
@@ -326,7 +330,7 @@ contract DataCoalitionTreasuryTest {
         _req(digest == expected, "canonical digest mismatch with Rust emitter");
     }
 
-    function _registerDefaultCoalitionDataset(bytes32 datasetId) internal {
+    function _registerDefaultCoalitionDataset(bytes32 datasetId) internal returns (bytes32 datasetCommitment) {
         address[] memory contributors = new address[](3);
         contributors[0] = ALICE;
         contributors[1] = BOB;
@@ -337,10 +341,12 @@ contract DataCoalitionTreasuryTest {
         weights[1] = 30;
         weights[2] = 20;
 
-        treasury.registerDataset(datasetId, keccak256("content:dataset-comunitario-v1"), contributors, weights);
+        bytes32 contentHash = keccak256("content:dataset-comunitario-v1");
+        treasury.registerDataset(datasetId, contentHash, contributors, weights);
+        datasetCommitment = keccak256(abi.encode(contentHash, contributors, weights));
     }
 
-    function _assertRoyaltyDistributionConserves100Percent(bytes32 coalitionDataset) internal {
+    function _assertRoyaltyDistributionConserves100Percent(bytes32 coalitionDataset, bytes32 proposalId) internal {
         treasury.setProtocolFee(500, RESERVE);
         uint256 poolBefore = pool.availableBalance();
         uint256 grossRevenue = 1 ether + 7 wei;
@@ -353,7 +359,7 @@ contract DataCoalitionTreasuryTest {
             uint256 reserveBefore = RESERVE.balance;
 
             vm.prank(LICENSEE);
-            treasury.distributeRoyalty{value: grossRevenue}(PROPOSAL_ID);
+            treasury.distributeRoyalty{value: grossRevenue}(proposalId);
 
             uint256 aliceShare = ALICE.balance - aliceBefore;
             uint256 bobShare = BOB.balance - bobBefore;
@@ -373,7 +379,7 @@ contract DataCoalitionTreasuryTest {
         }
 
         _req(pool.availableBalance() == poolBefore, "nenhum wei de royalty deve ficar retido no pool");
-        (bytes32 dsId, uint256 minRoyalty, uint256 totalPaid) = treasury.licenseRoyaltyInfo(PROPOSAL_ID);
+        (bytes32 dsId, uint256 minRoyalty, uint256 totalPaid) = treasury.licenseRoyaltyInfo(proposalId);
         _req(dsId == coalitionDataset && minRoyalty == 1 ether && totalPaid == grossRevenue, "royalty info incorreto");
     }
 
@@ -384,48 +390,57 @@ contract DataCoalitionTreasuryTest {
     function testCombinedEcdsaP04ApprovalProportionalRoyaltyConservationAndConsentRevocation() public {
         bytes32 coalitionDataset = keccak256("dataset:coalicao-unificada-v1");
 
-        _registerDefaultCoalitionDataset(coalitionDataset);
+        bytes32 expectedCommitment = _registerDefaultCoalitionDataset(coalitionDataset);
+        (, bytes32 storedCommitment,,,,, bool exists) = treasury.datasets(coalitionDataset);
+        _req(exists && storedCommitment == expectedCommitment, "datasetCommitment nao persistido");
         _req(treasury.isDatasetConsentActive(coalitionDataset), "consentimento deve iniciar ativo");
+
+        bytes32 coalitionProposalId =
+            treasury.computeProposalId(coalitionDataset, LICENSEE, address(0), 1 ether, PROPOSAL_SALT);
 
         // Tentativa de distribuir royalties antes de atestado ECDSA P-04 deve reverter.
         vm.deal(LICENSEE, 20 ether);
         vm.prank(LICENSEE);
         vm.expectRevert(bytes("FAIL_CLOSED: license not approved"));
-        treasury.distributeRoyalty{value: 1 ether}(PROPOSAL_ID);
+        treasury.distributeRoyalty{value: 1 ether}(coalitionProposalId);
 
         // Atestado polarizado (bridgingScoreBps = 0) ou assinatura inválida não aprova licença de royalties.
         {
-            PluralDeliberationAttestation memory polarized =
-                _validAttestationFor(coalitionDataset, LICENSEE, address(0), 1 ether);
+            PluralDeliberationAttestation memory polarized = _validCoalitionAttestation(
+                coalitionDataset, expectedCommitment, LICENSEE, address(0), 1 ether, PROPOSAL_SALT
+            );
             polarized.bridgingScoreBps = 0;
             bytes memory polarizedSig = _sign(ATTESTER_PK, polarized);
             vm.expectRevert(bytes("FAIL_CLOSED: polarized deliberation"));
-            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, polarized, polarizedSig);
+            treasury.approveCoalitionLicense(
+                coalitionDataset, LICENSEE, 1 ether, PROPOSAL_SALT, polarized, polarizedSig
+            );
 
-            PluralDeliberationAttestation memory att =
-                _validAttestationFor(coalitionDataset, LICENSEE, address(0), 1 ether);
+            PluralDeliberationAttestation memory att = _validCoalitionAttestation(
+                coalitionDataset, expectedCommitment, LICENSEE, address(0), 1 ether, PROPOSAL_SALT
+            );
             bytes memory rogueSig = _sign(ROGUE_PK, att);
             vm.expectRevert(bytes("FAIL_CLOSED: invalid attester signature"));
-            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, att, rogueSig);
+            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, PROPOSAL_SALT, att, rogueSig);
 
-            // Adulteração de minRoyalty falha fechado por divergência de executionDigest.
+            // Adulteração de minRoyalty falha fechado por divergência de pré-imagem de proposalId.
             bytes memory validSig = _sign(ATTESTER_PK, att);
-            vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
-            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 wei, att, validSig);
+            vm.expectRevert(bytes("FAIL_CLOSED: proposal preimage mismatch"));
+            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 wei, PROPOSAL_SALT, att, validSig);
 
             // Atestado ECDSA P-04 válido aprova a licença comunitária preservando dissenso.
-            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, att, validSig);
+            treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, PROPOSAL_SALT, att, validSig);
         }
 
         {
             (bool approved, bool revoked, address licensee,, bytes32 dissentHash, uint16 scoreBps) =
-                treasury.licenseStatus(PROPOSAL_ID);
+                treasury.licenseStatus(coalitionProposalId);
             _req(approved && !revoked && licensee == LICENSEE, "status da licenca comunitaria incorreto");
             _req(dissentHash == DISSENT_HASH && scoreBps == 7_500, "metadados P-04 nao persistidos");
         }
 
         // Distribuição com valor não divisível exato (1 ether + 7 wei) e taxa de 5% para reserva comunitária.
-        _assertRoyaltyDistributionConserves100Percent(coalitionDataset);
+        _assertRoyaltyDistributionConserves100Percent(coalitionDataset, coalitionProposalId);
 
         // Revogação de consentimento por um contribuidor bloqueia novas distribuições e aprovações (fail-closed).
         vm.prank(address(0xBAD));
@@ -443,25 +458,158 @@ contract DataCoalitionTreasuryTest {
         // Distribuição de royalties sobre dataset com consentimento revogado DEVE reverter.
         vm.prank(LICENSEE);
         vm.expectRevert(bytes("FAIL_CLOSED: dataset consent revoked"));
-        treasury.distributeRoyalty{value: 1 ether}(PROPOSAL_ID);
+        treasury.distributeRoyalty{value: 1 ether}(coalitionProposalId);
 
         // Nova aprovação (tanto royalty quanto release) sobre dataset revogado DEVE reverter.
+        bytes32 salt2 = keccak256("COALITION-LIC-002-SALT");
         PluralDeliberationAttestation memory att2 =
-            _validAttestationFor(coalitionDataset, LICENSEE, address(0), 1 ether);
-        att2.proposalId = keccak256("COALITION-LIC-002");
+            _validCoalitionAttestation(coalitionDataset, expectedCommitment, LICENSEE, address(0), 1 ether, salt2);
         bytes memory sig2 = _sign(ATTESTER_PK, att2);
 
         vm.expectRevert(bytes("FAIL_CLOSED: dataset consent revoked"));
-        treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, att2, sig2);
+        treasury.approveCoalitionLicense(coalitionDataset, LICENSEE, 1 ether, salt2, att2, sig2);
 
-        PluralDeliberationAttestation memory att3 =
-            _validAttestationFor(coalitionDataset, LICENSEE, TREASURY_RECIPIENT, 5 ether);
-        att3.proposalId = keccak256("COALITION-LIC-003");
+        bytes32 salt3 = keccak256("COALITION-LIC-003-SALT");
+        PluralDeliberationAttestation memory att3 = _validCoalitionAttestation(
+            coalitionDataset, expectedCommitment, LICENSEE, TREASURY_RECIPIENT, 5 ether, salt3
+        );
         bytes memory sig3 = _sign(ATTESTER_PK, att3);
         vm.expectRevert(bytes("FAIL_CLOSED: dataset consent revoked"));
-        treasury.approveLicenseAndRelease(
-            coalitionDataset, LICENSEE, TREASURY_RECIPIENT, 5 ether, PROPOSAL_SALT, att3, sig3
+        treasury.approveLicenseAndRelease(coalitionDataset, LICENSEE, TREASURY_RECIPIENT, 5 ether, salt3, att3, sig3);
+    }
+
+    /// Guardrail #1: endereço sem `DATASET_REGISTRAR_ROLE` NÃO pode registrar dataset (AccessControlUnauthorizedAccount).
+    function testUnauthorizedRegisterDatasetReverts() public {
+        address[] memory contributors = new address[](1);
+        contributors[0] = ALICE;
+        uint256[] memory weights = new uint256[](1);
+        weights[0] = 100;
+
+        bytes32 registrarRole = treasury.DATASET_REGISTRAR_ROLE();
+        _req(
+            treasury.getRoleAdmin(registrarRole) == treasury.DEFAULT_ADMIN_ROLE(),
+            "DATASET_REGISTRAR_ROLE deve ser gerenciado por DEFAULT_ADMIN_ROLE"
         );
+
+        vm.prank(ATTACKER);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, ATTACKER, registrarRole)
+        );
+        treasury.registerDataset(keccak256("ds:unauthorized"), keccak256("hash:unauth"), contributors, weights);
+
+        // Concessão explícita pelo DEFAULT_ADMIN_ROLE habilita registrador dedicado e revogação bloqueia novamente.
+        address dedicatedRegistrar = address(0x2E6157);
+        treasury.grantRole(registrarRole, dedicatedRegistrar);
+
+        vm.prank(dedicatedRegistrar);
+        treasury.registerDataset(keccak256("ds:authorized"), keccak256("hash:auth"), contributors, weights);
+        _req(
+            treasury.isDatasetConsentActive(keccak256("ds:authorized")),
+            "registrador autorizado deve conseguir registrar"
+        );
+
+        treasury.revokeRole(registrarRole, dedicatedRegistrar);
+        vm.prank(dedicatedRegistrar);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IAccessControl.AccessControlUnauthorizedAccount.selector, dedicatedRegistrar, registrarRole
+            )
+        );
+        treasury.registerDataset(keccak256("ds:after-revoke"), keccak256("hash:auth2"), contributors, weights);
+    }
+
+    /// Guardrail #1: alterar `contentHash`, `contributors`, `weights` ou `proposalSalt` DEVE reverter em `approveCoalitionLicense`
+    /// e `approveLicenseAndRelease` (para dataset registrado).
+    function testCoalitionLicenseRejectsTamperedDatasetCommitment() public {
+        bytes32 datasetId = keccak256("dataset:commitment-bound-v1");
+        bytes32 contentHash = keccak256("content:original-v1");
+
+        address[] memory contributors = new address[](3);
+        contributors[0] = ALICE;
+        contributors[1] = BOB;
+        contributors[2] = CAROL;
+
+        uint256[] memory weights = new uint256[](3);
+        weights[0] = 50;
+        weights[1] = 30;
+        weights[2] = 20;
+
+        treasury.registerDataset(datasetId, contentHash, contributors, weights);
+        bytes32 validCommitment = keccak256(abi.encode(contentHash, contributors, weights));
+
+        // 1. Adulteração de `contentHash` gera commitment distinto -> FAIL_CLOSED: execution digest mismatch.
+        {
+            bytes32 tamperedContentCommitment =
+                keccak256(abi.encode(keccak256("content:tampered-v2"), contributors, weights));
+            PluralDeliberationAttestation memory att = _validCoalitionAttestation(
+                datasetId, tamperedContentCommitment, LICENSEE, address(0), 1 ether, PROPOSAL_SALT
+            );
+            bytes memory sig = _sign(ATTESTER_PK, att);
+            vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+            treasury.approveCoalitionLicense(datasetId, LICENSEE, 1 ether, PROPOSAL_SALT, att, sig);
+        }
+
+        // 2. Adulteração de `contributors` gera commitment distinto -> FAIL_CLOSED: execution digest mismatch.
+        {
+            address[] memory tamperedContributors = new address[](3);
+            tamperedContributors[0] = ATTACKER;
+            tamperedContributors[1] = BOB;
+            tamperedContributors[2] = CAROL;
+            bytes32 tamperedContributorsCommitment = keccak256(abi.encode(contentHash, tamperedContributors, weights));
+            PluralDeliberationAttestation memory att = _validCoalitionAttestation(
+                datasetId, tamperedContributorsCommitment, LICENSEE, address(0), 1 ether, PROPOSAL_SALT
+            );
+            bytes memory sig = _sign(ATTESTER_PK, att);
+            vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+            treasury.approveCoalitionLicense(datasetId, LICENSEE, 1 ether, PROPOSAL_SALT, att, sig);
+        }
+
+        // 3. Adulteração de `weights` gera commitment distinto -> FAIL_CLOSED: execution digest mismatch.
+        {
+            uint256[] memory tamperedWeights = new uint256[](3);
+            tamperedWeights[0] = 98;
+            tamperedWeights[1] = 1;
+            tamperedWeights[2] = 1;
+            bytes32 tamperedWeightsCommitment = keccak256(abi.encode(contentHash, contributors, tamperedWeights));
+            PluralDeliberationAttestation memory att = _validCoalitionAttestation(
+                datasetId, tamperedWeightsCommitment, LICENSEE, address(0), 1 ether, PROPOSAL_SALT
+            );
+            bytes memory sig = _sign(ATTESTER_PK, att);
+            vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+            treasury.approveCoalitionLicense(datasetId, LICENSEE, 1 ether, PROPOSAL_SALT, att, sig);
+        }
+
+        // 4. Adulteração de `proposalSalt` falha fechado por pré-imagem de proposalId.
+        {
+            PluralDeliberationAttestation memory att =
+                _validCoalitionAttestation(datasetId, validCommitment, LICENSEE, address(0), 1 ether, PROPOSAL_SALT);
+            bytes memory sig = _sign(ATTESTER_PK, att);
+            vm.expectRevert(bytes("FAIL_CLOSED: proposal preimage mismatch"));
+            treasury.approveCoalitionLicense(datasetId, LICENSEE, 1 ether, keccak256("tampered-salt"), att, sig);
+        }
+
+        // 5. `approveLicenseAndRelease` em dataset registrado também vincula `datasetCommitment`.
+        {
+            bytes32 releaseSalt = keccak256("RELEASE-COMMITMENT-SALT");
+            bytes32 tamperedCommitment = keccak256(abi.encode(keccak256("content:evil"), contributors, weights));
+            PluralDeliberationAttestation memory tamperedReleaseAtt = _validCoalitionAttestation(
+                datasetId, tamperedCommitment, LICENSEE, TREASURY_RECIPIENT, 10 ether, releaseSalt
+            );
+            bytes memory tamperedReleaseSig = _sign(ATTESTER_PK, tamperedReleaseAtt);
+            vm.expectRevert(bytes("FAIL_CLOSED: execution digest mismatch"));
+            treasury.approveLicenseAndRelease(
+                datasetId, LICENSEE, TREASURY_RECIPIENT, 10 ether, releaseSalt, tamperedReleaseAtt, tamperedReleaseSig
+            );
+
+            PluralDeliberationAttestation memory validReleaseAtt = _validCoalitionAttestation(
+                datasetId, validCommitment, LICENSEE, TREASURY_RECIPIENT, 10 ether, releaseSalt
+            );
+            bytes memory validReleaseSig = _sign(ATTESTER_PK, validReleaseAtt);
+            treasury.approveLicenseAndRelease(
+                datasetId, LICENSEE, TREASURY_RECIPIENT, 10 ether, releaseSalt, validReleaseAtt, validReleaseSig
+            );
+            _req(TREASURY_RECIPIENT.balance == 10 ether, "release com datasetCommitment valido deve pagar");
+        }
     }
 
     function testRegisterDatasetAndProtocolFeeFailClosedValidation() public {

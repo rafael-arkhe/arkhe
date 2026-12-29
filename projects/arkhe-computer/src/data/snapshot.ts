@@ -399,6 +399,53 @@ const USF_LAB_SPECS: ReadonlyArray<readonly [string, string]> = [
   ["LAB-25", "Hypervisor"],
 ];
 
+const USF_GATE_EVIDENCE_DIGESTS: readonly string[] = [
+  "sha256:52588f7a290df19eb13e359fc158319003a227e3736d82c06b272115eafca464",
+  "sha256:290da7323416fb912be82d03731041c013ff493c89a65fa46d9a1839e8ba1502",
+  "sha256:8d082b75cd4e98b368072579e0684c49967a181de88a5d037cf078c8a262aad9",
+  "sha256:1e8256f159c09feca9bace367c5ad3f09fd36901a8e744fdbab8a227d877b073",
+  "sha256:697d09191f52db14f24b0cb1b3589c6409c0d7861d92fa5f8004314a3bcbe1ce",
+  "sha256:09f40c4df9ffd061ef588a3d58503c9751f2e15348a64af2c4243dafe2acc051",
+  "sha256:05453948e30284937663d6f5ea4cb6cd8866c310553852ce16810ab7d1db3c79",
+  "sha256:ed93d611a5fc6c518e06de7196a242126d32c82b03ee6f37d5cd8f62aea89aeb",
+  "sha256:b0bab38e1638f098eb5433c967893439ee96badbd6f9df44fa50bcbcc72e619b",
+  "sha256:73d266c5c1ce093c61b80e47d838920959609e955d038a01e1188f5d3f8c0f3e",
+  "sha256:af389a06d9adcd71a6c99e9234def7428bc104f3a69a0d071949a6baf03a0bfa",
+  "sha256:0478b4228ba4a3c574baff5894f092eb97780aa70971b038f76f6888f0d6c91b",
+  "sha256:fdf0989d890e71f6a954b896ab380866c188bd54ea705accda6c821754547108",
+  "sha256:d8d0e9b0955c6f0ad1d04cbaebdf1edf6f3883a7794b4c23f88f628977781b42",
+  "sha256:8aaf81e96e76911ff1071a5014427aad9541428afab7f45a591695ad9ba29d14",
+  "sha256:42edbd0459b740b9f1f53a203717565c60b5a8dd60d665d3c0823fa16bbc8ca3",
+];
+
+const USF_LAB_PROBE_DIGESTS: readonly string[] = [
+  "sha256:dad6c2b130c3cc9254bf8a5d46eea44aa66f62c1df72c7f083c21bc5b5b88bcf",
+  "sha256:c4553fba3382d4dc1195094f7ee90462841f2f26d0d67f7a8b76ee13243f16f6",
+  "sha256:f2586844446a7bfb764abb58a91e0ff535c230c4cadc8cc288773885e7620b13",
+  "sha256:3ffdbc9f5c19e3078012e2858c18350e0600d2cef0ab308484e5182e20cb9876",
+  "sha256:76a61cddc08fb1086b6eeb5d86e765b27bf87e5ede03258a77ccd6fc12eed366",
+  "sha256:8a38366d5e43e7dc193808debab3abaef3e7f89dd84712bd0679754721a9ef1c",
+  "sha256:9a52b5edb278b48980ce93b434a5c2c9cf597300c7845447a151de9b5b37bcb6",
+  "sha256:cd573180b5cb2c4fe16a4e71ef05c2a19872bbf0d69894cf2c1992169ddb159e",
+  "sha256:e857fb7159c0d7625785d7b593a211afc4770184b68e20433434c1b995684573",
+  "sha256:ea83e4fd76a92ca6555c1f2a0dd6a05884e5e35d32ecbaba98d74b58bcb55a0e",
+  "sha256:bb981282373693d272b14281c9da51c14d37e9e2eb83519556ce6d72f24eeaa5",
+  "sha256:8020ff9d73226f1c9659cf73356bfb392c586210ef83bd5f7fb5093552580fb2",
+  "sha256:d2b473abae60753ae38383b3b66a00903cf630a590abcb39a65916b28b9859b8",
+  "sha256:d29a46351dde0ce6aa813e40b27c8224b4f2194910487add68d9cbf59c863099",
+  "sha256:ce099d0bb0ceff6015055a0dffdbdacbc54957ba5b56c4cbfd26d5df9a7942fb",
+  "sha256:14750440a4b820589d92154c3524c4c8b7b2c789784226ad4f4037887018ac3d",
+  "sha256:8118e85bcd67c6488fb9a980129b639d0a350ae851eeb4a2d5ecbbb54ce52758",
+  "sha256:cc4deedcc7fc2cb371b2d7d503d035e29c6f245fc55ad8a5b8e447dfd31ecf96",
+  "sha256:1b189221d2c7a05add88e41c5f0f341418ce52bd36e5d7448ff65537a1ad2ae5",
+  "sha256:1860b2e75050707b46e3690c50ed14ef68db9198d868fef54953bdb00f4993ed",
+  "sha256:796124e31c26845635aabd96f06310f630b8c8b278ed1fb673580dab4bf01364",
+  "sha256:26294eb554eb8dea1cd6e6ce6df7ed65b5c7ef0a92887448c762989333746b7e",
+  "sha256:03577037a6091bb04b21b00e8f84a0c52ba5a94315eb848bc94877f18e75180d",
+  "sha256:d7a1f12e59523f8570128ccc0035cbe34f44ef995d38e51716d508d9ea47580e",
+  "sha256:fe82526e364eabba791dc0c604cd05db7fb5be7da78010c1c02f2645678c1f15",
+];
+
 const USF_SNAPSHOT_GATES = USF_AC_SPECS.map(
   ([ac_id, criterion, expected_evidence, test_symbol], index) => ({
     ac_id,
@@ -406,7 +453,7 @@ const USF_SNAPSHOT_GATES = USF_AC_SPECS.map(
     expected_evidence,
     test_symbol,
     verdict: "PASS" as const,
-    evidence_digest: `sha256:${String(index + 1).padStart(2, "0").repeat(32)}`,
+    evidence_digest: USF_GATE_EVIDENCE_DIGESTS[index],
     summary_pt_br: `Critério ${ac_id} verificado em conformidade com ${expected_evidence}.`,
   }),
 );
@@ -415,10 +462,10 @@ const USF_SNAPSHOT_LABS = USF_LAB_SPECS.map(([lab_id, domain], index) => ({
   lab_id,
   domain,
   implemented: true,
-  epistemic_claim: "VERIFIED" as const,
+  epistemic_claim: "IMPLEMENTED" as const,
   verdict: "PASS" as const,
-  probe_digest: `sha256:${String(index + 21).padStart(2, "0").repeat(32)}`,
-  summary_pt_br: `Laboratório ${lab_id} (${domain}) verificado no catálogo fechado USF P7.`,
+  probe_digest: USF_LAB_PROBE_DIGESTS[index],
+  summary_pt_br: `Laboratório ${lab_id} (${domain}) em fallback local fail-closed até sincronização com GET /api/usf.`,
 }));
 
 export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
@@ -427,6 +474,8 @@ export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
   specId: "USF-P7-UNIFIED-STUDIO",
   phases: "F0-F12",
   checkedAt: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+  epistemicTauLabelPtBr: "HIPÓTESE",
+  canonicalTauPtBr: "HIPÓTESE",
   authorityBanner: {
     security_authority_label: "Sem autoridade de segurança",
     policy_authority_id: "USF-FND-003",
@@ -457,14 +506,14 @@ export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
     passed_ac_gates: USF_SNAPSHOT_GATES.length,
     total_labs: USF_SNAPSHOT_LABS.length,
     implemented_labs: USF_SNAPSHOT_LABS.length,
-    verified_labs: USF_SNAPSHOT_LABS.length,
+    verified_labs: 0,
     declared_or_not_run_labs: 0,
   },
   telemetry: {
     schema_version: "usf.telemetry.ac-matrix.v1",
     measured_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
     max_age_seconds: 900,
-    status: "VERIFIED",
+    status: "FAIL_CLOSED_EXPIRED",
     normative_gates: {
       freeze_gate: "FREEZE_GATE: NOT_AUTHORIZED",
       authority_notice:
@@ -474,7 +523,7 @@ export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
     },
     ac_gates: USF_SNAPSHOT_GATES,
     labs: USF_SNAPSHOT_LABS,
-    jcs_sha256: `sha256:${"a7".repeat(32)}`,
+    jcs_sha256: "sha256:4c4902224a0949ec6e15a3916a5ca624b2793b44ec8ee553d78cfc4e8398a021",
   },
   filteredGates: USF_SNAPSHOT_GATES,
   filteredLabs: USF_SNAPSHOT_LABS,
@@ -502,6 +551,8 @@ export interface UsfUrlFilters {
 export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
   return {
     ...snapshot,
+    epistemicTauLabelPtBr: "HIPÓTESE",
+    canonicalTauPtBr: "HIPÓTESE",
     telemetry: {
       ...snapshot.telemetry,
       status: "HOLD",
