@@ -131,7 +131,7 @@ impl Receipt {
 
     /// Verifies this hop's BIP-340 signature under the given x-only key.
     pub fn verify_schnorr(&self, xonly: &NodeId) -> bool {
-        let Ok(vk) = VerifyingKey::from_bytes(xonly) else {
+        let Ok(vk) = VerifyingKey::from_bytes(xonly.into()) else {
             return false;
         };
         let Ok(sig) = SchnorrSignature::try_from(&self.sig[..]) else {
@@ -277,13 +277,13 @@ impl Chain {
 }
 
 fn secret_key_from_slice(secret: &[u8; 32]) -> Result<SigningKey, ChainError> {
-    SigningKey::from_bytes(secret).map_err(|_| ChainError::InvalidKey)
+    SigningKey::from_bytes(secret.into()).map_err(|_| ChainError::InvalidKey)
 }
 
 /// Builds a BIP-340 signing key from a 32-byte secret (operator/test tooling).
 #[must_use]
 pub fn signing_key_from_secret(secret: &[u8; 32]) -> SigningKey {
-    SigningKey::from_bytes(secret).expect("any 32-byte value is a valid BIP-340 secret")
+    SigningKey::from_bytes(secret.into()).expect("any 32-byte value is a valid BIP-340 secret")
 }
 
 /// Resolves the BIP-340 x-only public key (the PoTT [`NodeId`]) for a signing key.

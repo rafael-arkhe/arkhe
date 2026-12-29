@@ -210,11 +210,23 @@ def strict_json_loads_v0616(
         raise IntegrityError(f"{context}: FAIL_CLOSED: JSON inválido: {exc}") from exc
 
 
-def strict_json_load_v0616(path: str, *, context: str = "INVALID_JSON") -> Any:
-    """Lê arquivo em bytes brutos e desserializa via `strict_json_loads_v0616` (fail-closed)."""
-    with open(path, "rb") as fh:
-        raw_bytes = fh.read()
-    return strict_json_loads_v0616(raw_bytes, context=context)
+def strict_json_load_v0616(
+    path_or_fp: str | os.PathLike[str] | Any,
+    *,
+    context: str = "INVALID_JSON",
+) -> Any:
+    """Lê arquivo (caminho ou objeto file-like) e desserializa via `strict_json_loads_v0616`."""
+    if isinstance(path_or_fp, (str, os.PathLike)):
+        with open(path_or_fp, "rb") as fh:
+            raw: str | bytes = fh.read()
+    else:
+        try:
+            raw = path_or_fp.read()
+        except UnicodeDecodeError as exc:
+            raise IntegrityError(
+                f"{context}: FAIL_CLOSED: entrada JSON não é UTF-8 válido: {exc}"
+            ) from exc
+    return strict_json_loads_v0616(raw, context=context)
 
 
 def sha256_bytes(b: bytes) -> str:
