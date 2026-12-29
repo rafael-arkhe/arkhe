@@ -964,3 +964,120 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
     },
   };
 }
+
+export const ARKHE_CAPABILITY_STATES = Object.freeze([
+  "AVAILABLE",
+  "LOCAL_BUILD",
+  "PROPOSED",
+  "UNAVAILABLE",
+  "DEGRADED",
+  "UNKNOWN",
+]);
+
+export function buildCapabilityRegistry({ devnetReachable = false } = {}) {
+  const registry = [
+    Object.freeze({
+      id: "portal-overview",
+      name: "Visão Geral do Ecossistema",
+      route: "/",
+      endpoint: "/api/overview",
+      state: "AVAILABLE",
+      reason: "Snapshot canônico dos 5 repositórios conectado e operacional.",
+    }),
+    Object.freeze({
+      id: "architecture-explorer",
+      name: "Explorador de Arquitetura",
+      route: "/platform",
+      endpoint: "/api/architecture",
+      state: "AVAILABLE",
+      reason: "Camadas arquiteturais e filtros por camada/repositório ativos.",
+    }),
+    Object.freeze({
+      id: "chain-gates-audit",
+      name: "Auditoria de Gates Arkhe Chain",
+      route: "/chain",
+      endpoint: "/api/chain",
+      state: "AVAILABLE",
+      reason: "Checklist AGI 48/48 e gates AGIEVM/PQC publicados com transparência.",
+    }),
+    Object.freeze({
+      id: "usf-p7-panel",
+      name: "Painel USF P7 (F0–F12)",
+      route: "/usf",
+      endpoint: "/api/usf",
+      state: "AVAILABLE",
+      reason: "Matriz normativa AC-01..AC-16 e 25/25 laboratórios em modo somente leitura fail-closed.",
+    }),
+    Object.freeze({
+      id: "chain-artifact-inspect",
+      name: "Inspeção de Artefatos Chain",
+      route: "/verify",
+      endpoint: "/api/chain-inspect",
+      state: "AVAILABLE",
+      reason: "Validação estrutural determinística com digest SHA-256 para 6 tipos de artefato.",
+    }),
+    Object.freeze({
+      id: "devnet-verify-rpc",
+      name: "Verificação e Proxy RPC Solana Devnet",
+      route: "/verify",
+      endpoint: "/api/verify",
+      state: devnetReachable ? "AVAILABLE" : "DEGRADED",
+      reason: devnetReachable
+        ? "RPC somente leitura da Solana Devnet acessível em modo live."
+        : "RPC da Solana Devnet inacessível ou em skipLive; operando em fallback offline fail-closed (verified: false).",
+    }),
+    Object.freeze({
+      id: "arkhe-creator",
+      name: "Arkhe Creator",
+      route: "/creator",
+      endpoint: null,
+      state: "PROPOSED",
+      reason: "Fluxo de criação e assinatura em Solana Devnet em especificação; rota publicada sem controles mortos.",
+    }),
+    Object.freeze({
+      id: "local-formal-and-wasm-build",
+      name: "Compilação Local Lean 4 / WASM / Tauri",
+      route: "/system",
+      endpoint: null,
+      state: "LOCAL_BUILD",
+      reason: "Disponível apenas em build local ou CI dos repositórios, sem execução serverless neste portal.",
+    }),
+    Object.freeze({
+      id: "mainnet-write-rpc",
+      name: "Escrita em Mainnet / Custódia de Chaves",
+      route: "/developers",
+      endpoint: "/api/rpc",
+      state: "UNAVAILABLE",
+      reason: "Bloqueado por política fail-closed: o portal aceita apenas leitura em Solana Devnet.",
+    }),
+    Object.freeze({
+      id: "rattle-m1a-gate",
+      name: "Verificação Empírica Rattle M1-A",
+      route: "/chain",
+      endpoint: "/api/chain",
+      state: "UNKNOWN",
+      reason: "Gate reportado explicitamente como NOT_FROZEN / NOT_RUN até execução empírica dedicada.",
+    }),
+  ];
+
+  const summary = {
+    AVAILABLE: 0,
+    LOCAL_BUILD: 0,
+    PROPOSED: 0,
+    UNAVAILABLE: 0,
+    DEGRADED: 0,
+    UNKNOWN: 0,
+  };
+  for (const entry of registry) {
+    if (Object.hasOwn(summary, entry.state)) {
+      summary[entry.state] += 1;
+    }
+  }
+
+  return {
+    schema: "arkhe.capabilities.v1",
+    states: [...ARKHE_CAPABILITY_STATES],
+    summary,
+    registry,
+  };
+}

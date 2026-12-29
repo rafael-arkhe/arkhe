@@ -319,10 +319,35 @@ export interface ArkheChainResponse {
   };
 }
 
+export type ArkheCapabilityState =
+  | "AVAILABLE"
+  | "LOCAL_BUILD"
+  | "PROPOSED"
+  | "UNAVAILABLE"
+  | "DEGRADED"
+  | "UNKNOWN";
+
+export interface ArkheCapabilityEntry {
+  id: string;
+  name: string;
+  route: string;
+  endpoint: string | null;
+  state: ArkheCapabilityState;
+  reason: string;
+}
+
+export interface ArkheCapabilityRegistry {
+  schema: "arkhe.capabilities.v1";
+  states: ArkheCapabilityState[];
+  summary: Record<ArkheCapabilityState, number>;
+  registry: ArkheCapabilityEntry[];
+}
+
 export interface ArkheStatusResponse {
   schema: "arkhe.status.v2";
   status: "ok" | "degraded";
   checkedAt: string;
+  capabilities: ArkheCapabilityRegistry;
   platform: {
     service: string;
     version: string;

@@ -126,7 +126,7 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
     case "/api/status":
       return {
         schema: "arkhe.status.v2",
-        status: "ok",
+        status: "degraded",
         checkedAt,
         source: "static-preview-fallback",
         architecture: {
@@ -136,6 +136,11 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
         arkheChain: {
           agiChecklist: CHAIN_SPEC.agiChecklist,
           rattleM1A: CHAIN_SPEC.rattleM1A,
+          devnetRpc: {
+            network: "devnet",
+            reachable: false,
+            mode: "offline_fallback",
+          },
         },
       };
     case "/api/chain-inspect": {
