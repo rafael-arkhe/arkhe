@@ -38,7 +38,7 @@ blake3 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 hex = { workspace = true }
-prost = "0.13"
+prost = { workspace = true }
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -47,7 +47,8 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros", "fs", "io-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 toml = "1.2"
-tonic = { version = "0.12", features = ["tls"] }
+tonic = { workspace = true, features = ["tls-ring"] }
+tonic-prost = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { workspace = true }
@@ -63,7 +64,7 @@ arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, feature
 arkhe-tee = { path = "../arkhe-tee" }
 ed25519-dalek = { workspace = true }
 hyper-util = { version = "0.1", features = ["tokio"] }
-rcgen = "0.13"
+rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 tempfile = { workspace = true }
@@ -73,7 +74,7 @@ tower = "0.5"
 
 [build-dependencies]
 protoc-bin-vendored = "3"
-tonic-build = "0.12"
+tonic-prost-build = { workspace = true }
 
 [lints]
 workspace = true

@@ -29,7 +29,7 @@ x509-cert = "0.3"
 
 [dev-dependencies]
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
-rcgen = "0.13"
+rcgen = "0.14"
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
