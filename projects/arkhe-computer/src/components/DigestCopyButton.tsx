@@ -31,7 +31,7 @@ export function DigestCopyButton({
   if (!value) {
     return (
       <span className="digest-copy">
-        <span className="badge badge-warn" aria-label={`${label} indisponível`}>
+        <span className="badge badge-warn" role="status" aria-label={`${label} indisponível`}>
           UNAVAILABLE
         </span>
       </span>

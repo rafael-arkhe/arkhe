@@ -9,11 +9,71 @@
  *   permanentes do Browser Node visíveis ao operador.
  */
 
+export const P2P_BROWSER_PROTOCOL_VERSION = "arkhe-p2p-browser/1" as const;
+export const P2P_BROWSER_HANDSHAKE_PATH = "/p2p/browser-handshake" as const;
+
 export type BrowserNodeTransport =
   | "webrtc"
   | "webtransport"
   | "circuit-relay-v2"
   | "disconnected";
+
+export type BrowserActiveTransport = Exclude<BrowserNodeTransport, "disconnected">;
+
+export interface RelayHelloMessage {
+  readonly type: "hello";
+  readonly protocolVersion: typeof P2P_BROWSER_PROTOCOL_VERSION;
+  readonly clientRole: "browser-light-client";
+  readonly did: string;
+  readonly publicKeyHex: string;
+  readonly relayUrl: string;
+}
+
+export interface RelayHandshakeChallenge {
+  readonly type: "challenge";
+  readonly relayId: string;
+  readonly relayPeerId: string;
+  readonly relayPublicKeyHex: string;
+  readonly nonce: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly challengeSignatureHex: string;
+}
+
+export interface RelayAuthenticateMessage {
+  readonly type: "authenticate";
+  readonly did: string;
+  readonly nonce: string;
+  readonly signatureHex: string;
+}
+
+export interface RelayHandshakeReceipt {
+  readonly type: "authenticated";
+  readonly relayId: string;
+  readonly relayPeerId: string;
+  readonly relayPublicKeyHex: string;
+  readonly sessionId: string;
+  readonly nonce: string;
+  readonly clientDid: string;
+  readonly activeTransport: BrowserActiveTransport;
+  readonly verifiedPeerIds: readonly string[];
+  readonly verifiedPeerCount: number;
+  readonly serverTime: string;
+  readonly receiptSignatureHex: string;
+}
+
+export interface RelayErrorMessage {
+  readonly type: "error";
+  readonly code: string;
+  readonly message: string;
+}
+
+export type RelayInboundMessage =
+  | RelayHandshakeChallenge
+  | RelayHandshakeReceipt
+  | RelayErrorMessage;
+
+export type RelayOutboundMessage = RelayHelloMessage | RelayAuthenticateMessage;
 
 export type BrowserNodeConnectionState =
   | "connected"
@@ -97,27 +157,6 @@ export const BROWSER_NODE_LIMITATIONS: readonly BrowserNodeLimitation[] = Object
   }),
 ]);
 
-export const ALLOWED_P2_RELAYS: readonly P2RelayEndpoint[] = Object.freeze([
-  Object.freeze({
-    id: "relay-1",
-    label: "Arkhe Relay P2 Primário (EU)",
-    region: "eu-central",
-    wssUrl: "wss://relay-1.arkhe.computer/p2p/v2",
-    httpsUrl: "https://relay-1.arkhe.computer/p2p/v2",
-    relayPeerId: "12D3KooWArkheRelayDomainBP2Primary000000000000000001",
-    transports: Object.freeze(["webtransport", "webrtc", "circuit-relay-v2"] as const),
-  }),
-  Object.freeze({
-    id: "relay-2",
-    label: "Arkhe Relay P2 Secundário (US)",
-    region: "us-east",
-    wssUrl: "wss://relay-2.arkhe.computer/p2p/v2",
-    httpsUrl: "https://relay-2.arkhe.computer/p2p/v2",
-    relayPeerId: "12D3KooWArkheRelayDomainBP2Secondary0000000000000002",
-    transports: Object.freeze(["webtransport", "webrtc", "circuit-relay-v2"] as const),
-  }),
-]);
-
 export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
   "wss://relay-1.arkhe.computer",
   "https://relay-1.arkhe.computer",
@@ -126,8 +165,17 @@ export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
 ]);
 
 const ALLOWED_ORIGIN_SET = new Set<string>(ALLOWED_P2_CONNECT_SRC_ORIGINS);
+const LOOPBACK_HOSTS = new Set<string>(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const BASE58_MAP = new Map<string, number>(
+  Array.from(BASE58_ALPHABET).map((char, index) => [char, index]),
+);
+
+const LIBP2P_ED25519_PEER_ID_PREFIX = new Uint8Array([0x00, 0x24, 0x08, 0x01, 0x12, 0x20]);
+const CHALLENGE_DOMAIN_SEPARATOR = "arkhe-p2p-browser-challenge-v1";
+const HANDSHAKE_DOMAIN_SEPARATOR = "arkhe-p2p-browser-handshake-v1";
+const RECEIPT_DOMAIN_SEPARATOR = "arkhe-p2p-browser-receipt-v1";
 
 function encodeBase58Btc(bytes: Uint8Array): string {
   if (bytes.length === 0) {
@@ -159,6 +207,155 @@ function encodeBase58Btc(bytes: Uint8Array): string {
   return output;
 }
 
+function decodeBase58Btc(encoded: string): Uint8Array {
+  if (typeof encoded !== "string" || encoded.length === 0) {
+    throw new Error("FAIL_CLOSED: identificador Base58BTC vazio não é permitido.");
+  }
+  let leadingZeros = 0;
+  for (const char of encoded) {
+    if (char === "1") {
+      leadingZeros += 1;
+    } else {
+      break;
+    }
+  }
+  const bytes: number[] = [0];
+  for (const char of encoded) {
+    const value = BASE58_MAP.get(char);
+    if (value === undefined) {
+      throw new Error(`FAIL_CLOSED: caractere inválido "${char}" em identificador Base58BTC.`);
+    }
+    let carry = value;
+    for (let i = 0; i < bytes.length; i += 1) {
+      const next = bytes[i] * 58 + carry;
+      bytes[i] = next & 0xff;
+      carry = next >> 8;
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  while (bytes.length > 1 && bytes[bytes.length - 1] === 0) {
+    bytes.pop();
+  }
+  const decoded = new Uint8Array(leadingZeros + bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) {
+    decoded[leadingZeros + i] = bytes[bytes.length - 1 - i];
+  }
+  return decoded;
+}
+
+/**
+ * Codifica uma chave pública Ed25519 bruta (32 bytes) no formato canônico `PeerId` libp2p (`12D3KooW...`).
+ */
+export function encodeEd25519PeerId(rawPublicKey: Uint8Array): string {
+  if (!(rawPublicKey instanceof Uint8Array) || rawPublicKey.byteLength !== 32) {
+    throw new Error(
+      `FAIL_CLOSED: chave pública Ed25519 inválida para PeerId (esperados 32 bytes, recebidos ${rawPublicKey?.byteLength ?? 0}).`,
+    );
+  }
+  const encoded = new Uint8Array(LIBP2P_ED25519_PEER_ID_PREFIX.length + 32);
+  encoded.set(LIBP2P_ED25519_PEER_ID_PREFIX, 0);
+  encoded.set(rawPublicKey, LIBP2P_ED25519_PEER_ID_PREFIX.length);
+  return encodeBase58Btc(encoded);
+}
+
+/**
+ * Decodifica e valida um `PeerId` libp2p Ed25519 (`12D3KooW...`) em modo fail-closed.
+ * Rejeita PeerIDs placeholder (ex.: `12D3KooWArkheRelayDomainBP2...`) ou multihash inválido.
+ */
+export function decodeEd25519PeerId(peerId: string): Uint8Array {
+  if (
+    typeof peerId !== "string" ||
+    peerId.trim().length === 0 ||
+    /ArkheRelayDomainBP2|placeholder/i.test(peerId)
+  ) {
+    throw new Error(`FAIL_CLOSED: PeerId inválido ou placeholder proibido ("${String(peerId)}").`);
+  }
+  const decoded = decodeBase58Btc(peerId);
+  const expectedLength = LIBP2P_ED25519_PEER_ID_PREFIX.length + 32;
+  if (decoded.length !== expectedLength) {
+    throw new Error(
+      `FAIL_CLOSED: PeerId Ed25519 inválido (esperados ${expectedLength} bytes, recebidos ${decoded.length}).`,
+    );
+  }
+  for (let i = 0; i < LIBP2P_ED25519_PEER_ID_PREFIX.length; i += 1) {
+    if (decoded[i] !== LIBP2P_ED25519_PEER_ID_PREFIX[i]) {
+      throw new Error("FAIL_CLOSED: prefixo multihash/protobuf Ed25519 inválido no PeerId.");
+    }
+  }
+  return decoded.slice(LIBP2P_ED25519_PEER_ID_PREFIX.length);
+}
+
+export function assertValidEd25519PeerId(peerId: string): Uint8Array {
+  return decodeEd25519PeerId(peerId);
+}
+
+export function buildChallengeTranscript(input: {
+  readonly relayPeerId: string;
+  readonly relayPublicKeyHex: string;
+  readonly clientDid: string;
+  readonly nonce: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+}): Uint8Array {
+  const canonical = [
+    CHALLENGE_DOMAIN_SEPARATOR,
+    `relayPeerId=${input.relayPeerId}`,
+    `relayPublicKeyHex=${input.relayPublicKeyHex}`,
+    `clientDid=${input.clientDid}`,
+    `nonce=${input.nonce}`,
+    `issuedAt=${input.issuedAt}`,
+    `expiresAt=${input.expiresAt}`,
+  ].join("\n");
+  return new TextEncoder().encode(canonical);
+}
+
+export function buildHandshakeTranscript(input: {
+  readonly relayUrl: string;
+  readonly relayId: string;
+  readonly did: string;
+  readonly nonce: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+}): Uint8Array {
+  const canonical = [
+    HANDSHAKE_DOMAIN_SEPARATOR,
+    `relayUrl=${input.relayUrl}`,
+    `relayId=${input.relayId}`,
+    `did=${input.did}`,
+    `nonce=${input.nonce}`,
+    `issuedAt=${input.issuedAt}`,
+    `expiresAt=${input.expiresAt}`,
+  ].join("\n");
+  return new TextEncoder().encode(canonical);
+}
+
+export function buildReceiptTranscript(input: {
+  readonly relayPeerId: string;
+  readonly sessionId: string;
+  readonly clientDid: string;
+  readonly nonce: string;
+  readonly activeTransport: string;
+  readonly verifiedPeerIds: readonly string[];
+  readonly verifiedPeerCount: number;
+  readonly serverTime: string;
+}): Uint8Array {
+  const canonical = [
+    RECEIPT_DOMAIN_SEPARATOR,
+    `relayPeerId=${input.relayPeerId}`,
+    `sessionId=${input.sessionId}`,
+    `clientDid=${input.clientDid}`,
+    `nonce=${input.nonce}`,
+    `activeTransport=${input.activeTransport}`,
+    `verifiedPeerIds=${input.verifiedPeerIds.join(",")}`,
+    `verifiedPeerCount=${input.verifiedPeerCount}`,
+    `serverTime=${input.serverTime}`,
+  ].join("\n");
+  return new TextEncoder().encode(canonical);
+}
+
 /**
  * Codifica uma chave pública Ed25519 raw (32 bytes) no formato canônico W3C DID:key
  * usando multicodec varint 0xed 0x01 + multibase Base58BTC ('z').
@@ -187,7 +384,10 @@ export function encodeEd25519DidKey(rawPublicKey: Uint8Array): {
  * Valida em modo fail-closed se uma URL de relay pertence explicitamente à allowlist P2
  * (somente wss:// ou https://, sem wildcards e sem plaintext).
  */
-export function assertAllowedRelayUrl(rawUrl: string): URL {
+export function assertAllowedRelayUrl(
+  rawUrl: string,
+  options?: { readonly allowInsecureLoopbackForTesting?: boolean },
+): URL {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0 || rawUrl.includes("*")) {
     throw new Error(`FAIL_CLOSED: URL de relay inválida ou com wildcard: "${String(rawUrl)}".`);
   }
@@ -197,6 +397,15 @@ export function assertAllowedRelayUrl(rawUrl: string): URL {
   } catch {
     throw new Error(`FAIL_CLOSED: URL de relay malformada: "${rawUrl}".`);
   }
+  const isLoopbackTesting =
+    options?.allowInsecureLoopbackForTesting === true &&
+    (parsed.protocol === "ws:" || parsed.protocol === "http:") &&
+    LOOPBACK_HOSTS.has(parsed.hostname);
+
+  if (isLoopbackTesting) {
+    return parsed;
+  }
+
   if (parsed.protocol !== "wss:" && parsed.protocol !== "https:") {
     throw new Error(
       `FAIL_CLOSED: protocolo inseguro rejeitado para relay P2 ("${parsed.protocol}"); use apenas wss: ou https:.`,
@@ -209,6 +418,97 @@ export function assertAllowedRelayUrl(rawUrl: string): URL {
   }
   return parsed;
 }
+
+/**
+ * Faz parsing fail-closed da allowlist de relays P2 configurada via variável de ambiente
+ * (`VITE_ARKHE_P2_RELAYS` / `ARKHE_P2_RELAYS`).
+ * Rejeita qualquer PeerID placeholder, chave Ed25519 inválida ou URL fora da allowlist CSP.
+ */
+export function parseConfiguredP2Relays(
+  rawEnv: string | undefined,
+  options?: { readonly allowInsecureLoopbackForTesting?: boolean },
+): readonly P2RelayEndpoint[] {
+  if (typeof rawEnv !== "string" || rawEnv.trim().length === 0) {
+    return Object.freeze([]);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawEnv);
+  } catch {
+    throw new Error("FAIL_CLOSED: VITE_ARKHE_P2_RELAYS não contém JSON válido.");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("FAIL_CLOSED: VITE_ARKHE_P2_RELAYS deve ser um array JSON de relays P2.");
+  }
+
+  const relays: P2RelayEndpoint[] = [];
+  for (const item of parsed) {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("FAIL_CLOSED: entrada de relay P2 malformada em VITE_ARKHE_P2_RELAYS.");
+    }
+    const candidate = item as Record<string, unknown>;
+    const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
+    const label = typeof candidate.label === "string" ? candidate.label.trim() : "";
+    const region = typeof candidate.region === "string" ? candidate.region.trim() : "";
+    const wssUrl = typeof candidate.wssUrl === "string" ? candidate.wssUrl.trim() : "";
+    const httpsUrl = typeof candidate.httpsUrl === "string" ? candidate.httpsUrl.trim() : "";
+    const relayPeerId =
+      typeof candidate.relayPeerId === "string" ? candidate.relayPeerId.trim() : "";
+    const transportsRaw = candidate.transports;
+
+    if (!id || !label || !region) {
+      throw new Error("FAIL_CLOSED: relay P2 exige id, label e region não vazios.");
+    }
+    assertAllowedRelayUrl(wssUrl, options);
+    if (httpsUrl) {
+      assertAllowedRelayUrl(httpsUrl, options);
+    }
+    assertValidEd25519PeerId(relayPeerId);
+
+    if (
+      !Array.isArray(transportsRaw) ||
+      transportsRaw.length === 0 ||
+      !transportsRaw.every(
+        (t): t is BrowserActiveTransport =>
+          t === "webtransport" || t === "webrtc" || t === "circuit-relay-v2",
+      )
+    ) {
+      throw new Error(`FAIL_CLOSED: transportes inválidos para relay P2 "${id}".`);
+    }
+
+    relays.push(
+      Object.freeze({
+        id,
+        label,
+        region,
+        wssUrl,
+        httpsUrl: httpsUrl || wssUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:"),
+        relayPeerId,
+        transports: Object.freeze([...transportsRaw]),
+      }),
+    );
+  }
+  return Object.freeze(relays);
+}
+
+function readConfiguredP2RelaysEnv(): string | undefined {
+  const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  if (viteEnv && typeof viteEnv.VITE_ARKHE_P2_RELAYS === "string") {
+    return viteEnv.VITE_ARKHE_P2_RELAYS;
+  }
+  if (typeof process !== "undefined" && process.env) {
+    return process.env.VITE_ARKHE_P2_RELAYS ?? process.env.ARKHE_P2_RELAYS;
+  }
+  return undefined;
+}
+
+/**
+ * Allowlist de relays P2 carregada exclusivamente de variável de ambiente (`VITE_ARKHE_P2_RELAYS`).
+ * Quando não configurada, permanece vazia em modo fail-closed (zero PeerIDs placeholder).
+ */
+export const ALLOWED_P2_RELAYS: readonly P2RelayEndpoint[] = parseConfiguredP2Relays(
+  readConfiguredP2RelaysEnv(),
+);
 
 /**
  * Garante que um ConnectivitySnapshot não contém métricas sintéticas ou inconsistentes.

@@ -22,11 +22,12 @@ updates:
         update-types:
           - "version-update:semver-major"
     groups:
-      tonic-stack:
+      tonic-prost:
         patterns:
           - "tonic"
-          - "tonic-build"
+          - "tonic-*"
           - "prost"
+          - "prost-*"
       cargo-weekly:
         patterns:
           - "*"
