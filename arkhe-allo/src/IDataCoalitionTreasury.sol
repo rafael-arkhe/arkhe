@@ -94,12 +94,19 @@ interface IDataCoalitionTreasury {
         uint256 releaseAmount
     ) external pure returns (bytes32);
 
-    function registerDataset(
-        bytes32 datasetId,
+    function computeDatasetId(
         bytes32 contentHash,
         address[] calldata contributors,
-        uint256[] calldata weights
-    ) external;
+        uint256[] calldata weights,
+        bytes32 salt
+    ) external pure returns (bytes32);
+
+    function registerDataset(
+        bytes32 contentHash,
+        address[] calldata contributors,
+        uint256[] calldata weights,
+        bytes32 salt
+    ) external returns (bytes32 datasetId);
 
     function revokeConsent(bytes32 datasetId) external;
 
@@ -125,6 +132,7 @@ interface IDataCoalitionTreasury {
         bytes32 datasetId,
         address licensee,
         uint256 minRoyalty,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external;
