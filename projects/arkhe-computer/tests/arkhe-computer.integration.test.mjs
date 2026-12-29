@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -163,39 +165,30 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
   assert.ok(
-    !csp.includes("require-trusted-types-for"),
-    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
+    !csp.includes("allow-duplicates"),
+    "Content-Security-Policy não deve declarar allow-duplicates",
   );
-
-  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
+  const trustedTypesDirective = csp
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("trusted-types "));
   assert.ok(
-    cspReportOnly.includes("require-trusted-types-for 'script'"),
-    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+    trustedTypesDirective && !/\bdefault\b/i.test(trustedTypesDirective),
+    "Content-Security-Policy não deve declarar política Trusted Types 'default'",
   );
-  assert.ok(
-    cspReportOnly.includes("trusted-types 'none'"),
-    "Content-Security-Policy-Report-Only deve incluir \"trusted-types 'none'\"",
-  );
-  assert.ok(
-    cspReportOnly.includes("report-uri /api/csp-report"),
-    'Content-Security-Policy-Report-Only deve incluir "report-uri /api/csp-report"',
-  );
-  assert.ok(
-    cspReportOnly.includes("report-to csp-endpoint"),
-    'Content-Security-Policy-Report-Only deve incluir "report-to csp-endpoint"',
-  );
-  assert.ok(
-    !cspReportOnly.includes("allow-duplicates"),
-    "Content-Security-Policy-Report-Only não deve declarar allow-duplicates",
-  );
-  assert.ok(
-    !/\bdefault\b/i.test(cspReportOnly),
-    "Content-Security-Policy-Report-Only não deve declarar política Trusted Types 'default'",
+  assert.equal(
+    headerMap["Content-Security-Policy-Report-Only"],
+    undefined,
+    "Content-Security-Policy-Report-Only deve ser removido após promoção de Trusted Types para Enforce",
   );
   assert.equal(
     headerMap["Reporting-Endpoints"],
@@ -2123,23 +2116,48 @@ function wcagContrastRatio(hexA, hexB) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-function parseRootCssTokens(cssText) {
-  const rootMatch = cssText.match(/:root\s*\{([\s\S]*?)\}/);
-  assert.ok(rootMatch, "src/styles.css deve declarar tokens em :root");
-  const tokens = {};
-  for (const match of rootMatch[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
-    tokens[match[1]] = match[2].trim();
+function loadArkheTokensCss() {
+  const installedPath = path.join(
+    PROJECT_ROOT,
+    "node_modules",
+    "@arkhe",
+    "tokens",
+    "dist",
+    "tokens.css",
+  );
+  if (fs.existsSync(installedPath)) {
+    return fs.readFileSync(installedPath, "utf8");
+  }
+  const tarballPath = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const extract = spawnSync("tar", ["-xOf", tarballPath, "package/dist/tokens.css"], {
+    encoding: "utf8",
+  });
+  assert.equal(
+    extract.status,
+    0,
+    `Falha ao ler tokens.css de ${tarballPath}: ${extract.stderr || extract.stdout}`,
+  );
+  return extract.stdout;
+}
+
+function parseRootCssTokens(cssText, baseTokens = {}) {
+  const tokens = { ...baseTokens };
+  for (const match of cssText.matchAll(/(?::root|\[data-theme="dark"\])\s*\{([\s\S]*?)\}/g)) {
+    for (const decl of match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      tokens[decl[1]] = decl[2].trim();
+    }
   }
   return tokens;
 }
 
-function resolveCssColor(value, tokens) {
+function resolveCssColor(value, tokens, depth = 0) {
+  assert.ok(depth < 16, `Referência circular de token CSS ao resolver: ${value}`);
   const trimmed = value.trim();
   const varMatch = trimmed.match(/var\(\s*(--[a-z0-9-]+)\s*\)/i);
   if (varMatch) {
     const resolved = tokens[varMatch[1]];
     assert.ok(resolved, `Token CSS não encontrado em :root: ${varMatch[1]}`);
-    return resolved;
+    return resolveCssColor(resolved, tokens, depth + 1);
   }
   const hexMatch = trimmed.match(/#[0-9a-f]{3,6}\b/i);
   assert.ok(hexMatch, `Não foi possível resolver cor CSS de "${value}"`);
@@ -2174,24 +2192,20 @@ function listTsxFiles(dir) {
 test("styles.css, src/**/*.tsx e lighthouserc.json cumprem WCAG 2.2 SC 1.4.11 (>= 3.0:1), zero inline styles e accessibility >= 0.95", () => {
   const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
   const css = fs.readFileSync(stylesPath, "utf8");
-  const tokens = parseRootCssTokens(css);
+  const arkheTokens = parseRootCssTokens(loadArkheTokensCss());
+  const tokens = parseRootCssTokens(css, arkheTokens);
 
-  const borderStrong = tokens["--border-strong"];
-  const bgElevated = tokens["--bg-elevated"];
-  const bgSurface = tokens["--bg-surface"];
-  const bgCanvas = tokens["--bg-canvas"];
-  const fieldBg = "#070d18";
-
-  assert.ok(borderStrong, "--border-strong deve estar definido em :root");
-  assert.ok(bgElevated, "--bg-elevated deve estar definido em :root");
-  assert.ok(bgSurface, "--bg-surface deve estar definido em :root");
-  assert.ok(bgCanvas, "--bg-canvas deve estar definido em :root");
+  const borderStrong = resolveCssColor("var(--border-strong)", tokens);
+  const bgElevated = resolveCssColor("var(--bg-elevated)", tokens);
+  const bgSurface = resolveCssColor("var(--bg-surface)", tokens);
+  const bgCanvas = resolveCssColor("var(--bg-canvas)", tokens);
+  const bgCode = resolveCssColor("var(--bg-code)", tokens);
 
   for (const [label, bg] of [
     ["--bg-elevated", bgElevated],
     ["--bg-surface", bgSurface],
     ["--bg-canvas", bgCanvas],
-    ["#070d18", fieldBg],
+    ["--bg-code", bgCode],
   ]) {
     const ratio = wcagContrastRatio(borderStrong, bg);
     assert.ok(
@@ -2233,7 +2247,7 @@ test("styles.css, src/**/*.tsx e lighthouserc.json cumprem WCAG 2.2 SC 1.4.11 (>
   );
   const fieldBorder = extractBorderColor(fieldRule, tokens);
   for (const [label, bg] of [
-    ["#070d18", fieldBg],
+    ["--bg-code", bgCode],
     ["--bg-surface", bgSurface],
   ]) {
     const ratio = wcagContrastRatio(fieldBorder, bg);
@@ -2272,6 +2286,135 @@ test("styles.css, src/**/*.tsx e lighthouserc.json cumprem WCAG 2.2 SC 1.4.11 (>
     typeof a11yAssertion[1]?.minScore === "number" && a11yAssertion[1].minScore >= 0.95,
     "lighthouserc.json deve exigir categories:accessibility com minScore >= 0.95",
   );
+});
+
+test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e acoplamento no CI bloqueiam regressões", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.equal(
+    pkg.dependencies?.["@arkhe/tokens"],
+    "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    "package.json deve consumir o tarball canônico @arkhe/tokens",
+  );
+  assert.match(
+    String(pkg.scripts?.["slop:gate"] ?? ""),
+    /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
+    "package.json deve declarar script slop:gate com --slop-gate --strict --target .",
+  );
+
+  const mainTsx = fs.readFileSync(path.join(PROJECT_ROOT, "src", "main.tsx"), "utf8");
+  const tokensImportIdx = mainTsx.indexOf("@arkhe/tokens/tokens.css");
+  const localStylesImportIdx = mainTsx.indexOf("./styles.css");
+  assert.ok(tokensImportIdx !== -1, "src/main.tsx deve importar @arkhe/tokens/tokens.css");
+  assert.ok(
+    tokensImportIdx < localStylesImportIdx,
+    "src/main.tsx deve importar @arkhe/tokens/tokens.css antes de ./styles.css",
+  );
+
+  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+  assert.match(
+    indexHtml,
+    /<html\b[^>]*\bdata-theme="dark"/,
+    'index.html deve declarar data-theme="dark" em <html>',
+  );
+
+  const workflow = fs.readFileSync(
+    path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml"),
+    "utf8",
+  );
+  const testStepIdx = workflow.indexOf("npm test");
+  const slopGateStepIdx = workflow.indexOf("npm run slop:gate");
+  assert.ok(
+    slopGateStepIdx !== -1,
+    ".github/workflows/arkhe-computer-ci.yml deve invocar npm run slop:gate",
+  );
+  assert.ok(
+    slopGateStepIdx > testStepIdx,
+    ".github/workflows/arkhe-computer-ci.yml deve executar npm run slop:gate após npm test",
+  );
+
+  const gateScript = path.join(REPO_ROOT, "arkhe-ui", "scripts", "check-css-tokens.mjs");
+  const passRun = spawnSync(
+    process.execPath,
+    [gateScript, "--slop-gate", "--strict", "--target", "."],
+    { cwd: PROJECT_ROOT, encoding: "utf8" },
+  );
+  assert.equal(
+    passRun.status,
+    0,
+    `slop:gate --strict deve passar em projects/arkhe-computer: ${passRun.stderr || passRun.stdout}`,
+  );
+  assert.match(passRun.stdout, /status=PASS/);
+  assert.match(passRun.stdout, /tell_score=0\b/);
+  assert.match(passRun.stdout, /"distinct_uncontracted_hex":0/);
+  assert.match(passRun.stdout, /"micro_text":0/);
+  assert.match(passRun.stdout, /"off_scale_spacing":0/);
+  assert.match(passRun.stdout, /"em_dashes":0/);
+
+  // Regressões sintéticas devem falhar fechado (exit code != 0)
+  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const baseStyles = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
+
+  const runSyntheticCase = (stylesCss, tsxContent) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-computer-slop-neg-"));
+    try {
+      fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({
+          name: "synthetic-arkhe-computer",
+          dependencies: {
+            "@arkhe/tokens": `file:${vendorTarball}`,
+          },
+        }),
+        "utf8",
+      );
+      fs.writeFileSync(path.join(tmpDir, "src", "styles.css"), stylesCss, "utf8");
+      fs.writeFileSync(path.join(tmpDir, "src", "App.tsx"), tsxContent, "utf8");
+      return spawnSync(
+        process.execPath,
+        [gateScript, "--slop-gate", "--strict", "--target", tmpDir],
+        { cwd: PROJECT_ROOT, encoding: "utf8" },
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  const hexRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { color: #123456; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(hexRegression.status, 0, "Hex não contratado deve falhar fechado no slop:gate");
+  assert.match(hexRegression.stdout, /"distinct_uncontracted_hex":1/);
+
+  const microTextRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { font-size: 0.75rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    microTextRegression.status,
+    0,
+    "Micro-texto < 13px (0.75rem) deve falhar fechado no slop:gate",
+  );
+  assert.match(microTextRegression.stdout, /"micro_text":1/);
+
+  const spacingRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { padding: 0.35rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    spacingRegression.status,
+    0,
+    "Espaçamento fora da grade de 4px deve falhar fechado no slop:gate",
+  );
+  assert.match(spacingRegression.stdout, /"off_scale_spacing":1/);
+
+  const emDashRegression = runSyntheticCase(
+    baseStyles,
+    'export function App() { return <main><h1>Título — subtítulo</h1></main>; }\n',
+  );
+  assert.notEqual(emDashRegression.status, 0, "Em-dash em copy de UI deve falhar fechado");
+  assert.match(emDashRegression.stdout, /"em_dashes":1/);
 });
 
 test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {

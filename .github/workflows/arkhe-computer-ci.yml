@@ -7,13 +7,17 @@ on:
       - main
     paths:
       - 'projects/arkhe-computer/**'
+      - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
+      - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
   pull_request:
     paths:
       - 'projects/arkhe-computer/**'
+      - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
+      - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
 
@@ -26,7 +30,7 @@ permissions:
 
 jobs:
   verify:
-    name: test · typecheck · build · seo · e2e · lhci
+    name: test · slop:gate · typecheck · build · seo · e2e · lhci
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -62,6 +66,9 @@ jobs:
 
       - name: Executar testes de integração e contratos (API, SEO, LHCI, CI)
         run: npm test
+
+      - name: Verificar portão anti-slop e tokens canônicos (@arkhe/tokens)
+        run: npm run slop:gate
 
       - name: Verificar tipos TypeScript
         run: npm run check:types

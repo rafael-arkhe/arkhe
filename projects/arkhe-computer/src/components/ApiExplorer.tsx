@@ -419,14 +419,14 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       if (!res.ok) {
         setFeedback({
           kind: "http_error",
-          message: `HTTP ${res.status} — erro retornado por ${selectedPath}.`,
+          message: `HTTP ${res.status}: erro retornado por ${selectedPath}.`,
         });
         return;
       }
 
       setFeedback({
         kind: "ok",
-        message: `HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`,
+        message: `HTTP ${res.status}: resposta ao vivo de ${selectedPath}.`,
       });
     } catch (err) {
       if (
@@ -485,7 +485,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                   <code>{epPath}</code>
                   <span className="badge badge-info">{spec?.method ?? "GET"}</span>
                 </div>
-                <p className="endpoint-desc">
+                <p className="endpoint-description">
                   {spec?.description}
                 </p>
               </button>
@@ -528,7 +528,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                   ))}
                 </select>
               </div>
-              <label htmlFor="inspect-payload-input" className="field-label-block">
+              <label htmlFor="inspect-payload-input" className="field-label">
                 Payload JSON (máximo 64 KB):
               </label>
               <textarea
@@ -580,7 +580,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                   ))}
                 </select>
               </div>
-              <label htmlFor="rpc-params-input" className="field-label-block">
+              <label htmlFor="rpc-params-input" className="field-label">
                 Parâmetros JSON (<code>params</code>, array máximo 12 KB):
               </label>
               <textarea
