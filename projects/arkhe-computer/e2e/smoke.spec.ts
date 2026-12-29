@@ -179,4 +179,165 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer").toEqual([]);
     expect(consoleErrors, "Nenhum erro de console deve ocorrer").toEqual([]);
   });
+
+  test("preserva contraste WCAG 2.2 AA computado em prefers-color-scheme light e dark", async ({
+    browser,
+  }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      const context = await browser.newContext({ colorScheme: scheme });
+      const page = await context.newPage();
+      await enforceHermeticNetwork(page);
+
+      const response = await page.goto("/", { waitUntil: "domcontentloaded" });
+      expect(response?.status()).toBe(200);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+      if (process.env.ARKHE_E2E_SCREENSHOTS) {
+        await page.screenshot({
+          path: `/tmp/e2e-arkhe-computer-home-${scheme}.png`,
+          fullPage: true,
+        });
+      }
+
+      const contrastReport = await page.evaluate(() => {
+        function parseRgb(color: string): [number, number, number] {
+          const match = color.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+          if (!match) return [0, 0, 0];
+          return [Number(match[1]), Number(match[2]), Number(match[3])];
+        }
+        function luminance([r, g, b]: [number, number, number]): number {
+          const [sr, sg, sb] = [r, g, b].map((v) => {
+            const c = v / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+        }
+        function ratio(fg: string, bg: string): number {
+          const l1 = luminance(parseRgb(fg));
+          const l2 = luminance(parseRgb(bg));
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        }
+        function effectiveBg(el: Element | null): string {
+          let curr: Element | null = el;
+          while (curr) {
+            const bg = getComputedStyle(curr).backgroundColor;
+            if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
+              return bg;
+            }
+            curr = curr.parentElement;
+          }
+          return getComputedStyle(document.body).backgroundColor;
+        }
+
+        const targets = ["h1", ".hero p", ".kpi-value", ".nav-link", "body"];
+        return targets.map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return { sel, ratio: 0, fg: "", bg: "" };
+          const fg = getComputedStyle(el).color;
+          const bg = effectiveBg(el);
+          return { sel, ratio: ratio(fg, bg), fg, bg };
+        });
+      });
+
+      for (const item of contrastReport) {
+        expect(
+          item.ratio,
+          `[${scheme}] Contraste insuficiente em ${item.sel}: ${item.fg} sobre ${item.bg} (${item.ratio.toFixed(2)}:1)`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      await context.close();
+    }
+  });
+
+  test("evita overflow horizontal em mobile 360x844 e 390x844 em / e /usf", async ({ browser }) => {
+    for (const width of [360, 390]) {
+      const context = await browser.newContext({ viewport: { width, height: 844 } });
+      const page = await context.newPage();
+      await enforceHermeticNetwork(page);
+
+      for (const routePath of ["/", "/usf"]) {
+        const res = await page.goto(routePath, { waitUntil: "domcontentloaded" });
+        expect(res?.status()).toBe(200);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+        const metrics = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }));
+        expect(
+          metrics.scrollWidth,
+          `Overflow horizontal em ${routePath} (${width}px): scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+        ).toBeLessThanOrEqual(metrics.innerWidth);
+
+        if (process.env.ARKHE_E2E_SCREENSHOTS && width === 360 && routePath === "/usf") {
+          await page.screenshot({
+            path: "/tmp/e2e-arkhe-computer-usf-mobile-360.png",
+            fullPage: true,
+          });
+        }
+      }
+
+      await context.close();
+    }
+  });
+
+  test("valida todos os 6 kind em /verify (positivo e negativo) e cobre todas as 9 rotas + 404", async ({
+    page,
+  }) => {
+    const externalRequests = await enforceHermeticNetwork(page);
+
+    // Rota /verify: inspetor estrutural de artefatos
+    await page.goto("/verify", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const kindSelect = page.getByLabel("Tipo de artefato (/api/chain-inspect):");
+    const payloadInput = page.getByLabel("Payload JSON do artefato:");
+    const inspectBtn = page.getByRole("button", { name: "Inspecionar artefato (POST /api/chain-inspect)" });
+
+    for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+      await kindSelect.selectOption(kind);
+      await inspectBtn.click();
+      await expect(page.locator("[data-testid='chain-inspect-result']")).toContainText('"valid": true');
+    }
+
+    // Negativo: payload incompleto
+    await kindSelect.selectOption("anchor");
+    await payloadInput.fill('{"unrelated": true}');
+    await inspectBtn.click();
+    await expect(page.locator("[data-testid='chain-inspect-result']")).toContainText('"valid": false');
+    await expect(page.locator("[data-testid='chain-inspect-errors']")).toBeVisible();
+
+    // Exportação JSON segura
+    await page.getByRole("button", { name: "Exportar relatório JSON" }).click();
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-verify.png", fullPage: true });
+    }
+
+    // Todas as rotas canônicas + diferenciação de /developers, /docs, /system e /status ao vivo
+    const routes: Array<[string, RegExp]> = [
+      ["/platform", /Camadas Arquiteturais/i],
+      ["/system", /Substrato Soberano/i],
+      ["/chain", /AGIEVM, PQC/i],
+      ["/developers", /Catálogo de Endpoints/i],
+      ["/docs", /Limites de Confiança/i],
+      ["/status", /Saúde da Plataforma/i],
+    ];
+    for (const [routePath, headingRe] of routes) {
+      const res = await page.goto(routePath, { waitUntil: "domcontentloaded" });
+      expect(res?.status()).toBe(200);
+      await expect(page.getByRole("heading", { level: 1 })).toContainText(headingRe);
+    }
+
+    // Rota 404 com noindex e ações de recuperação
+    await page.goto("/rota-desconhecida-teste", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { level: 1, name: "Página não encontrada" })).toBeVisible();
+    const robotsContent = await page.locator('meta[name="robots"]').getAttribute("content");
+    expect(robotsContent).toBe("noindex, nofollow");
+    await expect(page.getByRole("button", { name: "Status" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Verificar" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Desenvolvedores" })).toBeVisible();
+
+    expect(externalRequests).toEqual([]);
+  });
 });
