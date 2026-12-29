@@ -81,8 +81,7 @@ struct RemoteWitnessEntryJson {
 
 struct TestPki {
     ca_pem: Vec<u8>,
-    ca_cert: rcgen::Certificate,
-    ca_key: KeyPair,
+    ca_issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 impl TestPki {
@@ -94,10 +93,10 @@ impl TestPki {
             .push(DnType::CommonName, "Arkhe Test SPIRE Root CA");
         let ca_key = KeyPair::generate().expect("ca key");
         let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
         Self {
             ca_pem: ca_cert.pem().into_bytes(),
-            ca_cert,
-            ca_key,
+            ca_issuer,
         }
     }
 
@@ -109,9 +108,7 @@ impl TestPki {
             SanType::URI(spiffe_uri.try_into().expect("uri")),
         ];
         let key = KeyPair::generate().expect("leaf key");
-        let cert = params
-            .signed_by(&key, &self.ca_cert, &self.ca_key)
-            .expect("sign leaf");
+        let cert = params.signed_by(&key, &self.ca_issuer).expect("sign leaf");
         (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
     }
 }

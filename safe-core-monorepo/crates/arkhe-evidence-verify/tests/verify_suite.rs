@@ -387,6 +387,7 @@ fn spiffe_tls_handshake_rejects_spoofed_der_multi_uri_and_wrong_spiffe_id() {
         .push(DnType::CommonName, "Arkhe SPIFFE Test CA");
     let ca_key = KeyPair::generate().unwrap();
     let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let ca_issuer = rcgen::Issuer::from_params(&ca_params, &ca_key);
     let ca_der = CertificateDer::from(ca_cert.der().to_vec());
 
     let sign_cert = |sans: Vec<SanType>, custom_exts: Vec<CustomExtension>| {
@@ -397,7 +398,7 @@ fn spiffe_tls_handshake_rejects_spoofed_der_multi_uri_and_wrong_spiffe_id() {
         params.subject_alt_names = sans;
         params.custom_extensions = custom_exts;
         let key = KeyPair::generate().unwrap();
-        let cert = params.signed_by(&key, &ca_cert, &ca_key).unwrap();
+        let cert = params.signed_by(&key, &ca_issuer).unwrap();
         let cert_der = CertificateDer::from(cert.der().to_vec());
         let key_der = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
         (cert_der, key_der)
