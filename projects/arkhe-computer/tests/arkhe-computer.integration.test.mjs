@@ -1103,6 +1103,132 @@ test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_s
   }
 });
 
+test("verifyRouteExposesSolanaDevnetVerifyAction", async () => {
+  const explorerSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ApiExplorer.tsx"),
+    "utf8",
+  );
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  // 1. EXPLORABLE_PATHS expõe /api/verify e /api/rpc somente leitura
+  const pathsMatch = explorerSource.match(
+    /const\s+EXPLORABLE_PATHS\s*=\s*\[[\s\S]*?\]\s*as\s*const;/,
+  );
+  assert.ok(pathsMatch, "EXPLORABLE_PATHS must exist in ApiExplorer.tsx");
+  assert.match(pathsMatch[0], /"\/api\/verify"/, "EXPLORABLE_PATHS must include /api/verify");
+  assert.match(pathsMatch[0], /"\/api\/rpc"/, "EXPLORABLE_PATHS must include /api/rpc");
+
+  // 2. Campo signature Devnet e fallback offline verified: false para /api/verify
+  assert.match(
+    explorerSource,
+    /id="verify-signature-input"[\s\S]*?disabled=\{loading\}/,
+    "ApiExplorer.tsx must render a Solana Devnet signature input disabled during loading",
+  );
+  assert.match(
+    explorerSource,
+    /case\s+"\/api\/verify":[\s\S]*?verified\s*:\s*false/,
+    "buildLocalFallback('/api/verify') must fail closed with verified: false",
+  );
+
+  // 3. Rota /verify pré-seleciona /api/verify no ApiExplorer
+  assert.match(
+    appSource,
+    /case\s+"\/verify":[\s\S]*?<ApiExplorer\s+initialPath="\/api\/verify"\s*\/>/,
+    "App.tsx /verify route must preselect initialPath='/api/verify' in ApiExplorer",
+  );
+
+  // 4. Handler real POST /api/verify (Solana Devnet fail-closed)
+  const { default: verifyHandler } = await import("../api/verify.js");
+
+  const validPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    validPostRes,
+  );
+  const validPostOut = validPostRes._dump();
+  assert.equal(validPostOut.statusCode, 200);
+  assertSecurityHeaders(validPostOut.headers);
+  assert.equal(validPostOut.json.schema, "arkhe.verify.v2");
+  assert.equal(validPostOut.json.network, "devnet");
+  assert.equal(validPostOut.json.verified, false);
+  assert.equal(validPostOut.json.mode, "offline_fallback");
+
+  // POST /api/verify rejeita mainnet-beta (fail-closed 400)
+  const badNetPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "mainnet-beta",
+      },
+    }),
+    badNetPostRes,
+  );
+  assert.equal(badNetPostRes._dump().statusCode, 400);
+
+  // POST /api/verify rejeita assinatura inválida (fail-closed 400)
+  const badSigPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "invalid!",
+        network: "devnet",
+      },
+    }),
+    badSigPostRes,
+  );
+  assert.equal(badSigPostRes._dump().statusCode, 400);
+
+  // POST /api/verify rejeita JSON malformado (fail-closed 400)
+  const badJsonPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: "{bad-json",
+    }),
+    badJsonPostRes,
+  );
+  assert.equal(badJsonPostRes._dump().statusCode, 400);
+
+  // POST /api/verify rejeita cross-origin (fail-closed 403)
+  const crossPostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      headers: { origin: "https://evil.example" },
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    crossPostRes,
+  );
+  assert.equal(crossPostRes._dump().statusCode, 403);
+
+  // Método não permitido PUT -> 405
+  const putRes = createMockRes();
+  await verifyHandler(
+    createMockReq({ method: "PUT", url: "/api/verify" }),
+    putRes,
+  );
+  assert.equal(putRes._dump().statusCode, 405);
+});
+
 test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits RFC 8785 JCS digest", async () => {
   const ecosystem = await import("../lib/ecosystem.js");
 
@@ -1286,11 +1412,21 @@ test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
   const source = fs.readFileSync(explorerPath, "utf8");
   const contractsSource = fs.readFileSync(contractsPath, "utf8");
 
-  // Contract types must define fail-closed HOLD fallback
+  // Contract types must define fail-closed HOLD fallback, RequestFeedback, and initialPath
   assert.match(
     contractsSource,
     /interface\s+ArkheChainInspectFallbackResponse[\s\S]*?valid:\s*false;[\s\S]*?epistemicStatus:\s*"HOLD";/,
     "lib/contracts.d.ts must define ArkheChainInspectFallbackResponse with valid: false and epistemicStatus: HOLD",
+  );
+  assert.match(
+    source,
+    /type\s+RequestFeedback\s*=\s*\{[\s\S]*?"ok"[\s\S]*?"offline"[\s\S]*?"validation_error"[\s\S]*?"http_error"/,
+    "ApiExplorer.tsx must define RequestFeedback union with ok|offline|validation_error|http_error",
+  );
+  assert.match(
+    source,
+    /initialPath\?:\s*ExplorablePath/,
+    "ApiExplorer.tsx must expose optional initialPath prop",
   );
 
   // buildLocalFallback must never emit valid: true for /api/chain-inspect
@@ -1306,8 +1442,8 @@ test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
   );
   assert.match(
     fallbackBody,
-    /case\s+"\/api\/chain-inspect":[\s\S]*?valid:\s*false[\s\S]*?epistemicStatus:\s*"HOLD"/,
-    "buildLocalFallback('/api/chain-inspect') must fail closed with valid: false and epistemicStatus: 'HOLD'",
+    /case\s+"\/api\/chain-inspect":[\s\S]*?valid:\s*false[\s\S]*?verified:\s*false[\s\S]*?offline:\s*true[\s\S]*?status:\s*"HOLD"[\s\S]*?epistemicStatus:\s*"HOLD"[\s\S]*?reason:\s*"OFFLINE_UNVERIFIED"/,
+    "buildLocalFallback('/api/chain-inspect') must fail closed with valid: false, verified: false, offline: true, status/epistemicStatus: 'HOLD', reason: 'OFFLINE_UNVERIFIED'",
   );
 
   // JSON.parse(inspectPayload) must happen BEFORE fetch() and report errors in role="alert"
@@ -1327,11 +1463,42 @@ test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
     /Array\.isArray\(/,
     "runRequest must reject non-object/array JSON payloads before fetch",
   );
+  assert.match(
+    runRequestBody,
+    /validation_error/,
+    "runRequest must emit validation_error feedback on malformed or non-object JSON",
+  );
+  assert.match(
+    runRequestBody,
+    /http_error/,
+    "runRequest must emit http_error feedback on HTTP 4xx/5xx responses",
+  );
 
-  // AbortController, role="alert", and disabled={loading} on all interactive controls
+  // AbortController (ref + cleanup), role="alert"/"status", and disabled={loading} on all interactive controls
   assert.match(source, /new\s+AbortController\(\)/, "ApiExplorer must instantiate AbortController");
   assert.match(source, /signal:\s*controller\.signal/, "ApiExplorer must pass AbortController signal to fetch");
+  assert.match(
+    source,
+    /useEffect\([\s\S]*?\.abort\(\)/,
+    "ApiExplorer.tsx must abort in-flight requests on unmount/cleanup via useEffect",
+  );
   assert.match(source, /role="alert"/, "ApiExplorer must render validation/network errors in role='alert'");
+  assert.match(source, /role="status"/, "ApiExplorer must keep role='status' for progress/success/offline updates");
+  assert.match(
+    source,
+    /className="endpoint-btn"[\s\S]*?disabled=\{loading\}/,
+    "Endpoint buttons must be disabled while loading === true",
+  );
+  assert.match(
+    source,
+    /id="inspect-kind-select"[\s\S]*?disabled=\{loading\}/,
+    "inspect-kind-select must be disabled while loading === true",
+  );
+  assert.match(
+    source,
+    /id="inspect-payload-input"[\s\S]*?disabled=\{loading\}/,
+    "inspect-payload-input must be disabled while loading === true",
+  );
 
   const disabledLoadingMatches = source.match(/disabled=\{loading\}/g) || [];
   assert.ok(
