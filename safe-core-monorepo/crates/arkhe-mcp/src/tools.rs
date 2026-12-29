@@ -1177,9 +1177,9 @@ mod tests {
 
     #[test]
     fn an_unknown_field_in_the_attestation_is_not_a_rejection() {
-        // Um campo a mais não impede o pipeline de rodar: a desserialização do
-        // core é permissiva quanto a campos desconhecidos, e o relatório diz o
-        // que de fato bateu.
+        // Um campo desconhecido não é rejeitado na fronteira MCP (`outcome.ran()`),
+        // mas o core (`arkhe-verify-wasm`, endurecido com `#[serde(deny_unknown_fields)]`)
+        // falha fechado no relatório devolvido.
         let (attestation_json, trust_root) = passing_attestation();
         let mut doc: Value = serde_json::from_str(&attestation_json).expect("parse");
         doc["campo_que_ninguem_le"] = json!("ignorado");
@@ -1190,7 +1190,9 @@ mod tests {
         });
 
         assert!(outcome.ran());
-        assert!(boolean(outcome.value(), "ok"));
+        let value = outcome.value();
+        assert!(!boolean(value, "ok"));
+        assert!(text(value, "error").contains("unknown field"));
     }
 
     // --- a forma da rejeição ------------------------------------------------

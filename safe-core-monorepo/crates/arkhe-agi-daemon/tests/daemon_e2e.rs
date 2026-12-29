@@ -430,46 +430,64 @@ impl Drop for EvidenceProcessGuard {
     }
 }
 
-fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir
+fn find_cargo_workspace_root(start: &Path) -> PathBuf {
+    for ancestor in start.ancestors() {
+        let manifest = ancestor.join("Cargo.toml");
+        if let Ok(contents) = std::fs::read_to_string(&manifest) {
+            if contents.contains("[workspace]") {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    start
         .parent()
         .and_then(Path::parent)
-        .expect("safe-core-monorepo root");
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root.join("target"));
-    let evidence_bin = target_dir.join("debug").join("arkhe-evidence-service");
-    let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
-    if evidence_bin.is_file() && witness_bin.is_file() {
-        return (evidence_bin, witness_bin);
-    }
+        .expect("workspace root")
+        .to_path_buf()
+}
 
-    let status = Command::new("cargo")
-        .current_dir(workspace_root)
-        .args([
-            "build",
-            "--quiet",
-            "-p",
-            "arkhe-evidence-service",
-            "--bin",
-            "arkhe-evidence-service",
-            "--bin",
-            "arkhe-witness-node",
-        ])
-        .status()
-        .expect("build arkhe-evidence-service and arkhe-witness-node binaries");
-    assert!(
-        status.success(),
-        "falha ao compilar binários isolados arkhe-evidence-service / arkhe-witness-node"
-    );
-    assert!(
-        evidence_bin.is_file() && witness_bin.is_file(),
-        "binários não encontrados em {:?} / {:?}",
-        evidence_bin,
-        witness_bin
-    );
-    (evidence_bin, witness_bin)
+fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
+    static BINARIES: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    BINARIES
+        .get_or_init(|| {
+            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let workspace_root = find_cargo_workspace_root(&manifest_dir);
+            let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| workspace_root.join("target"));
+            let evidence_bin = target_dir.join("debug").join("arkhe-evidence-service");
+            let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
+
+            let status = Command::new("cargo")
+                .current_dir(&workspace_root)
+                .args([
+                    "build",
+                    "--quiet",
+                    "--locked",
+                    "-p",
+                    "arkhe-evidence-service",
+                    "--features",
+                    "local-dev-simulator",
+                    "--bin",
+                    "arkhe-evidence-service",
+                    "--bin",
+                    "arkhe-witness-node",
+                ])
+                .status()
+                .expect("build arkhe-evidence-service and arkhe-witness-node binaries");
+            assert!(
+                status.success(),
+                "falha ao compilar binários isolados arkhe-evidence-service / arkhe-witness-node"
+            );
+            assert!(
+                evidence_bin.is_file() && witness_bin.is_file(),
+                "binários não encontrados em {:?} / {:?}",
+                evidence_bin,
+                witness_bin
+            );
+            (evidence_bin, witness_bin)
+        })
+        .clone()
 }
 
 async fn wait_for_ready_file(path: &Path, timeout: Duration) -> Vec<u8> {
@@ -1266,9 +1284,9 @@ async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards
             metric_attestation: Some(att_lean_fail),
         })
         .await
-        .expect_err("Lean 4 deve rejeitar safety < 0.8");
+        .expect_err("Lean 4 deve rejeitar entropia fora dos limites do daemon");
     assert_eq!(lean_err.code(), Code::FailedPrecondition);
-    assert!(lean_err.message().contains("ERR_SAFETY_LOW"));
+    assert!(lean_err.message().contains("ERR_ENTROPY_BOUNDS"));
     assert_eq!(tool_runs.load(Ordering::SeqCst), 2);
     assert_eq!(
         evidence_client.len().await.expect("evidence len"),
@@ -1824,7 +1842,7 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         None,
     );
     assert!(rejected.is_err());
-    assert_eq!(formal.violations(), initial_violations);
+    assert_eq!(formal.violations(), initial_violations + 1);
 
     // Verifica que ExecutionStage rejeita payload divergente do digest atestado/TEE.
     let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
@@ -1970,7 +1988,91 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         },
     )
     .expect("formal gate");
-    let evidence = EvidenceStage::fail_closed("nao configurado");
+    struct CountingFailClosedClient {
+        reason: String,
+        appends: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl EvidentialClient for CountingFailClosedClient {
+        async fn append(
+            &self,
+            _payload: Vec<u8>,
+        ) -> Result<
+            arkhe_evidence_client::VerifiedReceipt,
+            arkhe_evidence_client::EvidenceClientError,
+        > {
+            self.appends.fetch_add(1, Ordering::SeqCst);
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+        async fn len(&self) -> Result<usize, arkhe_evidence_client::EvidenceClientError> {
+            Ok(self.appends.load(Ordering::SeqCst))
+        }
+        async fn record_at(
+            &self,
+            _index: u64,
+        ) -> Result<
+            Option<arkhe_evidence_client::EvidenceRecord>,
+            arkhe_evidence_client::EvidenceClientError,
+        > {
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+        async fn all_records(
+            &self,
+        ) -> Result<
+            Vec<arkhe_evidence_client::EvidenceRecord>,
+            arkhe_evidence_client::EvidenceClientError,
+        > {
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+        async fn latest_hash(
+            &self,
+        ) -> Result<arkhe_core::ArkheHash, arkhe_evidence_client::EvidenceClientError> {
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+        async fn latest_checkpoint(
+            &self,
+        ) -> Result<
+            Option<arkhe_evidence_client::SignedCheckpoint>,
+            arkhe_evidence_client::EvidenceClientError,
+        > {
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+        async fn consistency_proof(
+            &self,
+            _first_size: u64,
+            _second_size: u64,
+        ) -> Result<
+            arkhe_evidence_client::MmrConsistencyProof,
+            arkhe_evidence_client::EvidenceClientError,
+        > {
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+        async fn public_key_hex(
+            &self,
+        ) -> Result<String, arkhe_evidence_client::EvidenceClientError> {
+            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
+                self.reason.clone(),
+            ))
+        }
+    }
+
+    let evidence = EvidenceStage::from_client(Arc::new(CountingFailClosedClient {
+        reason: "nao configurado".to_string(),
+        appends: AtomicUsize::new(0),
+    }));
     let evidence_client = evidence.client();
     let cognition =
         CognitiveStage::with_attestation_verifier("arkhe-agi-daemon-sec-test", verifier);
