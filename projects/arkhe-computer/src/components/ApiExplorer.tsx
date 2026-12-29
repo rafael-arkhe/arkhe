@@ -419,14 +419,14 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       if (!res.ok) {
         setFeedback({
           kind: "http_error",
-          message: `HTTP ${res.status} — erro retornado por ${selectedPath}.`,
+          message: `HTTP ${res.status}: erro retornado por ${selectedPath}.`,
         });
         return;
       }
 
       setFeedback({
         kind: "ok",
-        message: `HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`,
+        message: `HTTP ${res.status}: resposta ao vivo de ${selectedPath}.`,
       });
     } catch (err) {
       if (
