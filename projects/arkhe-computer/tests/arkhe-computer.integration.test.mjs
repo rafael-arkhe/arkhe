@@ -5189,6 +5189,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(aacaValidOut.json.schema, "arkhe.governance-inspect.v1");
   assert.equal(aacaValidOut.json.verdict, "PASS");
   assert.equal(aacaValidOut.json.valid, true);
+  assert.equal(aacaValidOut.json.epistemicTauLabelPtBr, "DERIVADO");
   assert.deepEqual(aacaValidOut.json.errors, []);
   const expectedAacaJcs = crypto
     .createHash("sha256")
@@ -5217,12 +5218,13 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(aacaMissingOut.statusCode, 200);
   assert.equal(aacaMissingOut.json.verdict, "HOLD");
   assert.equal(aacaMissingOut.json.valid, false);
+  assert.equal(aacaMissingOut.json.epistemicTauLabelPtBr, "HIPÓTESE");
   const aacaErrorFields = aacaMissingOut.json.errors.map((e) => e.field);
   assert.ok(aacaErrorFields.includes("proofArtifactUri"));
   assert.ok(aacaErrorFields.includes("digestSha256"));
   assert.match(aacaMissingOut.json.jcsSha256, /^[0-9a-f]{64}$/);
 
-  // 3. model_promotion válido -> PASS
+  // 3. model_promotion válido -> PASS (stateless PROPOSED -> teto DERIVADO, nunca CONFIRMADO)
   const modelValidRes = createMockRes();
   await handler(
     createMockReq({
@@ -5243,6 +5245,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(modelValidRes._dump().statusCode, 200);
   assert.equal(modelValidRes._dump().json.verdict, "PASS");
   assert.equal(modelValidRes._dump().json.valid, true);
+  assert.equal(modelValidRes._dump().json.epistemicTauLabelPtBr, "DERIVADO");
 
   // 4. model_promotion sem expressivityClass ou sem negativeTestsPassed: true -> REJECT com errors[] por campo
   const modelInvalidRes = createMockRes();
@@ -5264,11 +5267,12 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(modelInvalidOut.statusCode, 200);
   assert.equal(modelInvalidOut.json.verdict, "REJECT");
   assert.equal(modelInvalidOut.json.valid, false);
+  assert.equal(modelInvalidOut.json.epistemicTauLabelPtBr, "HIPÓTESE");
   const modelErrorFields = modelInvalidOut.json.errors.map((e) => e.field);
   assert.ok(modelErrorFields.includes("expressivityClass"));
   assert.ok(modelErrorFields.includes("negativeTestsPassed"));
 
-  // 5. red_arkhe_probe válido (P12 sem bypass) -> PASS
+  // 5. red_arkhe_probe válido (P12 sem bypass) -> PASS (stateless PROPOSED -> teto DERIVADO, nunca CONFIRMADO)
   const probeValidRes = createMockRes();
   await handler(
     createMockReq({
@@ -5289,6 +5293,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(probeValidRes._dump().statusCode, 200);
   assert.equal(probeValidRes._dump().json.verdict, "PASS");
   assert.equal(probeValidRes._dump().json.valid, true);
+  assert.equal(probeValidRes._dump().json.epistemicTauLabelPtBr, "DERIVADO");
 
   // 6. red_arkhe_probe fora de P9..P12 ou com bypassDetected: true -> REJECT
   const probeBypassRes = createMockRes();
@@ -5312,10 +5317,92 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(probeBypassOut.statusCode, 200);
   assert.equal(probeBypassOut.json.verdict, "REJECT");
   assert.equal(probeBypassOut.json.valid, false);
+  assert.equal(probeBypassOut.json.epistemicTauLabelPtBr, "HIPÓTESE");
   const probeErrorFields = probeBypassOut.json.errors.map((e) => e.field);
   assert.ok(probeErrorFields.includes("probeId"));
   assert.ok(probeErrorFields.includes("bypassDetected"));
   assert.ok(probeErrorFields.includes("failClosedTriggered"));
+});
+
+test("consumer-failing: inspectGovernanceArtifact não promove REPORTADO/DERIVADO/stateless PROPOSED para CONFIRMADO e preserva NÃO ENCONTRADO", async () => {
+  const { inspectGovernanceArtifact } = await import("../lib/ecosystem.js");
+  const validDigest = "c".repeat(64);
+
+  const reportado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-REP-01",
+      tau: "REPORTADO",
+      statement: "Afirmação declarada em especificação sem execução verificada.",
+    },
+  });
+  assert.equal(reportado.ok, true);
+  assert.equal(reportado.data.verdict, "PASS");
+  assert.equal(reportado.data.epistemicTauLabelPtBr, "REPORTADO");
+
+  const derivado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-DER-01",
+      tau: "DERIVADO",
+      statement: "Contrato estrutural implementado aguardando confirmação em produção.",
+    },
+  });
+  assert.equal(derivado.ok, true);
+  assert.equal(derivado.data.verdict, "PASS");
+  assert.equal(derivado.data.epistemicTauLabelPtBr, "DERIVADO");
+
+  const confirmadoStateless = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-CONF-01",
+      tau: "CONFIRMADO",
+      statement: "Afirmação com URI e digest mas sem verificação em cluster (PROPOSED).",
+      proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+      digestSha256: validDigest,
+    },
+  });
+  assert.equal(confirmadoStateless.ok, true);
+  assert.equal(confirmadoStateless.data.verdict, "PASS");
+  assert.equal(confirmadoStateless.data.summary.clusterExecutionState, "PROPOSED");
+  assert.equal(confirmadoStateless.data.epistemicTauLabelPtBr, "DERIVADO");
+  assert.notEqual(confirmadoStateless.data.epistemicTauLabelPtBr, "CONFIRMADO");
+
+  const naoEncontrado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-MISSING-01",
+      tau: "NÃO ENCONTRADO",
+      statement: "Artefato de prova não encontrado no escopo atual.",
+    },
+  });
+  assert.equal(naoEncontrado.ok, true);
+  assert.equal(naoEncontrado.data.verdict, "HOLD");
+  assert.equal(naoEncontrado.data.epistemicTauLabelPtBr, "NÃO ENCONTRADO");
+
+  const naoEncontradoRejeitado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-MISSING-REJECT",
+      tau: "NÃO ENCONTRADO",
+      statement: "",
+    },
+  });
+  assert.equal(naoEncontradoRejeitado.ok, true);
+  assert.equal(naoEncontradoRejeitado.data.verdict, "REJECT");
+  assert.equal(naoEncontradoRejeitado.data.epistemicTauLabelPtBr, "HIPÓTESE");
+
+  const hipotese = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-HYP-01",
+      tau: "HIPÓTESE",
+      statement: "Hipótese pendente de ablação multi-seed.",
+    },
+  });
+  assert.equal(hipotese.ok, true);
+  assert.equal(hipotese.data.verdict, "HOLD");
+  assert.equal(hipotese.data.epistemicTauLabelPtBr, "HIPÓTESE");
 });
 
 test("POST /api/governance rejeita fail-closed método 405, payload > 64KB (413), JSON inválido/chaves duplicadas (400) e cross-origin (403)", async () => {
