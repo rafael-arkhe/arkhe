@@ -6048,6 +6048,91 @@ test("consumer-failing: DevnetVerifyForm delega handleExportInspectJson para tri
   );
 });
 
+test("consumer-failing: guarda estrutural de repositório bloqueia URL.createObjectURL( fora de src/lib/blob-download.ts em src/**/*.tsx e src/**/*.ts", () => {
+  const srcRoot = path.join(PROJECT_ROOT, "src");
+  const allowlistedRelPaths = new Set(["lib/blob-download.ts"]);
+  const directCreateObjectUrlRe = /\bURL\s*\.\s*createObjectURL\s*\(/;
+
+  assert.ok(
+    fs.existsSync(path.join(srcRoot, "lib", "blob-download.ts")),
+    "src/lib/blob-download.ts deve existir como único utilitário autorizado para URL.createObjectURL",
+  );
+
+  function collectDirectCreateObjectUrlViolations(rootDir) {
+    const scannedFiles = [];
+    const violations = [];
+
+    function walk(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath);
+          continue;
+        }
+        if (!entry.isFile() || !/\.(tsx|ts)$/.test(entry.name)) {
+          continue;
+        }
+        const relPath = path.relative(rootDir, fullPath).split(path.sep).join("/");
+        scannedFiles.push(relPath);
+        if (allowlistedRelPaths.has(relPath)) {
+          continue;
+        }
+        const lines = fs.readFileSync(fullPath, "utf8").split(/\r?\n/);
+        for (let idx = 0; idx < lines.length; idx += 1) {
+          if (directCreateObjectUrlRe.test(lines[idx])) {
+            violations.push(`src/${relPath}:${idx + 1}: ${lines[idx].trim()}`);
+          }
+        }
+      }
+    }
+
+    walk(rootDir);
+    return { scannedFiles: scannedFiles.sort(), violations };
+  }
+
+  // Auto-verificação negativa (anti-vacuidade): garante que um .tsx com chamada direta é bloqueado com arquivo:linha
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-blob-guard-"));
+  try {
+    fs.mkdirSync(path.join(tmpRoot, "components"), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, "lib"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRoot, "components", "UnsafeExport.tsx"),
+      "export function x(b: Blob) {\n  return URL.createObjectURL(b);\n}\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(tmpRoot, "lib", "blob-download.ts"),
+      "export function ok(b: Blob) {\n  return URL.createObjectURL(b);\n}\n",
+      "utf8",
+    );
+    const probe = collectDirectCreateObjectUrlViolations(tmpRoot);
+    assert.equal(
+      probe.violations.length,
+      1,
+      "Guarda estrutural deve detectar exatamente 1 violação no componente sintético e ignorar lib/blob-download.ts",
+    );
+    assert.match(
+      probe.violations[0],
+      /^src\/components\/UnsafeExport\.tsx:2:/,
+      "Violação detectada deve reportar caminho relativo e número da linha",
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  const { scannedFiles, violations } = collectDirectCreateObjectUrlViolations(srcRoot);
+  const scannedTsx = scannedFiles.filter((file) => file.endsWith(".tsx"));
+  assert.ok(
+    scannedTsx.length > 0 && scannedTsx.includes("components/DevnetVerifyForm.tsx"),
+    "Guarda estrutural deve escanear todos os arquivos .tsx em src/ (incluindo components/DevnetVerifyForm.tsx)",
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `Chamadas diretas a URL.createObjectURL( detectadas fora de src/lib/blob-download.ts (use triggerJsonBlobDownload/triggerBlobDownload):\n${violations.join("\n")}`,
+  );
+});
+
 test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_CAPABILITY_STATES e network_browser_node registra /network com limitações P2P-AC07", async () => {
   const {
     ARKHE_API_ENDPOINTS,
