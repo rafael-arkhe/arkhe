@@ -5866,3 +5866,54 @@ test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src s
   );
   assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
 });
+
+test("consumer-failing: DevnetVerifyForm delega handleExportInspectJson para triggerJsonBlobDownload fail-closed sem URL.createObjectURL direto", () => {
+  const formSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "DevnetVerifyForm.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    formSource,
+    /import\s+\{[^}]*\btriggerJsonBlobDownload\b[^}]*\}\s+from\s+["']\.\.\/lib\/blob-download\.ts["']/,
+    "DevnetVerifyForm.tsx deve importar triggerJsonBlobDownload de ../lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    formSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "DevnetVerifyForm.tsx não deve chamar URL.createObjectURL( diretamente fora do utilitário fail-closed",
+  );
+  assert.doesNotMatch(
+    formSource,
+    /\bnew\s+Blob\s*\(/,
+    "DevnetVerifyForm.tsx não deve instanciar new Blob( diretamente fora do utilitário fail-closed",
+  );
+
+  const exportFnMatch = formSource.match(
+    /function\s+handleExportInspectJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportInspectJson deve existir em DevnetVerifyForm.tsx");
+  const exportFnBody = exportFnMatch[0];
+
+  assert.match(
+    exportFnBody,
+    /\btriggerJsonBlobDownload\s*\(\s*inspectRawOutput\s*,\s*filename\s*\)/,
+    "handleExportInspectJson deve delegar para triggerJsonBlobDownload(inspectRawOutput, filename)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetInspectAlert\s*\(\s*result\.error\s*\)/,
+    "handleExportInspectJson deve reportar result.error via setInspectAlert em caso de falha",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetInspectAlert\s*\(\s*null\s*\)/,
+    "handleExportInspectJson deve limpar inspectAlert em caso de sucesso",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetInspectStatus\s*\(\s*`Relatório JSON exportado \(\$\{filename\}\)\.`\s*\)/,
+    "handleExportInspectJson deve atualizar inspectStatus com o nome do arquivo exportado",
+  );
+});
+
