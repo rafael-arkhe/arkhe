@@ -56,9 +56,9 @@ jobs:
           mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws=tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["members"]; print("\n".join(sorted(tomllib.loads((pathlib.Path(m)/"Cargo.toml").read_text())["package"]["name"] for m in ws if m.startswith("arkhe-monorepo/"))))')
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
-          cargo test "${args[@]}" --no-fail-fast
+          cargo test --locked "${args[@]}" --no-fail-fast
 
       - name: Run Lean kernel FFI integration tests (arkhe-monorepo)
         run: |
           set -euo pipefail
-          cargo test -p arkhe-lean-bridge -p arkhe-gpu -p arkhe-orchestrator-gate --no-fail-fast -- --ignored
+          cargo test --locked -p arkhe-lean-bridge -p arkhe-gpu -p arkhe-orchestrator-gate --no-fail-fast -- --ignored
