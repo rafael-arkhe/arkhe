@@ -296,6 +296,101 @@ class TestCheckRepoHygiene(unittest.TestCase):
                 f"docker-compose.integrated.yml must pass SIMULATOR_SCRIPT: {script_name}",
             )
 
+    def test_bi_dashboard_hygiene_rejects_synthetic_generators_and_empty_grafana(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+
+            bad_random = root / "dashboards" / "operator_dashboard.py"
+            bad_random.parent.mkdir(parents=True, exist_ok=True)
+            bad_random.write_text(
+                "import random\nvals = [random.random() for _ in range(10)]\n",
+                encoding="utf-8",
+            )
+            _git_add(root, "dashboards/operator_dashboard.py")
+
+            bad_hash = root / "bloco_470" / "dashboard" / "dashboard_bls.py"
+            bad_hash.parent.mkdir(parents=True, exist_ok=True)
+            bad_hash.write_text(
+                "vals = [hash(str(i)) % 5 for i in range(10)]\n",
+                encoding="utf-8",
+            )
+            _git_add(root, "bloco_470/dashboard/dashboard_bls.py")
+
+            empty_grafana = root / "manifold-8" / "grafana" / "dashboards" / "empty.json"
+            empty_grafana.parent.mkdir(parents=True, exist_ok=True)
+            empty_grafana.write_text('{"panels": []}\n', encoding="utf-8")
+            _git_add(root, "manifold-8/grafana/dashboards/empty.json")
+
+            wrapped_grafana = root / "manifold-8" / "grafana" / "dashboards" / "wrapped.json"
+            wrapped_grafana.write_text(
+                '{"dashboard": {"panels": [{"id": 1, "targets": [{"expr": "up"}]}]}}\n',
+                encoding="utf-8",
+            )
+            _git_add(root, "manifold-8/grafana/dashboards/wrapped.json")
+
+            no_queries_grafana = root / "manifold-8" / "grafana" / "dashboards" / "no_queries.json"
+            no_queries_grafana.write_text(
+                '{"panels": [{"id": 1, "title": "Empty", "targets": []}]}\n',
+                encoding="utf-8",
+            )
+            _git_add(root, "manifold-8/grafana/dashboards/no_queries.json")
+
+            tracked = hygiene.list_tracked_files(root)
+            violations = hygiene.find_bi_dashboard_hygiene_violations(root, tracked)
+            violating_files = {rel for rel, _, _ in violations}
+            self.assertEqual(
+                violating_files,
+                {
+                    "dashboards/operator_dashboard.py",
+                    "bloco_470/dashboard/dashboard_bls.py",
+                    "manifold-8/grafana/dashboards/empty.json",
+                    "manifold-8/grafana/dashboards/wrapped.json",
+                    "manifold-8/grafana/dashboards/no_queries.json",
+                },
+            )
+            self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+    def test_bi_dashboard_hygiene_accepts_real_dashboard_and_valid_grafana(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+
+            clean_dash = root / "lib" / "metrics_dashboard.py"
+            clean_dash.parent.mkdir(parents=True, exist_ok=True)
+            clean_dash.write_text(
+                "def summarize(values: list[float]) -> float:\n    return sum(values)\n",
+                encoding="utf-8",
+            )
+            _git_add(root, "lib/metrics_dashboard.py")
+
+            valid_grafana = root / "ops" / "grafana" / "dashboards" / "service.json"
+            valid_grafana.parent.mkdir(parents=True, exist_ok=True)
+            valid_grafana.write_text(
+                '{"title": "Service", "panels": [{"id": 1, "targets": [{"expr": "up"}]}]}\n',
+                encoding="utf-8",
+            )
+            _git_add(root, "ops/grafana/dashboards/service.json")
+
+            tracked = hygiene.list_tracked_files(root)
+            self.assertEqual(hygiene.find_bi_dashboard_hygiene_violations(root, tracked), [])
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_removed_prototype_dashboards_and_empty_grafana_stay_absent(self) -> None:
+        removed_paths = (
+            "arkhe-monorepo/manifold-8/dashboard/app.py",
+            "arkhe-monorepo/manifold-8/dashboard/Dockerfile.streamlit",
+            "arkhe-monorepo/manifold-8/dashboard/requirements.txt",
+            "arkhe-monorepo/manifold-8/grafana/dashboards/arkhe-manifold.json",
+            "arkhe-monorepo/bloco_470/dashboard/operator_dashboard_v13.py",
+            "arkhe-monorepo/bloco_470/dashboard/dashboard_bls_v15.py",
+        )
+        for rel in removed_paths:
+            self.assertFalse(
+                (hygiene.ROOT / rel).exists(),
+                f"FAIL_CLOSED: prototype dashboard / empty Grafana artifact must remain deleted: {rel}",
+            )
+
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
 

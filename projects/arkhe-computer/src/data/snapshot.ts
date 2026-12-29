@@ -1,3 +1,16 @@
+import {
+  ARKHE_API_ENDPOINTS,
+  ARKHE_TRUST_BOUNDARIES,
+  SNAPSHOT_DATE,
+  USF_AC_MATRIX_TELEMETRY_SCHEMA,
+  USF_AUTHORITY_BANNER,
+  USF_CANONICAL_AC_SPECS,
+  USF_FAIL_CLOSED_POLICY,
+  USF_NORMATIVE_GATES,
+  USF_P7_CONTRACT_VERSION,
+  USF_P7_SPEC_ID,
+  USF_VALID_VERDICTS,
+} from "../../lib/catalog.js";
 import type {
   ArkheApiSpec,
   ArkheArchitectureResponse,
@@ -12,10 +25,12 @@ import type {
   ArkheUsfResponse,
   EpistemicTauLabelPtBr,
   UsfAcGateId,
+  UsfAcGateTelemetryEntry,
   UsfEvidenceVerdict,
+  UsfLabTelemetryEntry,
 } from "../../lib/contracts";
 
-export const SNAPSHOT_UPDATED_AT = "2026-12-28";
+export const SNAPSHOT_UPDATED_AT: string = SNAPSHOT_DATE;
 
 export const GATE_LABELS: Record<ArkheChainGate["status"], string> = {
   logged: "Registrado",
@@ -25,148 +40,9 @@ export const GATE_LABELS: Record<ArkheChainGate["status"], string> = {
   scaffold: "Scaffold",
 };
 
-export const TRUST_BOUNDARIES_FALLBACK: readonly ArkheTrustBoundary[] = [
-  {
-    id: "same-origin-api",
-    scope: "APIs Serverless arkhe.computer",
-    guarantee:
-      "Política estrita de mesma origem, CSP sem unsafe-eval e cabeçalhos de segurança em todas as respostas.",
-    failClosedBehavior:
-      "Requisições cross-origin retornam HTTP 403 e métodos não permitidos retornam HTTP 405.",
-  },
-  {
-    id: "devnet-only-rpc",
-    scope: "Verificação de recibos e proxy JSON-RPC (/api/verify, /api/rpc)",
-    guarantee:
-      "Restrito exclusivamente à Solana Devnet, métodos somente leitura permitidos e payloads <= 12 KB.",
-    failClosedBehavior:
-      "Qualquer rede fora de devnet, método de escrita ou payload > 12 KB é rejeitado imediatamente.",
-  },
-  {
-    id: "no-status-masking",
-    scope: "Transparência de Gates e Epistemologia",
-    guarantee:
-      "Gates ainda não executados ou não congelados (como Rattle M1-A: NOT_FROZEN / NOT_RUN) são reportados sem maquiagem.",
-    failClosedBehavior:
-      "Em modo offline ou falha de rede upstream, verificadores retornam verified: false / fallback explícito.",
-  },
-];
+export const TRUST_BOUNDARIES_FALLBACK: readonly ArkheTrustBoundary[] = ARKHE_TRUST_BOUNDARIES;
 
-export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = [
-  {
-    path: "/api/overview",
-    method: "GET",
-    description:
-      "Visão consolidada (arkhe.overview.v2) dos 5 repositórios conectados, gates do arkhe-chain e arquitetura.",
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/architecture",
-    method: "GET",
-    description:
-      "Camadas arquiteturais, 5 repositórios canônicos e marcos recentes com filtros.",
-    queryParams: ["layer", "repo", "view=summary|full"],
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/chain",
-    method: "GET",
-    description:
-      "Gates atuais do arkhe-chain (Checklist AGI 48/48, AGIEVM, PQC, Rattle M1-A) com filtro por estado.",
-    queryParams: ["gate=logged|pending|partial|open|scaffold", "skipLive=true"],
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/usf",
-    method: "GET",
-    description:
-      "Painel USF P7 (F0-F12): matriz AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 labs LAB-01..LAB-25, Checklist AGI 48/48 e estado fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
-    queryParams: [
-      "gate=AC-01..AC-16",
-      "status=PASS|FAIL|INCONCLUSIVE|NOT_RUN|BLOCKED|INVALID",
-      "lab=LAB-01..LAB-25",
-    ],
-    failClosed: true,
-    dataBoundary: "DEGRADED",
-  },
-  {
-    path: "/api/spec",
-    method: "GET",
-    description:
-      "Especificação pública ARKHE_API_SPEC com contratos dos 12 endpoints e limites de confiança.",
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/status",
-    method: "GET",
-    description:
-      "Saúde e capacidades da plataforma, registro de capacidades e disponibilidade/latência de RPC Devnet.",
-    queryParams: ["skipLive=true"],
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/chain-inspect",
-    method: "POST",
-    description:
-      "Inspeção estrutural fail-closed por tipo de artefato (genesis, anchor, bundle, status, packet, lease) com digest JCS SHA-256.",
-    maxBytes: 65536,
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/governance",
-    method: "POST",
-    description:
-      "Catálogo (GET) e validação estrutural determinística fail-closed (POST) para AACA, RED-ARKHE P9-P12 e Model Registry L2 com RFC 8785 JCS.",
-    maxBytes: 65536,
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/lab",
-    method: "POST",
-    description:
-      "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
-    maxBytes: 65536,
-    failClosed: true,
-    dataBoundary: "AVAILABLE",
-  },
-  {
-    path: "/api/verify",
-    method: "POST",
-    description:
-      "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
-    queryParams: ["signature", "network=devnet", "skipLive=true"],
-    maxBytes: 4096,
-    failClosed: true,
-    dataBoundary: "READ_ONLY",
-  },
-  {
-    path: "/api/rpc",
-    method: "POST",
-    description:
-      "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (máximo 12 KB).",
-    maxBytes: 12288,
-    failClosed: true,
-    dataBoundary: "READ_ONLY",
-  },
-  {
-    path: "/api/csp-report",
-    method: "POST",
-    description:
-      "Coletor de violações CSP (report-uri e Reporting API) com redação de query strings e log estruturado em runtime serverless (sem persistência em banco).",
-    maxBytes: 16384,
-    failClosed: true,
-    dataBoundary: "DEGRADED",
-    persistenceNote:
-      "Registro em log estruturado sem persistência em banco de dados (serverless stateless).",
-  },
-];
+export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = ARKHE_API_ENDPOINTS;
 
 export const TRUST_BOUNDARIES = TRUST_BOUNDARIES_FALLBACK;
 
@@ -225,6 +101,7 @@ export const CHAIN_INSPECT_SAMPLES: Readonly<
 
 export function mapUsfStatusToCanonicalTauPtBr(status: string): EpistemicTauLabelPtBr {
   switch (status.trim().toUpperCase()) {
+    case "FRESH":
     case "VERIFIED":
       return "CONFIRMADO";
     case "IMPLEMENTED":
@@ -232,45 +109,27 @@ export function mapUsfStatusToCanonicalTauPtBr(status: string): EpistemicTauLabe
     case "DECLARED":
       return "REPORTADO";
     case "FAIL_CLOSED_MISSING":
+    case "UNAVAILABLE":
     case "MISSING":
     case "":
       return "NÃO ENCONTRADO";
+    case "STALE_UNVERIFIED":
     case "FAIL_CLOSED_EXPIRED":
     case "FAIL_CLOSED_INVALID":
+    case "EXPIRED":
+    case "HYPOTHESIS":
     case "HOLD":
     default:
       return "HIPÓTESE";
   }
 }
 
-export const USF_AC_GATE_IDS: readonly UsfAcGateId[] = [
-  "AC-01",
-  "AC-02",
-  "AC-03",
-  "AC-04",
-  "AC-05",
-  "AC-06",
-  "AC-07",
-  "AC-08",
-  "AC-09",
-  "AC-10",
-  "AC-11",
-  "AC-12",
-  "AC-13",
-  "AC-14",
-  "AC-15",
-  "AC-16",
-];
+export const USF_AC_GATE_IDS: readonly UsfAcGateId[] = USF_CANONICAL_AC_SPECS.map(
+  ([ac_id]) => ac_id,
+);
 
 const VALID_USF_GATE_IDS = new Set<string>(USF_AC_GATE_IDS);
-const VALID_USF_VERDICTS = new Set<string>([
-  "PASS",
-  "FAIL",
-  "INCONCLUSIVE",
-  "NOT_RUN",
-  "BLOCKED",
-  "INVALID",
-]);
+const VALID_USF_VERDICTS = new Set<string>(USF_VALID_VERDICTS);
 
 export interface UsfUrlFilters {
   gate: "ALL" | UsfAcGateId;
@@ -283,8 +142,8 @@ export interface UsfUrlFilters {
  */
 export const USF_DEGRADED_FALLBACK: ArkheUsfResponse = {
   schema: "arkhe.usf.v1",
-  contractVersion: "usf-p7-contract/v1",
-  specId: "USF-P7-UNIFIED-STUDIO",
+  contractVersion: USF_P7_CONTRACT_VERSION,
+  specId: USF_P7_SPEC_ID,
   phases: "F0-F12",
   checkedAt: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
   dataMode: "contract_snapshot",
@@ -316,25 +175,14 @@ export const USF_DEGRADED_FALLBACK: ArkheUsfResponse = {
     note_pt_br:
       "Snapshot histórico local de build (LOCAL_BUILD) expirado fora do TTL; não constitui verificação ao vivo.",
   },
-  authorityBanner: {
-    security_authority_label: "Sem autoridade de segurança",
-    policy_authority_id: "USF-FND-003",
-    freeze_gate_status: "NOT_AUTHORIZED",
-    freeze_gate_label: "FREEZE_GATE: NOT_AUTHORIZED",
-    read_only_portal: true,
-  },
-  failClosedPolicy: {
-    ui_has_security_authority: false,
-    allow_freeze_gate_override: false,
-    require_independent_c5_verifier: true,
-    epistemic_tau_when_not_authorized: "HOLD",
-  },
+  authorityBanner: USF_AUTHORITY_BANNER,
+  failClosedPolicy: USF_FAIL_CLOSED_POLICY,
   agiChecklist: {
     passed: 0,
     total: 48,
     percentage: "0%",
     o06Status: "VERIFIED",
-    portalFreezeGate: "FREEZE_GATE: NOT_AUTHORIZED",
+    portalFreezeGate: USF_AUTHORITY_BANNER.freeze_gate_label,
   },
   filters: {
     gate: null,
@@ -344,25 +192,21 @@ export const USF_DEGRADED_FALLBACK: ArkheUsfResponse = {
   summary: {
     total_ac_gates: 0,
     passed_ac_gates: 0,
+    stale_snapshot_passed_ac_gates: null,
     total_labs: 0,
     implemented_labs: 0,
     verified_labs: 0,
+    stale_snapshot_verified_labs: null,
     declared_or_not_run_labs: 0,
   },
   telemetry: {
-    schema_version: "usf.telemetry.ac-matrix.v1",
+    schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
     measured_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
     max_age_seconds: 900,
     status: "HOLD",
     data_mode: "contract_snapshot",
     data_boundary: "DEGRADED",
-    normative_gates: {
-      freeze_gate: "FREEZE_GATE: NOT_AUTHORIZED",
-      authority_notice:
-        "Sem autoridade de segurança · Decisões atribuídas exclusivamente a USF-FND-003",
-      policy_authority_ref: "USF-FND-003",
-      original_rc4_source_127ed848: "ORIGINAL_RC4_SOURCE_127ED848 = NOT_RECOVERED",
-    },
+    normative_gates: USF_NORMATIVE_GATES,
     ac_gates: [],
     labs: [],
     jcs_sha256: "sha256:755a13935f4a8ca7752e1be269d73e85bc4f75e457ad153545c05608a6fc0287",
@@ -375,22 +219,24 @@ export const USF_P7_SNAPSHOT: ArkheUsfResponse = USF_DEGRADED_FALLBACK;
 
 /**
  * Pure fail-closed degradation contract: offline or failed GET /api/usf
- * responses must never remain VERIFIED and must degrade telemetry.status to HOLD.
+ * responses must never remain FRESH/VERIFIED and must degrade telemetry.status to HOLD,
+ * counters to 0, verdicts to UNKNOWN, lab claims to STALE_UNVERIFIED, and digests to null.
  */
 export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
-  const downgradedGates = snapshot.telemetry.ac_gates.map((gate) => ({
+  const degradedGates: UsfAcGateTelemetryEntry[] = snapshot.telemetry.ac_gates.map((gate) => ({
     ...gate,
-    verdict: gate.verdict === "PASS" ? ("INCONCLUSIVE" as const) : gate.verdict,
+    verdict: "UNKNOWN",
     evidence_digest: null,
+    digest_source: null,
+    evidence_status: "UNAVAILABLE",
   }));
-  const downgradedLabs = snapshot.telemetry.labs.map((lab) => ({
+  const degradedLabs: UsfLabTelemetryEntry[] = snapshot.telemetry.labs.map((lab) => ({
     ...lab,
-    epistemic_claim:
-      lab.epistemic_claim === "VERIFIED" || lab.epistemic_claim === "IMPLEMENTED"
-        ? ("HYPOTHESIS" as const)
-        : lab.epistemic_claim,
-    verdict: lab.verdict === "PASS" ? ("INCONCLUSIVE" as const) : lab.verdict,
+    epistemic_claim: "STALE_UNVERIFIED",
+    verdict: "UNKNOWN",
     probe_digest: null,
+    digest_source: null,
+    evidence_status: "UNAVAILABLE",
   }));
   return {
     ...snapshot,
@@ -415,15 +261,16 @@ export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfRe
       ...snapshot.summary,
       passed_ac_gates: 0,
       verified_labs: 0,
+      declared_or_not_run_labs: degradedLabs.length,
     },
     telemetry: {
       ...snapshot.telemetry,
       status: "HOLD",
-      ac_gates: downgradedGates,
-      labs: downgradedLabs,
+      ac_gates: degradedGates,
+      labs: degradedLabs,
     },
-    filteredGates: downgradedGates,
-    filteredLabs: downgradedLabs,
+    filteredGates: degradedGates,
+    filteredLabs: degradedLabs,
   };
 }
 

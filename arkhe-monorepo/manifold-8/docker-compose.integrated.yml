@@ -1,6 +1,6 @@
 # docker-compose.integrated.yml
 # Perfil mínimo de simulação endurecido — Arkhe Manifold 8.1
-# (Verbal Chemistry + Event Processor + ROQUO + Glass5D + SQC + Dashboard)
+# (Verbal Chemistry + Event Processor + ROQUO + Glass5D + SQC)
 #
 # Uso:
 #   docker compose -f docker-compose.integrated.yml up --build
@@ -122,38 +122,6 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
-    networks:
-      - arkhe-network
-
-  # ==================== DASHBOARD VERBAL ====================
-
-  verbal-dashboard:
-    build:
-      context: .
-      dockerfile: dashboard/Dockerfile.streamlit
-    environment:
-      - PYTHONUNBUFFERED=1
-      - PYTHONDONTWRITEBYTECODE=1
-      - VERBAL_API_URL=http://event-processor:8000
-      - ARKHE_API_URL=http://glass5d-sim:8080
-      - ROQUO_API_URL=http://roquo-sim:8080
-    ports:
-      - "127.0.0.1:8501:8501"
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    tmpfs:
-      - /tmp:noexec,nosuid,nodev,size=128m
-      - /home/arkhe/.streamlit:noexec,nosuid,nodev,size=32m
-    depends_on:
-      event-processor:
-        condition: service_healthy
-      glass5d-sim:
-        condition: service_healthy
-      roquo-sim:
-        condition: service_healthy
     networks:
       - arkhe-network
 

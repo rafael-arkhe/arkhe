@@ -177,7 +177,7 @@ zeroize = { version = "1.8", features = ["derive"] }
 subtle = "2.6"
 bs58 = "0.5"
 serde-big-array = "0.5.1"
-nalgebra = { version = "0.33", features = ["serde-serialize"] }
+nalgebra = { version = "0.35", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
 # Crates canônicos compartilhados consolidados em rafael-arkhe/arkhe-chain (fixados por SHA único)
 arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8", default-features = false, features = ["ring"] }

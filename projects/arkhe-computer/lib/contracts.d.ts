@@ -218,8 +218,10 @@ export type UsfAcGateId =
   | "AC-16";
 
 export type UsfTelemetryFreshnessStatus =
+  | "FRESH"
   | "VERIFIED"
   | "HOLD"
+  | "UNAVAILABLE"
   | "FAIL_CLOSED_MISSING"
   | "FAIL_CLOSED_EXPIRED"
   | "FAIL_CLOSED_INVALID";
@@ -230,14 +232,20 @@ export type UsfEvidenceVerdict =
   | "INCONCLUSIVE"
   | "NOT_RUN"
   | "BLOCKED"
-  | "INVALID";
+  | "INVALID"
+  | "UNKNOWN";
 
 export type UsfEpistemicClaim =
   | "DECLARED"
   | "IMPLEMENTED"
   | "VERIFIED"
+  | "STALE_UNVERIFIED"
   | "HYPOTHESIS"
   | "EXPIRED";
+
+export type UsfDigestSource = "verified_artifact" | null;
+
+export type UsfEvidenceStatus = "VERIFIED" | "UNAVAILABLE";
 
 export type UsfLiveVerificationStatus = "VERIFIED" | "UNKNOWN";
 
@@ -276,6 +284,37 @@ export type EpistemicTauLabelPtBr =
   | "HIPÓTESE"
   | "NÃO ENCONTRADO";
 
+export interface UsfSignedArtifactGate {
+  ac_id: UsfAcGateId;
+  verdict: Exclude<UsfEvidenceVerdict, "UNKNOWN">;
+  evidence_digest: string;
+  summary_pt_br?: string;
+}
+
+export interface UsfSignedArtifactLab {
+  lab_id: string;
+  implemented: boolean;
+  epistemic_claim: Exclude<UsfEpistemicClaim, "STALE_UNVERIFIED">;
+  verdict: Exclude<UsfEvidenceVerdict, "UNKNOWN">;
+  probe_digest: string;
+  summary_pt_br?: string;
+}
+
+export interface UsfSignedArtifactManifest {
+  schema_version: "usf.telemetry.ac-matrix.v1";
+  manifest_id: string;
+  measured_at_utc: string;
+  max_age_seconds: number;
+  signature: {
+    algorithm: string;
+    key_id: string;
+    value: string;
+  };
+  ac_gates: UsfSignedArtifactGate[];
+  labs: UsfSignedArtifactLab[];
+  jcs_sha256: string;
+}
+
 export type UsfDataMode = "contract_snapshot" | "live_telemetry";
 
 export type UsfDataBoundary = "DEGRADED" | "LOCAL_BUILD" | "LIVE_VERIFIED";
@@ -285,6 +324,7 @@ export interface UsfBuildViewOptions {
   status?: string | null;
   lab?: string | null;
   nowMs?: number;
+  artifact?: UsfSignedArtifactManifest | null;
   measuredAtUtc?: string | null;
   maxAgeSeconds?: number;
   dataMode?: UsfDataMode;
@@ -319,6 +359,8 @@ export interface UsfAcGateTelemetryEntry {
   test_symbol: string;
   verdict: UsfEvidenceVerdict;
   evidence_digest: string | null;
+  digest_source: UsfDigestSource;
+  evidence_status: UsfEvidenceStatus;
   summary_pt_br: string;
 }
 
@@ -329,6 +371,8 @@ export interface UsfLabTelemetryEntry {
   epistemic_claim: UsfEpistemicClaim;
   verdict: UsfEvidenceVerdict;
   probe_digest: string | null;
+  digest_source: UsfDigestSource;
+  evidence_status: UsfEvidenceStatus;
   summary_pt_br: string;
 }
 
@@ -348,9 +392,11 @@ export interface UsfAcMatrixTelemetryV1 {
 export interface UsfAcMatrixSummary {
   total_ac_gates: number;
   passed_ac_gates: number;
+  stale_snapshot_passed_ac_gates: number | null;
   total_labs: number;
   implemented_labs: number;
   verified_labs: number;
+  stale_snapshot_verified_labs: number | null;
   declared_or_not_run_labs: number;
 }
 
@@ -359,6 +405,7 @@ export interface ArkheUsfViewOptions {
   status?: string | null;
   lab?: string | null;
   nowMs?: number;
+  artifact?: UsfSignedArtifactManifest | null;
   measuredAtUtc?: string | null;
   maxAgeSeconds?: number;
   dataMode?: UsfDataMode;
