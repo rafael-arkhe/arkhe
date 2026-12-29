@@ -624,7 +624,7 @@ impl RecordStore for PersistentKadStore {
                     return Err(StoreError::MaxProvidedKeys);
                 }
             } else if key_providers as usize >= self.config.max_providers_per_key {
-                // Mitigação anti-Sybil equivalente ao MemoryStore do libp2p.
+                // Mitigação anti-Sybil padrão do libp2p-kad ao atingir max_providers_per_key.
                 return Ok(());
             }
         }
