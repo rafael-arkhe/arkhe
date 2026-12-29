@@ -190,6 +190,13 @@ function buildMockCapabilities(devnetReachable: boolean) {
       route: "/usf",
       backendDependency: "/api/usf",
     },
+    network_browser_node: {
+      status: "AVAILABLE",
+      justification:
+        "Painel /network do Browser Node P6 operacional no navegador; limitações permanentes P2P-AC07: sem daemon Tor local, sem túnel WireGuard local e sem listening TCP direto.",
+      route: "/network",
+      backendDependency: "nenhuma no servidor (WebCrypto/IndexedDB local e relays P2 autenticados)",
+    },
     developer_portal: {
       status: "AVAILABLE",
       justification: "GET /api/spec e explorador operacionais.",

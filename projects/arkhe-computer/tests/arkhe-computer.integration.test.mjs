@@ -5917,3 +5917,104 @@ test("consumer-failing: DevnetVerifyForm delega handleExportInspectJson para tri
   );
 });
 
+test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_CAPABILITY_STATES e network_browser_node registra /network com limitações P2P-AC07", async () => {
+  const {
+    ARKHE_API_ENDPOINTS,
+    ARKHE_CAPABILITIES_REGISTRY,
+    ARKHE_CAPABILITY_STATES,
+    ARKHE_CAPABILITY_SURFACES,
+    buildCapabilityRegistry,
+  } = await import("../lib/ecosystem.js");
+
+  const canonicalStates = new Set(ARKHE_CAPABILITY_STATES);
+  assert.deepEqual(
+    ARKHE_CAPABILITY_STATES,
+    ["AVAILABLE", "LOCAL_BUILD", "PROPOSED", "UNAVAILABLE", "DEGRADED", "UNKNOWN"],
+    "ARKHE_CAPABILITY_STATES deve conter exatamente os 6 estados canônicos I-01",
+  );
+  assert.equal(
+    canonicalStates.has("READ_ONLY"),
+    false,
+    "READ_ONLY não é um estado canônico de ARKHE_CAPABILITY_STATES",
+  );
+
+  // 1. Todos os status em ARKHE_CAPABILITIES_REGISTRY devem pertencer a ARKHE_CAPABILITY_STATES
+  for (const entry of ARKHE_CAPABILITIES_REGISTRY) {
+    assert.ok(
+      canonicalStates.has(entry.status),
+      `Drift I-01 em ARKHE_CAPABILITIES_REGISTRY[${entry.id}]: status '${entry.status}' fora de ARKHE_CAPABILITY_STATES`,
+    );
+  }
+
+  for (const endpoint of ["/api/verify", "/api/rpc"]) {
+    const cap = ARKHE_CAPABILITIES_REGISTRY.find((entry) => entry.endpoint === endpoint);
+    assert.ok(cap, `ARKHE_CAPABILITIES_REGISTRY deve registrar ${endpoint}`);
+    assert.equal(
+      cap.status,
+      "AVAILABLE",
+      `${endpoint} deve declarar status canônico AVAILABLE em vez de READ_ONLY`,
+    );
+    assert.match(
+      cap.summary,
+      /somente leitura/i,
+      `${endpoint} deve explicitar operação somente leitura na descrição`,
+    );
+  }
+
+  // 2. Todos os dataBoundary declarados em ARKHE_API_ENDPOINTS devem pertencer a ARKHE_CAPABILITY_STATES
+  for (const ep of ARKHE_API_ENDPOINTS) {
+    if (ep.dataBoundary !== undefined) {
+      assert.ok(
+        canonicalStates.has(ep.dataBoundary),
+        `Drift I-01 em ARKHE_API_ENDPOINTS[${ep.path}]: dataBoundary '${ep.dataBoundary}' fora de ARKHE_CAPABILITY_STATES`,
+      );
+    }
+  }
+
+  // 3. buildCapabilityRegistry() deve usar apenas estados canônicos e registrar network_browser_node (/network + P2P-AC07)
+  assert.ok(
+    ARKHE_CAPABILITY_SURFACES.includes("network_browser_node"),
+    "ARKHE_CAPABILITY_SURFACES deve incluir network_browser_node",
+  );
+
+  for (const probeState of [null, false, true]) {
+    const capabilities = buildCapabilityRegistry({ devnetRpcReachable: probeState });
+
+    for (const surface of ARKHE_CAPABILITY_SURFACES) {
+      const surfaceEntry = capabilities[surface];
+      assert.ok(
+        surfaceEntry,
+        `Superfície '${surface}' ausente em buildCapabilityRegistry({ devnetRpcReachable: ${String(probeState)} })`,
+      );
+      assert.ok(
+        canonicalStates.has(surfaceEntry.status),
+        `Drift I-01 em capabilities.${surface}: status '${surfaceEntry.status}' fora de ARKHE_CAPABILITY_STATES`,
+      );
+    }
+
+    for (const item of capabilities.registry) {
+      assert.ok(
+        canonicalStates.has(item.state),
+        `Drift I-01 em capabilities.registry[${item.id}]: state '${item.state}' fora de ARKHE_CAPABILITY_STATES`,
+      );
+    }
+
+    const netSurface = capabilities.network_browser_node;
+    assert.equal(netSurface.status, "AVAILABLE");
+    assert.equal(netSurface.route, "/network");
+    assert.match(netSurface.justification, /P2P-AC07/);
+    assert.match(netSurface.justification, /Tor/i);
+    assert.match(netSurface.justification, /WireGuard/i);
+    assert.match(netSurface.justification, /TCP/i);
+
+    const netRegistryEntry = capabilities.registry.find((item) => item.route === "/network");
+    assert.ok(
+      netRegistryEntry,
+      "capabilities.registry deve registrar entrada para a rota /network",
+    );
+    assert.equal(netRegistryEntry.id, "network-browser-node");
+    assert.equal(netRegistryEntry.state, "AVAILABLE");
+    assert.match(netRegistryEntry.reason, /P2P-AC07/);
+  }
+});
+

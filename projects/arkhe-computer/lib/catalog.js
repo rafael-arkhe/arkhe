@@ -358,11 +358,11 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     path: "/api/verify",
     method: "POST",
     description:
-      "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
+      "Verificação fail-closed somente leitura de recibos na Solana Devnet (aceita POST JSON e GET por query).",
     queryParams: ["signature", "network=devnet", "skipLive=true"],
     maxBytes: 4096,
     failClosed: true,
-    dataBoundary: "READ_ONLY",
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/rpc",
@@ -371,7 +371,7 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
       "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (máximo 12 KB).",
     maxBytes: 12288,
     failClosed: true,
-    dataBoundary: "READ_ONLY",
+    dataBoundary: "AVAILABLE",
   }),
   Object.freeze({
     path: "/api/csp-report",
@@ -454,14 +454,14 @@ export const ARKHE_CAPABILITIES_REGISTRY = Object.freeze([
   Object.freeze({
     id: "devnet-receipt-verify",
     endpoint: "/api/verify",
-    status: "READ_ONLY",
-    summary: "Verificação fail-closed de assinaturas Base58 restrita à Solana Devnet.",
+    status: "AVAILABLE",
+    summary: "Verificação fail-closed somente leitura de assinaturas Base58 restrita à Solana Devnet.",
     persistence: "external_rpc",
   }),
   Object.freeze({
     id: "devnet-readonly-rpc",
     endpoint: "/api/rpc",
-    status: "READ_ONLY",
+    status: "AVAILABLE",
     summary: "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (<= 12 KB).",
     persistence: "external_rpc",
   }),

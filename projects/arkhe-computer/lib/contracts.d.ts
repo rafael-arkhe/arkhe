@@ -21,7 +21,6 @@ export type ArkheCapabilityStatus =
   | "PROPOSED"
   | "UNAVAILABLE"
   | "DEGRADED"
-  | "READ_ONLY"
   | "UNKNOWN";
 
 export type ArkheCapabilityState = ArkheCapabilityStatus;
@@ -35,6 +34,7 @@ export type ArkheCapabilitySurfaceId =
   | "usf_telemetry"
   | "governance_workbench"
   | "experiment_lab"
+  | "network_browser_node"
   | "developer_portal"
   | "docs";
 

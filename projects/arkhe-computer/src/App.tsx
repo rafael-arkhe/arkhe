@@ -167,7 +167,6 @@ async function fetchAuthoritativeJson<T extends { schema?: string }>(
 function capabilityBadgeClass(status: ArkheCapabilityStatus): string {
   switch (status) {
     case "AVAILABLE":
-    case "READ_ONLY":
       return "badge-ok";
     case "UNAVAILABLE":
       return "badge-error";
@@ -419,6 +418,7 @@ export function App() {
                     "usf_telemetry",
                     "governance_workbench",
                     "experiment_lab",
+                    "network_browser_node",
                     "developer_portal",
                     "docs",
                   ] as readonly ArkheCapabilitySurfaceId[]
