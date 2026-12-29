@@ -150,49 +150,44 @@ export const PUBLIC_ENDPOINTS_FALLBACK: readonly ArkheEndpointSpec[] = [
   },
 ];
 
+export const TRUST_BOUNDARIES = TRUST_BOUNDARIES_FALLBACK;
+
 export const CHAIN_INSPECT_SAMPLES: Readonly<
   Record<ArkheChainInspectKind, Record<string, unknown>>
 > = {
   genesis: {
+    id: "sample-genesis",
     chainId: "arkhe-devnet-1",
-    genesisHash: "a".repeat(64),
-    timestamp: "2026-12-28T00:00:00.000Z",
-    validators: ["val-arkhe-01", "val-arkhe-02"],
+    epoch: 0,
   },
   anchor: {
     id: "anchor-2026-12-28",
     epoch: 48,
     network: "devnet",
-    rootHash: "b".repeat(64),
   },
   bundle: {
-    bundleId: "bundle-usf-p7-001",
-    version: "1.0.0",
-    artifacts: [
+    id: "bundle-usf-p7-001",
+    items: [
       {
         id: "art-01",
         digestSha256: "c".repeat(64),
       },
     ],
-    merkleRoot: "c".repeat(64),
   },
   status: {
-    service: "arkhe-chain",
+    id: "status-arkhe-chain",
     state: "ok",
-    checkedAt: "2026-12-28T00:00:00.000Z",
-    height: 12048,
+    epoch: 48,
   },
   packet: {
-    packetId: "pkt-001",
-    sourceChain: "arkhe-os",
-    destChain: "arkhe-chain",
+    id: "pkt-001",
     sequence: 1,
-    payloadHash: "d".repeat(64),
+    source: "arkhe-os",
+    destination: "arkhe-chain",
   },
   lease: {
-    leaseId: "lease-001",
+    id: "lease-001",
     holder: "USF-FND-003",
-    epoch: 12,
     expiresAt: "2026-12-29T00:00:00.000Z",
   },
 };
@@ -265,6 +260,31 @@ export const USF_DEGRADED_FALLBACK: ArkheUsfResponse = {
   dataBoundary: "DEGRADED",
   epistemicTauLabelPtBr: "HIPÓTESE",
   canonicalTauPtBr: "HIPÓTESE",
+  live_verification: {
+    status: "UNKNOWN",
+    freshness_status: "FAIL_CLOSED_EXPIRED",
+    within_ttl: false,
+    checked_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+    ttl_seconds: 900,
+    age_seconds: null,
+    passed_ac_gates: 0,
+    verified_labs: 0,
+    live_evidence_digests_present: 0,
+    live_probe_digests_present: 0,
+  },
+  historical_snapshot: {
+    origin: "LOCAL_BUILD",
+    freshness: "EXPIRED",
+    snapshot_date: SNAPSHOT_UPDATED_AT,
+    measured_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+    max_age_seconds: 900,
+    total_ac_gates: 0,
+    snapshot_passed_ac_gates: 0,
+    total_labs: 0,
+    snapshot_implemented_labs: 0,
+    note_pt_br:
+      "Snapshot histórico local de build (LOCAL_BUILD) expirado fora do TTL; não constitui verificação ao vivo.",
+  },
   authorityBanner: {
     security_authority_label: "Sem autoridade de segurança",
     policy_authority_id: "USF-FND-003",
@@ -314,22 +334,52 @@ export const USF_DEGRADED_FALLBACK: ArkheUsfResponse = {
     },
     ac_gates: [],
     labs: [],
-    jcs_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    jcs_sha256: "sha256:755a13935f4a8ca7752e1be269d73e85bc4f75e457ad153545c05608a6fc0287",
   },
   filteredGates: [],
   filteredLabs: [],
 };
+
+export const USF_P7_SNAPSHOT: ArkheUsfResponse = USF_DEGRADED_FALLBACK;
 
 /**
  * Pure fail-closed degradation contract: offline or failed GET /api/usf
  * responses must never remain VERIFIED and must degrade telemetry.status to HOLD.
  */
 export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
+  const downgradedGates = snapshot.telemetry.ac_gates.map((gate) => ({
+    ...gate,
+    verdict: gate.verdict === "PASS" ? ("INCONCLUSIVE" as const) : gate.verdict,
+    evidence_digest: null,
+  }));
+  const downgradedLabs = snapshot.telemetry.labs.map((lab) => ({
+    ...lab,
+    epistemic_claim:
+      lab.epistemic_claim === "VERIFIED" || lab.epistemic_claim === "IMPLEMENTED"
+        ? ("HYPOTHESIS" as const)
+        : lab.epistemic_claim,
+    verdict: lab.verdict === "PASS" ? ("INCONCLUSIVE" as const) : lab.verdict,
+    probe_digest: null,
+  }));
   return {
     ...snapshot,
     dataBoundary: "DEGRADED",
     epistemicTauLabelPtBr: "HIPÓTESE",
     canonicalTauPtBr: "HIPÓTESE",
+    live_verification: {
+      ...(snapshot.live_verification ?? {
+        checked_at_utc: snapshot.checkedAt,
+        ttl_seconds: snapshot.telemetry.max_age_seconds,
+        age_seconds: null,
+      }),
+      status: "UNKNOWN",
+      freshness_status: "HOLD",
+      within_ttl: false,
+      passed_ac_gates: 0,
+      verified_labs: 0,
+      live_evidence_digests_present: 0,
+      live_probe_digests_present: 0,
+    },
     summary: {
       ...snapshot.summary,
       passed_ac_gates: 0,
@@ -338,7 +388,11 @@ export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfRe
     telemetry: {
       ...snapshot.telemetry,
       status: "HOLD",
+      ac_gates: downgradedGates,
+      labs: downgradedLabs,
     },
+    filteredGates: downgradedGates,
+    filteredLabs: downgradedLabs,
   };
 }
 
@@ -446,8 +500,6 @@ export function isChainInspectResponse(value: unknown): value is ArkheChainInspe
     isRecord(value) &&
     value.schema === "arkhe.chain-inspect.v2" &&
     typeof value.valid === "boolean" &&
-    Array.isArray(value.errors) &&
-    Array.isArray(value.requiredKeysMissing) &&
     isRecord(value.summary) &&
     typeof value.summary.digestSha256 === "string"
   );

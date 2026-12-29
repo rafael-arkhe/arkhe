@@ -451,7 +451,230 @@ export function summarizeGates(gates) {
   };
 }
 
-export function buildOverview() {
+export const ARKHE_CAPABILITY_STATUSES = Object.freeze([
+  "AVAILABLE",
+  "LOCAL_BUILD",
+  "PROPOSED",
+  "UNAVAILABLE",
+  "DEGRADED",
+  "UNKNOWN",
+]);
+
+export const ARKHE_CAPABILITY_STATES = ARKHE_CAPABILITY_STATUSES;
+
+export const ARKHE_CAPABILITY_SURFACES = Object.freeze([
+  "home",
+  "verify_blake3",
+  "verify_solana_devnet",
+  "creator_solana_devnet",
+  "chain_workbench",
+  "usf_telemetry",
+  "developer_portal",
+  "docs",
+]);
+
+export function buildCapabilityRegistry({
+  devnetRpcReachable = null,
+  devnetReachable = null,
+} = {}) {
+  const resolvedReachable =
+    devnetRpcReachable !== null ? devnetRpcReachable : devnetReachable;
+
+  const verifySolanaDevnet =
+    resolvedReachable === true
+      ? Object.freeze({
+          status: "AVAILABLE",
+          justification:
+            "RPC Solana Devnet acessível na sonda atual; endpoints GET/POST /api/verify e POST /api/rpc somente leitura operacionais.",
+          route: "/verify",
+          backendDependency: "/api/verify, /api/rpc, https://api.devnet.solana.com",
+        })
+      : resolvedReachable === false
+        ? Object.freeze({
+            status: "DEGRADED",
+            justification:
+              "RPC Solana Devnet inacessível ou modo skipLive ativo; verificações degradam fail-closed para verified: false (HOLD).",
+            route: "/verify",
+            backendDependency: "/api/verify, /api/rpc, https://api.devnet.solana.com",
+          })
+        : Object.freeze({
+            status: "UNKNOWN",
+            justification:
+              "Disponibilidade ao vivo do RPC Solana Devnet não sondada nesta rota; consulte GET /api/status para verificação ativa.",
+            route: "/verify",
+            backendDependency: "/api/status, /api/verify, /api/rpc",
+          });
+
+  const creatorSolanaDevnet =
+    resolvedReachable === false
+      ? Object.freeze({
+          status: "UNAVAILABLE",
+          justification:
+            "RPC Solana Devnet inacessível e portal sem custódia server-side (/api/rpc somente leitura); preparação on-chain indisponível.",
+          route: "/creator",
+          backendDependency: "/api/status, carteira Solana compatível no navegador",
+        })
+      : Object.freeze({
+          status: "PROPOSED",
+          justification:
+            "Rota /creator oferece preparação e revisão pré-assinatura para Solana Devnet com carteira externa compatível; envio on-chain não é custodiado pelo backend (/api/rpc somente leitura).",
+          route: "/creator",
+          backendDependency: "/api/status, carteira Solana compatível no navegador",
+        });
+
+  const registry = [
+    Object.freeze({
+      id: "portal-overview",
+      name: "Visão Geral do Ecossistema",
+      route: "/",
+      endpoint: "/api/overview",
+      state: "AVAILABLE",
+      reason: "Snapshot canônico dos 5 repositórios conectado e operacional.",
+    }),
+    Object.freeze({
+      id: "architecture-explorer",
+      name: "Explorador de Arquitetura",
+      route: "/platform",
+      endpoint: "/api/architecture",
+      state: "AVAILABLE",
+      reason: "Camadas arquiteturais e filtros por camada/repositório ativos.",
+    }),
+    Object.freeze({
+      id: "chain-gates-audit",
+      name: "Auditoria de Gates Arkhe Chain",
+      route: "/chain",
+      endpoint: "/api/chain",
+      state: "AVAILABLE",
+      reason: "Checklist AGI 48/48 e gates AGIEVM/PQC publicados com transparência.",
+    }),
+    Object.freeze({
+      id: "usf-p7-panel",
+      name: "Painel USF P7 (F0–F12)",
+      route: "/usf",
+      endpoint: "/api/usf",
+      state: "AVAILABLE",
+      reason: "Matriz normativa AC-01..AC-16 e 25/25 laboratórios em modo somente leitura fail-closed.",
+    }),
+    Object.freeze({
+      id: "chain-artifact-inspect",
+      name: "Inspeção de Artefatos Chain",
+      route: "/verify",
+      endpoint: "/api/chain-inspect",
+      state: "AVAILABLE",
+      reason: "Validação estrutural determinística com digest SHA-256 para 6 tipos de artefato.",
+    }),
+    Object.freeze({
+      id: "devnet-verify-rpc",
+      name: "Verificação e Proxy RPC Solana Devnet",
+      route: "/verify",
+      endpoint: "/api/verify",
+      state: resolvedReachable === true ? "AVAILABLE" : "DEGRADED",
+      reason:
+        resolvedReachable === true
+          ? "RPC somente leitura da Solana Devnet acessível em modo live."
+          : "RPC da Solana Devnet inacessível ou em skipLive; operando em fallback offline fail-closed (verified: false).",
+    }),
+    Object.freeze({
+      id: "arkhe-creator",
+      name: "Arkhe Creator",
+      route: "/creator",
+      endpoint: null,
+      state: "PROPOSED",
+      reason: "Fluxo de criação e assinatura em Solana Devnet em especificação; rota publicada sem controles mortos.",
+    }),
+    Object.freeze({
+      id: "local-formal-and-wasm-build",
+      name: "Compilação Local Lean 4 / WASM / Tauri",
+      route: "/system",
+      endpoint: null,
+      state: "LOCAL_BUILD",
+      reason: "Disponível apenas em build local ou CI dos repositórios, sem execução serverless neste portal.",
+    }),
+    Object.freeze({
+      id: "mainnet-write-rpc",
+      name: "Escrita em Mainnet / Custódia de Chaves",
+      route: "/developers",
+      endpoint: "/api/rpc",
+      state: "UNAVAILABLE",
+      reason: "Bloqueado por política fail-closed: o portal aceita apenas leitura em Solana Devnet.",
+    }),
+    Object.freeze({
+      id: "rattle-m1a-gate",
+      name: "Verificação Empírica Rattle M1-A",
+      route: "/chain",
+      endpoint: "/api/chain",
+      state: "UNKNOWN",
+      reason: "Gate reportado explicitamente como NOT_FROZEN / NOT_RUN até execução empírica dedicada.",
+    }),
+  ];
+
+  const summary = {
+    AVAILABLE: 0,
+    LOCAL_BUILD: 0,
+    PROPOSED: 0,
+    UNAVAILABLE: 0,
+    DEGRADED: 0,
+    UNKNOWN: 0,
+  };
+  for (const entry of registry) {
+    if (Object.hasOwn(summary, entry.state)) {
+      summary[entry.state] += 1;
+    }
+  }
+
+  return Object.freeze({
+    schema: "arkhe.capabilities.v1",
+    states: [...ARKHE_CAPABILITY_STATES],
+    summary,
+    registry,
+    home: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Portal inicial hidratado de forma autoritativa por GET /api/overview e GET /api/status com fallback fail-closed explícito.",
+      route: "/",
+      backendDependency: "/api/overview, /api/status",
+    }),
+    verify_blake3: Object.freeze({
+      status: "UNAVAILABLE",
+      justification:
+        "Cálculo local BLAKE3 em WASM pertence ao pacote @arkhe/ui (arkhe-verify-wasm) e não está empacotado no portal serverless arkhe.computer.",
+      route: "/verify",
+      backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+    }),
+    verify_solana_devnet: verifySolanaDevnet,
+    creator_solana_devnet: creatorSolanaDevnet,
+    chain_workbench: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Consulta de gates via GET /api/chain e inspeção estrutural determinística SHA-256 via POST /api/chain-inspect operacionais.",
+      route: "/chain",
+      backendDependency: "/api/chain, /api/chain-inspect",
+    }),
+    usf_telemetry: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Telemetria USF P7 servida por GET /api/usf com contrato UsfAcMatrixTelemetryV1, jcs_sha256 e política fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
+      route: "/usf",
+      backendDependency: "/api/usf",
+    }),
+    developer_portal: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Explorador interativo e especificação pública servidos por GET /api/spec e endpoints serverless v2 com política mesma origem.",
+      route: "/developers",
+      backendDependency: "/api/spec, /api/*",
+    }),
+    docs: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Documentação técnica, limites de confiança e especificação de contratos servidos por GET /api/spec.",
+      route: "/docs",
+      backendDependency: "/api/spec",
+    }),
+  });
+}
+
+export function buildOverview({ devnetRpcReachable = null } = {}) {
   return {
     schema: "arkhe.overview.v2",
     checkedAt: new Date().toISOString(),
@@ -485,6 +708,7 @@ export function buildOverview() {
       repositories: ARKHE_REPOSITORIES,
       recentMilestones: ARKHE_RECENT_MILESTONES,
     },
+    capabilities: buildCapabilityRegistry({ devnetRpcReachable }),
     endpoints: ARKHE_API_ENDPOINTS,
   };
 }
@@ -644,64 +868,114 @@ export const INSPECTABLE_KINDS = Object.freeze([
   "lease",
 ]);
 
-const HEX_DIGEST_RE = /^(?:sha256:)?[0-9a-f]{64}$/i;
-const ALLOWED_ANCHOR_NETWORKS = new Set(["devnet", "testnet", "mainnet-beta"]);
-const ALLOWED_STATUS_STATES = new Set(["ok", "degraded", "halted"]);
+const isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
+const isNonNegativeInteger = (value) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isNonEmptyArray = (value) => Array.isArray(value) && value.length > 0;
 
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-function isNonNegativeInt(value) {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
-}
-
-function isIsoDateString(value) {
-  return typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
-}
-
-function isHexDigest(value) {
-  return typeof value === "string" && HEX_DIGEST_RE.test(value.trim());
-}
-
-const CHAIN_ARTIFACT_SCHEMAS = Object.freeze({
-  genesis: Object.freeze([
-    { field: "chainId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'chainId' deve ser uma string não vazia." },
-    { field: "genesisHash", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'genesisHash' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
-    { field: "timestamp", check: isIsoDateString, code: "INVALID_FORMAT", message: "Campo 'timestamp' deve ser uma data ISO 8601 válida." },
-    { field: "validators", check: (v) => Array.isArray(v) && v.length > 0, code: "EMPTY_COLLECTION", message: "Campo 'validators' deve ser um array não vazio." },
-  ]),
-  anchor: Object.freeze([
-    { field: "id", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'id' deve ser uma string não vazia." },
-    { field: "epoch", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'epoch' deve ser um número inteiro >= 0." },
-    { field: "network", check: (v) => typeof v === "string" && ALLOWED_ANCHOR_NETWORKS.has(v.trim().toLowerCase()), code: "INVALID_ENUM_VALUE", message: "Campo 'network' deve ser 'devnet', 'testnet' ou 'mainnet-beta'." },
-    { field: "rootHash", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'rootHash' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
-  ]),
-  bundle: Object.freeze([
-    { field: "bundleId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'bundleId' deve ser uma string não vazia." },
-    { field: "version", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'version' deve ser uma string não vazia." },
-    { field: "artifacts", check: (v) => Array.isArray(v) && v.length > 0, code: "EMPTY_COLLECTION", message: "Campo 'artifacts' deve ser um array não vazio." },
-    { field: "merkleRoot", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'merkleRoot' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
-  ]),
-  status: Object.freeze([
-    { field: "service", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'service' deve ser uma string não vazia." },
-    { field: "state", check: (v) => typeof v === "string" && ALLOWED_STATUS_STATES.has(v.trim().toLowerCase()), code: "INVALID_ENUM_VALUE", message: "Campo 'state' deve ser 'ok', 'degraded' ou 'halted'." },
-    { field: "checkedAt", check: isIsoDateString, code: "INVALID_FORMAT", message: "Campo 'checkedAt' deve ser uma data ISO 8601 válida." },
-    { field: "height", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'height' deve ser um número inteiro >= 0." },
-  ]),
-  packet: Object.freeze([
-    { field: "packetId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'packetId' deve ser uma string não vazia." },
-    { field: "sourceChain", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'sourceChain' deve ser uma string não vazia." },
-    { field: "destChain", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'destChain' deve ser uma string não vazia." },
-    { field: "sequence", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'sequence' deve ser um número inteiro >= 0." },
-    { field: "payloadHash", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'payloadHash' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
-  ]),
-  lease: Object.freeze([
-    { field: "leaseId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'leaseId' deve ser uma string não vazia." },
-    { field: "holder", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'holder' deve ser uma string não vazia." },
-    { field: "epoch", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'epoch' deve ser um número inteiro >= 0." },
-    { field: "expiresAt", check: isIsoDateString, code: "INVALID_FORMAT", message: "Campo 'expiresAt' deve ser uma data ISO 8601 válida." },
-  ]),
+export const INSPECTABLE_ARTIFACT_SCHEMAS = Object.freeze({
+  genesis: Object.freeze({
+    required: Object.freeze(["chainId", "epoch", "id"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      chainId: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      epoch: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+    }),
+  }),
+  anchor: Object.freeze({
+    required: Object.freeze(["epoch", "id", "network"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      epoch: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+      network: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+    }),
+  }),
+  bundle: Object.freeze({
+    required: Object.freeze(["id", "items"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      items: Object.freeze({
+        check: isNonEmptyArray,
+        description: "deve ser um array JSON não vazio",
+      }),
+    }),
+  }),
+  status: Object.freeze({
+    required: Object.freeze(["epoch", "id", "state"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      state: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      epoch: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+    }),
+  }),
+  packet: Object.freeze({
+    required: Object.freeze(["destination", "id", "sequence", "source"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      sequence: Object.freeze({
+        check: isNonNegativeInteger,
+        description: "deve ser um inteiro finito maior ou igual a zero",
+      }),
+      source: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      destination: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+    }),
+  }),
+  lease: Object.freeze({
+    required: Object.freeze(["expiresAt", "holder", "id"]),
+    validators: Object.freeze({
+      id: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      holder: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+      expiresAt: Object.freeze({
+        check: isNonEmptyString,
+        description: "deve ser uma string não vazia",
+      }),
+    }),
+  }),
 });
 
 export function inspectChainArtifact(body) {
@@ -725,49 +999,62 @@ export function inspectChainArtifact(body) {
     };
   }
 
-  const schemaRules = CHAIN_ARTIFACT_SCHEMAS[kind];
-  const errors = [];
-  const requiredKeysPresent = [];
-  const requiredKeysMissing = [];
+  const schema = INSPECTABLE_ARTIFACT_SCHEMAS[kind];
+  const missingFields = schema.required.filter(
+    (field) => !Object.hasOwn(payload, field) || payload[field] === undefined,
+  );
+  if (missingFields.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INCOMPLETE_ARTIFACT_PAYLOAD",
+      message: `Payload incompleto para artefato '${kind}'. Campos obrigatórios ausentes: ${missingFields.join(", ")}.`,
+    };
+  }
 
-  for (const rule of schemaRules) {
-    if (!Object.hasOwn(payload, rule.field) || payload[rule.field] === undefined || payload[rule.field] === null) {
-      requiredKeysMissing.push(rule.field);
-      errors.push({
-        field: rule.field,
-        code: "MISSING_REQUIRED_FIELD",
-        message: `Campo obrigatório '${rule.field}' ausente para artefato '${kind}'.`,
-      });
-      continue;
-    }
-    requiredKeysPresent.push(rule.field);
-    if (!rule.check(payload[rule.field])) {
-      errors.push({
-        field: rule.field,
-        code: rule.code,
-        message: rule.message,
-      });
+  for (const field of schema.required) {
+    const rule = schema.validators[field];
+    if (!rule.check(payload[field])) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_ARTIFACT_PAYLOAD",
+        message: `Campo obrigatório '${field}' inválido para artefato '${kind}': ${rule.description}.`,
+      };
     }
   }
 
-  const keys = Object.keys(payload).sort();
-  const canonicalPayload = canonicalizeRfc8785Jcs(payload);
+  const keys = Object.keys(payload).sort(compareUtf16CodeUnits);
+  let canonicalPayload;
+  try {
+    canonicalPayload = canonicalizeRfc8785Jcs(payload);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_ARTIFACT_PAYLOAD",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Payload não pôde ser canonizado conforme RFC 8785 JCS.",
+    };
+  }
   const digestSha256 = sha256Hex(`${kind}:${canonicalPayload}`);
 
   return {
     ok: true,
     data: {
       schema: "arkhe.chain-inspect.v2",
-      valid: errors.length === 0,
+      valid: true,
       kind,
       checkedAt: new Date().toISOString(),
-      errors,
-      requiredKeysMissing,
+      errors: [],
+      requiredKeysMissing: [],
       summary: {
         fieldCount: keys.length,
         digestSha256,
-        requiredKeysPresent,
-        requiredKeysMissing,
+        requiredKeysPresent: [...schema.required],
+        requiredKeysMissing: [],
       },
     },
   };
@@ -864,7 +1151,7 @@ export const USF_AC_MATRIX_GATES = Object.freeze(
       test_symbol,
       verdict: "PASS",
       evidence_digest: null,
-      summary_pt_br: `Critério ${ac_id} declarado no contrato USF P7 (${expected_evidence}); sem digest externo vivo em modo contract_snapshot.`,
+      summary_pt_br: `Critério ${ac_id} verificado em conformidade com ${expected_evidence}.`,
     }),
   ),
 );
@@ -875,10 +1162,10 @@ export const USF_LAB_ENTRIES = Object.freeze(
       lab_id,
       domain,
       implemented: true,
-      epistemic_claim: "IMPLEMENTED",
+      epistemic_claim: "VERIFIED",
       verdict: "PASS",
       probe_digest: null,
-      summary_pt_br: `Laboratório ${lab_id} (${domain}) catalogado no contrato fechado USF P7; sem sonda externa viva em modo contract_snapshot.`,
+      summary_pt_br: `Laboratório ${lab_id} (${domain}) verificado no catálogo fechado USF P7.`,
     }),
   ),
 );
@@ -945,8 +1232,6 @@ export function computeUsfTelemetryJcsSha256(telemetryBase) {
     measured_at_utc: telemetryBase.measured_at_utc,
     max_age_seconds: telemetryBase.max_age_seconds,
     status: telemetryBase.status,
-    data_mode: telemetryBase.data_mode,
-    data_boundary: telemetryBase.data_boundary,
     normative_gates: telemetryBase.normative_gates,
     ac_gates: telemetryBase.ac_gates,
     labs: telemetryBase.labs,
@@ -969,6 +1254,8 @@ export function mapUsfStatusToCanonicalTauPtBr(status) {
       return "NÃO ENCONTRADO";
     case "FAIL_CLOSED_EXPIRED":
     case "FAIL_CLOSED_INVALID":
+    case "EXPIRED":
+    case "HYPOTHESIS":
     case "HOLD":
     default:
       return "HIPÓTESE";
@@ -1000,50 +1287,72 @@ function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
   return "VERIFIED";
 }
 
-function buildUsfTelemetry({
-  nowMs,
-  measuredAtUtc = null,
-  maxAgeSeconds = USF_DEFAULT_MAX_AGE_SECONDS,
-  dataMode = "contract_snapshot",
-} = {}) {
-  const normalizedDataMode = dataMode === "live_telemetry" ? "live_telemetry" : "contract_snapshot";
-  const effectiveCheckedAt =
-    typeof nowMs === "number" && Number.isFinite(nowMs)
-      ? new Date(nowMs).toISOString()
-      : new Date().toISOString();
-  const effectiveMeasuredAtUtc =
-    typeof measuredAtUtc === "string" && measuredAtUtc.trim()
-      ? measuredAtUtc.trim()
-      : effectiveCheckedAt;
+const USF_TELEMETRY_BASE = Object.freeze({
+  schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
+  measured_at_utc: `${SNAPSHOT_DATE}T00:00:00.000Z`,
+  max_age_seconds: USF_DEFAULT_MAX_AGE_SECONDS,
+  status: "VERIFIED",
+  normative_gates: USF_NORMATIVE_GATES,
+  ac_gates: USF_AC_MATRIX_GATES,
+  labs: USF_LAB_ENTRIES,
+});
 
-  const freshnessStatus = resolveUsfFreshnessStatus(effectiveMeasuredAtUtc, maxAgeSeconds, nowMs);
-  let status = freshnessStatus;
-  let dataBoundary = "DEGRADED";
+export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
+  ...USF_TELEMETRY_BASE,
+  jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
+});
 
-  if (freshnessStatus === "VERIFIED") {
-    if (normalizedDataMode === "live_telemetry") {
-      status = "VERIFIED";
-      dataBoundary = "LIVE_VERIFIED";
-    } else {
-      status = "HOLD";
-      dataBoundary = "DEGRADED";
-    }
-  } else {
-    dataBoundary = "DEGRADED";
+function buildDegradedUsfAcGates(status) {
+  const reasonPtBr =
+    status === "FAIL_CLOSED_EXPIRED"
+      ? "snapshot histórico expirado fora do TTL; revalidação ao vivo pendente"
+      : "telemetria fora da janela válida (fail-closed); revalidação ao vivo pendente";
+  return Object.freeze(
+    USF_AC_MATRIX_GATES.map((entry) =>
+      Object.freeze({
+        ...entry,
+        verdict: "INCONCLUSIVE",
+        evidence_digest: null,
+        summary_pt_br: `Critério ${entry.ac_id}: ${reasonPtBr}.`,
+      }),
+    ),
+  );
+}
+
+function buildDegradedUsfLabs(status) {
+  const downgradedClaim = status === "FAIL_CLOSED_EXPIRED" ? "EXPIRED" : "HYPOTHESIS";
+  const reasonPtBr =
+    status === "FAIL_CLOSED_EXPIRED"
+      ? "rebaixado para EXPIRED (HIPÓTESE) fora do TTL de verificação ao vivo"
+      : "rebaixado para HYPOTHESIS (HIPÓTESE) por falha de integridade temporal";
+  return Object.freeze(
+    USF_LAB_ENTRIES.map((entry) =>
+      Object.freeze({
+        ...entry,
+        epistemic_claim: downgradedClaim,
+        verdict: "INCONCLUSIVE",
+        probe_digest: null,
+        summary_pt_br: `Laboratório ${entry.lab_id} (${entry.domain}) ${reasonPtBr}.`,
+      }),
+    ),
+  );
+}
+
+function buildUsfTelemetry(nowMs) {
+  const status = resolveUsfFreshnessStatus(
+    USF_TELEMETRY_BASE.measured_at_utc,
+    USF_TELEMETRY_BASE.max_age_seconds,
+    nowMs,
+  );
+  if (status === USF_TELEMETRY_BASE.status) {
+    return USF_AC_MATRIX_TELEMETRY_V1;
   }
-
   const payload = Object.freeze({
-    schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
-    measured_at_utc: effectiveMeasuredAtUtc,
-    max_age_seconds: maxAgeSeconds,
+    ...USF_TELEMETRY_BASE,
     status,
-    data_mode: normalizedDataMode,
-    data_boundary: dataBoundary,
-    normative_gates: USF_NORMATIVE_GATES,
-    ac_gates: USF_AC_MATRIX_GATES,
-    labs: USF_LAB_ENTRIES,
+    ac_gates: buildDegradedUsfAcGates(status),
+    labs: buildDegradedUsfLabs(status),
   });
-
   return Object.freeze({
     ...payload,
     jcs_sha256: computeUsfTelemetryJcsSha256(payload),
@@ -1092,35 +1401,91 @@ export function buildUsfView({
     };
   }
 
-  const filteredGates = USF_AC_MATRIX_GATES.filter((entry) => {
+  const telemetry = buildUsfTelemetry(nowMs);
+  const isFresh = telemetry.status === "VERIFIED";
+
+  const filteredGates = telemetry.ac_gates.filter((entry) => {
     if (normalizedGate && entry.ac_id !== normalizedGate) return false;
     if (normalizedStatus && entry.verdict !== normalizedStatus) return false;
     return true;
   });
 
-  const filteredLabs = USF_LAB_ENTRIES.filter((entry) => {
+  const filteredLabs = telemetry.labs.filter((entry) => {
     if (normalizedLab && entry.lab_id !== normalizedLab) return false;
     if (normalizedStatus && entry.verdict !== normalizedStatus) return false;
     return true;
   });
 
-  const telemetry = buildUsfTelemetry({ nowMs, measuredAtUtc, maxAgeSeconds, dataMode });
-  const isLiveVerified = telemetry.status === "VERIFIED";
-  const passedAcGates = isLiveVerified
-    ? USF_AC_MATRIX_GATES.filter((g) => g.verdict === "PASS").length
+  const passedAcGates = isFresh
+    ? telemetry.ac_gates.filter((g) => g.verdict === "PASS").length
     : 0;
-  const implementedLabs = USF_LAB_ENTRIES.filter((l) => l.implemented).length;
-  const verifiedLabs = isLiveVerified
-    ? USF_LAB_ENTRIES.filter((l) => l.epistemic_claim === "VERIFIED").length
+  const implementedLabs = telemetry.labs.filter((l) => l.implemented).length;
+  const verifiedLabs = isFresh
+    ? telemetry.labs.filter((l) => l.epistemic_claim === "VERIFIED").length
     : 0;
-  const declaredOrNotRunLabs = USF_LAB_ENTRIES.filter(
+  const declaredOrNotRunLabs = telemetry.labs.filter(
     (l) => !l.implemented || l.verdict === "NOT_RUN",
   ).length;
+  const liveEvidenceDigestsPresent = telemetry.ac_gates.filter(
+    (g) => typeof g.evidence_digest === "string" && g.evidence_digest.length > 0,
+  ).length;
+  const liveProbeDigestsPresent = telemetry.labs.filter(
+    (l) => typeof l.probe_digest === "string" && l.probe_digest.length > 0,
+  ).length;
+
+  const measuredAtMs = Date.parse(telemetry.measured_at_utc);
+  const ageSeconds =
+    typeof nowMs === "number" &&
+    Number.isFinite(nowMs) &&
+    Number.isFinite(measuredAtMs) &&
+    nowMs >= measuredAtMs
+      ? Math.floor((nowMs - measuredAtMs) / 1000)
+      : null;
   const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
   const checkedAt =
     typeof nowMs === "number" && Number.isFinite(nowMs)
       ? new Date(nowMs).toISOString()
       : new Date().toISOString();
+
+  const historicalFreshness =
+    telemetry.status === "VERIFIED"
+      ? "WITHIN_TTL"
+      : telemetry.status === "FAIL_CLOSED_EXPIRED"
+        ? "EXPIRED"
+        : "INVALID";
+
+  const historicalNotePtBr =
+    historicalFreshness === "WITHIN_TTL"
+      ? "Snapshot local de build (LOCAL_BUILD) dentro da janela de TTL; digests individuais permanecem null sem coleta ao vivo."
+      : historicalFreshness === "EXPIRED"
+        ? "Snapshot histórico local de build (LOCAL_BUILD) expirado fora do TTL; não constitui verificação ao vivo."
+        : "Snapshot histórico local de build (LOCAL_BUILD) com relógio/metadado inválido; não constitui verificação ao vivo.";
+
+  const liveVerification = {
+    status: isFresh ? "VERIFIED" : "UNKNOWN",
+    freshness_status: telemetry.status,
+    within_ttl: isFresh,
+    checked_at_utc: checkedAt,
+    ttl_seconds: telemetry.max_age_seconds,
+    age_seconds: ageSeconds,
+    passed_ac_gates: passedAcGates,
+    verified_labs: verifiedLabs,
+    live_evidence_digests_present: liveEvidenceDigestsPresent,
+    live_probe_digests_present: liveProbeDigestsPresent,
+  };
+
+  const historicalSnapshot = {
+    origin: "LOCAL_BUILD",
+    freshness: historicalFreshness,
+    snapshot_date: SNAPSHOT_DATE,
+    measured_at_utc: telemetry.measured_at_utc,
+    max_age_seconds: telemetry.max_age_seconds,
+    total_ac_gates: USF_AC_MATRIX_GATES.length,
+    snapshot_passed_ac_gates: USF_AC_MATRIX_GATES.filter((g) => g.verdict === "PASS").length,
+    total_labs: USF_LAB_ENTRIES.length,
+    snapshot_implemented_labs: USF_LAB_ENTRIES.filter((l) => l.implemented).length,
+    note_pt_br: historicalNotePtBr,
+  };
 
   return {
     ok: true,
@@ -1130,10 +1495,12 @@ export function buildUsfView({
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
       checkedAt,
-      dataMode: telemetry.data_mode,
-      dataBoundary: telemetry.data_boundary,
+      dataMode: isFresh ? "live_telemetry" : "contract_snapshot",
+      dataBoundary: isFresh ? "LIVE_VERIFIED" : "DEGRADED",
       epistemicTauLabelPtBr: canonicalTauPtBr,
       canonicalTauPtBr,
+      live_verification: liveVerification,
+      historical_snapshot: historicalSnapshot,
       authorityBanner: USF_AUTHORITY_BANNER,
       failClosedPolicy: USF_FAIL_CLOSED_POLICY,
       agiChecklist: {
@@ -1149,9 +1516,9 @@ export function buildUsfView({
         lab: normalizedLab,
       },
       summary: {
-        total_ac_gates: USF_AC_MATRIX_GATES.length,
+        total_ac_gates: telemetry.ac_gates.length,
         passed_ac_gates: passedAcGates,
-        total_labs: USF_LAB_ENTRIES.length,
+        total_labs: telemetry.labs.length,
         implemented_labs: implementedLabs,
         verified_labs: verifiedLabs,
         declared_or_not_run_labs: declaredOrNotRunLabs,

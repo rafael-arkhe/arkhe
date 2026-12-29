@@ -1,25 +1,22 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ArkheApiSpec,
   ArkheArchitectureResponse,
+  ArkheCapabilityRegistry,
+  ArkheCapabilityStatus,
+  ArkheCapabilitySurfaceId,
   ArkheChainResponse,
   ArkheOverviewResponse,
   ArkheStatusResponse,
 } from "../lib/contracts";
 import { ApiExplorer } from "./components/ApiExplorer";
+import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
+import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
-import { EcosystemPanel } from "./components/EcosystemPanel";
+import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
-import {
-  isArchitectureResponse,
-  isChainResponse,
-  isOverviewResponse,
-  isSpecResponse,
-  isStatusResponse,
-  PUBLIC_ENDPOINTS_FALLBACK,
-  SNAPSHOT_UPDATED_AT,
-} from "./data/snapshot";
+import { SNAPSHOT_UPDATED_AT, TRUST_BOUNDARIES } from "./data/snapshot";
 import { applyRouteSeoToDocument, normalizeRoutePath } from "./route-seo";
 
 const NAV_ITEMS = [
@@ -29,6 +26,7 @@ const NAV_ITEMS = [
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
   { path: "/verify", label: "Verificar" },
+  { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
   { path: "/docs", label: "Documentação" },
   { path: "/status", label: "Status" },
@@ -99,83 +97,88 @@ function applyThemePreference(theme: ThemePreference): void {
   }
 }
 
-interface ApiResourceState<T> {
-  readonly data: T | null;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly retry: () => void;
+interface BackendResource<T> {
+  state: BackendHydrationState;
+  data: T | null;
+  error: string | null;
 }
 
-function useApiResource<T>(
+const INITIAL_RESOURCE = {
+  state: "loading" as BackendHydrationState,
+  data: null,
+  error: null,
+};
+
+async function fetchAuthoritativeJson<T extends { schema?: string }>(
   url: string,
-  enabled: boolean,
-  validate: (value: unknown) => value is T,
-): ApiResourceState<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadToken, setReloadToken] = useState<number>(0);
-
-  const retry = useCallback(() => {
-    setReloadToken((prev) => prev + 1);
-  }, []);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    const controller = new AbortController();
-    let active = true;
-
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await fetch(url, {
-          method: "GET",
-          signal: controller.signal,
-        });
-        const contentType = res.headers.get("content-type") || "";
-        if (!res.ok || !contentType.includes("application/json")) {
-          throw new Error(`HTTP ${res.status} (${contentType || "sem JSON"})`);
-        }
-        const json: unknown = await res.json();
-        if (!validate(json)) {
-          throw new Error(`Schema inválido retornado por ${url}.`);
-        }
-        if (active) {
-          setData(json);
-          setError(null);
-        }
-      } catch (err) {
-        if (controller.signal.aborted || !active) {
-          return;
-        }
-        const message =
-          err instanceof Error && err.message
-            ? err.message
-            : `Falha ao consultar ${url} (fail-closed).`;
-        setError(message);
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void load();
-    return () => {
-      active = false;
-      controller.abort();
+  expectedSchema: string,
+  signal: AbortSignal,
+): Promise<{ ok: true; data: T } | { ok: false; reason: string; degraded?: boolean }> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return {
+      ok: false,
+      reason: `Navegador offline ao consultar ${url}; estado fail-closed UNAVAILABLE.`,
     };
-  }, [url, enabled, validate, reloadToken]);
+  }
+  try {
+    const response = await fetch(url, { method: "GET", signal });
+    const contentType = response.headers.get("content-type") || "";
+    if (!response.ok || !contentType.includes("application/json")) {
+      return {
+        ok: false,
+        reason: `${url} indisponível (HTTP ${response.status}, ${contentType || "sem JSON"}).`,
+      };
+    }
+    const json = (await response.json()) as T;
+    if (!json || json.schema !== expectedSchema) {
+      return {
+        ok: false,
+        reason: `Schema inesperado retornado por ${url} (esperado ${expectedSchema}).`,
+      };
+    }
+    return { ok: true, data: json };
+  } catch (error) {
+    if (signal.aborted) {
+      return { ok: false, reason: "ABORTED" };
+    }
+    const detail = error instanceof Error && error.message ? error.message : "falha de rede";
+    return {
+      ok: false,
+      reason: `Erro de rede ao consultar ${url} (${detail}).`,
+    };
+  }
+}
 
-  return { data, loading, error, retry };
+function capabilityBadgeClass(status: ArkheCapabilityStatus): string {
+  switch (status) {
+    case "AVAILABLE":
+    case "READ_ONLY":
+      return "badge-ok";
+    case "UNAVAILABLE":
+      return "badge-error";
+    case "DEGRADED":
+    case "PROPOSED":
+    case "UNKNOWN":
+      return "badge-warn";
+    case "LOCAL_BUILD":
+    default:
+      return "badge-info";
+  }
 }
 
 export function App() {
   const [route, setRoute] = useState<string>(() => normalizeRoutePath(window.location.pathname));
   const [theme, setTheme] = useState<ThemePreference>(() => readSavedTheme());
+  const [overviewRes, setOverviewRes] =
+    useState<BackendResource<ArkheOverviewResponse>>(INITIAL_RESOURCE);
+  const [architectureRes, setArchitectureRes] =
+    useState<BackendResource<ArkheArchitectureResponse>>(INITIAL_RESOURCE);
+  const [chainRes, setChainRes] = useState<BackendResource<ArkheChainResponse>>(INITIAL_RESOURCE);
+  const [statusRes, setStatusRes] =
+    useState<BackendResource<ArkheStatusResponse>>(INITIAL_RESOURCE);
+  const [specRes, setSpecRes] = useState<BackendResource<ArkheApiSpec>>(INITIAL_RESOURCE);
+
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const onPopState = () => setRoute(normalizeRoutePath(window.location.pathname));
@@ -196,34 +199,152 @@ export function App() {
     }
   }, [theme]);
 
-  const needsOverview =
-    route === "/" ||
-    route === "/platform" ||
-    route === "/system" ||
-    route === "/chain" ||
-    route === "/usf" ||
-    route === "/verify" ||
-    route === "/developers" ||
-    route === "/docs" ||
-    route === "/status";
-  const needsArchitecture = route === "/platform" || route === "/system" || route === "/status";
-  const needsChain = route === "/" || route === "/chain" || route === "/status";
-  const needsSpec = route === "/" || route === "/developers" || route === "/docs" || route === "/verify";
-  const needsStatus = route === "/status";
+  const hydrateBackend = useCallback(async (activeRoute: string) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-  const overview = useApiResource<ArkheOverviewResponse>(
-    "/api/overview",
-    needsOverview,
-    isOverviewResponse,
-  );
-  const architecture = useApiResource<ArkheArchitectureResponse>(
-    "/api/architecture",
-    needsArchitecture,
-    isArchitectureResponse,
-  );
-  const chain = useApiResource<ArkheChainResponse>("/api/chain", needsChain, isChainResponse);
-  const spec = useApiResource<ArkheApiSpec>("/api/spec", needsSpec, isSpecResponse);
-  const status = useApiResource<ArkheStatusResponse>("/api/status", needsStatus, isStatusResponse);
+    const needOverview =
+      activeRoute === "/" || activeRoute === "/developers" || activeRoute === "/docs";
+    const needArchitecture = activeRoute === "/platform" || activeRoute === "/system";
+    const needChain = activeRoute === "/" || activeRoute === "/chain" || activeRoute === "/status";
+    const needStatus =
+      activeRoute === "/" ||
+      activeRoute === "/status" ||
+      activeRoute === "/creator" ||
+      activeRoute === "/verify" ||
+      activeRoute === "/chain";
+    const needSpec = activeRoute === "/developers" || activeRoute === "/docs";
+
+    if (needOverview) setOverviewRes((prev) => ({ ...prev, state: "loading", error: null }));
+    if (needArchitecture) setArchitectureRes((prev) => ({ ...prev, state: "loading", error: null }));
+    if (needChain) setChainRes((prev) => ({ ...prev, state: "loading", error: null }));
+    if (needStatus) setStatusRes((prev) => ({ ...prev, state: "loading", error: null }));
+    if (needSpec) setSpecRes((prev) => ({ ...prev, state: "loading", error: null }));
+
+    const tasks: Array<Promise<void>> = [];
+
+    if (needOverview) {
+      tasks.push(
+        fetchAuthoritativeJson<ArkheOverviewResponse>(
+          "/api/overview",
+          "arkhe.overview.v2",
+          controller.signal,
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setOverviewRes({ state: "live", data: res.data, error: null });
+          } else if (res.reason !== "ABORTED") {
+            setOverviewRes({ state: "unavailable", data: null, error: res.reason });
+          }
+        }),
+      );
+    }
+
+    if (needArchitecture) {
+      tasks.push(
+        fetchAuthoritativeJson<ArkheArchitectureResponse>(
+          "/api/architecture?view=full",
+          "arkhe.architecture.v2",
+          controller.signal,
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setArchitectureRes({ state: "live", data: res.data, error: null });
+          } else if (res.reason !== "ABORTED") {
+            setArchitectureRes({ state: "unavailable", data: null, error: res.reason });
+          }
+        }),
+      );
+    }
+
+    if (needChain) {
+      tasks.push(
+        fetchAuthoritativeJson<ArkheChainResponse>(
+          "/api/chain",
+          "arkhe.chain.v2",
+          controller.signal,
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setChainRes({ state: "live", data: res.data, error: null });
+          } else if (res.reason !== "ABORTED") {
+            setChainRes({ state: "unavailable", data: null, error: res.reason });
+          }
+        }),
+      );
+    }
+
+    if (needStatus) {
+      tasks.push(
+        fetchAuthoritativeJson<ArkheStatusResponse>(
+          "/api/status",
+          "arkhe.status.v2",
+          controller.signal,
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setStatusRes({
+              state: res.data.status === "ok" ? "live" : "degraded",
+              data: res.data,
+              error:
+                res.data.status === "degraded"
+                  ? "GET /api/status retornou status: degraded (RPC Solana Devnet inacessível)."
+                  : null,
+            });
+          } else if (res.reason !== "ABORTED") {
+            setStatusRes({ state: "unavailable", data: null, error: res.reason });
+          }
+        }),
+      );
+    }
+
+    if (needSpec) {
+      tasks.push(
+        fetchAuthoritativeJson<ArkheApiSpec>(
+          "/api/spec",
+          "arkhe.spec.v2",
+          controller.signal,
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok) {
+            setSpecRes({ state: "live", data: res.data, error: null });
+          } else if (res.reason !== "ABORTED") {
+            setSpecRes({ state: "unavailable", data: null, error: res.reason });
+          }
+        }),
+      );
+    }
+
+    await Promise.all(tasks);
+  }, []);
+
+  useEffect(() => {
+    void hydrateBackend(route);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [route, hydrateBackend]);
+
+  useEffect(() => {
+    const onOffline = () => {
+      const msg = "Navegador offline; autoridade de backend degradada fail-closed para UNAVAILABLE.";
+      setOverviewRes({ state: "unavailable", data: null, error: msg });
+      setArchitectureRes({ state: "unavailable", data: null, error: msg });
+      setChainRes({ state: "unavailable", data: null, error: msg });
+      setStatusRes({ state: "unavailable", data: null, error: msg });
+      setSpecRes({ state: "unavailable", data: null, error: msg });
+    };
+    const onOnline = () => {
+      void hydrateBackend(route);
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [route, hydrateBackend]);
 
   function navigate(targetPath: string) {
     const next = normalizeRoutePath(targetPath);
@@ -233,31 +354,115 @@ export function App() {
     }
   }
 
+  function renderCapabilitiesSection(capabilities: ArkheCapabilityRegistry | null) {
+    return (
+      <section className="section" aria-labelledby="capabilities-heading">
+        <div className="section-header">
+          <h2 id="capabilities-heading">Registro de Capacidades (Autoridade de Backend)</h2>
+          <p className="section-subtitle">
+            {statusRes.state === "live" || statusRes.state === "degraded"
+              ? `Derivado de GET /api/status (status global: ${statusRes.data?.status ?? "degraded"}).`
+              : statusRes.state === "loading"
+                ? "Consultando GET /api/status..."
+                : "Backend /api/status indisponível (UNAVAILABLE)."}
+          </p>
+        </div>
+
+        {!capabilities ? (
+          <div className="card" role="status">
+            <div className="card-title-row">
+              <h3>Registro de capacidades indisponível</h3>
+              <span className="badge badge-error">
+                {statusRes.state === "loading" ? "UNKNOWN" : "UNAVAILABLE"}
+              </span>
+            </div>
+            <p>
+              {statusRes.error ??
+                "Sem resposta JSON autoritativa de GET /api/status. Nenhuma capacidade é presumida como AVAILABLE offline."}
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Superfície</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col">Rota</th>
+                  <th scope="col">Justificativa Verificável</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(
+                  [
+                    "home",
+                    "verify_blake3",
+                    "verify_solana_devnet",
+                    "creator_solana_devnet",
+                    "chain_workbench",
+                    "usf_telemetry",
+                    "developer_portal",
+                    "docs",
+                  ] as readonly ArkheCapabilitySurfaceId[]
+                ).map((surfaceId) => {
+                  const entry = capabilities[surfaceId];
+                  if (!entry) return null;
+                  return (
+                    <tr key={surfaceId}>
+                      <td>
+                        <code>{surfaceId}</code>
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${capabilityBadgeClass(entry.status)}`}
+                          data-capability-surface={surfaceId}
+                          data-capability-status={entry.status}
+                        >
+                          {entry.status}
+                        </span>
+                      </td>
+                      <td>
+                        <code>{entry.route}</code>
+                      </td>
+                      <td>{entry.justification}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    );
+  }
+
   function renderHero(eyebrow: string, title: string, description: string) {
-    const repoCount = overview.data
-      ? `${overview.data.ecosystem.connectedRepositoriesCount} canônicos`
-      : overview.loading
-        ? "Carregando…"
-        : "Indisponível (HOLD)";
-    const checklistValue = overview.data
-      ? `${overview.data.arkheChain.agiChecklist.passed}/${overview.data.arkheChain.agiChecklist.total} (${overview.data.arkheChain.agiChecklist.percentage})`
-      : overview.loading
-        ? "Carregando…"
-        : "Indisponível";
-    const checklistSub = overview.data
-      ? `O-06: ${overview.data.arkheChain.agiChecklist.o06Status} · freeze_gate: ${overview.data.arkheChain.agiChecklist.freezeGate}`
-      : "Consultando GET /api/overview";
-    const rattleStatus = overview.data
-      ? overview.data.arkheChain.rattleM1A.status
-      : overview.loading
-        ? "Carregando…"
-        : "HOLD";
-    const rattleSub = overview.data
-      ? `Execução: ${overview.data.arkheChain.rattleM1A.execution}`
-      : "Sem maquiagem de gate";
-    const endpointsCount = overview.data
-      ? `${overview.data.endpoints.length} endpoints`
-      : `${PUBLIC_ENDPOINTS_FALLBACK.length} endpoints`;
+    const liveOverview = overviewRes.data;
+    const liveStatus = statusRes.data;
+    const liveChain = chainRes.data;
+    const liveArch = architectureRes.data;
+
+    const repoCount =
+      liveOverview?.ecosystem.connectedRepositoriesCount ??
+      liveArch?.repositoriesCount ??
+      liveStatus?.architecture.repositoriesCount ??
+      null;
+    const agiChecklist =
+      liveOverview?.arkheChain.agiChecklist ??
+      liveChain?.spec.agiChecklist ??
+      liveStatus?.arkheChain.agiChecklist ??
+      null;
+    const rattleM1A =
+      liveOverview?.arkheChain.rattleM1A ??
+      liveChain?.spec.rattleM1A ??
+      liveStatus?.arkheChain.rattleM1A ??
+      null;
+    const endpointsCount = liveOverview?.endpoints.length ?? specRes.data?.endpoints.length ?? null;
+    const isAnyLoading =
+      overviewRes.state === "loading" &&
+      statusRes.state === "loading" &&
+      chainRes.state === "loading" &&
+      architectureRes.state === "loading";
 
     return (
       <section className="hero" aria-labelledby="page-heading">
@@ -267,26 +472,90 @@ export function App() {
         <div className="kpi-grid">
           <div className="kpi-card">
             <p className="kpi-label">Repositórios conectados</p>
-            <p className="kpi-value">{repoCount}</p>
+            <p className="kpi-value">
+              {repoCount !== null
+                ? `${repoCount} canônicos`
+                : isAnyLoading
+                  ? "Consultando..."
+                  : "UNAVAILABLE"}
+            </p>
             <p className="kpi-sub">
-              {overview.data ? `GET /api/overview · ${SNAPSHOT_UPDATED_AT}` : "Fonte: GET /api/overview"}
+              {repoCount !== null ? "Autoridade: backend ao vivo" : "Sem resposta do backend"}
             </p>
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Checklist AGI Verificável</p>
-            <p className="kpi-value">{checklistValue}</p>
-            <p className="kpi-sub">{checklistSub}</p>
+            <p className="kpi-value">
+              {agiChecklist
+                ? `${agiChecklist.passed}/${agiChecklist.total} (${agiChecklist.percentage})`
+                : isAnyLoading
+                  ? "Consultando..."
+                  : "UNAVAILABLE"}
+            </p>
+            <p className="kpi-sub">
+              {agiChecklist
+                ? `O-06: ${agiChecklist.o06Status} · freeze_gate: ${agiChecklist.freezeGate}`
+                : "Aguardando backend autoritativo"}
+            </p>
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Rattle M1-A</p>
-            <p className="kpi-value">{rattleStatus}</p>
-            <p className="kpi-sub">{rattleSub}</p>
+            <p className="kpi-value">
+              {rattleM1A
+                ? rattleM1A.status
+                : isAnyLoading
+                  ? "Consultando..."
+                  : "UNAVAILABLE"}
+            </p>
+            <p className="kpi-sub">
+              {rattleM1A ? `Execução: ${rattleM1A.execution}` : "Fail-closed (sem dados vivos)"}
+            </p>
           </div>
           <div className="kpi-card">
-            <p className="kpi-label">APIs Serverless</p>
-            <p className="kpi-value">{endpointsCount}</p>
-            <p className="kpi-sub">Fail-closed · CSP estrita</p>
+            <p className="kpi-label">Saúde /api/status</p>
+            <p className="kpi-value">
+              {liveStatus
+                ? liveStatus.status === "ok"
+                  ? "AVAILABLE (ok)"
+                  : "DEGRADED"
+                : endpointsCount !== null
+                  ? `${endpointsCount} endpoints`
+                  : isAnyLoading
+                    ? "Consultando..."
+                    : "UNAVAILABLE"}
+            </p>
+            <p className="kpi-sub">
+              {liveStatus
+                ? `Devnet RPC: ${liveStatus.arkheChain.devnetRpc.reachable ? "online" : "offline_fallback"}`
+                : "Fail-closed · CSP estrita"}
+            </p>
           </div>
+        </div>
+      </section>
+    );
+  }
+
+  function renderTrustBoundariesSection() {
+    const trustBoundaries =
+      specRes.data?.trustBoundaries ?? overviewRes.data?.trustBoundaries ?? TRUST_BOUNDARIES;
+    return (
+      <section className="section" aria-labelledby="trust-heading">
+        <div className="section-header">
+          <h2 id="trust-heading">Limites de Confiança (Trust Boundaries)</h2>
+          <p className="section-subtitle">
+            Contratos de segurança servidos por <code>GET /api/spec</code>.
+          </p>
+        </div>
+        <div className="card-grid">
+          {trustBoundaries.map((tb) => (
+            <article key={tb.id} className="card">
+              <h3>{tb.scope}</h3>
+              <p>{tb.guarantee}</p>
+              <p>
+                <strong>Comportamento fail-closed:</strong> {tb.failClosedBehavior}
+              </p>
+            </article>
+          ))}
         </div>
       </section>
     );
@@ -303,20 +572,27 @@ export function App() {
               "Portal unificado dos 5 repositórios conectados aos loops do ecossistema Arkhe: provas Lean 4, USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS, Quadratic-AGI e RBB.",
             )}
             <EcosystemPanel
-              repositories={overview.data?.ecosystem.repositories ?? []}
-              loading={overview.loading}
-              error={overview.error}
-              onRetry={overview.retry}
-              checkedAt={overview.data?.checkedAt ?? null}
+              repositories={overviewRes.data?.ecosystem.repositories ?? null}
+              checkedAt={overviewRes.data?.checkedAt ?? null}
+              sourceState={overviewRes.state}
+              errorMessage={overviewRes.error}
+              onRetry={() => void hydrateBackend(route)}
             />
             <VerificationPanel
-              chainSpec={chain.data?.spec ?? null}
-              gates={chain.data?.filteredGates}
-              loading={chain.loading}
-              error={chain.error}
-              onRetry={chain.retry}
+              chainData={chainRes.data}
+              statusData={statusRes.data}
+              milestones={overviewRes.data?.architecture.recentMilestones ?? null}
+              sourceState={
+                chainRes.state === "live"
+                  ? statusRes.state === "degraded"
+                    ? "degraded"
+                    : "live"
+                  : chainRes.state
+              }
+              errorMessage={chainRes.error ?? statusRes.error}
+              onRetry={() => void hydrateBackend(route)}
             />
-            <ApiExplorer endpoints={spec.data?.endpoints ?? overview.data?.endpoints} />
+            <ApiExplorer endpoints={overviewRes.data?.endpoints} />
           </>
         );
 
@@ -330,28 +606,34 @@ export function App() {
             )}
             <section className="section" aria-labelledby="layers-heading">
               <div className="section-header">
-                <h2 id="layers-heading">Camadas da Arquitetura (GET /api/architecture)</h2>
+                <h2 id="layers-heading">Camadas da Arquitetura</h2>
+                <p className="section-subtitle">
+                  {architectureRes.state === "live"
+                    ? "Hidratado ao vivo de GET /api/architecture."
+                    : architectureRes.state === "loading"
+                      ? "Consultando GET /api/architecture..."
+                      : "Backend /api/architecture indisponível (UNAVAILABLE)."}
+                </p>
               </div>
-              {architecture.loading && !architecture.data ? (
-                <div className="api-state-box" role="status" aria-live="polite">
-                  Carregando camadas arquiteturais de GET /api/architecture…
-                </div>
-              ) : architecture.error && !architecture.data ? (
-                <div className="api-state-box api-state-error" role="alert">
-                  <div>
-                    <strong>Falha ao carregar camadas arquiteturais:</strong> {architecture.error}
+              {architectureRes.state === "unavailable" || architectureRes.state === "degraded" ? (
+                <div className="usf-degraded-alert" role="alert">
+                  <div className="usf-degraded-alert-body">
+                    <strong>Backend UNAVAILABLE:</strong>{" "}
+                    {architectureRes.error ??
+                      "Não foi possível hidratar camadas arquiteturais de GET /api/architecture."}
                   </div>
-                  <button type="button" className="btn" onClick={architecture.retry}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void hydrateBackend(route)}
+                  >
                     Tentar novamente
                   </button>
                 </div>
-              ) : (architecture.data?.layers.length ?? 0) === 0 ? (
-                <div className="api-state-box" role="status">
-                  Nenhuma camada arquitetural retornada.
-                </div>
-              ) : (
+              ) : null}
+              {architectureRes.data?.layers ? (
                 <div className="card-grid">
-                  {architecture.data?.layers.map((layer) => (
+                  {architectureRes.data.layers.map((layer) => (
                     <article key={layer.id} className="card">
                       <div className="card-title-row">
                         <h3>{layer.name}</h3>
@@ -364,28 +646,43 @@ export function App() {
                     </article>
                   ))}
                 </div>
+              ) : (
+                <div className="card" role="status">
+                  <div className="card-title-row">
+                    <h3>Camadas aguardando autoridade de backend</h3>
+                    <span className="badge badge-error">
+                      {architectureRes.state === "loading" ? "UNKNOWN" : "UNAVAILABLE"}
+                    </span>
+                  </div>
+                  <p>
+                    As camadas arquiteturais são carregadas exclusivamente de{" "}
+                    <code>GET /api/architecture</code> (invariante I-07).
+                  </p>
+                </div>
               )}
             </section>
             <EcosystemPanel
-              repositories={architecture.data?.repositories ?? []}
-              loading={architecture.loading}
-              error={architecture.error}
-              onRetry={architecture.retry}
+              repositories={architectureRes.data?.repositories ?? null}
+              sourceState={architectureRes.state}
+              errorMessage={architectureRes.error}
+              onRetry={() => void hydrateBackend(route)}
             />
           </>
         );
 
       case "/system": {
-        const systemRepos = (architecture.data?.repositories ?? []).filter((repo) =>
-          SYSTEM_REPO_IDS.has(repo.id),
-        );
-        const systemLayers = (architecture.data?.layers ?? []).filter((layer) =>
-          layer.repositories.some((slug) =>
-            ["rafael-arkhe/arkhe", "rafael-arkhe/arkhe-os", "rafael-arkhe/quadratic-agi"].includes(
-              slug,
-            ),
-          ),
-        );
+        const systemRepos = architectureRes.data
+          ? architectureRes.data.repositories.filter((repo) => SYSTEM_REPO_IDS.has(repo.id))
+          : null;
+        const systemLayers = architectureRes.data
+          ? architectureRes.data.layers.filter((layer) =>
+              layer.repositories.some((slug) =>
+                ["rafael-arkhe/arkhe", "rafael-arkhe/arkhe-os", "rafael-arkhe/quadratic-agi"].includes(
+                  slug,
+                ),
+              ),
+            )
+          : [];
         return (
           <>
             {renderHero(
@@ -393,28 +690,15 @@ export function App() {
               "Substrato Soberano, Contenção C & Quadratic-AGI",
               "Integração entre o núcleo constitucional em rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
             )}
-            <section className="section" aria-labelledby="system-layers-heading">
-              <div className="section-header">
-                <h2 id="system-layers-heading">Camadas do Substrato Soberano</h2>
-                <p className="section-subtitle">
-                  Recorte focado no núcleo constitucional, sistema operacional soberano e cognição
-                  empírica via <code>GET /api/architecture</code>.
-                </p>
-              </div>
-              {architecture.loading && !architecture.data ? (
-                <div className="api-state-box" role="status" aria-live="polite">
-                  Consultando substrato em GET /api/architecture…
+            {systemLayers.length > 0 && (
+              <section className="section" aria-labelledby="system-layers-heading">
+                <div className="section-header">
+                  <h2 id="system-layers-heading">Camadas do Substrato Soberano</h2>
+                  <p className="section-subtitle">
+                    Recorte focado no núcleo constitucional, sistema operacional soberano e cognição
+                    empírica via <code>GET /api/architecture</code>.
+                  </p>
                 </div>
-              ) : architecture.error && !architecture.data ? (
-                <div className="api-state-box api-state-error" role="alert">
-                  <div>
-                    <strong>Falha ao carregar substrato do sistema:</strong> {architecture.error}
-                  </div>
-                  <button type="button" className="btn" onClick={architecture.retry}>
-                    Tentar novamente
-                  </button>
-                </div>
-              ) : (
                 <div className="card-grid">
                   {systemLayers.map((layer) => (
                     <article key={layer.id} className="card">
@@ -429,13 +713,13 @@ export function App() {
                     </article>
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
             <EcosystemPanel
               repositories={systemRepos}
-              loading={architecture.loading}
-              error={architecture.error}
-              onRetry={architecture.retry}
+              sourceState={architectureRes.state}
+              errorMessage={architectureRes.error}
+              onRetry={() => void hydrateBackend(route)}
               title="Repositórios do Substrato Soberano (3 Canônicos)"
               subtitle="Filtrado exclusivamente para rafael-arkhe/arkhe, rafael-arkhe/arkhe-os e rafael-arkhe/quadratic-agi."
             />
@@ -451,12 +735,46 @@ export function App() {
               "Consenso, AGIEVM, PQC & Gates de Release",
               "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
             )}
+            <section
+              className="usf-authority-banner"
+              aria-labelledby="chain-workbench-status-heading"
+            >
+              <div className="card-title-row">
+                <h2 id="chain-workbench-status-heading">
+                  Workbench Interativo de Inspeção: PROPOSED
+                </h2>
+                <span className="badge badge-warn">PROPOSED · UI EM ENTREGA</span>
+              </div>
+              <p>
+                A inspeção interativa de artefatos via navegador nesta rota{" "}
+                <code>/chain</code> encontra-se no estado <strong>PROPOSED</strong> até a
+                entrega dedicada da interface. O contrato de backend fail-closed{" "}
+                <code>POST /api/chain-inspect</code> (com validação obrigatória por{" "}
+                <code>kind</code> e digest RFC 8785 JCS) está{" "}
+                <strong>AVAILABLE</strong> via{" "}
+                <a
+                  href="/developers"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/developers");
+                  }}
+                >
+                  Developer Portal
+                </a>
+                .
+              </p>
+              <div className="meta-row usf-authority-meta">
+                <span>workbench (/chain): PROPOSED</span>
+                <span>POST /api/chain-inspect: AVAILABLE</span>
+                <span>portal: /developers</span>
+              </div>
+            </section>
             <VerificationPanel
-              chainSpec={chain.data?.spec ?? null}
-              gates={chain.data?.filteredGates}
-              loading={chain.loading}
-              error={chain.error}
-              onRetry={chain.retry}
+              chainData={chainRes.data}
+              statusData={statusRes.data}
+              sourceState={chainRes.state}
+              errorMessage={chainRes.error ?? statusRes.error}
+              onRetry={() => void hydrateBackend(route)}
             />
           </>
         );
@@ -465,7 +783,7 @@ export function App() {
         return (
           <>
             {renderHero(
-              "arkhe.computer · usf p7 (fases f0–f12)",
+              "arkhe.computer · usf p7 (fases f0-f12)",
               "Universal Systems Foundry: Painel Verificável USF P7",
               "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25, Checklist AGI Verificável 48/48 (100%, O-06: VERIFIED) e fronteira fail-closed somente leitura.",
             )}
@@ -479,15 +797,16 @@ export function App() {
             {renderHero(
               "arkhe.computer · verificação fail-closed",
               "Inspeção de Artefatos e Verificação Solana Devnet",
-              "Validação determinística via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
+              "Hashing local BLAKE3 com recibos persistentes, separação explícita de camadas criptográficas e verificação somente leitura na Solana Devnet via /api/verify e /api/rpc.",
             )}
+            <ArkheVerifyWorkbench />
             <DevnetVerifyForm />
             <ApiExplorer initialPath="/api/verify" />
           </>
         );
 
       case "/developers": {
-        const liveEndpoints = spec.data?.endpoints ?? [];
+        const liveEndpoints = specRes.data?.endpoints ?? overviewRes.data?.endpoints ?? [];
         return (
           <>
             {renderHero(
@@ -503,21 +822,25 @@ export function App() {
                   <code>DEGRADED</code> (log estruturado sem persistência em banco).
                 </p>
               </div>
-              {spec.loading && liveEndpoints.length === 0 ? (
+              {specRes.state === "loading" && liveEndpoints.length === 0 ? (
                 <div className="api-state-box" role="status" aria-live="polite">
                   Consultando especificação pública em GET /api/spec…
                 </div>
-              ) : spec.error && liveEndpoints.length === 0 ? (
+              ) : specRes.error && liveEndpoints.length === 0 ? (
                 <div className="api-state-box api-state-error" role="alert">
                   <div>
-                    <strong>Falha ao carregar GET /api/spec:</strong> {spec.error}
+                    <strong>Falha ao carregar GET /api/spec:</strong> {specRes.error}
                   </div>
-                  <button type="button" className="btn" onClick={spec.retry}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void hydrateBackend(route)}
+                  >
                     Tentar novamente
                   </button>
                 </div>
               ) : (
-                <div className="table-wrap section-block">
+                <div className="table-wrap section-block" tabIndex={0}>
                   <table>
                     <thead>
                       <tr>
@@ -540,7 +863,7 @@ export function App() {
                             <span
                               className={`badge ${ep.dataBoundary === "DEGRADED" ? "badge-warn" : "badge-ok"}`}
                             >
-                              {ep.dataBoundary ?? "LIVE"}
+                              {ep.dataBoundary ?? "AVAILABLE"}
                             </span>
                           </td>
                           <td>
@@ -560,12 +883,13 @@ export function App() {
             </section>
 
             <ApiExplorer endpoints={liveEndpoints} />
+            {renderTrustBoundariesSection()}
 
             <section className="section" aria-labelledby="dev-curl-heading">
               <div className="section-header">
                 <h2 id="dev-curl-heading">Exemplos Reproduzíveis (curl)</h2>
               </div>
-              <pre className="code-panel">
+              <pre className="code-panel" tabIndex={0}>
                 <code>
                   {[
                     "# 1. Saúde operacional e registro de capacidades",
@@ -574,7 +898,7 @@ export function App() {
                     "# 2. Inspeção estrutural fail-closed de artefato anchor",
                     'curl -s -X POST https://arkhe.computer/api/chain-inspect \\',
                     '  -H "Content-Type: application/json" \\',
-                    '  -d \'{"kind":"anchor","payload":{"id":"anchor-1","epoch":48,"network":"devnet","merkleRoot":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}\' | jq .',
+                    '  -d \'{"kind":"anchor","payload":{"id":"anchor-1","epoch":48,"network":"devnet"}}\' | jq .',
                   ].join("\n")}
                 </code>
               </pre>
@@ -584,48 +908,14 @@ export function App() {
       }
 
       case "/docs": {
-        const trustBoundaries = spec.data?.trustBoundaries ?? [];
         return (
           <>
             {renderHero(
               "arkhe.computer · documentação",
-              "Documentação, Limites de Confiança e Disciplina tau",
+              "Contratos Públicos de API e Limites de Confiança",
               "Referência normativa dos limites de confiança, modelo fail-closed, disciplina epistêmica tau e fronteiras de escopo do portal público.",
             )}
-            <section className="section" aria-labelledby="trust-heading">
-              <div className="section-header">
-                <h2 id="trust-heading">Limites de Confiança (Trust Boundaries)</h2>
-                <p className="section-subtitle">
-                  Contratos de segurança servidos por <code>GET /api/spec</code>.
-                </p>
-              </div>
-              {spec.loading && trustBoundaries.length === 0 ? (
-                <div className="api-state-box" role="status" aria-live="polite">
-                  Carregando limites de confiança de GET /api/spec…
-                </div>
-              ) : spec.error && trustBoundaries.length === 0 ? (
-                <div className="api-state-box api-state-error" role="alert">
-                  <div>
-                    <strong>Falha ao carregar limites de confiança:</strong> {spec.error}
-                  </div>
-                  <button type="button" className="btn" onClick={spec.retry}>
-                    Tentar novamente
-                  </button>
-                </div>
-              ) : (
-                <div className="card-grid">
-                  {trustBoundaries.map((tb) => (
-                    <article key={tb.id} className="card">
-                      <h3>{tb.scope}</h3>
-                      <p>{tb.guarantee}</p>
-                      <p>
-                        <strong>Comportamento fail-closed:</strong> {tb.failClosedBehavior}
-                      </p>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
+            {renderTrustBoundariesSection()}
 
             <section className="section" aria-labelledby="tau-heading">
               <div className="section-header">
@@ -635,7 +925,7 @@ export function App() {
                   operador.
                 </p>
               </div>
-              <div className="table-wrap">
+              <div className="table-wrap" tabIndex={0}>
                 <table>
                   <thead>
                     <tr>
@@ -660,19 +950,6 @@ export function App() {
                 </table>
               </div>
             </section>
-
-            <section className="section" aria-labelledby="scope-note-heading">
-              <div className="card">
-                <h2 id="scope-note-heading">Fronteira de Escopo do Portal Público</h2>
-                <p>
-                  Este portal serverless somente leitura (<code>arkhe.computer</code>) cobre
-                  exclusivamente as 9 rotas públicas canônicas e os 10 endpoints documentados em{" "}
-                  <code>/api/spec</code>. Rotas como <code>/creator</code>, <code>/research</code> e{" "}
-                  <code>/evidence/</code> pertencem ao portal legado externo e estão explicitamente
-                  fora do escopo deste deploy.
-                </p>
-              </div>
-            </section>
           </>
         );
       }
@@ -685,125 +962,46 @@ export function App() {
               "Saúde da Plataforma e Gates Atuais",
               "Leitura ao vivo de GET /api/status com disponibilidade/latência do RPC Solana Devnet, registro de capacidades serverless e gates de release.",
             )}
-            <section className="section" aria-labelledby="live-status-heading">
-              <div className="section-header">
-                <h2 id="live-status-heading">Telemetria ao Vivo da Plataforma (GET /api/status)</h2>
-                <p className="section-subtitle">
-                  Sem mascaramento de disponibilidade: estado real de <code>devnetRpc</code> e
-                  fronteiras das capacidades serverless.
-                </p>
-              </div>
-
-              {status.loading && !status.data ? (
-                <div className="api-state-box" role="status" aria-live="polite">
-                  Consultando saúde operacional em GET /api/status…
-                </div>
-              ) : status.error && !status.data ? (
-                <div className="api-state-box api-state-error" role="alert">
-                  <div>
-                    <strong>Falha ao consultar GET /api/status:</strong> {status.error}
-                  </div>
-                  <button type="button" className="btn" onClick={status.retry}>
-                    Tentar novamente
-                  </button>
-                </div>
-              ) : status.data ? (
-                <>
-                  <div className="card-grid section-block">
-                    <article className="card">
-                      <div className="card-title-row">
-                        <h3>Serviço Serverless</h3>
-                        <span className="badge badge-ok">{status.data.status}</span>
-                      </div>
-                      <p>
-                        Schema <code>{status.data.schema}</code> · serviço{" "}
-                        <code>{status.data.platform.service}</code> · versão{" "}
-                        <code>{status.data.platform.version}</code>.
-                      </p>
-                      <div className="meta-row">
-                        <span>verificado em: {status.data.checkedAt}</span>
-                      </div>
-                    </article>
-
-                    <article className="card">
-                      <div className="card-title-row">
-                        <h3>Solana Devnet RPC</h3>
-                        <span
-                          className={`badge ${status.data.arkheChain.devnetRpc.reachable ? "badge-ok" : "badge-warn"}`}
-                        >
-                          {status.data.arkheChain.devnetRpc.reachable
-                            ? "Disponível"
-                            : status.data.arkheChain.devnetRpc.mode}
-                        </span>
-                      </div>
-                      <p>
-                        Modo: <code>{status.data.arkheChain.devnetRpc.mode}</code> · Latência:{" "}
-                        <strong>
-                          {status.data.arkheChain.devnetRpc.latencyMs !== null
-                            ? `${status.data.arkheChain.devnetRpc.latencyMs} ms`
-                            : "N/A (skipLive/offline)"}
-                        </strong>
-                      </p>
-                      <div className="meta-row">
-                        <span>rede: {status.data.arkheChain.devnetRpc.network}</span>
-                      </div>
-                    </article>
-                  </div>
-
-                  <div className="table-wrap section-block">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th scope="col">Capacidade</th>
-                          <th scope="col">Endpoint</th>
-                          <th scope="col">Estado</th>
-                          <th scope="col">Persistência &amp; Fronteira</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {status.data.platform.capabilitiesRegistry.map((cap) => (
-                          <tr key={cap.id}>
-                            <td>
-                              <strong>{cap.id}</strong>
-                            </td>
-                            <td>
-                              <code>{cap.endpoint}</code>
-                            </td>
-                            <td>
-                              <span
-                                className={`badge ${
-                                  cap.status === "AVAILABLE" || cap.status === "READ_ONLY"
-                                    ? "badge-ok"
-                                    : cap.status === "DEGRADED"
-                                      ? "badge-warn"
-                                      : "badge-error"
-                                }`}
-                              >
-                                {cap.status}
-                              </span>
-                            </td>
-                            <td>
-                              <div>{cap.summary}</div>
-                              <div className="meta-row">
-                                <span>persistência: {cap.persistence}</span>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              ) : null}
-            </section>
-
+            {renderCapabilitiesSection(statusRes.data?.capabilities ?? null)}
             <VerificationPanel
-              chainSpec={chain.data?.spec ?? null}
-              gates={chain.data?.filteredGates}
-              milestones={architecture.data?.recentMilestones ?? []}
-              loading={chain.loading}
-              error={chain.error}
-              onRetry={chain.retry}
+              chainData={chainRes.data}
+              statusData={statusRes.data}
+              sourceState={statusRes.state}
+              errorMessage={statusRes.error ?? chainRes.error}
+              onRetry={() => void hydrateBackend(route)}
+            />
+          </>
+        );
+
+      case "/creator":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · creator (PROPOSED · solana devnet)",
+              "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
+              "Estado da capacidade: PROPOSED. Fluxo explícito e auditável para preparação pré-assinatura na Solana Devnet com carteira externa compatível, sem custódia server-side e zero transações simuladas.",
+            )}
+            <div className="not-found-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => navigate("/verify")}
+              >
+                Ir para Verificação Devnet
+              </button>{" "}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => navigate("/status")}
+              >
+                Ver Status e Capacidades
+              </button>
+            </div>
+            <CreatorPanel
+              statusData={statusRes.data}
+              backendState={statusRes.state}
+              backendError={statusRes.error}
+              onRetryBackend={() => void hydrateBackend(route)}
             />
           </>
         );
@@ -903,7 +1101,7 @@ export function App() {
       <footer className="site-footer">
         <div className="container footer-inner">
           <span>
-            Arkhe Computer · Contratos públicos v2 ({SNAPSHOT_UPDATED_AT}) · Conformidade WCAG 2.2 AA
+            Arkhe Computer · Snapshot de contrato {SNAPSHOT_UPDATED_AT} · Conformidade WCAG 2.2 AA
           </span>
           <span>
             <a href="/api/spec">/api/spec</a> · <a href="/api/overview">/api/overview</a> ·{" "}

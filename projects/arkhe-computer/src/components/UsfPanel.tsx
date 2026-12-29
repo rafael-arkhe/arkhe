@@ -14,6 +14,7 @@ import {
 } from "../data/snapshot";
 import { DigestCopyButton } from "./DigestCopyButton";
 
+export { degradeUsfSnapshotToHold };
 const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label: string }> = [
   { value: "ALL", label: "Todos" },
   { value: "PASS", label: "PASS" },
@@ -259,15 +260,23 @@ export function UsfPanel() {
     };
   }, []);
 
+  const isWithinTtl =
+    payload.telemetry.status === "VERIFIED" &&
+    (payload.live_verification ? payload.live_verification.within_ttl : true);
+
   const visibleGates = payload.telemetry.ac_gates.filter((gate) => {
+    const effectiveVerdict: UsfEvidenceVerdict =
+      !isWithinTtl && gate.verdict === "PASS" ? "INCONCLUSIVE" : gate.verdict;
     if (selectedGate !== "ALL" && gate.ac_id !== selectedGate) return false;
-    if (selectedVerdict !== "ALL" && gate.verdict !== selectedVerdict) return false;
+    if (selectedVerdict !== "ALL" && effectiveVerdict !== selectedVerdict) return false;
     return true;
   });
 
   const normalizedLabQuery = labQuery.trim().toLowerCase();
   const visibleLabs = payload.telemetry.labs.filter((lab) => {
-    if (selectedVerdict !== "ALL" && lab.verdict !== selectedVerdict) return false;
+    const effectiveVerdict: UsfEvidenceVerdict =
+      !isWithinTtl && lab.verdict === "PASS" ? "INCONCLUSIVE" : lab.verdict;
+    if (selectedVerdict !== "ALL" && effectiveVerdict !== selectedVerdict) return false;
     if (!normalizedLabQuery) return true;
     return (
       lab.lab_id.toLowerCase().includes(normalizedLabQuery) ||
@@ -314,6 +323,13 @@ export function UsfPanel() {
           <span>modo: {payload.dataMode}</span>
           <span>fronteira: {payload.dataBoundary}</span>
           <span>
+            verificação ao vivo: {payload.live_verification?.status ?? "UNKNOWN"}
+          </span>
+          <span>
+            snapshot histórico: {payload.historical_snapshot?.origin ?? "LOCAL_BUILD"} ·{" "}
+            {payload.historical_snapshot?.freshness ?? "EXPIRED"}
+          </span>
+          <span>
             origem:{" "}
             {dataSource === "live"
               ? "GET /api/usf (telemetria ao vivo)"
@@ -323,6 +339,16 @@ export function UsfPanel() {
           </span>
         </div>
       </section>
+
+      {!fetchError && !isWithinTtl && (
+        <div className="usf-degraded-alert" role="status" aria-live="polite">
+          <div className="usf-degraded-alert-body">
+            <strong>Fora da janela de TTL ({payload.telemetry.status}):</strong>{" "}
+            {payload.historical_snapshot?.note_pt_br ??
+              "Snapshot histórico local de build (LOCAL_BUILD) expirado; verificação ao vivo zerada como UNKNOWN sem selos VERIFIED ou PASS."}
+          </div>
+        </div>
+      )}
 
       {fetchError && (
         <div className="usf-degraded-alert" role="alert">
@@ -353,17 +379,28 @@ export function UsfPanel() {
           <div className="kpi-card">
             <p className="kpi-label">Portões Normativos (AC-01..AC-16)</p>
             <p className="kpi-value">
-              {payload.summary.passed_ac_gates}/{payload.summary.total_ac_gates} PASS
+              {isWithinTtl
+                ? `${payload.live_verification.passed_ac_gates}/${payload.summary.total_ac_gates} PASS`
+                : `${payload.live_verification?.passed_ac_gates ?? 0}/${payload.summary.total_ac_gates} ao vivo (UNKNOWN)`}
             </p>
-            <p className="kpi-sub">Contrato UsfAcMatrixTelemetryV1</p>
+            <p className="kpi-sub">
+              {isWithinTtl
+                ? "Contrato UsfAcMatrixTelemetryV1 (dentro do TTL)"
+                : `Snapshot ${payload.historical_snapshot?.origin ?? "LOCAL_BUILD"} (${payload.historical_snapshot?.freshness ?? "EXPIRED"}): ${payload.historical_snapshot?.snapshot_passed_ac_gates ?? 0}/${payload.summary.total_ac_gates}`}
+            </p>
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Laboratórios Reais (LAB-01..LAB-25)</p>
             <p className="kpi-value">
-              {payload.summary.verified_labs}/{payload.summary.total_labs} verificados
+              {isWithinTtl
+                ? `${payload.live_verification.verified_labs}/${payload.summary.total_labs} verificados`
+                : `${payload.live_verification?.verified_labs ?? 0}/${payload.summary.total_labs} ao vivo (UNKNOWN)`}
             </p>
             <p className="kpi-sub">
-              Implementados: {payload.summary.implemented_labs}/{payload.summary.total_labs}
+              Snapshot {payload.historical_snapshot?.origin ?? "LOCAL_BUILD"}:{" "}
+              {payload.historical_snapshot?.snapshot_implemented_labs ??
+                payload.summary.implemented_labs}
+              /{payload.summary.total_labs} implementados
             </p>
           </div>
           <div className="kpi-card">
@@ -462,7 +499,7 @@ export function UsfPanel() {
           </p>
         </div>
 
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0}>
           <table>
             <thead>
               <tr>
@@ -484,39 +521,36 @@ export function UsfPanel() {
                   </td>
                 </tr>
               ) : (
-                visibleGates.map((gate) => (
-                  <tr key={gate.ac_id}>
-                    <td>
-                      <strong>{gate.ac_id}</strong>
-                    </td>
-                    <td>{gate.criterion}</td>
-                    <td>{gate.expected_evidence}</td>
-                    <td>
-                      <span
-                        className={`badge ${
-                          gate.verdict === "PASS" ? "badge-ok" : "badge-warn"
-                        }`}
-                      >
-                        {gate.verdict}
-                      </span>
-                    </td>
-                    <td>
-                      <div>
-                        <code>{gate.test_symbol}</code>
-                      </div>
-                      <div className="meta-row">
-                        {gate.evidence_digest ? (
+                visibleGates.map((gate) => {
+                  const effectiveVerdict: UsfEvidenceVerdict =
+                    !isWithinTtl && gate.verdict === "PASS" ? "INCONCLUSIVE" : gate.verdict;
+                  const showOkBadge = isWithinTtl && effectiveVerdict === "PASS";
+                  return (
+                    <tr key={gate.ac_id}>
+                      <td>
+                        <strong>{gate.ac_id}</strong>
+                      </td>
+                      <td>{gate.criterion}</td>
+                      <td>{gate.expected_evidence}</td>
+                      <td>
+                        <span className={`badge ${showOkBadge ? "badge-ok" : "badge-warn"}`}>
+                          {effectiveVerdict}
+                        </span>
+                      </td>
+                      <td>
+                        <div>
+                          <code>{gate.test_symbol}</code>
+                        </div>
+                        <div className="meta-row">
                           <DigestCopyButton
                             value={gate.evidence_digest}
                             label={`digest de evidência ${gate.ac_id}`}
                           />
-                        ) : (
-                          <span>Sem digest externo ({payload.dataMode})</span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -545,7 +579,7 @@ export function UsfPanel() {
           />
         </div>
 
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0}>
           <table>
             <thead>
               <tr>
@@ -567,43 +601,48 @@ export function UsfPanel() {
                   </td>
                 </tr>
               ) : (
-                visibleLabs.map((lab) => (
-                  <tr key={lab.lab_id}>
-                    <td>
-                      <strong>{lab.lab_id}</strong>
-                    </td>
-                    <td>{lab.domain}</td>
-                    <td>
-                      <span
-                        className="badge badge-info"
-                        title={lab.epistemic_claim}
-                        data-epistemic-status={lab.epistemic_claim}
-                      >
-                        {mapUsfStatusToCanonicalTauPtBr(lab.epistemic_claim)}
-                      </span>
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${lab.verdict === "PASS" ? "badge-ok" : "badge-warn"}`}
-                      >
-                        {lab.verdict}
-                      </span>
-                    </td>
-                    <td>
-                      <div>{lab.summary_pt_br}</div>
-                      <div className="meta-row">
-                        {lab.probe_digest ? (
+                visibleLabs.map((lab) => {
+                  const effectiveClaim =
+                    !isWithinTtl && lab.epistemic_claim === "VERIFIED"
+                      ? payload.telemetry.status === "FAIL_CLOSED_EXPIRED"
+                        ? "EXPIRED"
+                        : "HYPOTHESIS"
+                      : lab.epistemic_claim;
+                  const effectiveVerdict: UsfEvidenceVerdict =
+                    !isWithinTtl && lab.verdict === "PASS" ? "INCONCLUSIVE" : lab.verdict;
+                  const showOkBadge = isWithinTtl && effectiveVerdict === "PASS";
+                  return (
+                    <tr key={lab.lab_id}>
+                      <td>
+                        <strong>{lab.lab_id}</strong>
+                      </td>
+                      <td>{lab.domain}</td>
+                      <td>
+                        <span
+                          className={`badge ${isWithinTtl ? "badge-info" : "badge-warn"}`}
+                          title={effectiveClaim}
+                          data-epistemic-status={lab.epistemic_claim}
+                        >
+                          {mapUsfStatusToCanonicalTauPtBr(effectiveClaim)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${showOkBadge ? "badge-ok" : "badge-warn"}`}>
+                          {effectiveVerdict}
+                        </span>
+                      </td>
+                      <td>
+                        <div>{lab.summary_pt_br}</div>
+                        <div className="meta-row">
                           <DigestCopyButton
                             value={lab.probe_digest}
                             label={`digest de sonda ${lab.lab_id}`}
                           />
-                        ) : (
-                          <span>Sem digest externo ({payload.dataMode})</span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

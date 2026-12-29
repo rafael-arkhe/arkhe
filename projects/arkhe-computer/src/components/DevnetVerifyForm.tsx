@@ -9,6 +9,12 @@ import type {
   ArkheVerifyRequest,
 } from "../../lib/contracts";
 import { CHAIN_INSPECT_SAMPLES, isChainInspectResponse } from "../data/snapshot";
+import {
+  safeParseJsonResponse,
+  validateApiErrorResponse,
+  validateRpcApiResponse,
+  validateVerifyApiResponse,
+} from "../lib/api-schemas.ts";
 
 const BASE58_SIGNATURE_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
@@ -186,12 +192,36 @@ export function DevnetVerifyForm() {
         return;
       }
 
-      const data: unknown = await res.json();
+      const parsedJson = await safeParseJsonResponse(res, "/api/chain-inspect");
+      if (!parsedJson.ok) {
+        setInspectResult(null);
+        setInspectAlert(`Resposta JSON malformada de POST /api/chain-inspect: ${parsedJson.message}`);
+        setInspectStatus("Resposta JSON inválida (fail-closed).");
+        setInspectRawOutput(
+          JSON.stringify(
+            {
+              schema: "arkhe.chain-inspect.v2",
+              valid: false,
+              epistemicStatus: "HOLD",
+              error: { code: parsedJson.code, message: parsedJson.message },
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      const data: unknown = parsedJson.data;
       setInspectRawOutput(JSON.stringify(data, null, 2));
 
       if (!res.ok) {
+        const errCheck = validateApiErrorResponse(data, "/api/chain-inspect");
+        const errMsg = errCheck.ok
+          ? `${errCheck.data.error.code}: ${errCheck.data.error.message}`
+          : `HTTP ${res.status}: inspeção rejeitada por POST /api/chain-inspect.`;
         setInspectResult(null);
-        setInspectAlert(`HTTP ${res.status}: inspeção rejeitada por POST /api/chain-inspect.`);
+        setInspectAlert(errMsg);
         setInspectStatus(`HTTP ${res.status}: erro de contrato na requisição.`);
         return;
       }
@@ -204,7 +234,7 @@ export function DevnetVerifyForm() {
           );
         } else {
           setInspectStatus(
-            `Artefato '${data.kind}' inválido: ${data.errors.length} erro(s) estrutural(is) encontrado(s).`,
+            `Artefato '${data.kind}' inválido: ${(data.errors ?? []).length} erro(s) estrutural(is) encontrado(s).`,
           );
         }
       } else {
@@ -289,16 +319,17 @@ export function DevnetVerifyForm() {
         return;
       }
 
-      const data = (await res.json()) as Record<string, unknown>;
-      if (!res.ok) {
-        const reason = `HTTP ${res.status} ao verificar assinatura em /api/verify; fail-closed como não verificado.`;
-        setErrorAlert(reason);
-        setStatusNote(`HTTP ${res.status}: verificação rejeitada.`);
+      const parsed = await safeParseJsonResponse(res, "/api/verify");
+      if (!parsed.ok) {
+        setErrorAlert(parsed.message);
+        setStatusNote("DEGRADED: JSON malformado retornado por POST /api/verify (fail-closed).");
         setResponseText(
           JSON.stringify(
             {
-              ...buildFailClosedVerifyResponse(trimmed, reason),
-              upstreamError: data,
+              ...buildFailClosedVerifyResponse(trimmed, parsed.message),
+              schemaStatus: parsed.status,
+              schemaCode: parsed.code,
+              schemaViolations: parsed.violations,
             },
             null,
             2,
@@ -307,7 +338,48 @@ export function DevnetVerifyForm() {
         return;
       }
 
-      setResponseText(JSON.stringify(data, null, 2));
+      if (!res.ok) {
+        const errCheck = validateApiErrorResponse(parsed.data, "/api/verify");
+        const reason = errCheck.ok
+          ? `HTTP ${res.status} (${errCheck.data.error.code}): ${errCheck.data.error.message}`
+          : `HTTP ${res.status} em /api/verify com payload de erro malformado (DEGRADED): ${errCheck.message}`;
+        setErrorAlert(reason);
+        setStatusNote(`HTTP ${res.status}: verificação rejeitada.`);
+        setResponseText(
+          JSON.stringify(
+            {
+              ...buildFailClosedVerifyResponse(trimmed, reason),
+              schemaStatus: errCheck.ok ? "ERROR" : errCheck.status,
+              upstreamError: parsed.data,
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      const validated = validateVerifyApiResponse(parsed.data);
+      if (!validated.ok) {
+        setErrorAlert(validated.message);
+        setStatusNote("DEGRADED: resposta de POST /api/verify violou o schema em runtime.");
+        setResponseText(
+          JSON.stringify(
+            {
+              ...buildFailClosedVerifyResponse(trimmed, validated.message),
+              schemaStatus: validated.status,
+              schemaCode: validated.code,
+              schemaViolations: validated.violations,
+              rawPayload: parsed.data,
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      setResponseText(JSON.stringify(validated.data, null, 2));
       setStatusNote(`HTTP ${res.status}: resposta de POST /api/verify (devnet).`);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -379,16 +451,17 @@ export function DevnetVerifyForm() {
         return;
       }
 
-      const data = (await res.json()) as Record<string, unknown>;
-      if (!res.ok) {
-        const reason = `HTTP ${res.status} retornado por POST /api/rpc (${rpcMethod}); fail-closed como não verificado.`;
-        setErrorAlert(reason);
-        setStatusNote(`HTTP ${res.status}: consulta RPC rejeitada.`);
+      const parsed = await safeParseJsonResponse(res, "/api/rpc");
+      if (!parsed.ok) {
+        setErrorAlert(parsed.message);
+        setStatusNote(`DEGRADED: JSON malformado retornado por POST /api/rpc (${rpcMethod}).`);
         setResponseText(
           JSON.stringify(
             {
-              ...buildFailClosedVerifyResponse(trimmed, reason),
-              upstreamError: data,
+              ...buildFailClosedVerifyResponse(trimmed, parsed.message),
+              schemaStatus: parsed.status,
+              schemaCode: parsed.code,
+              schemaViolations: parsed.violations,
             },
             null,
             2,
@@ -397,7 +470,48 @@ export function DevnetVerifyForm() {
         return;
       }
 
-      setResponseText(JSON.stringify(data, null, 2));
+      if (!res.ok) {
+        const errCheck = validateApiErrorResponse(parsed.data, "/api/rpc");
+        const reason = errCheck.ok
+          ? `HTTP ${res.status} (${errCheck.data.error.code}): ${errCheck.data.error.message}`
+          : `HTTP ${res.status} em /api/rpc (${rpcMethod}) com erro malformado (DEGRADED): ${errCheck.message}`;
+        setErrorAlert(reason);
+        setStatusNote(`HTTP ${res.status}: consulta RPC rejeitada.`);
+        setResponseText(
+          JSON.stringify(
+            {
+              ...buildFailClosedVerifyResponse(trimmed, reason),
+              schemaStatus: errCheck.ok ? "ERROR" : errCheck.status,
+              upstreamError: parsed.data,
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      const validated = validateRpcApiResponse(parsed.data);
+      if (!validated.ok) {
+        setErrorAlert(validated.message);
+        setStatusNote(`DEGRADED: resposta de POST /api/rpc (${rpcMethod}) violou o schema JSON-RPC 2.0.`);
+        setResponseText(
+          JSON.stringify(
+            {
+              ...buildFailClosedVerifyResponse(trimmed, validated.message),
+              schemaStatus: validated.status,
+              schemaCode: validated.code,
+              schemaViolations: validated.violations,
+              rawPayload: parsed.data,
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+
+      setResponseText(JSON.stringify(validated.data, null, 2));
       setStatusNote(`HTTP ${res.status}: resposta somente leitura de POST /api/rpc (${rpcMethod}).`);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -486,7 +600,7 @@ export function DevnetVerifyForm() {
           </form>
 
           {inspectAlert && (
-            <p role="alert" className="alert-error">
+            <p role="alert" className="alert-error" data-testid="chain-inspect-errors">
               {inspectAlert}
             </p>
           )}
@@ -495,18 +609,18 @@ export function DevnetVerifyForm() {
             {inspectStatus}
           </p>
 
-          {inspectResult && !inspectResult.valid && inspectResult.errors.length > 0 && (
+          {inspectResult && !inspectResult.valid && (inspectResult.errors ?? []).length > 0 && (
             <div className="api-state-box api-state-error" data-testid="chain-inspect-errors">
               <div>
-                <strong>Erros estruturais detectados ({inspectResult.errors.length}):</strong>
-                {inspectResult.requiredKeysMissing.length > 0 && (
+                <strong>Erros estruturais detectados ({(inspectResult.errors ?? []).length}):</strong>
+                {(inspectResult.requiredKeysMissing ?? []).length > 0 && (
                   <p>
                     Chaves obrigatórias ausentes:{" "}
-                    <code>{inspectResult.requiredKeysMissing.join(", ")}</code>
+                    <code>{(inspectResult.requiredKeysMissing ?? []).join(", ")}</code>
                   </p>
                 )}
                 <ul className="error-list">
-                  {inspectResult.errors.map((item, idx) => (
+                  {(inspectResult.errors ?? []).map((item, idx) => (
                     <li key={`${item.field}-${item.code}-${idx}`}>
                       <code>{item.field}</code> (<code>{item.code}</code>): {item.message}
                     </li>
@@ -516,7 +630,7 @@ export function DevnetVerifyForm() {
             </div>
           )}
 
-          <pre className="code-panel" data-testid="chain-inspect-result">
+          <pre className="code-panel" tabIndex={0} data-testid="chain-inspect-result">
             <code>{inspectRawOutput}</code>
           </pre>
         </div>
@@ -611,7 +725,7 @@ export function DevnetVerifyForm() {
             {statusNote}
           </p>
 
-          <pre className="code-panel">
+          <pre className="code-panel" tabIndex={0}>
             <code>{responseText}</code>
           </pre>
         </div>

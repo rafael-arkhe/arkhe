@@ -79,6 +79,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.8",
   },
   {
+    path: "/creator",
+    navLabel: "Creator",
+    title: "Arkhe Creator (PROPOSED: Solana Devnet) | Arkhe Computer",
+    description:
+      "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
+    canonical: `${SITE_ORIGIN}/creator`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.7",
+  },
+  {
     path: "/developers",
     navLabel: "Desenvolvedores",
     title: "Desenvolvedores e APIs Públicas | Arkhe Computer",
@@ -165,8 +176,8 @@ function replaceRequiredTag(
 export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): string {
   const safeTitle = escapeHtml(seo.title);
   const safeDescription = escapeHtml(seo.description);
-  const safeCanonical = seo.canonical ? escapeHtml(seo.canonical) : `${SITE_ORIGIN}/`;
   const safeRobots = escapeHtml(seo.robots);
+  const safeCanonical = seo.canonical ? escapeHtml(seo.canonical) : null;
 
   let output = templateHtml;
 
@@ -182,13 +193,21 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta name="description" content="${safeDescription}" />`,
     'meta[name="description"]',
   );
-  if (/<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i.test(output)) {
-    output = output.replace(
-      /<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i,
-      () => `<meta name="robots" content="${safeRobots}" />`,
+  const robotsTag = `<meta name="robots" content="${safeRobots}" />`;
+  const robotsPattern = /<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i;
+  if (robotsPattern.test(output)) {
+    output = output.replace(robotsPattern, () => robotsTag);
+  } else {
+    output = replaceRequiredTag(
+      output,
+      /(<meta\b[^>]*\bname=["']description["'][^>]*\/?>)/i,
+      `<meta name="description" content="${safeDescription}" />\n    ${robotsTag}`,
+      'meta[name="description"]',
     );
   }
-  if (seo.canonical) {
+
+  const canonicalPattern = /[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*\/?>\r?\n?/i;
+  if (safeCanonical !== null) {
     output = replaceRequiredTag(
       output,
       /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i,
@@ -196,7 +215,7 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
       'link[rel="canonical"]',
     );
   } else {
-    output = output.replace(/<link\b[^>]*\brel=["']canonical["'][^>]*\/?>\s*/i, "");
+    output = output.replace(canonicalPattern, "");
   }
   output = replaceRequiredTag(
     output,
@@ -210,12 +229,19 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
   );
-  output = replaceRequiredTag(
-    output,
-    /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i,
-    `<meta property="og:url" content="${safeCanonical}" />`,
-    'meta[property="og:url"]',
-  );
+
+  const ogUrlPattern = /[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>\r?\n?/i;
+  if (safeCanonical !== null) {
+    output = replaceRequiredTag(
+      output,
+      /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i,
+      `<meta property="og:url" content="${safeCanonical}" />`,
+      'meta[property="og:url"]',
+    );
+  } else {
+    output = output.replace(ogUrlPattern, "");
+  }
+
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bname=["']twitter:title["'][^>]*\/?>/i,
@@ -238,15 +264,19 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     );
   }
   const parsedJsonLd = JSON.parse(jsonLdMatch[2]) as Record<string, unknown>;
-  const updatedJsonLd = {
+  const updatedJsonLd: Record<string, unknown> = {
     ...parsedJsonLd,
     "@context": "https://schema.org",
     "@type": seo.path === "/" ? "WebSite" : "WebPage",
     name: seo.path === "/" ? "Arkhe Computer" : seo.title,
-    url: seo.canonical ?? `${SITE_ORIGIN}/`,
     inLanguage: "pt-BR",
     description: seo.description,
   };
+  if (seo.canonical !== null) {
+    updatedJsonLd.url = seo.canonical;
+  } else {
+    delete updatedJsonLd.url;
+  }
   const serializedJsonLd = JSON.stringify(updatedJsonLd, null, 2).replace(/</g, "\\u003c");
   output = output.replace(
     jsonLdPattern,
@@ -263,7 +293,7 @@ function upsertMetaTag(
   content: string,
 ): void {
   if (!document.head) return;
-  let element = document.head.querySelector<HTMLMetaElement>(selector);
+  let element = document.querySelector<HTMLMetaElement>(selector);
   if (!element) {
     element = document.createElement("meta");
     element.setAttribute(attrName, attrValue);
@@ -287,8 +317,15 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
   upsertMetaTag('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
   upsertMetaTag('meta[name="twitter:description"]', "name", "twitter:description", seo.description);
 
-  const canonicalLink = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (seo.canonical) {
+  const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+  if (seo.canonical !== null) {
+    upsertMetaTag('meta[property="og:url"]', "property", "og:url", seo.canonical);
+  } else if (ogUrlMeta) {
+    ogUrlMeta.remove();
+  }
+
+  const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (seo.canonical !== null) {
     if (canonicalLink) {
       canonicalLink.setAttribute("href", seo.canonical);
     } else {
@@ -297,7 +334,6 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
       link.setAttribute("href", seo.canonical);
       document.head.appendChild(link);
     }
-    upsertMetaTag('meta[property="og:url"]', "property", "og:url", seo.canonical);
   } else if (canonicalLink) {
     canonicalLink.remove();
   }

@@ -2,14 +2,15 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 85 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 96 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
-  incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
+  incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL,
+  extensões Seam S6 e EP-QUORUM com R-I36..R-I37).
 -/
 
 namespace AgievmSeams
 
-/-- Os 85 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 96 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6 + EP-QUORUM). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -111,6 +112,18 @@ inductive ReasonCode where
   | REJECTED_SEAM_S6_UNAVAILABLE
   -- Código canônico de rejeição fail-closed da fronteira de agência (AgencyThreshold) para modelos open-weight
   | REASON_AGENCY_THRESHOLD_DENIED
+  -- Códigos canônicos da extensão EP-QUORUM (2-HIGH / 3-CRITICAL, janela 24h-72h, requires_order, R-I36..R-I37)
+  | REJECTED_EP_QUORUM_NOT_FOUND
+  | REJECTED_EP_QUORUM_REVOKED
+  | REJECTED_EP_QUORUM_INVALID_WINDOW
+  | REJECTED_EP_QUORUM_EXPIRED
+  | REJECTED_EP_QUORUM_INSUFFICIENT
+  | REJECTED_EP_QUORUM_OUT_OF_ORDER
+  | REJECTED_EP_QUORUM_RISK_MISMATCH
+  | REJECTED_EP_QUORUM_LEASH_REQUIRED
+  | REJECTED_EP_QUORUM_LEASH_INVALID
+  | REJECTED_EP_QUORUM_LEASH_EXPIRED
+  | REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION
   deriving Repr, DecidableEq, BEq
 
 /-- Retorna `true` se e somente se o código autoriza a execução de `IChatModel.chat`. -/
@@ -171,6 +184,50 @@ theorem ReasonCode.openWeightAdvisoryOnly_isBlocking :
 theorem ReasonCode.agencyThresholdDenied_isBlocking :
     ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := rfl
 
+/-- `REJECTED_EP_QUORUM_NOT_FOUND` é estritamente bloqueante (fail-closed sem aprovação EP-QUORUM). -/
+theorem ReasonCode.epQuorumNotFound_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_NOT_FOUND.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_REVOKED` é estritamente bloqueante (aprovação EP-QUORUM revogada). -/
+theorem ReasonCode.epQuorumRevoked_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_REVOKED.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_INVALID_WINDOW` é estritamente bloqueante (janela fora de 24h-72h). -/
+theorem ReasonCode.epQuorumInvalidWindow_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_INVALID_WINDOW.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_EXPIRED` é estritamente bloqueante (aprovação EP-QUORUM expirada). -/
+theorem ReasonCode.epQuorumExpired_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_EXPIRED.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_INSUFFICIENT` é estritamente bloqueante (quórum 2-HIGH / 3-CRITICAL insuficiente). -/
+theorem ReasonCode.epQuorumInsufficient_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_INSUFFICIENT.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_OUT_OF_ORDER` é estritamente bloqueante (violação de `requires_order`). -/
+theorem ReasonCode.epQuorumOutOfOrder_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_OUT_OF_ORDER.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_RISK_MISMATCH` é estritamente bloqueante (divergência de tier de risco EP-QUORUM). -/
+theorem ReasonCode.epQuorumRiskMismatch_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_RISK_MISMATCH.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_LEASH_REQUIRED` é estritamente bloqueante (R-I36: âncora LEASH full-chain ausente). -/
+theorem ReasonCode.epQuorumLeashRequired_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_LEASH_REQUIRED.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_LEASH_INVALID` é estritamente bloqueante (R-I36: prova LEASH parcial/revogada). -/
+theorem ReasonCode.epQuorumLeashInvalid_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_LEASH_INVALID.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_LEASH_EXPIRED` é estritamente bloqueante (R-I36: prova LEASH expirada). -/
+theorem ReasonCode.epQuorumLeashExpired_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_LEASH_EXPIRED.isBlocking = true := rfl
+
+/-- `REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION` é estritamente bloqueante (R-I37: violação do bound Zombie). -/
+theorem ReasonCode.epQuorumZombieBoundViolation_isBlocking :
+    ReasonCode.REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION.isBlocking = true := rfl
+
 example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
@@ -218,5 +275,16 @@ example : ReasonCode.REJECTED_WORKLOAD_ID_MISMATCH.isBlocking = true := by decid
 example : ReasonCode.REJECTED_MISSING_PREREG_REFUTATION.isBlocking = true := by decide
 example : ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := by decide
 example : ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_NOT_FOUND.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_REVOKED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_INVALID_WINDOW.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_EXPIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_INSUFFICIENT.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_OUT_OF_ORDER.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_RISK_MISMATCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_LEASH_REQUIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_LEASH_INVALID.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_LEASH_EXPIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION.isBlocking = true := by decide
 
 end AgievmSeams

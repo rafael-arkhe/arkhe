@@ -1,4 +1,15 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+
+async function runWcag22AaAudit(page: Page, routeLabel: string): Promise<void> {
+  const axeResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+    .analyze();
+  expect(
+    axeResults.violations,
+    `Violações WCAG 2.2 AA detectadas por axe-core na rota ${routeLabel}`,
+  ).toEqual([]);
+}
 
 function isAllowedHermeticUrl(rawUrl: string): boolean {
   if (rawUrl.startsWith("data:") || rawUrl.startsWith("blob:")) {
@@ -113,6 +124,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       }),
     ).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Explorador Interativo de APIs" })).toBeVisible();
+    await runWcag22AaAudit(page, "/");
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-home.png", fullPage: true });
@@ -130,7 +142,32 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await page.getByRole("button", { name: "Executar requisição" }).click();
     await expect(explorerSection.locator("pre.code-panel")).toContainText('"schema": "arkhe.chain-inspect.v2"');
 
-    // 3. Navegação SPA para /usf
+    // 3. Navegação SPA para /chain e verificação do banner explícito PROPOSED / AVAILABLE
+    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Chain" }).click();
+    await expect(page).toHaveURL(/\/chain$/);
+    await expect(
+      page.getByRole("heading", {
+        level: 2,
+        name: /Workbench Interativo de Inspeção: PROPOSED/,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.locator('section[aria-labelledby="chain-workbench-status-heading"]'),
+    ).toContainText("POST /api/chain-inspect");
+    await expect(
+      page.locator('section[aria-labelledby="chain-workbench-status-heading"]'),
+    ).toContainText("AVAILABLE");
+    await expect(
+      page
+        .locator('section[aria-labelledby="chain-workbench-status-heading"]')
+        .getByRole("link", { name: "Developer Portal" }),
+    ).toBeVisible();
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain.png", fullPage: true });
+    }
+
+    // 4. Navegação SPA para /usf
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "USF P7" }).click();
     await expect(page).toHaveURL(/\/usf$/);
     await expect(
@@ -145,6 +182,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         name: /FREEZE_GATE: NOT_AUTHORIZED · Sem autoridade de segurança/,
       }),
     ).toBeVisible();
+    await runWcag22AaAudit(page, "/usf");
 
     // Filtra portão AC-06 e laboratório LAB-06
     await page.getByLabel("Portão AC:").selectOption("AC-06");
@@ -190,7 +228,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
 
       const response = await page.goto("/", { waitUntil: "domcontentloaded" });
       expect(response?.status()).toBe(200);
-      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.locator("h1")).toBeVisible();
 
       if (process.env.ARKHE_E2E_SCREENSHOTS) {
         await page.screenshot({
@@ -259,7 +297,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       for (const routePath of ["/", "/usf"]) {
         const res = await page.goto(routePath, { waitUntil: "domcontentloaded" });
         expect(res?.status()).toBe(200);
-        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await expect(page.locator("h1")).toBeVisible();
 
         const metrics = await page.evaluate(() => ({
           scrollWidth: document.documentElement.scrollWidth,
@@ -289,7 +327,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
 
     // Rota /verify: inspetor estrutural de artefatos
     await page.goto("/verify", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator("h1")).toBeVisible();
     const kindSelect = page.getByLabel("Tipo de artefato (/api/chain-inspect):");
     const payloadInput = page.getByLabel("Payload JSON do artefato:");
     const inspectBtn = page.getByRole("button", { name: "Inspecionar artefato (POST /api/chain-inspect)" });
@@ -304,7 +342,9 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await kindSelect.selectOption("anchor");
     await payloadInput.fill('{"unrelated": true}');
     await inspectBtn.click();
-    await expect(page.locator("[data-testid='chain-inspect-result']")).toContainText('"valid": false');
+    await expect(page.locator("[data-testid='chain-inspect-result']")).toContainText(
+      "INCOMPLETE_ARTIFACT_PAYLOAD",
+    );
     await expect(page.locator("[data-testid='chain-inspect-errors']")).toBeVisible();
 
     // Exportação JSON segura
@@ -326,7 +366,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     for (const [routePath, headingRe] of routes) {
       const res = await page.goto(routePath, { waitUntil: "domcontentloaded" });
       expect(res?.status()).toBe(200);
-      await expect(page.getByRole("heading", { level: 1 })).toContainText(headingRe);
+      await expect(page.locator("h1")).toContainText(headingRe);
     }
 
     // Rota 404 com noindex e ações de recuperação
@@ -339,5 +379,52 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await expect(page.getByRole("button", { name: "Desenvolvedores" })).toBeVisible();
 
     expect(externalRequests).toEqual([]);
+  });
+
+  test("renderiza /creator sem 404 exibindo estado explícito PROPOSED e sem erros de console ou CSP", async ({
+    page,
+    browserName,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await installCspViolationCollector(page);
+    const externalRequests = await enforceHermeticNetwork(page);
+
+    const creatorResponse = await page.goto("/creator", { waitUntil: "domcontentloaded" });
+    expect(creatorResponse, "Resposta HTTP ausente para /creator").not.toBeNull();
+    expect(creatorResponse?.status(), "Rota /creator deve retornar HTTP 200 sem 404").toBe(200);
+
+    await expect(page.getByRole("heading", { level: 1, name: /Arkhe Creator/ })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "PROPOSED" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Página não encontrada" })).toHaveCount(0);
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-creator.png", fullPage: true });
+    }
+
+    // Verifica que a ação de navegação real para /status funciona sem controles mortos
+    await page.getByRole("button", { name: "Ver Status e Capacidades" }).click();
+    await expect(page).toHaveURL(/\/status$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Saúde da Plataforma e Gates Atuais" }),
+    ).toBeVisible();
+
+    const cspViolations = await page.evaluate(
+      () => (window as InstrumentedWindow).__arkheComputerCspViolations ?? [],
+    );
+    expect(externalRequests, "Nenhuma requisição externa deve ser disparada em /creator").toEqual([]);
+    expect(cspViolations, "Nenhuma violação de CSP deve ocorrer em /creator").toEqual([]);
+    expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /creator").toEqual([]);
+    expect(consoleErrors, "Nenhum erro de console deve ocorrer em /creator").toEqual([]);
   });
 });
