@@ -69,8 +69,8 @@ zeroize = { workspace = true }
 [dev-dependencies]
 arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
 dcap-qvl = { version = "0.7.1", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
-prost = "0.14"
-rcgen = "0.14"
+prost = "0.13"
+rcgen = "0.13"
 scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

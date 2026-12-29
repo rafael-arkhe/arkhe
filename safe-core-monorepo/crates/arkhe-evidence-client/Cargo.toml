@@ -24,7 +24,7 @@ async-trait = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 hyper-util = { version = "0.1", features = ["tokio"] }
-prost = "0.14"
+prost = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
@@ -37,10 +37,10 @@ tower = "0.5"
 
 [build-dependencies]
 protoc-bin-vendored = "3"
-tonic-build = "0.14"
+tonic-build = "0.12"
 
 [dev-dependencies]
-rcgen = "0.14"
+rcgen = "0.13"
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 

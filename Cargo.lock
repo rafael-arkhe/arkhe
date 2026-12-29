@@ -421,9 +421,9 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "hyper-util",
- "prost 0.14.6",
+ "prost 0.13.5",
  "protoc-bin-vendored",
- "rcgen 0.14.12",
+ "rcgen",
  "reqwest 0.13.5",
  "rustls 0.23.49",
  "rustls-pemfile 2.2.0",
@@ -437,7 +437,7 @@ dependencies = [
  "tokio-stream",
  "toml 1.2.3+spec-1.1.0",
  "tonic 0.12.3",
- "tonic-build 0.14.11",
+ "tonic-build",
  "tower 0.5.3",
  "tracing",
  "tracing-subscriber",
@@ -700,9 +700,9 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "hyper-util",
- "prost 0.14.6",
+ "prost 0.13.5",
  "protoc-bin-vendored",
- "rcgen 0.14.12",
+ "rcgen",
  "rustls 0.23.49",
  "rustls-pemfile 2.2.0",
  "rustls-pki-types",
@@ -712,7 +712,7 @@ dependencies = [
  "tokio",
  "tokio-rustls 0.26.6",
  "tonic 0.12.3",
- "tonic-build 0.14.11",
+ "tonic-build",
  "tower 0.5.3",
 ]
 
@@ -731,9 +731,9 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "parity-scale-codec",
- "prost 0.14.6",
+ "prost 0.13.5",
  "rand 0.8.8",
- "rcgen 0.14.12",
+ "rcgen",
  "rustls 0.23.49",
  "rustls-pemfile 2.2.0",
  "rustls-pki-types",
@@ -759,7 +759,7 @@ dependencies = [
  "blake3",
  "ed25519-dalek",
  "hex",
- "rcgen 0.14.12",
+ "rcgen",
  "rustls 0.23.49",
  "rustls-pki-types",
  "serde",
@@ -782,7 +782,7 @@ dependencies = [
  "rustls 0.23.49",
  "thiserror 2.0.24",
  "tonic 0.12.3",
- "tonic-build 0.12.3",
+ "tonic-build",
  "x509-parser 0.16.0",
 ]
 
@@ -799,7 +799,7 @@ dependencies = [
  "chrono",
  "ed25519-dalek",
  "hex",
- "rcgen 0.14.12",
+ "rcgen",
  "serde",
  "serde_json",
  "tokio",
@@ -2496,15 +2496,6 @@ name = "bit-vec"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
-
-[[package]]
-name = "bit-vec"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "bit-vec"
@@ -8642,13 +8633,13 @@ dependencies = [
  "futures-rustls",
  "libp2p-core",
  "libp2p-identity",
- "rcgen 0.13.2",
+ "rcgen",
  "ring",
  "rustls 0.23.49",
  "rustls-webpki 0.103.17",
  "thiserror 2.0.24",
  "x509-parser 0.17.0",
- "yasna 0.5.2",
+ "yasna",
 ]
 
 [[package]]
@@ -8683,7 +8674,7 @@ dependencies = [
  "libp2p-webrtc-utils",
  "multihash",
  "rand 0.8.8",
- "rcgen 0.13.2",
+ "rcgen",
  "stun",
  "thiserror 2.0.24",
  "tokio",
@@ -12180,21 +12171,7 @@ dependencies = [
  "rustls-pki-types",
  "time",
  "x509-parser 0.16.0",
- "yasna 0.5.2",
-]
-
-[[package]]
-name = "rcgen"
-version = "0.14.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
-dependencies = [
- "pem 4.0.0",
- "ring",
- "rustls-pki-types",
- "time",
- "x509-parser 0.18.1",
- "yasna 0.6.0",
+ "yasna",
 ]
 
 [[package]]
@@ -15777,18 +15754,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tonic-build"
-version = "0.14.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f4e7394dec76dde7ff659c98b3811284b3c5b9d07e93f1fc8b11e5bb8f85bd2"
-dependencies = [
- "prettyplease",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "tonic-prost"
 version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -17124,7 +17089,7 @@ dependencies = [
  "log",
  "portable-atomic",
  "rand 0.8.8",
- "rcgen 0.13.2",
+ "rcgen",
  "regex",
  "ring",
  "rtcp",
@@ -17189,7 +17154,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.8.8",
  "rand_core 0.6.4",
- "rcgen 0.13.2",
+ "rcgen",
  "ring",
  "rustls 0.23.49",
  "sec1 0.7.3",
@@ -18285,24 +18250,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "x509-parser"
-version = "0.18.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
-dependencies = [
- "asn1-rs 0.7.2",
- "data-encoding",
- "der-parser 10.0.0",
- "lazy_static",
- "nom 7.1.3",
- "oid-registry 0.8.1",
- "ring",
- "rusticata-macros",
- "thiserror 2.0.24",
- "time",
-]
-
-[[package]]
 name = "xattr"
 version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18376,16 +18323,6 @@ version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
 dependencies = [
- "time",
-]
-
-[[package]]
-name = "yasna"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
-dependencies = [
- "bit-vec 0.9.1",
  "time",
 ]
 
