@@ -361,22 +361,32 @@ export function NetworkPage() {
               </tr>
             </thead>
             <tbody>
-              {ALLOWED_P2_RELAYS.map((relay) => (
-                <tr key={relay.id}>
-                  <td>
-                    <strong>{relay.label}</strong>
-                  </td>
-                  <td>
-                    <code>{relay.region}</code>
-                  </td>
-                  <td>
-                    <code>{relay.wssUrl}</code>
-                  </td>
-                  <td>
-                    <code>{relay.relayPeerId}</code>
+              {ALLOWED_P2_RELAYS.length === 0 ? (
+                <tr>
+                  <td colSpan={4}>
+                    Nenhum relay P2 configurado em <code>VITE_ARKHE_P2_RELAYS</code> (modo
+                    fail-closed: configure endpoints <code>wss://.../p2p/browser-handshake</code>{" "}
+                    com PeerID Ed25519 real).
                   </td>
                 </tr>
-              ))}
+              ) : (
+                ALLOWED_P2_RELAYS.map((relay) => (
+                  <tr key={relay.id}>
+                    <td>
+                      <strong>{relay.label}</strong>
+                    </td>
+                    <td>
+                      <code>{relay.region}</code>
+                    </td>
+                    <td>
+                      <code>{relay.wssUrl}</code>
+                    </td>
+                    <td>
+                      <code>{relay.relayPeerId}</code>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
