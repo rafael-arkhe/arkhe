@@ -201,8 +201,7 @@ struct TestPkiPaths {
     client_cert_pem: Vec<u8>,
     client_key_pem: Vec<u8>,
     server_spiffe: String,
-    ca_cert: rcgen::Certificate,
-    ca_key: KeyPair,
+    ca_issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 impl TestPkiPaths {
@@ -214,9 +213,7 @@ impl TestPkiPaths {
             SanType::URI(spiffe_uri.try_into().expect("uri")),
         ];
         let key = KeyPair::generate().expect("leaf key");
-        let cert = params
-            .signed_by(&key, &self.ca_cert, &self.ca_key)
-            .expect("sign leaf");
+        let cert = params.signed_by(&key, &self.ca_issuer).expect("sign leaf");
         (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
     }
 }
@@ -229,6 +226,8 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
         .push(DnType::CommonName, "Arkhe Daemon E2E Root CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+    let ca_pem = ca_cert.pem().into_bytes();
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
         let mut params = CertificateParams::default();
@@ -238,15 +237,12 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
             SanType::URI(spiffe_uri.try_into().expect("uri")),
         ];
         let key = KeyPair::generate().expect("leaf key");
-        let cert = params
-            .signed_by(&key, &ca_cert, &ca_key)
-            .expect("sign leaf");
+        let cert = params.signed_by(&key, &ca_issuer).expect("sign leaf");
         (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
     };
 
     let (server_cert_pem, server_key_pem) = sign_leaf("arkhe-evidence-tee", server_spiffe);
     let (client_cert_pem, client_key_pem) = sign_leaf("arkhe-agi-daemon", client_spiffe);
-    let ca_pem = ca_cert.pem().into_bytes();
 
     let ca_path = dir.join("ca.pem");
     let server_cert_path = dir.join("server.crt");
@@ -269,8 +265,7 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
         client_cert_pem,
         client_key_pem,
         server_spiffe: server_spiffe.to_string(),
-        ca_cert,
-        ca_key,
+        ca_issuer,
     }
 }
 

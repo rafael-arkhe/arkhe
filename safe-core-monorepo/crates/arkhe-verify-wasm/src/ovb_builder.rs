@@ -2,10 +2,13 @@
 //! simulação de adulteração em memória para pacotes `.ovb` v2.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Cursor, Write};
 
 use arkhe_verify_primitives::signature::Fips204Context;
+#[cfg(not(target_arch = "wasm32"))]
 use zip::write::SimpleFileOptions;
+#[cfg(not(target_arch = "wasm32"))]
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
@@ -26,7 +29,9 @@ use crate::pqc::{
     ML_DSA_CONTEXT,
 };
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(all(target_arch = "wasm32", not(test)))]
+use crate::ovb_zip::write_stored_zip;
+#[cfg(test)]
 pub(crate) use crate::ovb_zip::{crc32_ieee, write_stored_zip};
 pub use crate::ovb_zip::{ovb_blake3_hex, tamper_ovb_receipt_byte_inner};
 
@@ -498,40 +503,55 @@ where
         )));
     }
 
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut writer = ZipWriter::new(&mut cursor);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    #[cfg(target_arch = "wasm32")]
+    let archive = {
+        let mut all_entries = BTreeMap::new();
+        all_entries.insert("manifest.cbor".to_string(), manifest_cbor);
+        all_entries.insert("manifest.sig".to_string(), manifest_sig.to_vec());
+        for (path, content) in files_bytes {
+            all_entries.insert(path, content);
+        }
+        write_stored_zip(&all_entries)?
+    };
 
-        writer
-            .start_file("manifest.cbor", options)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-        writer
-            .write_all(&manifest_cbor)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let archive = {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-        writer
-            .start_file("manifest.sig", options)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-        writer
-            .write_all(&manifest_sig)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-
-        for (path, content) in &files_bytes {
             writer
-                .start_file(path, options)
+                .start_file("manifest.cbor", options)
                 .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
             writer
-                .write_all(content)
+                .write_all(&manifest_cbor)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+
+            writer
+                .start_file("manifest.sig", options)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            writer
+                .write_all(&manifest_sig)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+
+            for (path, content) in &files_bytes {
+                writer
+                    .start_file(path, options)
+                    .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+                writer
+                    .write_all(content)
+                    .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            }
+
+            writer
+                .finish()
                 .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
         }
+        cursor.into_inner()
+    };
 
-        writer
-            .finish()
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-    }
-
-    let archive = cursor.into_inner();
     if archive.len() > MAX_OVB_ARCHIVE_BYTES {
         return Err(VerifyError::InvalidOvb(format!(
             "final ZIP archive exceeds the {MAX_OVB_ARCHIVE_BYTES}-byte limit"
@@ -799,40 +819,55 @@ pub fn pack_ovb_bundle_inner(
         )));
     }
 
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut writer = ZipWriter::new(&mut cursor);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    #[cfg(target_arch = "wasm32")]
+    let archive = {
+        let mut all_entries = BTreeMap::new();
+        all_entries.insert("manifest.cbor".to_string(), manifest_cbor);
+        all_entries.insert("manifest.sig".to_string(), manifest_sig.to_vec());
+        for (path, content) in files_bytes {
+            all_entries.insert(path, content);
+        }
+        write_stored_zip(&all_entries)?
+    };
 
-        writer
-            .start_file("manifest.cbor", options)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-        writer
-            .write_all(&manifest_cbor)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let archive = {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-        writer
-            .start_file("manifest.sig", options)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-        writer
-            .write_all(&manifest_sig)
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-
-        for (path, content) in &files_bytes {
             writer
-                .start_file(path, options)
+                .start_file("manifest.cbor", options)
                 .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
             writer
-                .write_all(content)
+                .write_all(&manifest_cbor)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+
+            writer
+                .start_file("manifest.sig", options)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            writer
+                .write_all(&manifest_sig)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+
+            for (path, content) in &files_bytes {
+                writer
+                    .start_file(path, options)
+                    .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+                writer
+                    .write_all(content)
+                    .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            }
+
+            writer
+                .finish()
                 .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
         }
+        cursor.into_inner()
+    };
 
-        writer
-            .finish()
-            .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
-    }
-
-    let archive = cursor.into_inner();
     if archive.is_empty() || archive.len() > MAX_OVB_ARCHIVE_BYTES {
         return Err(VerifyError::InvalidOvb(format!(
             "final .ovb archive size ({} bytes) exceeds MAX_OVB_ARCHIVE_BYTES ({MAX_OVB_ARCHIVE_BYTES})",
