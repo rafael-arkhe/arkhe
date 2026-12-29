@@ -90,6 +90,7 @@ export const ARKHE_CAPABILITY_SURFACES = Object.freeze([
   "usf_telemetry",
   "governance_workbench",
   "experiment_lab",
+  "network_browser_node",
   "developer_portal",
   "docs",
 ]);
@@ -193,6 +194,15 @@ export function buildCapabilityRegistry({
       state: "AVAILABLE",
       reason:
         "Auditoria determinística fail-closed de protocolos ACAL multi-seed, traços ASM e linhagem Data Foundry com RFC 8785 JCS (execução GPU/treino UNAVAILABLE no deploy stateless).",
+    }),
+    Object.freeze({
+      id: "network-browser-node",
+      name: "Browser Node P6 (Rede P2P)",
+      route: "/network",
+      endpoint: null,
+      state: "AVAILABLE",
+      reason:
+        "Identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) operacional no navegador; limitações permanentes explícitas conforme P2P-AC07: NO_LOCAL_TOR_DAEMON, NO_LOCAL_WIREGUARD, NO_DIRECT_TCP_LISTENING.",
     }),
     Object.freeze({
       id: "chain-artifact-inspect",
@@ -309,6 +319,19 @@ export function buildCapabilityRegistry({
         "Auditoria determinística fail-closed via GET/POST /api/lab com digest RFC 8785 JCS; execução de treino/GPU declarada explicitamente como UNAVAILABLE neste deploy stateless.",
       route: "/lab",
       backendDependency: "/api/lab",
+    }),
+    network_browser_node: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) operacional em /network; limitações permanentes explícitas conforme P2P-AC07: NO_LOCAL_TOR_DAEMON, NO_LOCAL_WIREGUARD, NO_DIRECT_TCP_LISTENING.",
+      route: "/network",
+      backendDependency:
+        "nenhuma (WebCrypto Ed25519 não-extraível em IndexedDB; relays P2 opcionais via wss://relay-{1,2}.arkhe.computer)",
+      limitations: Object.freeze([
+        "NO_LOCAL_TOR_DAEMON",
+        "NO_LOCAL_WIREGUARD",
+        "NO_DIRECT_TCP_LISTENING",
+      ]),
     }),
     developer_portal: Object.freeze({
       status: "AVAILABLE",

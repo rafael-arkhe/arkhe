@@ -219,6 +219,19 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
             route: "/lab",
             backendDependency: "/api/lab",
           },
+          network_browser_node: {
+            status: "AVAILABLE",
+            justification:
+              "Identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) operacional em /network; limitações permanentes conforme P2P-AC07: NO_LOCAL_TOR_DAEMON, NO_LOCAL_WIREGUARD, NO_DIRECT_TCP_LISTENING.",
+            route: "/network",
+            backendDependency:
+              "nenhuma (WebCrypto Ed25519 não-extraível em IndexedDB; relays P2 opcionais via wss://relay-{1,2}.arkhe.computer)",
+            limitations: [
+              "NO_LOCAL_TOR_DAEMON",
+              "NO_LOCAL_WIREGUARD",
+              "NO_DIRECT_TCP_LISTENING",
+            ],
+          },
           developer_portal: {
             status: "DEGRADED",
             justification: "Runtime serverless indisponível em prévia estática.",

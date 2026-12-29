@@ -5866,3 +5866,89 @@ test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src s
   );
   assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
 });
+
+test("consumer-failing: I-01 ARKHE_CAPABILITIES_REGISTRY usa apenas estados de ARKHE_CAPABILITY_STATES e buildCapabilityRegistry inclui /network (P2P-AC07)", async () => {
+  const {
+    ARKHE_API_ENDPOINTS,
+    ARKHE_CAPABILITIES_REGISTRY,
+    ARKHE_CAPABILITY_STATES,
+    ARKHE_CAPABILITY_SURFACES,
+    buildCapabilityRegistry,
+  } = await import("../lib/ecosystem.js");
+
+  const canonicalStates = new Set(ARKHE_CAPABILITY_STATES);
+  assert.equal(canonicalStates.has("READ_ONLY"), false, "READ_ONLY não é um estado canônico de capacidade");
+
+  for (const entry of ARKHE_CAPABILITIES_REGISTRY) {
+    assert.equal(
+      canonicalStates.has(entry.status),
+      true,
+      `ARKHE_CAPABILITIES_REGISTRY['${entry.id}'] usa status não-canônico '${entry.status}' fora de ARKHE_CAPABILITY_STATES`,
+    );
+  }
+
+  for (const endpoint of ARKHE_API_ENDPOINTS) {
+    if (endpoint.dataBoundary !== undefined) {
+      assert.equal(
+        canonicalStates.has(endpoint.dataBoundary),
+        true,
+        `ARKHE_API_ENDPOINTS['${endpoint.path}'] usa dataBoundary não-canônico '${endpoint.dataBoundary}'`,
+      );
+    }
+  }
+
+  for (const id of ["devnet-receipt-verify", "devnet-readonly-rpc"]) {
+    const entry = ARKHE_CAPABILITIES_REGISTRY.find((item) => item.id === id);
+    assert.ok(entry, `Entrada '${id}' ausente em ARKHE_CAPABILITIES_REGISTRY`);
+    assert.equal(entry.status, "AVAILABLE");
+    assert.equal(entry.accessMode, "read_only");
+    assert.match(entry.summary, /somente leitura/i);
+  }
+
+  assert.equal(
+    ARKHE_CAPABILITY_SURFACES.includes("network_browser_node"),
+    true,
+    "ARKHE_CAPABILITY_SURFACES deve incluir 'network_browser_node'",
+  );
+
+  for (const probeState of [null, false, true]) {
+    const capabilities = buildCapabilityRegistry({ devnetRpcReachable: probeState });
+    const netSurface = capabilities.network_browser_node;
+    assert.ok(netSurface, "buildCapabilityRegistry() deve expor surface 'network_browser_node'");
+    assert.equal(netSurface.route, "/network");
+    assert.equal(netSurface.status, "AVAILABLE");
+    assert.equal(canonicalStates.has(netSurface.status), true);
+    assert.match(netSurface.justification, /Ed25519/);
+    assert.match(netSurface.justification, /P2P-AC07/);
+    for (const code of [
+      "NO_LOCAL_TOR_DAEMON",
+      "NO_LOCAL_WIREGUARD",
+      "NO_DIRECT_TCP_LISTENING",
+    ]) {
+      assert.ok(
+        Array.isArray(netSurface.limitations) && netSurface.limitations.includes(code),
+        `network_browser_node.limitations deve declarar explicitamente ${code}`,
+      );
+      assert.ok(
+        netSurface.justification.includes(code),
+        `network_browser_node.justification deve citar ${code}`,
+      );
+    }
+
+    const netRegistryEntry = capabilities.registry.find((entry) => entry.route === "/network");
+    assert.ok(
+      netRegistryEntry,
+      "buildCapabilityRegistry().registry deve conter entrada para a rota /network",
+    );
+    assert.equal(netRegistryEntry.state, "AVAILABLE");
+    assert.equal(canonicalStates.has(netRegistryEntry.state), true);
+
+    for (const entry of capabilities.registry) {
+      assert.equal(
+        canonicalStates.has(entry.state),
+        true,
+        `capabilities.registry['${entry.id}'] usa state não-canônico '${entry.state}'`,
+      );
+    }
+  }
+});
