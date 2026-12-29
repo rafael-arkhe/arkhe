@@ -1,32 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ArkheUsfResponse,
-  EpistemicTauLabelPtBr,
   UsfAcGateId,
   UsfEvidenceVerdict,
 } from "../../lib/contracts";
-import { USF_P7_SNAPSHOT } from "../data/snapshot";
+import {
+  degradeUsfSnapshotToHold,
+  isUsfResponse,
+  mapUsfStatusToCanonicalTauPtBr,
+  parseUsfUrlFilters,
+  buildUsfUrlSearch,
+  USF_DEGRADED_FALLBACK,
+} from "../data/snapshot";
 import { DigestCopyButton } from "./DigestCopyButton";
-
-function mapUsfStatusToCanonicalTauPtBr(status: string): EpistemicTauLabelPtBr {
-  switch (status.trim().toUpperCase()) {
-    case "VERIFIED":
-      return "CONFIRMADO";
-    case "IMPLEMENTED":
-      return "DERIVADO";
-    case "DECLARED":
-      return "REPORTADO";
-    case "FAIL_CLOSED_MISSING":
-    case "MISSING":
-    case "":
-      return "NÃO ENCONTRADO";
-    case "FAIL_CLOSED_EXPIRED":
-    case "FAIL_CLOSED_INVALID":
-    case "HOLD":
-    default:
-      return "HIPÓTESE";
-  }
-}
 
 const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label: string }> = [
   { value: "ALL", label: "Todos" },
@@ -38,13 +24,6 @@ const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label:
   { value: "INVALID", label: "INVALID" },
 ];
 
-const VALID_GATE_IDS = new Set<string>(
-  USF_P7_SNAPSHOT.telemetry.ac_gates.map((gate) => gate.ac_id),
-);
-const VALID_VERDICTS = new Set<string>(
-  VERDICT_FILTERS.filter((item) => item.value !== "ALL").map((item) => item.value),
-);
-
 function readUrlFilters(): {
   gate: "ALL" | UsfAcGateId;
   verdict: "ALL" | UsfEvidenceVerdict;
@@ -52,55 +31,23 @@ function readUrlFilters(): {
   if (typeof window === "undefined") {
     return { gate: "ALL", verdict: "ALL" };
   }
-  const params = new URLSearchParams(window.location.search);
-  const rawGate = params.get("gate")?.trim().toUpperCase() ?? "";
-  const rawStatus = params.get("status")?.trim().toUpperCase() ?? "";
-
-  return {
-    gate: VALID_GATE_IDS.has(rawGate) ? (rawGate as UsfAcGateId) : "ALL",
-    verdict: VALID_VERDICTS.has(rawStatus) ? (rawStatus as UsfEvidenceVerdict) : "ALL",
-  };
+  const parsed = parseUsfUrlFilters(window.location.search);
+  return { gate: parsed.gate, verdict: parsed.status };
 }
 
 function syncUrlFilters(gate: "ALL" | UsfAcGateId, verdict: "ALL" | UsfEvidenceVerdict): void {
   if (typeof window === "undefined") {
     return;
   }
-  const params = new URLSearchParams(window.location.search);
-  if (gate === "ALL") {
-    params.delete("gate");
-  } else {
-    params.set("gate", gate);
-  }
-  if (verdict === "ALL") {
-    params.delete("status");
-  } else {
-    params.set("status", verdict);
-  }
-
-  const nextQuery = params.toString();
-  const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+  const nextQuery = buildUsfUrlSearch(window.location.search, {
+    gate,
+    status: verdict,
+  });
+  const nextUrl = `${window.location.pathname}${nextQuery}${window.location.hash}`;
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (nextUrl !== currentUrl) {
     window.history.replaceState(window.history.state, "", nextUrl);
   }
-}
-
-export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
-  return {
-    ...snapshot,
-    epistemicTauLabelPtBr: "HIPÓTESE",
-    canonicalTauPtBr: "HIPÓTESE",
-    summary: {
-      ...snapshot.summary,
-      passed_ac_gates: 0,
-      verified_labs: 0,
-    },
-    telemetry: {
-      ...snapshot.telemetry,
-      status: "HOLD",
-    },
-  };
 }
 
 export type UsfConnectivityReasonCode = "CONEXAO_OFFLINE_DADOS_EM_CACHE" | null;
@@ -153,8 +100,7 @@ export function resolveUsfConnectivityState(
 
   return {
     payload: currentPayload,
-    dataSource:
-      currentPayload.telemetry.status === "VERIFIED" ? "live" : "degraded-hold",
+    dataSource: currentPayload.telemetry.status === "VERIFIED" ? "live" : "degraded-hold",
     reasonCode: null,
     alertMessage: null,
     shouldRevalidate: true,
@@ -164,7 +110,7 @@ export function resolveUsfConnectivityState(
 export function UsfPanel() {
   const initialFilters = readUrlFilters();
   const [payload, setPayload] = useState<ArkheUsfResponse>(() =>
-    degradeUsfSnapshotToHold(USF_P7_SNAPSHOT),
+    degradeUsfSnapshotToHold(USF_DEGRADED_FALLBACK),
   );
   const [dataSource, setDataSource] = useState<"loading" | "live" | "degraded-hold">("loading");
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -214,17 +160,14 @@ export function UsfPanel() {
       if (!response.ok || !contentType.includes("application/json")) {
         throw new Error(`HTTP ${response.status} (${contentType || "sem content-type"})`);
       }
-      const json = (await response.json()) as ArkheUsfResponse;
-      if (
-        json?.schema !== "arkhe.usf.v1" ||
-        json?.telemetry?.schema_version !== "usf.telemetry.ac-matrix.v1"
-      ) {
+      const json: unknown = await response.json();
+      if (!isUsfResponse(json)) {
         throw new Error("Schema de resposta inválido para /api/usf.");
       }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
         payloadRef.current = json;
         setPayload(json);
-        setDataSource("live");
+        setDataSource(json.telemetry.status === "VERIFIED" ? "live" : "degraded-hold");
         setFetchError(null);
       }
     } catch (error) {
@@ -244,12 +187,12 @@ export function UsfPanel() {
           error instanceof Error && error.message
             ? error.message
             : "falha de rede ou endpoint indisponível";
-        const degraded = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
+        const degraded = degradeUsfSnapshotToHold(USF_DEGRADED_FALLBACK);
         payloadRef.current = degraded;
         setPayload(degraded);
         setDataSource("degraded-hold");
         setFetchError(
-          `GET /api/usf indisponível (${reason}). Estado degradado fail-closed de VERIFIED para HOLD.`,
+          `GET /api/usf indisponível (${reason}). Estado degradado fail-closed para HOLD.`,
         );
       }
     } finally {
@@ -368,12 +311,14 @@ export function UsfPanel() {
           <span>spec: {payload.specId}</span>
           <span>fases: {payload.phases}</span>
           <span>schema: {payload.telemetry.schema_version}</span>
+          <span>modo: {payload.dataMode}</span>
+          <span>fronteira: {payload.dataBoundary}</span>
           <span>
             origem:{" "}
             {dataSource === "live"
-              ? "GET /api/usf (ao vivo)"
+              ? "GET /api/usf (telemetria ao vivo)"
               : dataSource === "degraded-hold"
-                ? "degradado fail-closed (HOLD)"
+                ? `GET /api/usf (${payload.telemetry.status} · ${payload.dataMode})`
                 : "consultando GET /api/usf…"}
           </span>
         </div>
@@ -394,6 +339,7 @@ export function UsfPanel() {
           </button>
         </div>
       )}
+
       <section className="section" aria-labelledby="usf-summary-heading">
         <div className="section-header">
           <h2 id="usf-summary-heading">Resumo Verificável USF P7 (Fases F0–F12)</h2>
@@ -559,10 +505,14 @@ export function UsfPanel() {
                         <code>{gate.test_symbol}</code>
                       </div>
                       <div className="meta-row">
-                        <DigestCopyButton
-                          value={gate.evidence_digest}
-                          label={`digest de evidência ${gate.ac_id}`}
-                        />
+                        {gate.evidence_digest ? (
+                          <DigestCopyButton
+                            value={gate.evidence_digest}
+                            label={`digest de evidência ${gate.ac_id}`}
+                          />
+                        ) : (
+                          <span>Sem digest externo ({payload.dataMode})</span>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -642,10 +592,14 @@ export function UsfPanel() {
                     <td>
                       <div>{lab.summary_pt_br}</div>
                       <div className="meta-row">
-                        <DigestCopyButton
-                          value={lab.probe_digest}
-                          label={`digest de sonda ${lab.lab_id}`}
-                        />
+                        {lab.probe_digest ? (
+                          <DigestCopyButton
+                            value={lab.probe_digest}
+                            label={`digest de sonda ${lab.lab_id}`}
+                          />
+                        ) : (
+                          <span>Sem digest externo ({payload.dataMode})</span>
+                        )}
                       </div>
                     </td>
                   </tr>
