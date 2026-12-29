@@ -55,7 +55,6 @@ updates:
       - "/deploy/federation"
       - "/arkhe-monorepo/bloco_517/tesouror"
       - "/arkhe-monorepo/litho-verifier"
-      - "/arkhe-monorepo/manifold-8/dashboard"
       - "/arkhe-monorepo/manifold-8/event-processor"
       - "/arkhe-monorepo/manifold-8/simulators"
     schedule:
