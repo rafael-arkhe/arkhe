@@ -165,14 +165,33 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     "form-action 'none'",
     "require-trusted-types-for 'script'",
     "trusted-types 'none'",
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
+  assert.ok(
+    !csp.includes("allow-duplicates"),
+    "Content-Security-Policy não deve declarar allow-duplicates",
+  );
+  const trustedTypesDirective = csp
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("trusted-types "));
+  assert.ok(
+    trustedTypesDirective && !/\bdefault\b/i.test(trustedTypesDirective),
+    "Content-Security-Policy não deve declarar política Trusted Types 'default'",
+  );
   assert.equal(
     headerMap["Content-Security-Policy-Report-Only"],
     undefined,
     "Content-Security-Policy-Report-Only deve ser removido após promoção de Trusted Types para Enforce",
+  );
+  assert.equal(
+    headerMap["Reporting-Endpoints"],
+    'csp-endpoint="/api/csp-report"',
+    'vercel.json deve declarar Reporting-Endpoints apontando para "/api/csp-report"',
   );
 
   assert.equal(headerMap["X-Content-Type-Options"], "nosniff");
@@ -2061,4 +2080,276 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   );
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+});
+
+test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {
+  const { default: handler } = await import("../api/csp-report.js");
+  const { classifyCspViolation } = await import("../lib/backend.js");
+
+  // Classificação determinística unitária
+  assert.equal(
+    classifyCspViolation({
+      documentUri: "https://arkhe.computer/usf",
+      blockedUri: "trusted-types-sink",
+      sourceFile: "https://arkhe.computer/assets/index.js",
+    }),
+    "first_party_legitimate",
+  );
+  assert.equal(
+    classifyCspViolation({
+      documentUri: "http://localhost:4173/usf",
+      blockedUri: "trusted-types-sink",
+      sourceFile: "",
+    }),
+    "first_party_legitimate",
+  );
+  for (const extScheme of ["chrome-extension:", "moz-extension:", "safari-extension:"]) {
+    assert.equal(
+      classifyCspViolation({
+        documentUri: "https://arkhe.computer/",
+        blockedUri: "trusted-types-sink",
+        sourceFile: `${extScheme}//ext-id-123/content.js`,
+      }),
+      "extension_noise",
+    );
+  }
+
+  // Captura de logs estruturados JSON
+  const loggedLines = [];
+  const originalInfo = console.info;
+  console.info = (...args) => {
+    loggedLines.push(args.map(String).join(" "));
+  };
+
+  try {
+    // 1. Legado application/csp-report (first-party legítimo + redação LGPD)
+    const legacyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/csp-report; charset=utf-8",
+          origin: "https://arkhe.computer",
+        },
+        body: {
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/usf?session=secret-123&email=a@b.com#frag",
+            "violated-directive": "require-trusted-types-for",
+            "effective-directive": "require-trusted-types-for",
+            "blocked-uri": "trusted-types-sink",
+            "source-file": "https://arkhe.computer/assets/app.js?token=abc999#line1",
+            "script-sample":
+              "Element innerHTML|<script>alert('0123456789abcdefghijklmnopqrstuvwxyz')</script>",
+            disposition: "report",
+            "line-number": 42,
+            "column-number": 7,
+          },
+        },
+      }),
+      legacyRes,
+    );
+    const legacyOut = legacyRes._dump();
+    assert.equal(legacyOut.statusCode, 204);
+    assert.equal(legacyOut.bodyText, "");
+    assert.equal(legacyOut.headers["cache-control"], "no-store");
+    assertSecurityHeaders(legacyOut.headers);
+
+    assert.equal(loggedLines.length, 1);
+    const legacyRecord = JSON.parse(loggedLines[0]);
+    assert.equal(legacyRecord.schema, "arkhe.csp-report.v1");
+    assert.equal(legacyRecord.format, "csp-report-legacy");
+    assert.equal(legacyRecord.classification, "first_party_legitimate");
+    assert.equal(legacyRecord.isNoise, false);
+    assert.equal(legacyRecord.documentUri, "https://arkhe.computer/usf");
+    assert.equal(legacyRecord.sourceFile, "https://arkhe.computer/assets/app.js");
+    assert.ok(!legacyRecord.documentUri.includes("secret-123"));
+    assert.ok(!legacyRecord.documentUri.includes("#frag"));
+    assert.ok(!legacyRecord.sourceFile.includes("token=abc999"));
+    assert.ok(legacyRecord.scriptSample.length <= 40);
+
+    // 2. Reporting API v1 array (application/reports+json) com ruído de extensão + first-party
+    const reportingRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/reports+json",
+          origin: "https://arkhe.computer",
+        },
+        body: [
+          {
+            type: "csp-violation",
+            age: 10,
+            url: "https://arkhe.computer/?utm_source=test#top",
+            body: {
+              documentURL: "https://arkhe.computer/chain?api_key=leakme#hash",
+              effectiveDirective: "trusted-types",
+              violatedDirective: "trusted-types",
+              blockedURL: "trusted-types-policy",
+              sourceFile: "chrome-extension://abcdef123456/inject.js?secret=xyz#s",
+              sample: "default|policy-name-exceeding-forty-characters-total-length-12345",
+              disposition: "report",
+              lineNumber: 9,
+              columnNumber: 2,
+            },
+          },
+          {
+            type: "csp-violation",
+            age: 12,
+            url: "https://arkhe.computer/verify",
+            body: {
+              documentURL: "https://arkhe.computer/verify?token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.sig12345678",
+              effectiveDirective: "require-trusted-types-for",
+              violatedDirective: "require-trusted-types-for",
+              blockedURL: "trusted-types-sink",
+              sourceFile: "moz-extension://99887766/hook.js?k=v",
+              sample: "eval",
+              disposition: "report",
+            },
+          },
+        ],
+      }),
+      reportingRes,
+    );
+    const reportingOut = reportingRes._dump();
+    assert.equal(reportingOut.statusCode, 204);
+    assert.equal(reportingOut.headers["cache-control"], "no-store");
+    assertSecurityHeaders(reportingOut.headers);
+
+    assert.equal(loggedLines.length, 3);
+    const extRecord1 = JSON.parse(loggedLines[1]);
+    assert.equal(extRecord1.format, "reporting-api-v1");
+    assert.equal(extRecord1.classification, "extension_noise");
+    assert.equal(extRecord1.isNoise, true);
+    assert.equal(extRecord1.documentUri, "https://arkhe.computer/chain");
+    assert.equal(extRecord1.sourceFile, "chrome-extension://abcdef123456/inject.js");
+    assert.ok(!extRecord1.sourceFile.includes("secret=xyz"));
+    assert.ok(extRecord1.scriptSample.length <= 40);
+
+    const extRecord2 = JSON.parse(loggedLines[2]);
+    assert.equal(extRecord2.classification, "extension_noise");
+    assert.equal(extRecord2.documentUri, "https://arkhe.computer/verify");
+    assert.ok(!extRecord2.documentUri.includes("eyJhbGci"));
+    assert.equal(extRecord2.sourceFile, "moz-extension://99887766/hook.js");
+
+    // 3. application/json também aceito
+    const appJsonRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: {
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/token=inlineSecret/path",
+            "effective-directive": "trusted-types",
+            "blocked-uri": "trusted-types-policy",
+            "source-file": "safari-extension://com.example.ext/script.js?q=1",
+          },
+        },
+      }),
+      appJsonRes,
+    );
+    assert.equal(appJsonRes._dump().statusCode, 204);
+    const appJsonRecord = JSON.parse(loggedLines[3]);
+    assert.equal(appJsonRecord.classification, "extension_noise");
+    assert.ok(!appJsonRecord.documentUri.includes("inlineSecret"));
+  } finally {
+    console.info = originalInfo;
+  }
+
+  // 4. Método não permitido -> 405
+  const getRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+    }),
+    getRes,
+  );
+  assert.equal(getRes._dump().statusCode, 405);
+  assert.equal(getRes._dump().headers.allow, "POST");
+  assertSecurityHeaders(getRes._dump().headers);
+
+  // 5. Content-Type inválido ou ausente -> 415
+  for (const badContentType of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+    const badCtRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: badContentType ? { "content-type": badContentType } : {},
+        body: { "csp-report": { "document-uri": "https://arkhe.computer/" } },
+      }),
+      badCtRes,
+    );
+    assert.equal(
+      badCtRes._dump().statusCode,
+      415,
+      `Content-Type "${badContentType}" deve retornar 415`,
+    );
+    assertSecurityHeaders(badCtRes._dump().headers);
+  }
+
+  // 6. Payload > 16384 bytes -> 413
+  const oversizeRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+      body: JSON.stringify({
+        "csp-report": {
+          "document-uri": "https://arkhe.computer/",
+          "script-sample": "x".repeat(17000),
+        },
+      }),
+    }),
+    oversizeRes,
+  );
+  assert.equal(oversizeRes._dump().statusCode, 413);
+  assertSecurityHeaders(oversizeRes._dump().headers);
+
+  // 7. JSON malformado / estrutura inválida / chave duplicada -> 400
+  for (const badBody of ["{bad-json", "[]", "{}", '{"csp-report":{"document-uri":"a","document-uri":"b"}}']) {
+    const badBodyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: { "content-type": "application/csp-report" },
+        body: badBody,
+      }),
+      badBodyRes,
+    );
+    assert.equal(badBodyRes._dump().statusCode, 400);
+    assertSecurityHeaders(badBodyRes._dump().headers);
+  }
+
+  // 8. Origem cruzada -> 403
+  const crossOriginRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: {
+        "content-type": "application/csp-report",
+        origin: "https://evil.example",
+      },
+      body: {
+        "csp-report": {
+          "document-uri": "https://arkhe.computer/",
+          "effective-directive": "require-trusted-types-for",
+        },
+      },
+    }),
+    crossOriginRes,
+  );
+  assert.equal(crossOriginRes._dump().statusCode, 403);
+  assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
 });
