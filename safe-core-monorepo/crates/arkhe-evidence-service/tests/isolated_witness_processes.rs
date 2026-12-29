@@ -47,7 +47,7 @@ fn generate_pki(dir: &Path, server_spiffe: &str) -> (PathBuf, PathBuf, PathBuf, 
         .push(DnType::CommonName, "Arkhe Isolated Custody Test CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
-    let ca_issuer = rcgen::Issuer::from_params(&ca_params, &ca_key);
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let mut params = CertificateParams::default();
     params

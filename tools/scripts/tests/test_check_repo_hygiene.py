@@ -391,6 +391,91 @@ class TestCheckRepoHygiene(unittest.TestCase):
                 f"FAIL_CLOSED: prototype dashboard / empty Grafana artifact must remain deleted: {rel}",
             )
 
+    def test_hygiene_blocks_unpinned_yfinance_backtests(self) -> None:
+        bad_cases = [
+            (
+                "yf_download_alias",
+                "arkhe-monorepo/exp_backtest.py",
+                "import yfinance as yf\ndata = yf.download(['AAPL'], period='1y')\n",
+                "unpinned yfinance.download",
+            ),
+            (
+                "from_yfinance_download",
+                "arkhe-monorepo/exp_from_yf.py",
+                "from yfinance import download as dl\ndata = dl(['MSFT'])\n",
+                "unpinned yfinance.download",
+            ),
+            (
+                "cwd_relative_spec_positional",
+                "arkhe-monorepo/exp_cwd_loader.py",
+                "import importlib.util\n"
+                'spec = importlib.util.spec_from_file_location("strat", "legacy_strategy.py")\n',
+                "CWD-relative spec_from_file_location",
+            ),
+            (
+                "cwd_relative_spec_keyword",
+                "arkhe-monorepo/exp_cwd_kw.py",
+                "from importlib.util import spec_from_file_location\n"
+                'spec = spec_from_file_location("strat", location="legacy_strategy.py")\n',
+                "CWD-relative spec_from_file_location",
+            ),
+        ]
+        for case_name, rel, source, expected_substr in bad_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(source, encoding="utf-8")
+                _git_add(root, rel)
+
+                violations = hygiene.find_unpinned_backtest_scripts(root, [rel])
+                self.assertTrue(
+                    any(v[0] == rel and expected_substr in v[2] for v in violations),
+                    f"expected {expected_substr!r} violation for {case_name}, got {violations}",
+                )
+                self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+                allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+                allowlist.parent.mkdir(parents=True, exist_ok=True)
+                allowlist.write_text(f"unpinned-backtest:{rel}\n", encoding="utf-8")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            safe_root_rel = "arkhe-monorepo/safe_runner.py"
+            safe_root = root / safe_root_rel
+            safe_root.parent.mkdir(parents=True, exist_ok=True)
+            safe_root.write_text(
+                "import importlib.util\n"
+                "from pathlib import Path\n"
+                'SPEC = importlib.util.spec_from_file_location("m", Path(__file__).with_name("m.py"))\n',
+                encoding="utf-8",
+            )
+            nested_rel = "arkhe-monorepo/packages/research/snapshot_fetch.py"
+            nested = root / nested_rel
+            nested.parent.mkdir(parents=True, exist_ok=True)
+            nested.write_text(
+                "import yfinance as yf\ndef fetch():\n    return yf.download(['AAPL'])\n",
+                encoding="utf-8",
+            )
+            _git_add(root, safe_root_rel, nested_rel)
+            self.assertEqual(
+                hygiene.find_unpinned_backtest_scripts(root, [safe_root_rel, nested_rel]),
+                [],
+            )
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+        tracked = hygiene.list_tracked_files(hygiene.ROOT)
+        _, _, _, _, unpinned_allow = hygiene.load_allowlist(
+            hygiene.ROOT / hygiene.DEFAULT_ALLOWLIST_FILE
+        )
+        self.assertEqual(
+            hygiene.find_unpinned_backtest_scripts(hygiene.ROOT, tracked, unpinned_allow),
+            [],
+        )
+
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
 

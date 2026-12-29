@@ -27,9 +27,9 @@
 #![forbid(unsafe_code)]
 
 use arkhe_identity::Gdid;
+use k256::elliptic_curve::Generate;
 use k256::schnorr::signature::{Signer, Verifier};
 use k256::schnorr::{Signature, SigningKey, VerifyingKey};
-use rand::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -69,13 +69,8 @@ pub struct NostrIdentity {
 impl NostrIdentity {
     /// Generates a fresh Nostr identity keypair.
     pub fn generate() -> Self {
-        let mut rng = rand::thread_rng();
-        let mut secret = [0u8; 32];
-        loop {
-            rng.fill_bytes(&mut secret);
-            if let Ok(signing_key) = SigningKey::from_bytes(&secret.into()) {
-                return Self { signing_key };
-            }
+        Self {
+            signing_key: SigningKey::generate(),
         }
     }
 
@@ -216,10 +211,7 @@ pub fn verify_root_event(event: &NostrEvent) -> Result<(), NostrAnchorError> {
 
     let pubkey_bytes = hex::decode(&event.pubkey)
         .map_err(|e| NostrAnchorError::InvalidPublicKey(e.to_string()))?;
-    let pubkey_array: [u8; 32] = pubkey_bytes.try_into().map_err(|_| {
-        NostrAnchorError::InvalidPublicKey("expected 32-byte x-only secp256k1 key".to_string())
-    })?;
-    let verifying_key = VerifyingKey::from_bytes(&pubkey_array.into()).map_err(|_| {
+    let verifying_key = VerifyingKey::from_slice(&pubkey_bytes).map_err(|_| {
         NostrAnchorError::InvalidPublicKey("not a valid x-only secp256k1 point".to_string())
     })?;
     let signature = Signature::try_from(event.sig.as_slice())

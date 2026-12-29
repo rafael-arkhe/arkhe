@@ -6,6 +6,7 @@ import {
   SyntheticMetricForbiddenError,
   assertAllowedRelayUrl,
   assertHonestConnectivitySnapshot,
+  encodeEd25519PeerId,
 } from "../src/lib/p2p-contract";
 
 interface CspViolationRecord {
@@ -97,7 +98,7 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
     }
 
     // 2. Verifica título e identidade DID:key Ed25519 gerada via WebCrypto + IndexedDB
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Network & Connectivity");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rede e Conectividade");
     const didLocator = page.getByTestId("browser-node-did");
     await didLocator.waitFor({ state: "visible" });
     const initialDid = (await didLocator.textContent())?.trim() ?? "";
@@ -270,8 +271,8 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
         mode: "browser-node",
         connectionState: "connected",
         activeTransport: "circuit-relay-v2",
-        relayPeerId: "12D3KooWArkheRelayDomainBP2Primary000000000000000001",
-        relayEndpoint: "wss://relay-1.arkhe.computer/p2p/v2",
+        relayPeerId: encodeEd25519PeerId(new Uint8Array(32).fill(7)),
+        relayEndpoint: "wss://relay-1.arkhe.computer/p2p/browser-handshake",
         verifiedPeers: 3,
         verifiedPeerIds: ["peer-1"],
         fallbackReason: null,

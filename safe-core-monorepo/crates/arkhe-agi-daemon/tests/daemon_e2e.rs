@@ -226,6 +226,7 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
         .push(DnType::CommonName, "Arkhe Daemon E2E Root CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+    let ca_pem = ca_cert.pem().into_bytes();
     let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
@@ -242,7 +243,6 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
 
     let (server_cert_pem, server_key_pem) = sign_leaf("arkhe-evidence-tee", server_spiffe);
     let (client_cert_pem, client_key_pem) = sign_leaf("arkhe-agi-daemon", client_spiffe);
-    let ca_pem = ca_cert.pem().into_bytes();
 
     let ca_path = dir.join("ca.pem");
     let server_cert_path = dir.join("server.crt");

@@ -93,11 +93,9 @@ impl TestPki {
             .push(DnType::CommonName, "Arkhe Test SPIRE Root CA");
         let ca_key = KeyPair::generate().expect("ca key");
         let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_pem = ca_cert.pem().into_bytes();
         let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
-        Self {
-            ca_pem: ca_cert.pem().into_bytes(),
-            ca_issuer,
-        }
+        Self { ca_pem, ca_issuer }
     }
 
     fn issue_svid(&self, cn: &str, spiffe_uri: &str) -> (Vec<u8>, Vec<u8>) {
