@@ -32,6 +32,7 @@ export type ArkheCapabilitySurfaceId =
   | "creator_solana_devnet"
   | "chain_workbench"
   | "usf_telemetry"
+  | "experiment_lab"
   | "developer_portal"
   | "docs";
 
@@ -540,4 +541,74 @@ export interface CspReportRecord {
   scriptSample: string;
   lineNumber: number | null;
   columnNumber: number | null;
+}
+
+export type LabArtifactKind = "ablation_protocol" | "asm_trace" | "foundry_lineage";
+
+export type LabAuditVerdict = "VALIDATED_CONTRACT" | "HOLD" | "REJECT";
+
+export interface LabAuditError {
+  field: string;
+  code: string;
+  severity: "HOLD" | "REJECT";
+  message: string;
+}
+
+export interface LabAuditRequest {
+  kind: LabArtifactKind;
+  payload: Record<string, unknown>;
+}
+
+export interface LabAuditResult {
+  schema: "arkhe.lab.audit.v1";
+  kind: LabArtifactKind;
+  valid: boolean;
+  verdict: LabAuditVerdict;
+  checkedAt: string;
+  jcsSha256: string;
+  errors: LabAuditError[];
+  summary: {
+    fieldCount: number;
+    errorCount: number;
+    rulesEvaluated: string[];
+  };
+}
+
+export interface LabAnchoredSource {
+  id: string;
+  module: string;
+  path: string;
+  repository: "rafael-arkhe/arkhe";
+  role: string;
+}
+
+export interface LabRuntimeCapability {
+  id: string;
+  label: string;
+  status: "AVAILABLE" | "UNAVAILABLE";
+  justification: string;
+}
+
+export interface LabCatalogPayload {
+  schema: "arkhe.lab.catalog.v1";
+  checkedAt: string;
+  service: "arkhe.computer";
+  statelessDeployment: true;
+  anchoredSources: LabAnchoredSource[];
+  capabilities: {
+    deterministicAudit: LabRuntimeCapability;
+    gpuTrainingExecution: LabRuntimeCapability;
+  };
+  artifactKinds: {
+    kind: LabArtifactKind;
+    label: string;
+    requiredFields: string[];
+    failClosedRules: string[];
+  }[];
+  failClosedPolicy: {
+    maxBytes: number;
+    canonicalization: "RFC 8785 JCS";
+    digestAlgorithm: "SHA-256";
+    statelessNoDbNoGpu: true;
+  };
 }
