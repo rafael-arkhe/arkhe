@@ -521,16 +521,38 @@ test("GET /api/status returns platform capabilities, 5 repositories, and gracefu
   assert.equal(out.json.arkheChain.devnetRpc.mode, "offline_fallback");
 });
 
+const VALID_CHAIN_INSPECT_FIXTURES = {
+  genesis: { id: "sample-genesis", chainId: "arkhe-devnet-1", epoch: 0 },
+  anchor: { id: "sample-anchor", epoch: 1, network: "devnet" },
+  bundle: { id: "sample-bundle", items: [{ tx: "0x01", seq: 1 }] },
+  status: { id: "sample-status", state: "healthy", epoch: 1 },
+  packet: {
+    id: "sample-packet",
+    sequence: 1,
+    source: "arkhe-chain",
+    destination: "rbb-arkhe",
+  },
+  lease: {
+    id: "sample-lease",
+    holder: "validator-01",
+    expiresAt: "2026-12-31T00:00:00.000Z",
+  },
+};
+
 test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on invalid input/method/size", async () => {
   const { default: handler } = await import("../api/chain-inspect.js");
+  const { INSPECTABLE_ARTIFACT_SCHEMAS, canonicalizeRfc8785Jcs } = await import(
+    "../lib/ecosystem.js"
+  );
 
   for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+    const payload = VALID_CHAIN_INSPECT_FIXTURES[kind];
     const res = createMockRes();
     await handler(
       createMockReq({
         method: "POST",
         url: "/api/chain-inspect",
-        body: { kind, payload: { id: `sample-${kind}`, epoch: 1 } },
+        body: { kind, payload },
       }),
       res,
     );
@@ -540,7 +562,203 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     assert.equal(out.json.kind, kind);
     assert.equal(out.json.valid, true);
     assert.match(out.json.summary.digestSha256, /^[0-9a-f]{64}$/);
+    assert.deepEqual(
+      out.json.summary.requiredKeysPresent,
+      [...INSPECTABLE_ARTIFACT_SCHEMAS[kind].required],
+    );
+    const expectedDigest = crypto
+      .createHash("sha256")
+      .update(`${kind}:${canonicalizeRfc8785Jcs(payload)}`)
+      .digest("hex");
+    assert.equal(out.json.summary.digestSha256, expectedDigest);
   }
+
+  // Empty payload {} must fail closed for every kind -> 400 INCOMPLETE_ARTIFACT_PAYLOAD
+  for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+    const emptyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: { kind, payload: {} },
+      }),
+      emptyRes,
+    );
+    const out = emptyRes._dump();
+    assert.equal(out.statusCode, 400, `kind=${kind} must reject empty payload {}`);
+    assert.equal(out.json.error.code, "INCOMPLETE_ARTIFACT_PAYLOAD");
+    for (const reqField of INSPECTABLE_ARTIFACT_SCHEMAS[kind].required) {
+      assert.ok(
+        out.json.error.message.includes(reqField),
+        `kind=${kind} error message must mention missing required field '${reqField}'`,
+      );
+    }
+  }
+
+  // Missing individual required field per kind -> 400 INCOMPLETE_ARTIFACT_PAYLOAD
+  for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+    const basePayload = VALID_CHAIN_INSPECT_FIXTURES[kind];
+    for (const missingField of INSPECTABLE_ARTIFACT_SCHEMAS[kind].required) {
+      const incompletePayload = { ...basePayload };
+      delete incompletePayload[missingField];
+      const res = createMockRes();
+      await handler(
+        createMockReq({
+          method: "POST",
+          url: "/api/chain-inspect",
+          body: { kind, payload: incompletePayload },
+        }),
+        res,
+      );
+      const out = res._dump();
+      assert.equal(
+        out.statusCode,
+        400,
+        `kind=${kind} missing '${missingField}' must fail closed with 400`,
+      );
+      assert.equal(out.json.error.code, "INCOMPLETE_ARTIFACT_PAYLOAD");
+      assert.ok(out.json.error.message.includes(missingField));
+    }
+  }
+
+  // Invalid field types/values -> 400 INVALID_ARTIFACT_PAYLOAD
+  const invalidTypeCases = [
+    { kind: "genesis", payload: { id: "   ", chainId: "arkhe-1", epoch: 0 } },
+    { kind: "anchor", payload: { id: "a1", epoch: -1, network: "devnet" } },
+    { kind: "anchor", payload: { id: "a1", epoch: 1.5, network: "devnet" } },
+    { kind: "bundle", payload: { id: "b1", items: [] } },
+    { kind: "status", payload: { id: "s1", state: "", epoch: 1 } },
+    {
+      kind: "packet",
+      payload: { id: "p1", sequence: "1", source: "a", destination: "b" },
+    },
+    { kind: "lease", payload: { id: "l1", holder: "h1", expiresAt: null } },
+  ];
+  for (const invalidCase of invalidTypeCases) {
+    const res = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: invalidCase,
+      }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(out.statusCode, 400, `kind=${invalidCase.kind} must reject invalid field type`);
+    assert.equal(out.json.error.code, "INVALID_ARTIFACT_PAYLOAD");
+  }
+
+  // Digest MUST be sensitive to nested properties (RFC 8785 JCS full canonicalization)
+  const nestedResA = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          id: "anchor-nested",
+          epoch: 48,
+          network: "devnet",
+          metadata: { signer: "alice", proof: { leaf: "hash-a" } },
+        },
+      },
+    }),
+    nestedResA,
+  );
+  const nestedResB = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          id: "anchor-nested",
+          epoch: 48,
+          network: "devnet",
+          metadata: { signer: "alice", proof: { leaf: "hash-b" } },
+        },
+      },
+    }),
+    nestedResB,
+  );
+  const nestedResAReordered = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          network: "devnet",
+          metadata: { proof: { leaf: "hash-a" }, signer: "alice" },
+          epoch: 48,
+          id: "anchor-nested",
+        },
+      },
+    }),
+    nestedResAReordered,
+  );
+  assert.equal(nestedResA._dump().statusCode, 200);
+  assert.equal(nestedResB._dump().statusCode, 200);
+  assert.equal(nestedResAReordered._dump().statusCode, 200);
+  assert.notEqual(
+    nestedResA._dump().json.summary.digestSha256,
+    nestedResB._dump().json.summary.digestSha256,
+    "digestSha256 must change when nested property values change",
+  );
+  assert.equal(
+    nestedResA._dump().json.summary.digestSha256,
+    nestedResAReordered._dump().json.summary.digestSha256,
+    "digestSha256 must be invariant to key order at root and nested levels (RFC 8785 JCS)",
+  );
+
+  // Digest MUST be sensitive to object properties inside arrays (e.g. bundle.items)
+  const bundleItemsA = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "bundle", payload: { id: "b-arr", items: [{ hash: "aaa", weight: 1 }] } },
+    }),
+    bundleItemsA,
+  );
+  const bundleItemsB = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "bundle", payload: { id: "b-arr", items: [{ hash: "bbb", weight: 1 }] } },
+    }),
+    bundleItemsB,
+  );
+  assert.equal(bundleItemsA._dump().statusCode, 200);
+  assert.equal(bundleItemsB._dump().statusCode, 200);
+  assert.notEqual(
+    bundleItemsA._dump().json.summary.digestSha256,
+    bundleItemsB._dump().json.summary.digestSha256,
+    "digestSha256 must change when properties of objects inside arrays change",
+  );
+
+  // Non-finite numbers in nested payload fail closed via RFC 8785 JCS
+  const { inspectChainArtifact } = await import("../lib/ecosystem.js");
+  const nonFiniteResult = inspectChainArtifact({
+    kind: "anchor",
+    payload: { id: "a-nan", epoch: 1, network: "devnet", extra: { score: Number.NaN } },
+  });
+  assert.equal(nonFiniteResult.ok, false);
+  assert.equal(nonFiniteResult.status, 400);
+  assert.equal(nonFiniteResult.code, "INVALID_ARTIFACT_PAYLOAD");
+
+  // /chain route declares explicit PROPOSED banner for browser workbench and AVAILABLE for API
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(
+    appSource,
+    /case\s+"\/chain":[\s\S]*?PROPOSED[\s\S]*?POST \/api\/chain-inspect[\s\S]*?AVAILABLE[\s\S]*?Developer Portal/,
+    "/chain route must explicitly display PROPOSED banner for browser workbench while POST /api/chain-inspect is AVAILABLE via Developer Portal",
+  );
 
   // Invalid kind -> 400
   const invalidKindRes = createMockRes();
