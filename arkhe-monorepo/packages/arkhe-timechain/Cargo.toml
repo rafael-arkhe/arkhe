@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 arkhe-mhd = { path = "../arkhe-mhd" }
 arkhe-shadow = { path = "../arkhe-shadow" }
 arkhe-pqc = { path = "../arkhe-pqc" }
-nalgebra = "0.33"
+nalgebra = "0.35"
 serde = { version = "1", features = ["derive"] }
 serde_jcs = { workspace = true }
 postcard = { workspace = true }

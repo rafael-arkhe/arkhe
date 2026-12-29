@@ -46,7 +46,7 @@ subtle = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros", "fs", "io-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }
-toml = "0.8"
+toml = "1.2"
 tonic = { version = "0.12", features = ["tls"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

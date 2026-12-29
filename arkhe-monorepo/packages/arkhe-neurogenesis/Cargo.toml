@@ -6,7 +6,7 @@ description = "ARKHE Neurogenesis (344-AGENT-NEUROGENESIS) — deterministic den
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-nalgebra = "0.33"
+nalgebra = "0.35"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
