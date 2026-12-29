@@ -2,13 +2,13 @@
 //! finalização/localização do relatório [`OvbVerificationReport`].
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
 
 use arkhe_l10n::Locale;
 use arkhe_pqc_core::MlDsa65PublicKey;
 #[cfg(feature = "legacy-fips204-context-audit")]
 use arkhe_verify_primitives::signature::Fips204Context;
-use zip::ZipArchive;
+
+use crate::ovb_zip::{OvbZipArchive, OvbZipReadError};
 
 use crate::cbor::{decode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
 use crate::encoding::{encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
@@ -74,8 +74,8 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
     let archive_size_ok = !bundle_bytes.is_empty() && bundle_bytes.len() <= MAX_OVB_ARCHIVE_BYTES;
-    let mut archive_opt = if archive_size_ok {
-        match ZipArchive::new(Cursor::new(bundle_bytes)) {
+    let archive_opt = if archive_size_ok {
+        match OvbZipArchive::parse(bundle_bytes) {
             Ok(arch) => {
                 p1.push_ok("1.1", "ZIP structure and archive size");
                 Some(arch)
@@ -86,7 +86,7 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
                     "ZIP structure and archive size",
                     OvbDiag::with_params(
                         "OVB_INVALID_ZIP",
-                        [("reason", err.to_string())],
+                        [("reason", err.clone())],
                         format!("Invalid ZIP archive: {err}"),
                     ),
                 );
@@ -113,7 +113,7 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
         None
     };
 
-    if let Some(ref mut archive) = archive_opt {
+    if let Some(ref archive) = archive_opt {
         let count = archive.len();
         if count == 0 || count > MAX_OVB_ENTRIES {
             p1.push_fail(
@@ -131,32 +131,11 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
         } else {
             let mut total_uncompressed = 0usize;
             let mut limit_err: Option<OvbDiag> = None;
-            for i in 0..count {
-                let mut file = match archive.by_index(i) {
-                    Ok(f) => f,
-                    Err(err) => {
-                        limit_err = Some(OvbDiag::with_params(
-                            "OVB_ZIP_ENTRY_READ_FAILED",
-                            [("index", i.to_string()), ("reason", err.to_string())],
-                            format!("Failed to read ZIP entry #{i}: {err}"),
-                        ));
-                        break;
-                    }
-                };
+            for file in archive.entries() {
                 if file.is_dir() {
                     continue;
                 }
-                let name = match file.name() {
-                    Ok(n) => n.into_owned(),
-                    Err(err) => {
-                        limit_err = Some(OvbDiag::with_params(
-                            "OVB_ZIP_ENTRY_READ_FAILED",
-                            [("index", i.to_string()), ("reason", err.to_string())],
-                            format!("Failed to read ZIP entry #{i}: {err}"),
-                        ));
-                        break;
-                    }
-                };
+                let name = file.name().to_string();
                 if !is_safe_archive_path(&name) {
                     limit_err = Some(OvbDiag::with_params(
                         "OVB_UNSAFE_ARCHIVE_PATH",
@@ -173,27 +152,28 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
                     ));
                     break;
                 }
-                let mut buf = Vec::new();
-                let mut limited = file.by_ref().take((MAX_OVB_ENTRY_BYTES + 1) as u64);
-                if let Err(err) = limited.read_to_end(&mut buf) {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_ENTRY_DECOMPRESS_FAILED",
-                        [("path", name.clone()), ("reason", err.to_string())],
-                        format!("Failed to decompress '{name}': {err}"),
-                    ));
-                    break;
-                }
-                if buf.len() > MAX_OVB_ENTRY_BYTES {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_ENTRY_TOO_LARGE",
-                        [
-                            ("path", name.clone()),
-                            ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
-                        ],
-                        format!("Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"),
-                    ));
-                    break;
-                }
+                let buf = match file.read_bounded(MAX_OVB_ENTRY_BYTES) {
+                    Ok(buf) => buf,
+                    Err(OvbZipReadError::TooLarge) => {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ENTRY_TOO_LARGE",
+                            [
+                                ("path", name.clone()),
+                                ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
+                            ],
+                            format!("Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"),
+                        ));
+                        break;
+                    }
+                    Err(OvbZipReadError::Decompress(err)) => {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ENTRY_DECOMPRESS_FAILED",
+                            [("path", name.clone()), ("reason", err.clone())],
+                            format!("Failed to decompress '{name}': {err}"),
+                        ));
+                        break;
+                    }
+                };
                 total_uncompressed = total_uncompressed.saturating_add(buf.len());
                 if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
                     limit_err = Some(OvbDiag::with_params(
