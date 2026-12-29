@@ -227,12 +227,13 @@
 
   .nav-link {
     display: inline-block;
-    padding: 0.5rem 0.5rem;
+    padding: 0.5rem 0.25rem;
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
     text-decoration: none;
-    font-size: 0.9rem;
+    font-size: 0.875rem;
     font-weight: 500;
+    white-space: nowrap;
     border: 1px solid transparent;
   }
 

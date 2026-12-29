@@ -393,6 +393,33 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
 
     await runWcag22AaAudit(page, "/governance");
 
+    // Verifica barra de navegação desktop em linha única com /governance e /lab juntos
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const navLayout = await page.evaluate(() => {
+      const brandRect = document.querySelector(".brand")?.getBoundingClientRect();
+      const linkRects = Array.from(document.querySelectorAll(".nav-link")).map((el) => ({
+        text: el.textContent?.trim() ?? "",
+        top: Math.round(el.getBoundingClientRect().top),
+        bottom: Math.round(el.getBoundingClientRect().bottom),
+      }));
+      const uniqueTops = [...new Set(linkRects.map((item) => item.top))];
+      return {
+        brandBottom: brandRect ? Math.round(brandRect.bottom) : 0,
+        uniqueTops,
+        firstLinkTop: linkRects[0]?.top ?? 0,
+        linkCount: linkRects.length,
+      };
+    });
+    expect(navLayout.linkCount, "Barra de navegação deve conter os 12 links públicos").toBe(12);
+    expect(
+      navLayout.uniqueTops.length,
+      `Links da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,
+    ).toBe(1);
+    expect(
+      navLayout.firstLinkTop,
+      `Navegação desktop não deve quebrar abaixo da marca (.brand bottom=${navLayout.brandBottom}, nav top=${navLayout.firstLinkTop})`,
+    ).toBeLessThan(navLayout.brandBottom);
+
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-governance.png", fullPage: true });
     }
