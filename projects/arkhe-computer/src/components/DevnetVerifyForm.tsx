@@ -303,7 +303,7 @@ export function DevnetVerifyForm() {
             </div>
           </div>
 
-          <div className="form-row" style={{ marginTop: "0.85rem" }}>
+          <div className="form-row form-row-spaced">
             <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? "Verificando..." : "Verificar recibo (POST /api/verify)"}
             </button>
@@ -340,7 +340,7 @@ export function DevnetVerifyForm() {
           </p>
         )}
 
-        <p role="status" aria-live="polite" style={{ fontSize: "0.84rem" }}>
+        <p role="status" aria-live="polite" className="status-note">
           {statusNote}
         </p>
 
