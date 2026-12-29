@@ -156,34 +156,36 @@ export const CHAIN_INSPECT_SAMPLES: Readonly<
   genesis: {
     chainId: "arkhe-devnet-1",
     genesisHash: "a".repeat(64),
-    timestampUtc: "2026-12-28T00:00:00.000Z",
+    timestamp: "2026-12-28T00:00:00.000Z",
     validators: ["val-arkhe-01", "val-arkhe-02"],
   },
   anchor: {
     id: "anchor-2026-12-28",
     epoch: 48,
     network: "devnet",
-    merkleRoot: "b".repeat(64),
+    rootHash: "b".repeat(64),
   },
   bundle: {
     bundleId: "bundle-usf-p7-001",
-    schemaVersion: "1.0.0",
+    version: "1.0.0",
     artifacts: [
       {
         id: "art-01",
         digestSha256: "c".repeat(64),
       },
     ],
+    merkleRoot: "c".repeat(64),
   },
   status: {
     service: "arkhe-chain",
     state: "ok",
     checkedAt: "2026-12-28T00:00:00.000Z",
+    height: 12048,
   },
   packet: {
     packetId: "pkt-001",
-    source: "arkhe-os",
-    destination: "arkhe-chain",
+    sourceChain: "arkhe-os",
+    destChain: "arkhe-chain",
     sequence: 1,
     payloadHash: "d".repeat(64),
   },
@@ -191,7 +193,7 @@ export const CHAIN_INSPECT_SAMPLES: Readonly<
     leaseId: "lease-001",
     holder: "USF-FND-003",
     epoch: 12,
-    expiresAtUtc: "2026-12-29T00:00:00.000Z",
+    expiresAt: "2026-12-29T00:00:00.000Z",
   },
 };
 

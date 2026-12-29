@@ -828,7 +828,7 @@ export function App() {
                 Verificar artefatos
               </button>
               <button type="button" className="btn" onClick={() => navigate("/developers")}>
-                Catálogo de APIs
+                Desenvolvedores
               </button>
             </div>
           </section>
