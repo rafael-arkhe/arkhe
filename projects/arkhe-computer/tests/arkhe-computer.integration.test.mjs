@@ -139,6 +139,21 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     undefined,
     "vercel.json must not mix legacy routes with headers/rewrites",
   );
+  assert.equal(
+    typeof config.ignoreCommand,
+    "string",
+    "vercel.json deve declarar ignoreCommand como string para evitar builds globais no monorepo",
+  );
+  assert.ok(
+    config.ignoreCommand.trim().length > 0,
+    "vercel.json deve declarar ignoreCommand não vazio",
+  );
+  assert.ok(
+    config.ignoreCommand.includes(
+      "git diff --quiet HEAD^ HEAD -- . ../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    ),
+    "ignoreCommand em vercel.json deve monitorar exclusivamente '.' e '../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'",
+  );
   assert.ok(config.functions?.["api/*.js"], "api/*.js function config must exist");
   assert.equal(config.functions["api/*.js"].maxDuration, 30);
 
@@ -217,6 +232,82 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     !spaRewrite.source.startsWith("/api"),
     "SPA rewrite must not intercept /api/*",
   );
+});
+
+test("consumer-failing: vercel.json ignoreCommand retorna 0 para commits externos e 1 para mudanças em arkhe-computer, tokens ou ausência de HEAD^", () => {
+  const vercelPath = path.join(PROJECT_ROOT, "vercel.json");
+  const config = JSON.parse(fs.readFileSync(vercelPath, "utf8"));
+  assert.ok(
+    typeof config.ignoreCommand === "string" && config.ignoreCommand.trim().length > 0,
+    "vercel.json deve declarar ignoreCommand não vazio",
+  );
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-vercel-ignore-"));
+  try {
+    const appDir = path.join(tmpRoot, "projects", "arkhe-computer");
+    const tokensDir = path.join(tmpRoot, "arkhe-ui", "vendor");
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.mkdirSync(tokensDir, { recursive: true });
+
+    const git = (args) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=Arkhe Test", "-c", "user.email=test@arkhe.local", "-c", "commit.gpgsign=false", ...args],
+        { cwd: tmpRoot, stdio: "pipe" },
+      );
+
+    const runIgnoreCommand = () =>
+      spawnSync("sh", ["-c", config.ignoreCommand], {
+        cwd: appDir,
+        encoding: "utf8",
+      }).status;
+
+    git(["init"]);
+    fs.writeFileSync(path.join(tmpRoot, "README.md"), "root-v1\n");
+    fs.writeFileSync(path.join(appDir, "index.html"), "app-v1\n");
+    fs.writeFileSync(path.join(tokensDir, "arkhe-tokens-0.1.0.tgz"), "tokens-v1\n");
+    git(["add", "."]);
+    git(["commit", "-m", "commit inicial"]);
+
+    // Sem HEAD^ (commit inicial / shallow clone), deve retornar 1 para executar o build.
+    assert.equal(
+      runIgnoreCommand(),
+      1,
+      "ignoreCommand deve retornar exit code 1 quando HEAD^ não existir",
+    );
+
+    // Commit fora de projects/arkhe-computer e fora do tarball de tokens -> deve retornar 0 (ignorar build).
+    fs.writeFileSync(path.join(tmpRoot, "README.md"), "root-v2\n");
+    git(["add", "README.md"]);
+    git(["commit", "-m", "altera arquivo fora do webapp"]);
+    assert.equal(
+      runIgnoreCommand(),
+      0,
+      "ignoreCommand deve retornar exit code 0 quando commit não altera arkhe-computer nem arkhe-tokens",
+    );
+
+    // Commit alterando arquivo dentro de projects/arkhe-computer -> deve retornar 1 (executar build).
+    fs.writeFileSync(path.join(appDir, "index.html"), "app-v2\n");
+    git(["add", "projects/arkhe-computer/index.html"]);
+    git(["commit", "-m", "altera webapp arkhe-computer"]);
+    assert.equal(
+      runIgnoreCommand(),
+      1,
+      "ignoreCommand deve retornar exit code 1 quando commit altera arquivo em projects/arkhe-computer",
+    );
+
+    // Commit alterando apenas arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz -> deve retornar 1 (executar build).
+    fs.writeFileSync(path.join(tokensDir, "arkhe-tokens-0.1.0.tgz"), "tokens-v2\n");
+    git(["add", "arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz"]);
+    git(["commit", "-m", "atualiza tokens de design"]);
+    assert.equal(
+      runIgnoreCommand(),
+      1,
+      "ignoreCommand deve retornar exit code 1 quando commit altera arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test("index.html and public assets satisfy fail-closed SEO on-page and PWA contract in pt-BR", () => {
