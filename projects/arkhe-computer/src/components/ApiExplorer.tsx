@@ -196,7 +196,16 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
   const [selectedPath, setSelectedPath] = useState<ExplorablePath>(defaultPath);
   const [inspectKind, setInspectKind] = useState<ArkheChainInspectKind>("anchor");
   const [inspectPayload, setInspectPayload] = useState<string>(
-    JSON.stringify({ id: "anchor-2026-12-28", epoch: 48, network: "devnet" }, null, 2),
+    JSON.stringify(
+      {
+        id: "anchor-2026-12-28",
+        epoch: 48,
+        network: "devnet",
+        rootHash: "a3f5c8e21b9d4076a3f5c8e21b9d4076a3f5c8e21b9d4076a3f5c8e21b9d4076",
+      },
+      null,
+      2,
+    ),
   );
   const [verifySignature, setVerifySignature] = useState<string>(
     "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",

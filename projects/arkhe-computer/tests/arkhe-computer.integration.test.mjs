@@ -524,22 +524,81 @@ test("GET /api/status returns platform capabilities, 5 repositories, and gracefu
 test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on invalid input/method/size", async () => {
   const { default: handler } = await import("../api/chain-inspect.js");
 
+  const validSamples = {
+    genesis: {
+      chainId: "arkhe-chain-devnet-1",
+      genesisTime: "2026-12-28T00:00:00.000Z",
+      initialHeight: 0,
+      validators: [{ id: "val-1", power: 100 }],
+    },
+    anchor: {
+      id: "anchor-sample-1",
+      epoch: 1,
+      network: "devnet",
+      rootHash: "a".repeat(64),
+    },
+    bundle: {
+      bundleId: "bundle-sample-1",
+      version: "2.0.0",
+      artifacts: [{ name: "anchor.json", kind: "anchor" }],
+      digest: `sha256:${"b".repeat(64)}`,
+    },
+    status: {
+      nodeId: "node-sp-1",
+      height: 1024,
+      state: "healthy",
+      checkedAt: "2026-12-28T12:00:00.000Z",
+    },
+    packet: {
+      sequence: 1,
+      sourceChannel: "channel-0",
+      destinationChannel: "channel-1",
+      payloadHash: "c".repeat(64),
+    },
+    lease: {
+      leaseId: "lease-sample-1",
+      holder: "validator-1",
+      epoch: 1,
+      expiresAt: "2026-12-29T00:00:00.000Z",
+    },
+  };
+
   for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
     const res = createMockRes();
     await handler(
       createMockReq({
         method: "POST",
         url: "/api/chain-inspect",
-        body: { kind, payload: { id: `sample-${kind}`, epoch: 1 } },
+        body: { kind, payload: validSamples[kind] },
       }),
       res,
     );
     const out = res._dump();
-    assert.equal(out.statusCode, 200, `kind=${kind} must succeed`);
+    assert.equal(out.statusCode, 200, `kind=${kind} must succeed with valid schema`);
     assertSecurityHeaders(out.headers);
     assert.equal(out.json.kind, kind);
     assert.equal(out.json.valid, true);
+    assert.equal(out.json.verdict, "VALID");
+    assert.deepEqual(out.json.summary.missingRequiredKeys, []);
+    assert.deepEqual(out.json.errors, []);
+    assert.match(out.json.operationId, /^chain-inspect-[0-9a-f-]+$/i);
     assert.match(out.json.summary.digestSha256, /^[0-9a-f]{64}$/);
+
+    // Empty payload {} must fail closed with HTTP 422 for every kind
+    const emptyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: { kind, payload: {} },
+      }),
+      emptyRes,
+    );
+    const emptyOut = emptyRes._dump();
+    assert.equal(emptyOut.statusCode, 422, `kind=${kind} must reject empty payload {} with 422`);
+    assert.equal(emptyOut.json.valid, false);
+    assert.equal(emptyOut.json.verdict, "INVALID");
+    assert.ok(emptyOut.json.summary.missingRequiredKeys.length > 0);
   }
 
   // Invalid kind -> 400
@@ -3515,5 +3574,67 @@ test("POST /api/chain-inspect valida limites de profundidade/tipo e rota /chain 
   assert.match(appSource, /case\s+"\/chain":[\s\S]*?<ChainWorkbench\s*\/>/);
   const workbenchPath = path.join(PROJECT_ROOT, "src", "components", "ChainWorkbench.tsx");
   assert.ok(fs.existsSync(workbenchPath), "src/components/ChainWorkbench.tsx deve existir");
+
+  // Valida que SUPPORTED_CHAIN_INSPECT_KINDS e todos os exemplos em CHAIN_WORKBENCH_EXAMPLES
+  // passam no handler real POST /api/chain-inspect com HTTP 200 e valid: true
+  const { INSPECTABLE_KINDS } = await import("../lib/ecosystem.js");
+  const ts = await import("typescript");
+  const workbenchSource = fs.readFileSync(workbenchPath, "utf8");
+  const sf = ts.createSourceFile(
+    "ChainWorkbench.tsx",
+    workbenchSource,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const pureDecls = [];
+  for (const stmt of sf.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      const names = stmt.declarationList.declarations.map((d) =>
+        ts.isIdentifier(d.name) ? d.name.text : "",
+      );
+      if (
+        names.includes("SUPPORTED_CHAIN_INSPECT_KINDS") ||
+        names.includes("CHAIN_WORKBENCH_EXAMPLES")
+      ) {
+        pureDecls.push(workbenchSource.slice(stmt.pos, stmt.end));
+      }
+    }
+  }
+  const compiled = ts.transpileModule(pureDecls.join("\n"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const mod = { exports: {} };
+  new Function("exports", "module", compiled.outputText)(mod.exports, mod);
+
+  assert.deepEqual(
+    mod.exports.SUPPORTED_CHAIN_INSPECT_KINDS,
+    [...INSPECTABLE_KINDS],
+    "ChainWorkbench deve expor exatamente os kinds suportados pelo backend (DisplayedCapability = AvailableCapability)",
+  );
+
+  for (const kind of INSPECTABLE_KINDS) {
+    const examplePayload = mod.exports.CHAIN_WORKBENCH_EXAMPLES?.[kind];
+    assert.ok(examplePayload, `Exemplo válido ausente em CHAIN_WORKBENCH_EXAMPLES para kind='${kind}'`);
+    const exRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: { kind, payload: examplePayload },
+      }),
+      exRes,
+    );
+    const exOut = exRes._dump();
+    assert.equal(
+      exOut.statusCode,
+      200,
+      `Exemplo de ChainWorkbench para '${kind}' deve retornar HTTP 200`,
+    );
+    assert.equal(exOut.json.valid, true);
+    assert.equal(exOut.json.verdict, "VALID");
+    assert.deepEqual(exOut.json.summary.missingRequiredKeys, []);
+    assert.deepEqual(exOut.json.errors, []);
+  }
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiExplorer } from "./components/ApiExplorer";
+import { ChainWorkbench } from "./components/ChainWorkbench";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel } from "./components/EcosystemPanel";
 import { UsfPanel } from "./components/UsfPanel";
@@ -296,6 +297,7 @@ export function App() {
               "Consenso, AGIEVM, PQC & Gates de Release",
               "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
             )}
+            <ChainWorkbench />
             <VerificationPanel />
           </>
         );
