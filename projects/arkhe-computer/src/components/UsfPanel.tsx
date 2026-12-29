@@ -1,10 +1,31 @@
 import { useEffect, useState } from "react";
 import type {
   ArkheUsfResponse,
+  EpistemicTauLabelPtBr,
   UsfAcGateId,
   UsfEvidenceVerdict,
 } from "../../lib/contracts";
 import { USF_P7_SNAPSHOT } from "../data/snapshot";
+
+function mapUsfStatusToCanonicalTauPtBr(status: string): EpistemicTauLabelPtBr {
+  switch (status.trim().toUpperCase()) {
+    case "VERIFIED":
+      return "CONFIRMADO";
+    case "IMPLEMENTED":
+      return "DERIVADO";
+    case "DECLARED":
+      return "REPORTADO";
+    case "FAIL_CLOSED_MISSING":
+    case "MISSING":
+    case "":
+      return "NÃO ENCONTRADO";
+    case "FAIL_CLOSED_EXPIRED":
+    case "FAIL_CLOSED_INVALID":
+    case "HOLD":
+    default:
+      return "HIPÓTESE";
+  }
+}
 
 const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label: string }> = [
   { value: "ALL", label: "Todos" },
@@ -142,13 +163,26 @@ export function UsfPanel() {
               {payload.agiChecklist.percentage})
             </p>
             <p className="kpi-sub">
-              O-06: {payload.agiChecklist.o06Status} · Portal:{" "}
-              {payload.agiChecklist.portalFreezeGate}
+              O-06:{" "}
+              <span
+                title={payload.agiChecklist.o06Status}
+                data-epistemic-status={payload.agiChecklist.o06Status}
+              >
+                {mapUsfStatusToCanonicalTauPtBr(payload.agiChecklist.o06Status)}
+              </span>{" "}
+              · Portal: {payload.agiChecklist.portalFreezeGate}
             </p>
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Integridade JCS (SHA-256)</p>
-            <p className="kpi-value">{payload.telemetry.status}</p>
+            <p
+              className="kpi-value"
+              title={payload.telemetry.status}
+              data-epistemic-status={payload.telemetry.status}
+            >
+              {payload.epistemicTauLabelPtBr ??
+                mapUsfStatusToCanonicalTauPtBr(payload.telemetry.status)}
+            </p>
             <p className="kpi-sub" title={payload.telemetry.jcs_sha256}>
               {payload.telemetry.jcs_sha256.slice(0, 23)}…
             </p>
@@ -318,7 +352,13 @@ export function UsfPanel() {
                     </td>
                     <td>{lab.domain}</td>
                     <td>
-                      <span className="badge badge-info">{lab.epistemic_claim}</span>
+                      <span
+                        className="badge badge-info"
+                        title={lab.epistemic_claim}
+                        data-epistemic-status={lab.epistemic_claim}
+                      >
+                        {mapUsfStatusToCanonicalTauPtBr(lab.epistemic_claim)}
+                      </span>
                     </td>
                     <td>
                       <span

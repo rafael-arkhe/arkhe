@@ -39,6 +39,7 @@ interface IDataCoalitionTreasury {
     // -------------------------------------------------------------------------
     struct Dataset {
         bytes32 contentHash;
+        bytes32 datasetCommitment;
         address registrar;
         uint256 totalWeight;
         uint256 contributorCount;
@@ -85,10 +86,23 @@ interface IDataCoalitionTreasury {
     event LicenseRevoked(bytes32 indexed proposalId, address indexed revokedBy, string reason);
 
     // -------------------------------------------------------------------------
+    // Roles
+    // -------------------------------------------------------------------------
+    function DATASET_REGISTRAR_ROLE() external view returns (bytes32);
+
+    // -------------------------------------------------------------------------
     // Funções de governança comunitária e tesouraria (P-06)
     // -------------------------------------------------------------------------
     function computeExecutionDigest(
         bytes32 datasetId,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount
+    ) external pure returns (bytes32);
+
+    function computeCoalitionExecutionDigest(
+        bytes32 datasetId,
+        bytes32 datasetCommitment,
         address licensee,
         address treasuryRecipient,
         uint256 releaseAmount
