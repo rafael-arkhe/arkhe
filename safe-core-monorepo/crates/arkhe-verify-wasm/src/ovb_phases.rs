@@ -2,13 +2,18 @@
 //! finalização/localização do relatório [`OvbVerificationReport`].
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Cursor, Read};
 
 use arkhe_l10n::Locale;
 use arkhe_pqc_core::MlDsa65PublicKey;
 #[cfg(feature = "legacy-fips204-context-audit")]
 use arkhe_verify_primitives::signature::Fips204Context;
+#[cfg(not(target_arch = "wasm32"))]
 use zip::ZipArchive;
+
+#[cfg(target_arch = "wasm32")]
+use crate::ovb_zip::{MinimalZipArchive, MinimalZipError};
 
 use crate::cbor::{decode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
 use crate::encoding::{encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
@@ -74,148 +79,292 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
     let archive_size_ok = !bundle_bytes.is_empty() && bundle_bytes.len() <= MAX_OVB_ARCHIVE_BYTES;
-    let mut archive_opt = if archive_size_ok {
-        match ZipArchive::new(Cursor::new(bundle_bytes)) {
-            Ok(arch) => {
-                p1.push_ok("1.1", "ZIP structure and archive size");
-                Some(arch)
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let archive_opt = if archive_size_ok {
+            match MinimalZipArchive::parse(bundle_bytes) {
+                Ok(arch) => {
+                    p1.push_ok("1.1", "ZIP structure and archive size");
+                    Some(arch)
+                }
+                Err(err) => {
+                    p1.push_fail(
+                        "1.1",
+                        "ZIP structure and archive size",
+                        OvbDiag::with_params(
+                            "OVB_INVALID_ZIP",
+                            [("reason", err.to_string())],
+                            format!("Invalid ZIP archive: {err}"),
+                        ),
+                    );
+                    None
+                }
             }
-            Err(err) => {
+        } else {
+            p1.push_fail(
+                "1.1",
+                "ZIP structure and archive size",
+                OvbDiag::with_params(
+                    "OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS",
+                    [
+                        ("bytes", bundle_bytes.len().to_string()),
+                        ("max_bytes", MAX_OVB_ARCHIVE_BYTES.to_string()),
+                    ],
+                    format!(
+                        "Archive size out of bounds ({} bytes, max {} bytes)",
+                        bundle_bytes.len(),
+                        MAX_OVB_ARCHIVE_BYTES
+                    ),
+                ),
+            );
+            None
+        };
+
+        if let Some(ref archive) = archive_opt {
+            let count = archive.len();
+            if count == 0 || count > MAX_OVB_ENTRIES {
                 p1.push_fail(
-                    "1.1",
-                    "ZIP structure and archive size",
+                    "1.2",
+                    "Entry limits and path safety",
                     OvbDiag::with_params(
-                        "OVB_INVALID_ZIP",
-                        [("reason", err.to_string())],
-                        format!("Invalid ZIP archive: {err}"),
+                        "OVB_ENTRY_COUNT_OUT_OF_BOUNDS",
+                        [
+                            ("count", count.to_string()),
+                            ("max_entries", MAX_OVB_ENTRIES.to_string()),
+                        ],
+                        format!("Entry count out of bounds ({count}, max {MAX_OVB_ENTRIES})"),
                     ),
                 );
-                None
+            } else {
+                let mut total_uncompressed = 0usize;
+                let mut limit_err: Option<OvbDiag> = None;
+                for i in 0..count {
+                    let Some(entry) = archive.entry(i) else {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ZIP_ENTRY_READ_FAILED",
+                            [
+                                ("index", i.to_string()),
+                                ("reason", "index out of bounds".to_string()),
+                            ],
+                            format!("Failed to read ZIP entry #{i}: index out of bounds"),
+                        ));
+                        break;
+                    };
+                    if entry.is_dir {
+                        continue;
+                    }
+                    let name = entry.name.clone();
+                    if !is_safe_archive_path(&name) {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_UNSAFE_ARCHIVE_PATH",
+                            [("path", name.clone())],
+                            format!("Unsafe path in ZIP archive: '{name}'"),
+                        ));
+                        break;
+                    }
+                    if entries.contains_key(&name) {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_DUPLICATE_ARCHIVE_ENTRY",
+                            [("path", name.clone())],
+                            format!("Duplicate entry in ZIP archive: '{name}'"),
+                        ));
+                        break;
+                    }
+                    let buf = match archive.read_entry_bytes(entry, MAX_OVB_ENTRY_BYTES) {
+                        Ok(b) => b,
+                        Err(MinimalZipError::EntryTooLarge) => {
+                            limit_err = Some(OvbDiag::with_params(
+                                "OVB_ENTRY_TOO_LARGE",
+                                [
+                                    ("path", name.clone()),
+                                    ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
+                                ],
+                                format!(
+                                    "Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"
+                                ),
+                            ));
+                            break;
+                        }
+                        Err(err) => {
+                            limit_err = Some(OvbDiag::with_params(
+                                "OVB_ENTRY_DECOMPRESS_FAILED",
+                                [("path", name.clone()), ("reason", err.to_string())],
+                                format!("Failed to decompress '{name}': {err}"),
+                            ));
+                            break;
+                        }
+                    };
+                    total_uncompressed = total_uncompressed.saturating_add(buf.len());
+                    if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_TOTAL_UNCOMPRESSED_TOO_LARGE",
+                            [("max_bytes", MAX_OVB_TOTAL_UNCOMPRESSED_BYTES.to_string())],
+                            format!(
+                                "Total uncompressed size exceeds {MAX_OVB_TOTAL_UNCOMPRESSED_BYTES} bytes"
+                            ),
+                        ));
+                        break;
+                    }
+                    entries.insert(name, buf);
+                }
+                let ok = limit_err.is_none();
+                p1.push_result("1.2", "Entry limits and path safety", ok, limit_err);
             }
-        }
-    } else {
-        p1.push_fail(
-            "1.1",
-            "ZIP structure and archive size",
-            OvbDiag::with_params(
-                "OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS",
-                [
-                    ("bytes", bundle_bytes.len().to_string()),
-                    ("max_bytes", MAX_OVB_ARCHIVE_BYTES.to_string()),
-                ],
-                format!(
-                    "Archive size out of bounds ({} bytes, max {} bytes)",
-                    bundle_bytes.len(),
-                    MAX_OVB_ARCHIVE_BYTES
-                ),
-            ),
-        );
-        None
-    };
-
-    if let Some(ref mut archive) = archive_opt {
-        let count = archive.len();
-        if count == 0 || count > MAX_OVB_ENTRIES {
+        } else {
             p1.push_fail(
                 "1.2",
                 "Entry limits and path safety",
+                OvbDiag::new("OVB_ZIP_UNAVAILABLE", "ZIP archive could not be opened"),
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut archive_opt = if archive_size_ok {
+            match ZipArchive::new(Cursor::new(bundle_bytes)) {
+                Ok(arch) => {
+                    p1.push_ok("1.1", "ZIP structure and archive size");
+                    Some(arch)
+                }
+                Err(err) => {
+                    p1.push_fail(
+                        "1.1",
+                        "ZIP structure and archive size",
+                        OvbDiag::with_params(
+                            "OVB_INVALID_ZIP",
+                            [("reason", err.to_string())],
+                            format!("Invalid ZIP archive: {err}"),
+                        ),
+                    );
+                    None
+                }
+            }
+        } else {
+            p1.push_fail(
+                "1.1",
+                "ZIP structure and archive size",
                 OvbDiag::with_params(
-                    "OVB_ENTRY_COUNT_OUT_OF_BOUNDS",
+                    "OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS",
                     [
-                        ("count", count.to_string()),
-                        ("max_entries", MAX_OVB_ENTRIES.to_string()),
+                        ("bytes", bundle_bytes.len().to_string()),
+                        ("max_bytes", MAX_OVB_ARCHIVE_BYTES.to_string()),
                     ],
-                    format!("Entry count out of bounds ({count}, max {MAX_OVB_ENTRIES})"),
+                    format!(
+                        "Archive size out of bounds ({} bytes, max {} bytes)",
+                        bundle_bytes.len(),
+                        MAX_OVB_ARCHIVE_BYTES
+                    ),
                 ),
             );
-        } else {
-            let mut total_uncompressed = 0usize;
-            let mut limit_err: Option<OvbDiag> = None;
-            for i in 0..count {
-                let mut file = match archive.by_index(i) {
-                    Ok(f) => f,
-                    Err(err) => {
-                        limit_err = Some(OvbDiag::with_params(
-                            "OVB_ZIP_ENTRY_READ_FAILED",
-                            [("index", i.to_string()), ("reason", err.to_string())],
-                            format!("Failed to read ZIP entry #{i}: {err}"),
-                        ));
-                        break;
-                    }
-                };
-                if file.is_dir() {
-                    continue;
-                }
-                let name = match file.name() {
-                    Ok(n) => n.into_owned(),
-                    Err(err) => {
-                        limit_err = Some(OvbDiag::with_params(
-                            "OVB_ZIP_ENTRY_READ_FAILED",
-                            [("index", i.to_string()), ("reason", err.to_string())],
-                            format!("Failed to read ZIP entry #{i}: {err}"),
-                        ));
-                        break;
-                    }
-                };
-                if !is_safe_archive_path(&name) {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_UNSAFE_ARCHIVE_PATH",
-                        [("path", name.clone())],
-                        format!("Unsafe path in ZIP archive: '{name}'"),
-                    ));
-                    break;
-                }
-                if entries.contains_key(&name) {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_DUPLICATE_ARCHIVE_ENTRY",
-                        [("path", name.clone())],
-                        format!("Duplicate entry in ZIP archive: '{name}'"),
-                    ));
-                    break;
-                }
-                let mut buf = Vec::new();
-                let mut limited = file.by_ref().take((MAX_OVB_ENTRY_BYTES + 1) as u64);
-                if let Err(err) = limited.read_to_end(&mut buf) {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_ENTRY_DECOMPRESS_FAILED",
-                        [("path", name.clone()), ("reason", err.to_string())],
-                        format!("Failed to decompress '{name}': {err}"),
-                    ));
-                    break;
-                }
-                if buf.len() > MAX_OVB_ENTRY_BYTES {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_ENTRY_TOO_LARGE",
+            None
+        };
+
+        if let Some(ref mut archive) = archive_opt {
+            let count = archive.len();
+            if count == 0 || count > MAX_OVB_ENTRIES {
+                p1.push_fail(
+                    "1.2",
+                    "Entry limits and path safety",
+                    OvbDiag::with_params(
+                        "OVB_ENTRY_COUNT_OUT_OF_BOUNDS",
                         [
-                            ("path", name.clone()),
-                            ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
+                            ("count", count.to_string()),
+                            ("max_entries", MAX_OVB_ENTRIES.to_string()),
                         ],
-                        format!("Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"),
-                    ));
-                    break;
+                        format!("Entry count out of bounds ({count}, max {MAX_OVB_ENTRIES})"),
+                    ),
+                );
+            } else {
+                let mut total_uncompressed = 0usize;
+                let mut limit_err: Option<OvbDiag> = None;
+                for i in 0..count {
+                    let mut file = match archive.by_index(i) {
+                        Ok(f) => f,
+                        Err(err) => {
+                            limit_err = Some(OvbDiag::with_params(
+                                "OVB_ZIP_ENTRY_READ_FAILED",
+                                [("index", i.to_string()), ("reason", err.to_string())],
+                                format!("Failed to read ZIP entry #{i}: {err}"),
+                            ));
+                            break;
+                        }
+                    };
+                    if file.is_dir() {
+                        continue;
+                    }
+                    let name = match file.name() {
+                        Ok(n) => n.into_owned(),
+                        Err(err) => {
+                            limit_err = Some(OvbDiag::with_params(
+                                "OVB_ZIP_ENTRY_READ_FAILED",
+                                [("index", i.to_string()), ("reason", err.to_string())],
+                                format!("Failed to read ZIP entry #{i}: {err}"),
+                            ));
+                            break;
+                        }
+                    };
+                    if !is_safe_archive_path(&name) {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_UNSAFE_ARCHIVE_PATH",
+                            [("path", name.clone())],
+                            format!("Unsafe path in ZIP archive: '{name}'"),
+                        ));
+                        break;
+                    }
+                    if entries.contains_key(&name) {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_DUPLICATE_ARCHIVE_ENTRY",
+                            [("path", name.clone())],
+                            format!("Duplicate entry in ZIP archive: '{name}'"),
+                        ));
+                        break;
+                    }
+                    let mut buf = Vec::new();
+                    let mut limited = file.by_ref().take((MAX_OVB_ENTRY_BYTES + 1) as u64);
+                    if let Err(err) = limited.read_to_end(&mut buf) {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ENTRY_DECOMPRESS_FAILED",
+                            [("path", name.clone()), ("reason", err.to_string())],
+                            format!("Failed to decompress '{name}': {err}"),
+                        ));
+                        break;
+                    }
+                    if buf.len() > MAX_OVB_ENTRY_BYTES {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ENTRY_TOO_LARGE",
+                            [
+                                ("path", name.clone()),
+                                ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
+                            ],
+                            format!("Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"),
+                        ));
+                        break;
+                    }
+                    total_uncompressed = total_uncompressed.saturating_add(buf.len());
+                    if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_TOTAL_UNCOMPRESSED_TOO_LARGE",
+                            [("max_bytes", MAX_OVB_TOTAL_UNCOMPRESSED_BYTES.to_string())],
+                            format!(
+                                "Total uncompressed size exceeds {MAX_OVB_TOTAL_UNCOMPRESSED_BYTES} bytes"
+                            ),
+                        ));
+                        break;
+                    }
+                    entries.insert(name, buf);
                 }
-                total_uncompressed = total_uncompressed.saturating_add(buf.len());
-                if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_TOTAL_UNCOMPRESSED_TOO_LARGE",
-                        [("max_bytes", MAX_OVB_TOTAL_UNCOMPRESSED_BYTES.to_string())],
-                        format!(
-                            "Total uncompressed size exceeds {MAX_OVB_TOTAL_UNCOMPRESSED_BYTES} bytes"
-                        ),
-                    ));
-                    break;
-                }
-                entries.insert(name, buf);
+                let ok = limit_err.is_none();
+                p1.push_result("1.2", "Entry limits and path safety", ok, limit_err);
             }
-            let ok = limit_err.is_none();
-            p1.push_result("1.2", "Entry limits and path safety", ok, limit_err);
+        } else {
+            p1.push_fail(
+                "1.2",
+                "Entry limits and path safety",
+                OvbDiag::new("OVB_ZIP_UNAVAILABLE", "ZIP archive could not be opened"),
+            );
         }
-    } else {
-        p1.push_fail(
-            "1.2",
-            "Entry limits and path safety",
-            OvbDiag::new("OVB_ZIP_UNAVAILABLE", "ZIP archive could not be opened"),
-        );
     }
 
     let receipt_paths: Vec<String> = entries
