@@ -15,6 +15,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "bincode"
+        versions:
+          - ">= 3.0.0"
     groups:
       cargo-weekly:
         patterns:
