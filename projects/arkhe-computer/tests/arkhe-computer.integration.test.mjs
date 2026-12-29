@@ -5120,6 +5120,111 @@ test("consumer-failing: rota /lab, capabilitiesRegistry e ExperimentLabWorkbench
   assert.ok(explorerSource.includes('"/api/lab"'), "ApiExplorer deve expor /api/lab");
 });
 
+test("consumer-failing (I-01 + I-11): nenhum módulo órfão em src/lib/*.ts e buildCapabilityRegistry() concorda com ArkheVerifyWorkbench e /chain", async () => {
+  // (a) I-11: todo módulo src/lib/*.ts deve possuir ao menos um importador real em src/ fora de src/lib/
+  const srcRoot = path.join(PROJECT_ROOT, "src");
+  const libDir = path.join(srcRoot, "lib");
+
+  // Confirma remoção dos módulos órfãos legados
+  assert.equal(
+    fs.existsSync(path.join(libDir, "response-validators.ts")),
+    false,
+    "src/lib/response-validators.ts é módulo órfão (I-11) e deve permanecer removido",
+  );
+  assert.equal(
+    fs.existsSync(path.join(libDir, "verify-receipt.ts")),
+    false,
+    "src/lib/verify-receipt.ts é módulo órfão (I-11) e deve permanecer removido",
+  );
+
+  const libFiles = fs
+    .readdirSync(libDir)
+    .filter((entry) => entry.endsWith(".ts") && !entry.endsWith(".d.ts"))
+    .sort();
+  assert.ok(libFiles.length > 0, "src/lib/ deve conter módulos de produção ativos");
+
+  // Coleta todos os arquivos fonte em src/ fora de src/lib/
+  const consumerFiles = [];
+  function collectSourceFiles(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (fullPath === libDir) continue;
+        collectSourceFiles(fullPath);
+      } else if (entry.isFile() && /\.(ts|tsx|js|jsx)$/.test(entry.name)) {
+        consumerFiles.push(fullPath);
+      }
+    }
+  }
+  collectSourceFiles(srcRoot);
+
+  const consumerContents = consumerFiles.map((filePath) => ({
+    filePath: path.relative(PROJECT_ROOT, filePath),
+    content: fs.readFileSync(filePath, "utf8"),
+  }));
+
+  for (const libFile of libFiles) {
+    const baseName = libFile.replace(/\.ts$/, "");
+    const importRe = new RegExp(
+      `from\\s+["'][^"']*\\/lib\\/${baseName}(?:\\.ts)?["']`,
+    );
+    const importers = consumerContents.filter((consumer) => importRe.test(consumer.content));
+    assert.ok(
+      importers.length > 0,
+      `Violação I-11: src/lib/${libFile} não possui nenhum importador real em src/ (fora de src/lib/ e tests/)`,
+    );
+  }
+
+  // (b) I-01: buildCapabilityRegistry() deve concordar com o estado real de ArkheVerifyWorkbench e /chain
+  const { buildCapabilityRegistry } = await import("../lib/ecosystem.js");
+  const appSource = fs.readFileSync(path.join(srcRoot, "App.tsx"), "utf8");
+  const verifyWorkbenchSource = fs.readFileSync(
+    path.join(srcRoot, "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+  const blake3Source = fs.readFileSync(path.join(libDir, "blake3.ts"), "utf8");
+
+  const hasLocalBlake3Workbench =
+    /<ArkheVerifyWorkbench\s*\/>/.test(appSource) &&
+    /from\s+["']\.\.\/lib\/blake3\.ts["']/.test(verifyWorkbenchSource) &&
+    /@noble\/hashes\/blake3\.js/.test(blake3Source);
+  assert.equal(
+    hasLocalBlake3Workbench,
+    true,
+    "ArkheVerifyWorkbench deve montar cálculo local BLAKE3 via @noble/hashes em /verify",
+  );
+
+  const hasChainProposedBanner = /Workbench Interativo de Inspeção:\s*PROPOSED/.test(appSource);
+
+  for (const reachable of [false, true, null]) {
+    const registry = buildCapabilityRegistry({ devnetRpcReachable: reachable });
+
+    assert.equal(
+      registry.verify_blake3.status,
+      hasLocalBlake3Workbench ? "AVAILABLE" : "UNAVAILABLE",
+      `Violação I-01: verify_blake3 deve refletir a presença real de ArkheVerifyWorkbench (reachable=${String(reachable)})`,
+    );
+    assert.equal(registry.verify_blake3.route, "/verify");
+    assert.match(
+      registry.verify_blake3.justification,
+      /@noble\/hashes/,
+      "Justificativa de verify_blake3 deve documentar o cálculo local puro-JS via @noble/hashes",
+    );
+    assert.doesNotMatch(
+      registry.verify_blake3.justification,
+      /não está empacotado/i,
+      "Justificativa de verify_blake3 não pode alegar ausência de empacotamento quando BLAKE3 local está ativo",
+    );
+
+    assert.equal(
+      registry.chain_workbench.status,
+      hasChainProposedBanner ? "PROPOSED" : "AVAILABLE",
+      `Violação I-01: chain_workbench deve concordar com o banner da rota /chain (reachable=${String(reachable)})`,
+    );
+    assert.equal(registry.chain_workbench.route, "/chain");
+  }
+});
+
 test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src sem wildcards, /network e zero localStorage)", async () => {
   const contract = await import("../src/lib/p2p-contract.ts");
   const vercelConfig = JSON.parse(
@@ -5186,4 +5291,3 @@ test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src s
   );
   assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
 });
-

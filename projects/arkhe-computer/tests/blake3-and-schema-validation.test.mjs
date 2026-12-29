@@ -7,16 +7,17 @@ import {
   isValidBlake3Hex,
 } from "../src/lib/blake3.ts";
 import {
-  parseJsonResponseSafely,
-  validateApiExplorerResponse,
-  validateRpcResponse,
-  validateVerifyResponse,
-} from "../src/lib/response-validators.ts";
+  safeParseJsonResponse,
+  validateEndpointResponse,
+  validateRpcApiResponse,
+  validateVerifyApiResponse,
+} from "../src/lib/api-schemas.ts";
 import {
-  buildVerificationReceipt,
-  createOperationId,
-  serializeVerificationReceipt,
-} from "../src/lib/verify-receipt.ts";
+  ARKHE_VERIFY_RECEIPT_SCHEMA,
+  createVerifyReceipt,
+  generateOperationId,
+  serializeReceiptJson,
+} from "../src/lib/verify-receipts.ts";
 
 function canonicalInput(length) {
   const bytes = new Uint8Array(length);
@@ -108,80 +109,81 @@ test("compareBlake3Digest enforces deterministic MATCH, MISMATCH, NOT_PROVIDED, 
   assert.equal(compareBlake3Digest(digest, "1234"), "INVALID_EXPECTED");
 });
 
-test("buildVerificationReceipt includes OperationID and separates BLAKE3, Solana Devnet, and C2PA/MMR UNAVAILABLE", () => {
-  const opId = createOperationId();
-  assert.match(opId, /^op-verify-/);
+test("createVerifyReceipt includes OperationID and separates BLAKE3, Solana Devnet, and C2PA/MMR UNAVAILABLE", () => {
+  const opId = generateOperationId();
+  assert.match(opId, /^ARK-VRF-/);
 
   const computedDigest = blake3Hex("arkhe-test-artifact");
-  const receipt = buildVerificationReceipt({
+  const receipt = createVerifyReceipt({
     operationId: opId,
-    generatedAt: "2026-12-29T10:00:00.000Z",
-    blake3: {
-      status: "MATCH",
-      inputKind: "text",
-      inputLabel: "Entrada UTF-8 local",
-      byteLength: 19,
-      computedDigestHex: computedDigest,
-      expectedDigestHex: computedDigest,
-      comparison: "MATCH",
-      note: "MATCH determinístico.",
-    },
+    createdAtUtc: "2026-12-29T10:00:00.000Z",
+    fileName: "arkhe-test-artifact.txt",
+    fileSizeBytes: 19,
+    fileMimeType: "text/plain",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: computedDigest,
+    comparisonVerdict: "MATCH",
     solanaDevnet: {
-      mode: "live",
-      verified: true,
+      provided: true,
       signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
-      checkedAt: "2026-12-29T10:00:00.000Z",
+      status: "VERIFIED",
+      mode: "live",
+      checkedAtUtc: "2026-12-29T10:00:00.000Z",
       reason: "Recibo confirmado (finalized) na Solana Devnet.",
     },
   });
 
-  assert.equal(receipt.schema, "arkhe.verify-receipt.v1");
+  assert.equal(receipt.schema, ARKHE_VERIFY_RECEIPT_SCHEMA);
   assert.equal(receipt.operationId, opId);
-  assert.equal(receipt.proofSeparationEnforced, true);
-  assert.equal(receipt.epistemicStatus, "HOLD");
+  assert.equal(receipt.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(receipt.layers.length, 5);
 
-  // Explicit separation of proofs
-  assert.equal(receipt.proofs.blake3.kind, "BLAKE3_LOCAL_FINGERPRINT");
-  assert.equal(receipt.proofs.blake3.status, "MATCH");
-  assert.equal(receipt.proofs.blake3.computedDigestHex, computedDigest);
-
-  assert.equal(receipt.proofs.solanaDevnet.kind, "SOLANA_DEVNET_RECEIPT");
-  assert.equal(receipt.proofs.solanaDevnet.status, "VERIFIED");
-  assert.equal(receipt.proofs.solanaDevnet.verified, true);
-
-  assert.equal(receipt.proofs.c2pa.kind, "C2PA_MANIFEST");
-  assert.equal(receipt.proofs.c2pa.status, "UNAVAILABLE");
-  assert.equal(receipt.proofs.c2pa.available, false);
-  assert.equal(receipt.proofs.c2pa.verified, false);
-  assert.equal(receipt.proofs.c2pa.epistemicStatus, "HOLD");
-
-  assert.equal(receipt.proofs.mmr.kind, "MMR_INCLUSION_PROOF");
-  assert.equal(receipt.proofs.mmr.status, "UNAVAILABLE");
-  assert.equal(receipt.proofs.mmr.available, false);
-  assert.equal(receipt.proofs.mmr.verified, false);
-  assert.equal(receipt.proofs.mmr.epistemicStatus, "HOLD");
+  const byId = Object.fromEntries(receipt.layers.map((layer) => [layer.id, layer]));
+  assert.equal(byId.blake3_local.availability, "AVAILABLE");
+  assert.equal(byId.blake3_local.status, "COMPUTED");
+  assert.equal(byId.digest_comparison.availability, "AVAILABLE");
+  assert.equal(byId.digest_comparison.status, "MATCH");
+  assert.equal(byId.solana_devnet_signature.availability, "AVAILABLE");
+  assert.equal(byId.solana_devnet_signature.status, "VERIFIED");
+  assert.equal(byId.c2pa_manifest.availability, "UNAVAILABLE");
+  assert.equal(byId.c2pa_manifest.status, "UNAVAILABLE");
+  assert.equal(byId.mmr_inclusion_proof.availability, "UNAVAILABLE");
+  assert.equal(byId.mmr_inclusion_proof.status, "UNAVAILABLE");
 
   // Serialized JSON roundtrip
-  const parsed = JSON.parse(serializeVerificationReceipt(receipt));
+  const parsed = JSON.parse(serializeReceiptJson(receipt));
   assert.equal(parsed.operationId, opId);
-  assert.equal(parsed.proofs.c2pa.status, "UNAVAILABLE");
-  assert.equal(parsed.proofs.mmr.status, "UNAVAILABLE");
+  assert.equal(
+    parsed.layers.find((layer) => layer.id === "c2pa_manifest")?.status,
+    "UNAVAILABLE",
+  );
+  assert.equal(
+    parsed.layers.find((layer) => layer.id === "mmr_inclusion_proof")?.status,
+    "UNAVAILABLE",
+  );
 
-  // Offline fallback claiming verified: true is coerced fail-closed to NOT_VERIFIED
-  const offlineReceipt = buildVerificationReceipt({
+  // Degraded Solana Devnet forces fail-closed epistemicStatus === "HOLD" even with BLAKE3 MATCH
+  const degradedReceipt = createVerifyReceipt({
+    fileName: "arkhe-test-artifact.txt",
+    fileSizeBytes: 19,
+    fileMimeType: "text/plain",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: computedDigest,
+    comparisonVerdict: "MATCH",
     solanaDevnet: {
-      mode: "offline_fallback",
-      verified: true,
+      provided: true,
       signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      status: "DEGRADED",
+      mode: "offline_fallback",
+      checkedAtUtc: "2026-12-29T10:00:00.000Z",
+      reason: "Fallback offline fail-closed.",
     },
   });
-  assert.equal(offlineReceipt.proofs.solanaDevnet.status, "NOT_VERIFIED");
-  assert.equal(offlineReceipt.proofs.solanaDevnet.verified, false);
-  assert.equal(offlineReceipt.proofs.solanaDevnet.epistemicStatus, "HOLD");
+  assert.equal(degradedReceipt.epistemicStatus, "HOLD");
 });
 
-test("validateVerifyResponse accepts valid payloads and fails closed on malformed or unsafe payloads", () => {
-  const validLive = validateVerifyResponse({
+test("validateVerifyApiResponse accepts valid payloads and fails closed on malformed or unsafe payloads", () => {
+  const validLive = validateVerifyApiResponse({
     schema: "arkhe.verify.v2",
     network: "devnet",
     signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
@@ -192,7 +194,7 @@ test("validateVerifyResponse accepts valid payloads and fails closed on malforme
   });
   assert.equal(validLive.ok, true);
 
-  const validOffline = validateVerifyResponse({
+  const validOffline = validateVerifyApiResponse({
     schema: "arkhe.verify.v2",
     network: "devnet",
     signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
@@ -217,20 +219,23 @@ test("validateVerifyResponse accepts valid payloads and fails closed on malforme
   ];
 
   for (const payload of malformedCases) {
-    const result = validateVerifyResponse(payload);
+    const result = validateVerifyApiResponse(payload);
     assert.equal(result.ok, false, `Expected failure for payload: ${JSON.stringify(payload)}`);
-    assert.equal(result.code, "INVALID_RESPONSE_SCHEMA");
-    assert.ok(result.issues.length > 0);
+    if (!result.ok) {
+      assert.equal(result.code, "SCHEMA_MISMATCH");
+      assert.equal(result.status, "DEGRADED");
+      assert.ok(result.violations.length > 0);
+    }
   }
 });
 
-test("validateRpcResponse enforces JSON-RPC 2.0 contract and rejects malformed responses", () => {
+test("validateRpcApiResponse enforces JSON-RPC 2.0 contract and rejects malformed responses", () => {
   assert.equal(
-    validateRpcResponse({ jsonrpc: "2.0", id: 1, result: "ok" }).ok,
+    validateRpcApiResponse({ jsonrpc: "2.0", id: 1, result: "ok" }).ok,
     true,
   );
   assert.equal(
-    validateRpcResponse({
+    validateRpcApiResponse({
       jsonrpc: "2.0",
       id: "req-1",
       error: { code: -32602, message: "Invalid params" },
@@ -246,22 +251,27 @@ test("validateRpcResponse enforces JSON-RPC 2.0 contract and rejects malformed r
     { jsonrpc: "2.0", id: 1 }, // missing both result and error
     { jsonrpc: "2.0", id: 1, result: "ok", error: { code: -1, message: "both" } },
     { jsonrpc: "2.0", id: 1, error: { code: "bad", message: "not a number" } },
+    { jsonrpc: "2.0", id: 1, error: { code: Number.NaN, message: "non-finite code" } },
     { jsonrpc: "2.0", id: 1, error: "string error" },
   ];
 
   for (const payload of malformedCases) {
-    const result = validateRpcResponse(payload);
+    const result = validateRpcApiResponse(payload);
     assert.equal(result.ok, false, `Expected failure for RPC payload: ${JSON.stringify(payload)}`);
-    assert.equal(result.code, "INVALID_RESPONSE_SCHEMA");
+    if (!result.ok) {
+      assert.equal(result.code, "SCHEMA_MISMATCH");
+      assert.equal(result.status, "DEGRADED");
+    }
   }
 });
 
-test("validateApiExplorerResponse rejects malformed responses across all explorable endpoints", () => {
+test("validateEndpointResponse rejects malformed responses across all explorable endpoints", () => {
   const endpoints = [
     "/api/overview",
     "/api/architecture",
     "/api/chain",
     "/api/usf",
+    "/api/lab",
     "/api/spec",
     "/api/status",
     "/api/chain-inspect",
@@ -270,16 +280,18 @@ test("validateApiExplorerResponse rejects malformed responses across all explora
   ];
 
   for (const ep of endpoints) {
-    const emptyRes = validateApiExplorerResponse(ep, {});
+    const emptyRes = validateEndpointResponse(ep, {});
     assert.equal(emptyRes.ok, false, `${ep} must reject empty object`);
-    assert.equal(emptyRes.code, "INVALID_RESPONSE_SCHEMA");
+    if (!emptyRes.ok) {
+      assert.equal(emptyRes.code, "SCHEMA_MISMATCH");
+    }
 
-    const arrayRes = validateApiExplorerResponse(ep, []);
+    const arrayRes = validateEndpointResponse(ep, []);
     assert.equal(arrayRes.ok, false, `${ep} must reject array payload`);
   }
 
   // Valid /api/chain-inspect requires summary when valid: true
-  const invalidInspect = validateApiExplorerResponse("/api/chain-inspect", {
+  const invalidInspect = validateEndpointResponse("/api/chain-inspect", {
     schema: "arkhe.chain-inspect.v2",
     valid: true,
     kind: "anchor",
@@ -287,7 +299,7 @@ test("validateApiExplorerResponse rejects malformed responses across all explora
   });
   assert.equal(invalidInspect.ok, false);
 
-  const validInspect = validateApiExplorerResponse("/api/chain-inspect", {
+  const validInspect = validateEndpointResponse("/api/chain-inspect", {
     schema: "arkhe.chain-inspect.v2",
     valid: true,
     kind: "anchor",
@@ -297,15 +309,18 @@ test("validateApiExplorerResponse rejects malformed responses across all explora
   assert.equal(validInspect.ok, true);
 });
 
-test("parseJsonResponseSafely returns MALFORMED_JSON when Response.json() throws", async () => {
+test("safeParseJsonResponse returns MALFORMED_JSON_RESPONSE when body is not valid JSON", async () => {
   const brokenResponse = {
-    async json() {
-      throw new SyntaxError("Unexpected token < in JSON");
+    async text() {
+      return "<html><body>Gateway Error</body></html>";
     },
   };
 
-  const result = await parseJsonResponseSafely(brokenResponse, "/api/verify");
+  const result = await safeParseJsonResponse(brokenResponse, "/api/verify");
   assert.equal(result.ok, false);
-  assert.equal(result.code, "MALFORMED_JSON");
-  assert.match(result.message, /JSON malformado/);
+  if (!result.ok) {
+    assert.equal(result.code, "MALFORMED_JSON_RESPONSE");
+    assert.equal(result.status, "DEGRADED");
+    assert.match(result.message, /JSON malformado/);
+  }
 });

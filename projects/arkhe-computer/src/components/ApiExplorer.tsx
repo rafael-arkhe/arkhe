@@ -176,10 +176,11 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
             backendDependency: "/api/overview, /api/status",
           },
           verify_blake3: {
-            status: "UNAVAILABLE",
-            justification: "BLAKE3 WASM local pertence ao pacote @arkhe/ui.",
+            status: "AVAILABLE",
+            justification:
+              "Cálculo local BLAKE3-256 em JavaScript puro via @noble/hashes ativo em /verify sem WASM externo nem dependência de backend.",
             route: "/verify",
-            backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+            backendDependency: "client-local (@noble/hashes/blake3.js em /verify, sem WASM externo)",
           },
           verify_solana_devnet: {
             status: "DEGRADED",
@@ -194,10 +195,11 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
             backendDependency: "/api/status, carteira Solana compatível",
           },
           chain_workbench: {
-            status: "DEGRADED",
-            justification: "Endpoints /api/chain e /api/chain-inspect indisponíveis offline.",
+            status: "PROPOSED",
+            justification:
+              "Interface interativa em /chain declarada como PROPOSED até entrega dedicada; endpoints /api/chain e /api/chain-inspect indisponíveis offline.",
             route: "/chain",
-            backendDependency: "/api/chain, /api/chain-inspect",
+            backendDependency: "/api/chain, /api/chain-inspect (UI interativa /chain: PROPOSED)",
           },
           usf_telemetry: {
             status: "DEGRADED",
