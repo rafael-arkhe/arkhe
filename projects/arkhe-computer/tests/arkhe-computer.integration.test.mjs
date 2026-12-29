@@ -2528,39 +2528,89 @@ test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS wit
 });
 
 test("App.tsx delegates SEO exclusively to src/route-seo.ts (single source of truth) and handles 404 noindex + recovery", async () => {
-  const routeSeo = await import("../src/route-seo.ts");
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const routeSeoSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "route-seo.ts"), "utf8");
+  const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import(
+    "../src/route-seo.ts"
+  );
 
+  // App.tsx deve re-exportar os contratos de SEO a partir da fonte única ./route-seo
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\btype\s+RouteSeoMetadata\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export RouteSeoMetadata from ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bROUTE_SEO_METADATA\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export ROUTE_SEO_METADATA from ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bNOT_FOUND_SEO_METADATA\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export NOT_FOUND_SEO_METADATA from ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bresolveRouteSeoMetadata\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export resolveRouteSeoMetadata from ./route-seo",
+  );
   assert.doesNotMatch(
     appSource,
-    /export\s+const\s+ROUTE_SEO_METADATA/,
-    "App.tsx must not duplicate ROUTE_SEO_METADATA (use src/route-seo.ts)",
+    /export\s+const\s+ROUTE_SEO_METADATA\s*:/,
+    "App.tsx must not duplicate ROUTE_SEO_METADATA locally",
   );
   assert.doesNotMatch(
     appSource,
     /function\s+syncDocumentHead\s*\(/,
-    "App.tsx must not duplicate syncDocumentHead (use applyRouteSeoToDocument in src/route-seo.ts)",
-  );
-  assert.match(
-    appSource,
-    /applyRouteSeoToDocument\s*\(\s*route\s*\)/,
-    "App.tsx must call applyRouteSeoToDocument(route) inside useEffect([route])",
+    "App.tsx must not duplicate syncDocumentHead locally",
   );
 
-  // 404 metadata in src/route-seo.ts must enforce robots: "noindex, nofollow" and canonical: null
-  const notFound = routeSeo.getRouteSeo("/rota-inexistente-404");
-  assert.equal(notFound.path, "/404");
-  assert.equal(notFound.robots, "noindex, nofollow");
-  assert.equal(notFound.canonical, null);
+  assert.deepEqual(
+    Object.keys(ROUTE_SEO_METADATA),
+    CANONICAL_PUBLIC_ROUTES,
+    "ROUTE_SEO_METADATA must define metadata for all canonical routes",
+  );
 
-  // All 9 canonical routes must be indexable
   for (const route of CANONICAL_PUBLIC_ROUTES) {
-    const meta = routeSeo.getRouteSeo(route);
-    assert.equal(meta.robots, "index, follow");
+    const meta = resolveRouteSeoMetadata(route);
+    assert.ok(
+      meta.title.length > 0 && meta.title.length <= 60,
+      `Route ${route} title must be 1..60 chars (got ${meta.title.length}: "${meta.title}")`,
+    );
+    assert.ok(
+      meta.description.length >= 30 && meta.description.length <= 160,
+      `Route ${route} description must be 30..160 chars (got ${meta.description.length})`,
+    );
     const expectedCanonical =
       route === "/" ? "https://arkhe.computer/" : `https://arkhe.computer${route}`;
-    assert.equal(meta.canonical, expectedCanonical);
+    assert.equal(
+      meta.canonical,
+      expectedCanonical,
+      `Route ${route} must define self-referencing canonical URL`,
+    );
+    assert.equal(meta.robots, "index, follow", `Route ${route} must be indexable`);
   }
+
+  // /index.html e /<rota>/index.html (servidores estáticos / LHCI staticDistDir) devem canonicalizar para a rota real
+  assert.deepEqual(
+    resolveRouteSeoMetadata("/index.html"),
+    ROUTE_SEO_METADATA["/"],
+    "/index.html must resolve to root route SEO metadata instead of 404 noindex",
+  );
+  assert.deepEqual(
+    resolveRouteSeoMetadata("/chain/index.html"),
+    ROUTE_SEO_METADATA["/chain"],
+    "/chain/index.html must resolve to /chain SEO metadata instead of 404 noindex",
+  );
+
+  // Rota desconhecida (404) deve aplicar noindex, nofollow e não emitir canonical enganoso
+  const notFoundMeta = resolveRouteSeoMetadata("/rota-inexistente-404");
+  assert.deepEqual(notFoundMeta, NOT_FOUND_SEO_METADATA);
+  assert.ok(notFoundMeta.title.length > 0 && notFoundMeta.title.length <= 60);
+  assert.ok(notFoundMeta.description.length >= 30 && notFoundMeta.description.length <= 160);
+  assert.equal(notFoundMeta.robots, "noindex, nofollow");
+  assert.equal(notFoundMeta.canonical, null);
 
   // App.tsx 404 page must provide recovery links to /, /status, /verify, /developers
   for (const recoveryPath of ["/status", "/verify", "/developers"]) {
@@ -2576,6 +2626,33 @@ test("App.tsx delegates SEO exclusively to src/route-seo.ts (single source of tr
     appSource,
     /case\s+"\/developers":\s*\n\s*case\s+"\/docs":/,
     "App.tsx must differentiate /developers and /docs routes instead of fallthrough",
+  );
+
+  // Verifica delegação única de <head> em useEffect([route]) sem mutação dupla
+  assert.match(
+    appSource,
+    /useEffect\(\s*\(\)\s*=>\s*\{\s*applyRouteSeoToDocument\(route\);\s*\},\s*\[route\]\s*\)/,
+    "App.tsx must delegate document head sync exclusively to applyRouteSeoToDocument(route) inside useEffect([route])",
+  );
+  assert.match(
+    routeSeoSource,
+    /document\.title\s*=/,
+    "applyRouteSeoToDocument must update document.title",
+  );
+  assert.match(
+    routeSeoSource,
+    /meta\[name="description"\]/,
+    "applyRouteSeoToDocument must update <meta name='description'>",
+  );
+  assert.match(
+    routeSeoSource,
+    /link\[rel="canonical"\]/,
+    "applyRouteSeoToDocument must synchronize <link rel='canonical'>",
+  );
+  assert.match(
+    routeSeoSource,
+    /meta\[name="robots"\]/,
+    "applyRouteSeoToDocument must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
   );
   assert.match(appSource, /\/api\/status/, "App.tsx must fetch GET /api/status live for /status");
   assert.match(appSource, /\/api\/overview/, "App.tsx must fetch GET /api/overview live");
@@ -4181,8 +4258,8 @@ test("GET /api/status reflete degradação real quando devnetRpc.reachable === f
 });
 
 test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 nem controles mortos", async () => {
-  const ts = (await import("typescript")).default;
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import("../src/route-seo.ts");
 
   assert.match(appSource, /case\s+"\/creator"\s*:/, "App.tsx deve tratar a rota /creator");
   const creatorBranchMatch = appSource.match(
@@ -4197,16 +4274,16 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
     "Rota /creator não deve expor controles mortos ou botões desabilitados falsos",
   );
 
-  // Avalia getRouteSeo('/creator') via src/route-seo.ts (fonte única de verdade de SEO)
-  const routeSeo = await import("../src/route-seo.ts");
-  const creatorMeta = routeSeo.getRouteSeo("/creator");
+  // Avalia resolveRouteSeoMetadata('/creator') da fonte única src/route-seo.ts para garantir que não cai em 404
+  const creatorMeta = resolveRouteSeoMetadata("/creator");
   assert.notDeepEqual(
     creatorMeta,
-    routeSeo.NOT_FOUND_SEO,
+    NOT_FOUND_SEO_METADATA,
     "/creator não deve resolver para metadados de 404",
   );
   assert.match(creatorMeta.title, /PROPOSED/);
   assert.equal(creatorMeta.canonical, "https://arkhe.computer/creator");
+  assert.equal(creatorMeta.robots, "index, follow");
 });
 
 test("README.md lista todos os endpoints serverless reais de api/*.js e referencia o projeto Vercel correto", () => {
@@ -4229,5 +4306,99 @@ test("README.md lista todos os endpoints serverless reais de api/*.js e referenc
   assert.ok(
     !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
     "README.md não deve conter o ID antigo do projeto Vercel",
+  );
+});
+
+test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para triggerBlobDownload fail-closed e CreatorPanel trava formulário durante signing", () => {
+  const blobDownloadPath = path.join(PROJECT_ROOT, "src", "lib", "blob-download.ts");
+  assert.ok(
+    fs.existsSync(blobDownloadPath),
+    "src/lib/blob-download.ts deve existir para centralizar downloads de Blob em modo fail-closed",
+  );
+  const blobDownloadSource = fs.readFileSync(blobDownloadPath, "utf8");
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerBlobDownload\b/);
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerJsonBlobDownload\b/);
+
+  // 1. Contrato de ArkheVerifyWorkbench.tsx: delegação para triggerBlobDownload + setErrorAlert(result.error)
+  const workbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    workbenchSource,
+    /from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
+    "ArkheVerifyWorkbench.tsx deve importar o utilitário src/lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    workbenchSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "ArkheVerifyWorkbench.tsx não deve chamar URL.createObjectURL inline fora do utilitário fail-closed",
+  );
+  const exportFnMatch = workbenchSource.match(
+    /function\s+handleExportJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportJson deve existir em ArkheVerifyWorkbench.tsx");
+  const exportFnBody = exportFnMatch[0];
+  assert.match(
+    exportFnBody,
+    /\btriggerBlobDownload\s*\(/,
+    "handleExportJson deve delegar para triggerBlobDownload(...)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetErrorAlert\s*\(\s*result\.error\s*\)/,
+    "handleExportJson deve propagar result.error para setErrorAlert em caso de falha",
+  );
+
+  // 2. Contrato de CreatorPanel.tsx: campos e botões do formulário travados durante signing === true
+  const creatorSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx"),
+    "utf8",
+  );
+  const formMatch = creatorSource.match(/<form\b[\s\S]*?<\/form>/);
+  assert.ok(formMatch, "CreatorPanel.tsx deve conter o formulário pré-assinatura");
+  const formBlock = formMatch[0];
+
+  for (const fieldId of [
+    "creator-title-input",
+    "creator-digest-input",
+    "creator-memo-input",
+  ]) {
+    const fieldTagMatch = formBlock.match(
+      new RegExp(`<(?:input|textarea)\\b[^>]*id="${fieldId}"[^>]*>`, "s"),
+    );
+    assert.ok(fieldTagMatch, `Campo #${fieldId} deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      fieldTagMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Campo #${fieldId} deve declarar disabled={signing} para travar edição durante assinatura`,
+    );
+  }
+
+  for (const buttonLabel of [
+    "Preparar revisão pré-assinatura",
+    "Limpar rascunho",
+    "Assinar payload de revisão",
+  ]) {
+    const btnMatch = formBlock.match(
+      new RegExp(`<button\\b[^>]*>[\\s\\S]*?${buttonLabel}[\\s\\S]*?<\\/button>`),
+    );
+    assert.ok(btnMatch, `Botão "${buttonLabel}" deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      btnMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Botão "${buttonLabel}" deve declarar disabled={signing} durante assinatura`,
+    );
+  }
+
+  assert.match(
+    creatorSource,
+    /function\s+handlePrepareReview[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handlePrepareReview deve ignorar submissão quando signing === true",
+  );
+  assert.match(
+    creatorSource,
+    /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handleClearDraft deve ignorar limpeza quando signing === true",
   );
 });

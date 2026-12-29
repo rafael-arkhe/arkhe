@@ -576,6 +576,7 @@ dependencies = [
 name = "arkhe-cathedral-p2p"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
  "libp2p",
  "serde",
  "serde_json",

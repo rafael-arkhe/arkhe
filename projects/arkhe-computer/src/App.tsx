@@ -34,6 +34,14 @@ const NAV_ITEMS = [
 
 export type PublicRoutePath = (typeof NAV_ITEMS)[number]["path"];
 
+export {
+  NOT_FOUND_SEO_METADATA,
+  ROUTE_SEO_METADATA,
+  SITE_ORIGIN,
+  resolveRouteSeoMetadata,
+  type RouteSeoMetadata,
+} from "./route-seo";
+
 type ThemePreference = "system" | "light" | "dark";
 
 const THEME_STORAGE_KEY = "arkhe-computer-theme";
