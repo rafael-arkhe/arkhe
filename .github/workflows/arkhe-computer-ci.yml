@@ -9,7 +9,7 @@ on:
       - 'projects/arkhe-computer/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
-      - 'arkhe-ui/src/tokens/craft.ts'
+      - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
   pull_request:
@@ -17,7 +17,7 @@ on:
       - 'projects/arkhe-computer/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
-      - 'arkhe-ui/src/tokens/craft.ts'
+      - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
 
@@ -67,7 +67,7 @@ jobs:
       - name: Executar testes de integração e contratos (API, SEO, LHCI, CI)
         run: npm test
 
-      - name: Verificar portão anti-slop (ratchet)
+      - name: Verificar portão anti-slop e tokens canônicos (@arkhe/tokens)
         run: npm run slop:gate
 
       - name: Verificar tipos TypeScript

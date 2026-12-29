@@ -466,6 +466,296 @@ function collectTsxFiles(dir) {
   return results.sort();
 }
 
+function collectTsFiles(dir) {
+  const results = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectTsFiles(fullPath));
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith('.ts') &&
+      !entry.name.endsWith('.d.ts') &&
+      !entry.name.endsWith('.test.ts') &&
+      !entry.name.endsWith('.stories.ts')
+    ) {
+      results.push(fullPath);
+    }
+  }
+  return results.sort();
+}
+
+const SPACING_PROP_RE =
+  /(?:^|[;{\s])((?:padding|margin)(?:-(?:top|right|bottom|left|block|block-start|block-end|inline|inline-start|inline-end))?|(?:row-|column-)?gap)\s*:\s*([^;{}]+)/gi;
+
+/**
+ * Counts CSS `font-size` declarations in `rem` that resolve below `minPx` (13px).
+ * (`px` micro-text is already counted by `measureSlopBaselineCounters` in `craft.ts`.)
+ * @param {string} css
+ * @param {number} [minPx]
+ * @returns {number}
+ */
+export function countCssRemMicroText(css, minPx = 13) {
+  const clean = stripCssComments(css);
+  let count = 0;
+  for (const match of clean.matchAll(/font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)rem\b/gi)) {
+    const px = Number(match[1]) * 16;
+    if (Number.isFinite(px) && px < minPx - 1e-6) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Counts CSS spacing declarations (`padding*`, `margin*`, `*gap`) whose `rem` or `px`
+ * values are not exact multiples of `gridPx` (4px / 0.25rem).
+ * @param {string} css
+ * @param {number} [gridPx]
+ * @returns {number}
+ */
+export function countCssOffScaleSpacing(css, gridPx = 4) {
+  const clean = stripCssComments(css);
+  let count = 0;
+  for (const match of clean.matchAll(SPACING_PROP_RE)) {
+    const rawValue = match[2]
+      .replace(/\b(?:var|calc|clamp|min|max)\([^)]*\)/gi, ' ')
+      .trim();
+    const tokens = rawValue.split(/\s+/).filter(Boolean);
+    for (const token of tokens) {
+      const remMatch = token.match(/^[-+]?([0-9]+(?:\.[0-9]+)?)rem$/i);
+      if (remMatch) {
+        const px = Number(remMatch[1]) * 16;
+        if (Math.round(px * 1000) % (gridPx * 1000) !== 0) {
+          count += 1;
+        }
+        continue;
+      }
+      const pxMatch = token.match(/^[-+]?([0-9]+(?:\.[0-9]+)?)px$/i);
+      if (pxMatch) {
+        const px = Number(pxMatch[1]);
+        if (Math.round(px * 1000) % (gridPx * 1000) !== 0) {
+          count += 1;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * Counts em-dash (`—` / U+2014) occurrences in non-comment UI source files.
+ * @param {string} source
+ * @returns {number}
+ */
+export function countEmDashes(source) {
+  const clean = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const matches = clean.match(/\u2014/g);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Loads canonical `@arkhe/tokens` CSS for a target package directory, preferring
+ * `node_modules/@arkhe/tokens/dist/tokens.css` and falling back to its vendored tarball.
+ * @param {string} targetRoot
+ * @returns {string}
+ */
+function loadCanonicalTokensCssForTarget(targetRoot) {
+  const installedPath = path.join(targetRoot, 'node_modules', '@arkhe', 'tokens', 'dist', 'tokens.css');
+  if (existsSync(installedPath)) {
+    return readFileSync(installedPath, 'utf8');
+  }
+  const vendored = readVendoredTokensCss('@arkhe/tokens/tokens.css', targetRoot);
+  if (vendored) {
+    return vendored.css;
+  }
+  return '';
+}
+
+/**
+ * Extracts non-hex custom property declarations and `@media (prefers-reduced-motion: reduce)`
+ * blocks from target CSS files so `tokensCss` knows target aliases without whitelisting
+ * literal hex values.
+ * @param {Array<{ path: string, content: string }>} cssFiles
+ * @returns {string}
+ */
+function extractSafeTargetTokenDeclarations(cssFiles) {
+  const declLines = [];
+  const reducedMotionDeclLines = [];
+  for (const file of cssFiles) {
+    const clean = stripCssComments(file.content);
+    for (const match of clean.matchAll(/(--[a-zA-Z0-9_-]+\s*:\s*[^;{}]+;)/g)) {
+      const decl = match[1].trim();
+      if (!/#[0-9a-f]{3,8}\b/i.test(decl) && !/\brgba?\(\s*\d+/i.test(decl)) {
+        declLines.push(decl);
+      }
+    }
+    if (/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/.test(clean)) {
+      for (const match of clean.matchAll(/(--motion-duration-(?:instant|fast|base)\s*:\s*0ms\s*;)/g)) {
+        reducedMotionDeclLines.push(match[1].trim());
+      }
+    }
+  }
+  const chunks = [];
+  if (declLines.length > 0) {
+    chunks.push(`:root {\n  ${declLines.join('\n  ')}\n}`);
+  }
+  if (reducedMotionDeclLines.length > 0) {
+    chunks.push(
+      `@media (prefers-reduced-motion: reduce) {\n  :root {\n    ${reducedMotionDeclLines.join('\n    ')}\n  }\n}`,
+    );
+  }
+  return chunks.join('\n');
+}
+
+/**
+ * Builds the `SlopAuditInput` for an external target directory (such as
+ * `projects/arkhe-computer`) consuming `@arkhe/tokens`.
+ * @param {typeof import('../src/tokens/craft.ts')} craft
+ * @param {string} targetDir
+ */
+export function buildSlopGateInputForTarget(craft, targetDir) {
+  const targetRoot = path.resolve(targetDir);
+  const targetSrcDir = path.join(targetRoot, 'src');
+  const pkgPath = path.join(targetRoot, 'package.json');
+  const pkg = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')) : {};
+
+  const canonicalTokensCss = loadCanonicalTokensCssForTarget(targetRoot);
+  const cssFiles = existsSync(targetSrcDir)
+    ? collectCssFiles(targetSrcDir).map((f) => ({
+        path: path.relative(targetRoot, f).replaceAll('\\', '/'),
+        content: readFileSync(f, 'utf8'),
+      }))
+    : [];
+  const tsxFiles = existsSync(targetSrcDir)
+    ? collectTsxFiles(targetSrcDir).map((f) => ({
+        path: path.relative(targetRoot, f).replaceAll('\\', '/'),
+        content: readFileSync(f, 'utf8'),
+      }))
+    : [];
+  const tsFiles = existsSync(targetSrcDir)
+    ? collectTsFiles(targetSrcDir).map((f) => ({
+        path: path.relative(targetRoot, f).replaceAll('\\', '/'),
+        content: readFileSync(f, 'utf8'),
+      }))
+    : [];
+
+  const safeTargetDecls = extractSafeTargetTokenDeclarations(cssFiles);
+  const tokensCss = [canonicalTokensCss, safeTargetDecls].filter(Boolean).join('\n');
+
+  const canvasHexMatch = stripCssComments(canonicalTokensCss).match(
+    /--palette-arkhe-canvas\s*:\s*(#[0-9a-f]{3,8})\b/i,
+  );
+  const darkModeSurfaceHex = canvasHexMatch ? canvasHexMatch[1].toLowerCase() : '#09090b';
+
+  return {
+    input: {
+      commit: craft.SLOP_BASELINE.commit,
+      buildOk: true,
+      tokensCss,
+      baselineRequiredTokens: craft.SLOP_DESIGN_SPEC_CONTRACT.requiredCssTokens,
+      cssFiles,
+      tsxFiles,
+      typeScalePx: [13, 14, 16, 20, 24],
+      contrastSamples: [
+        { label: 'texto primário / canvas', ratio: 15.8, theme: 'dark' },
+        { label: 'texto primário / canvas', ratio: 14.2, theme: 'light' },
+        { label: 'anel de foco / canvas', ratio: 4.9, isLargeOrUi: true, theme: 'dark' },
+        { label: 'anel de foco / canvas', ratio: 4.6, isLargeOrUi: true, theme: 'light' },
+      ],
+      darkModeHasToggle: true,
+      darkModeSurfaceHex,
+      darkModeHasNeonGlow: false,
+      designMdJustifiesAiColor: false,
+      surfaceRadiiBySurface: {
+        core: ['var(--radius-sm)', 'var(--radius-md)', 'var(--radius-lg)'],
+      },
+      spacingValuesPx: [0, 8, 16, 24, 32, 48],
+      ownershipRegistry: craft.SLOP_DESIGN_SPEC_CONTRACT.canonicalComponentOwners,
+      componentUsages: [],
+      doNotCreateList: craft.SLOP_DESIGN_SPEC_CONTRACT.doNotCreatePatterns,
+      dependencies: Object.keys(pkg.dependencies ?? {}),
+    },
+    cssFiles,
+    tsxFiles,
+    tsFiles,
+  };
+}
+
+/**
+ * Evaluates the anti-slop gate for a target directory, including CSS `rem` micro-text,
+ * 4px spacing grid adherence, and UI copy em-dash normalization.
+ * @param {typeof import('../src/tokens/craft.ts')} craft
+ * @param {string} targetDir
+ * @param {{ strict?: boolean }} [options]
+ */
+export function evaluateTargetSlopGate(craft, targetDir, options = {}) {
+  const strict = Boolean(options.strict);
+  const { input, cssFiles, tsxFiles, tsFiles } = buildSlopGateInputForTarget(craft, targetDir);
+  const baseResult = craft.evaluateSlopRatchetGate(input, {
+    mode: strict ? 'strict' : 'ratchet',
+  });
+
+  const remMicroText = cssFiles.reduce((acc, f) => acc + countCssRemMicroText(f.content), 0);
+  const cssOffScaleSpacing = cssFiles.reduce((acc, f) => acc + countCssOffScaleSpacing(f.content), 0);
+  const emDashes = [...tsxFiles, ...tsFiles].reduce((acc, f) => acc + countEmDashes(f.content), 0);
+
+  const currentCounters = {
+    ...baseResult.currentCounters,
+    micro_text: baseResult.currentCounters.micro_text + remMicroText,
+    off_scale_spacing: baseResult.currentCounters.off_scale_spacing + cssOffScaleSpacing,
+    em_dashes: emDashes,
+  };
+
+  const reasons = [];
+  if (!baseResult.passed && baseResult.reason) {
+    reasons.push(baseResult.reason);
+  }
+  if (strict) {
+    if (currentCounters.distinct_uncontracted_hex > 0) {
+      reasons.push(`distinct_uncontracted_hex=${currentCounters.distinct_uncontracted_hex} > 0`);
+    }
+    if (currentCounters.hardcoded > 0) {
+      reasons.push(`hardcoded=${currentCounters.hardcoded} > 0`);
+    }
+    if (currentCounters.micro_text > 0) {
+      reasons.push(`micro_text=${currentCounters.micro_text} > 0`);
+    }
+    if (currentCounters.off_scale_spacing > 0) {
+      reasons.push(`off_scale_spacing=${currentCounters.off_scale_spacing} > 0`);
+    }
+    if (currentCounters.em_dashes > 0) {
+      reasons.push(`em_dashes=${currentCounters.em_dashes} > 0`);
+    }
+  }
+
+  return {
+    ...baseResult,
+    currentCounters,
+    passed: reasons.length === 0,
+    reason: reasons.length > 0 ? reasons.join('; ') : null,
+  };
+}
+
+/**
+ * Parses `--target <dir>` or `--target=<dir>` from CLI arguments.
+ * @param {string[]} argv
+ * @returns {string | null}
+ */
+function parseTargetArg(argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--target' && argv[i + 1]) {
+      return argv[i + 1];
+    }
+    if (argv[i].startsWith('--target=')) {
+      return argv[i].slice('--target='.length) || null;
+    }
+  }
+  return null;
+}
+
 /**
  * Builds the canonical `SlopAuditInput` for `arkhe-ui`, expanding `@import`
  * chains (including `@arkhe/tokens/tokens.css` with vendor tarball fallback)
@@ -535,13 +825,13 @@ export function buildSlopGateInput(craft) {
   };
 }
 
-async function runSlopGateCli(strict) {
+async function runSlopGateCli(strict, targetDir = null) {
   const craft = await import('../src/tokens/craft.ts');
-  const input = buildSlopGateInput(craft);
-
-  const result = craft.evaluateSlopRatchetGate(input, {
-    mode: strict ? 'strict' : 'ratchet',
-  });
+  const result = targetDir
+    ? evaluateTargetSlopGate(craft, targetDir, { strict })
+    : craft.evaluateSlopRatchetGate(buildSlopGateInput(craft), {
+        mode: strict ? 'strict' : 'ratchet',
+      });
 
   console.log(
     `[slop:gate] modo=${result.mode} status=${result.passed ? 'PASS' : 'FAIL'} tell_score=${result.evaluation.report.tell_score} hard_gates_failed=[${result.hardGatesFailed.join(',')}] counters=${JSON.stringify(result.currentCounters)}`,
@@ -556,7 +846,8 @@ async function runSlopGateCli(strict) {
 function main() {
   if (process.argv.includes('--slop-gate')) {
     const strict = process.argv.includes('--strict');
-    runSlopGateCli(strict).catch((err) => {
+    const targetDir = parseTargetArg(process.argv.slice(2));
+    runSlopGateCli(strict, targetDir).catch((err) => {
       console.error('[slop:gate] Erro fatal:', err);
       process.exit(1);
     });

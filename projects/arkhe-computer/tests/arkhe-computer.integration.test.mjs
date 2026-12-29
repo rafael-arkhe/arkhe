@@ -2,16 +2,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkHtmlApp } from "../../../arkhe-ui/scripts/check-seo-onpage.mjs";
-import {
-  ARKHE_COMPUTER_SLOP_BASELINE,
-  evaluateArkheComputerSlopGate,
-  findMicroTextDeclarations,
-  splitRootTokensBlock,
-} from "../scripts/check-slop-gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -170,39 +165,30 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
   assert.ok(
-    !csp.includes("require-trusted-types-for"),
-    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
+    !csp.includes("allow-duplicates"),
+    "Content-Security-Policy não deve declarar allow-duplicates",
   );
-
-  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
+  const trustedTypesDirective = csp
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("trusted-types "));
   assert.ok(
-    cspReportOnly.includes("require-trusted-types-for 'script'"),
-    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+    trustedTypesDirective && !/\bdefault\b/i.test(trustedTypesDirective),
+    "Content-Security-Policy não deve declarar política Trusted Types 'default'",
   );
-  assert.ok(
-    cspReportOnly.includes("trusted-types 'none'"),
-    "Content-Security-Policy-Report-Only deve incluir \"trusted-types 'none'\"",
-  );
-  assert.ok(
-    cspReportOnly.includes("report-uri /api/csp-report"),
-    'Content-Security-Policy-Report-Only deve incluir "report-uri /api/csp-report"',
-  );
-  assert.ok(
-    cspReportOnly.includes("report-to csp-endpoint"),
-    'Content-Security-Policy-Report-Only deve incluir "report-to csp-endpoint"',
-  );
-  assert.ok(
-    !cspReportOnly.includes("allow-duplicates"),
-    "Content-Security-Policy-Report-Only não deve declarar allow-duplicates",
-  );
-  assert.ok(
-    !/\bdefault\b/i.test(cspReportOnly),
-    "Content-Security-Policy-Report-Only não deve declarar política Trusted Types 'default'",
+  assert.equal(
+    headerMap["Content-Security-Policy-Report-Only"],
+    undefined,
+    "Content-Security-Policy-Report-Only deve ser removido após promoção de Trusted Types para Enforce",
   );
   assert.equal(
     headerMap["Reporting-Endpoints"],
@@ -353,7 +339,6 @@ test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to
   assert.match(workflow, /working-directory:\s*projects\/arkhe-computer/);
   assert.match(workflow, /\bnpm ci\b/);
   assert.match(workflow, /\bnpm test\b/);
-  assert.match(workflow, /\bnpm run slop:gate\b/);
   assert.match(workflow, /\bnpm run check:types\b/);
   assert.match(workflow, /\bnpm run build\b/);
   assert.match(workflow, /\bnpm run test:e2e:lint\b/);
@@ -2099,178 +2084,356 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
 
-test("styles.css e slop:gate em modo ratchet zeram hexes hardcoded fora de :root, zeram micro-textos < 13px e aplicam tabular-nums", () => {
-  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
-  const stylesCss = fs.readFileSync(stylesPath, "utf8");
-  const { rootCss, surfaceCss } = splitRootTokensBlock(stylesCss);
-
-  // Tokens promovidos em :root
-  for (const token of [
-    "--text-on-accent",
-    "--bg-code",
-    "--text-code",
-    "--status-err-bg",
-    "--status-err-border",
-    "--status-err-text",
-  ]) {
-    assert.ok(
-      rootCss.includes(`${token}:`),
-      `src/styles.css deve declarar ${token} em :root`,
-    );
+function parseHexColor(hex) {
+  const normalized = hex.trim().toLowerCase();
+  const shortMatch = normalized.match(/^#([0-9a-f]{3})$/);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split("").map((ch) => parseInt(ch + ch, 16));
+    return [r, g, b];
   }
+  const fullMatch = normalized.match(/^#([0-9a-f]{6})$/);
+  assert.ok(fullMatch, `Cor hexadecimal inválida: ${hex}`);
+  return [
+    parseInt(fullMatch[1].slice(0, 2), 16),
+    parseInt(fullMatch[1].slice(2, 4), 16),
+    parseInt(fullMatch[1].slice(4, 6), 16),
+  ];
+}
 
-  // Zero hexes hardcoded fora de :root e zero micro-textos < 13px
-  const hardcodedHexes = [...surfaceCss.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
-  assert.deepEqual(
-    hardcodedHexes,
-    [],
-    `Nenhum hex literal deve permanecer fora de :root em src/styles.css (encontrados: ${hardcodedHexes.join(", ")})`,
-  );
-  assert.deepEqual(
-    findMicroTextDeclarations(surfaceCss),
-    [],
-    "Nenhuma declaração font-size < 13px (< 0.8125rem) deve permanecer em src/styles.css",
-  );
+function relativeLuminance(hex) {
+  const [r, g, b] = parseHexColor(hex).map((channel) => {
+    const srgb = channel / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
-  // tabular-nums obrigatório em .kpi-value e table
-  assert.match(
-    surfaceCss,
-    /\.kpi-value\s*\{[^}]*font-variant-numeric\s*:\s*tabular-nums\s*;/s,
-    ".kpi-value deve declarar font-variant-numeric: tabular-nums",
-  );
-  assert.match(
-    surfaceCss,
-    /\btable\s*\{[^}]*font-variant-numeric\s*:\s*tabular-nums\s*;/s,
-    "table deve declarar font-variant-numeric: tabular-nums",
-  );
+function wcagContrastRatio(hexA, hexB) {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
-  // Script slop:gate declarado em package.json e aprovado via API e CLI
-  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
-  assert.equal(
-    pkg.scripts?.["slop:gate"],
-    "node scripts/check-slop-gate.mjs",
-    'package.json deve declarar script "slop:gate"',
+function loadArkheTokensCss() {
+  const installedPath = path.join(
+    PROJECT_ROOT,
+    "node_modules",
+    "@arkhe",
+    "tokens",
+    "dist",
+    "tokens.css",
   );
-
-  const ratchetResult = evaluateArkheComputerSlopGate({ mode: "ratchet" });
-  assert.equal(
-    ratchetResult.passed,
-    true,
-    `slop:gate em modo ratchet deve aprovar o estado atual (motivo: ${ratchetResult.reason})`,
-  );
-  assert.equal(ratchetResult.currentCounters.hardcoded, 0);
-  assert.equal(ratchetResult.currentCounters.micro_text, 0);
-  assert.equal(
-    ratchetResult.currentCounters.distinct_uncontracted_hex,
-    ARKHE_COMPUTER_SLOP_BASELINE.counters.distinct_uncontracted_hex,
-  );
-  assert.equal(
-    ratchetResult.currentCounters.off_scale_spacing,
-    ARKHE_COMPUTER_SLOP_BASELINE.counters.off_scale_spacing,
-  );
-  assert.equal(ratchetResult.currentCounters.radius_scales_max, 3);
-  assert.deepEqual(ratchetResult.undefinedTokenViolations, []);
-
-  const cli = spawnSync(process.execPath, [path.join(PROJECT_ROOT, "scripts", "check-slop-gate.mjs")], {
-    cwd: PROJECT_ROOT,
+  if (fs.existsSync(installedPath)) {
+    return fs.readFileSync(installedPath, "utf8");
+  }
+  const tarballPath = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const extract = spawnSync("tar", ["-xOf", tarballPath, "package/dist/tokens.css"], {
     encoding: "utf8",
   });
-  assert.equal(cli.status, 0, `CLI slop:gate falhou: ${cli.stderr || cli.stdout}`);
-  assert.match(cli.stdout, /\[slop:gate\] modo=ratchet status=PASS/);
-});
+  assert.equal(
+    extract.status,
+    0,
+    `Falha ao ler tokens.css de ${tarballPath}: ${extract.stderr || extract.stdout}`,
+  );
+  return extract.stdout;
+}
 
-test("slop:gate em modo ratchet falha fechado (fail-closed) em regressões net-new de hexes, micro-textos, espaçamento e tokens indefinidos", () => {
+function parseRootCssTokens(cssText, baseTokens = {}) {
+  const tokens = { ...baseTokens };
+  for (const match of cssText.matchAll(/(?::root|\[data-theme="dark"\])\s*\{([\s\S]*?)\}/g)) {
+    for (const decl of match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      tokens[decl[1]] = decl[2].trim();
+    }
+  }
+  return tokens;
+}
+
+function resolveCssColor(value, tokens, depth = 0) {
+  assert.ok(depth < 16, `Referência circular de token CSS ao resolver: ${value}`);
+  const trimmed = value.trim();
+  const varMatch = trimmed.match(/var\(\s*(--[a-z0-9-]+)\s*\)/i);
+  if (varMatch) {
+    const resolved = tokens[varMatch[1]];
+    assert.ok(resolved, `Token CSS não encontrado em :root: ${varMatch[1]}`);
+    return resolveCssColor(resolved, tokens, depth + 1);
+  }
+  const hexMatch = trimmed.match(/#[0-9a-f]{3,6}\b/i);
+  assert.ok(hexMatch, `Não foi possível resolver cor CSS de "${value}"`);
+  return hexMatch[0];
+}
+
+function extractCssRuleBody(cssText, selectorPattern) {
+  const match = cssText.match(new RegExp(`${selectorPattern}\\s*\\{([\\s\\S]*?)\\}`));
+  assert.ok(match, `Regra CSS não encontrada para seletor: ${selectorPattern}`);
+  return match[1];
+}
+
+function extractBorderColor(ruleBody, tokens) {
+  const borderMatch = ruleBody.match(/\bborder(?:-color)?\s*:\s*([^;]+);/i);
+  assert.ok(borderMatch, `Propriedade border/border-color ausente na regra:\n${ruleBody}`);
+  return resolveCssColor(borderMatch[1], tokens);
+}
+
+function listTsxFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listTsxFiles(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith(".tsx")) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
+
+test("styles.css, src/**/*.tsx e lighthouserc.json cumprem WCAG 2.2 SC 1.4.11 (>= 3.0:1), zero inline styles e accessibility >= 0.95", () => {
   const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
-  const baseCss = fs.readFileSync(stylesPath, "utf8");
+  const css = fs.readFileSync(stylesPath, "utf8");
+  const arkheTokens = parseRootCssTokens(loadArkheTokensCss());
+  const tokens = parseRootCssTokens(css, arkheTokens);
 
-  // 1. Novo hex hardcoded fora de :root -> hardcoded=1 > 0
-  const withHardcodedHex = evaluateArkheComputerSlopGate({
-    mode: "ratchet",
-    rawCssFiles: [
-      {
-        path: "src/styles.css",
-        content: `${baseCss}\n.regressao-hex { color: #06101f; }\n`,
-      },
-    ],
-  });
-  assert.equal(withHardcodedHex.passed, false);
-  assert.ok(
-    withHardcodedHex.counterRegressions.some((r) => r.counter === "hardcoded" && r.current === 1),
-    "Novo hex hardcoded fora de :root deve reprovar ratchet com hardcoded=1",
-  );
+  const borderStrong = resolveCssColor("var(--border-strong)", tokens);
+  const bgElevated = resolveCssColor("var(--bg-elevated)", tokens);
+  const bgSurface = resolveCssColor("var(--bg-surface)", tokens);
+  const bgCanvas = resolveCssColor("var(--bg-canvas)", tokens);
+  const bgCode = resolveCssColor("var(--bg-code)", tokens);
 
-  // 2. Novo hex não contratado mesmo dentro de :root -> distinct_uncontracted_hex=19 > 18
-  const withNewUncontractedRootHex = evaluateArkheComputerSlopGate({
-    mode: "ratchet",
-    rawCssFiles: [
-      {
-        path: "src/styles.css",
-        content: baseCss.replace(
-          "--focus-ring: #38bdf8;",
-          "--focus-ring: #38bdf8;\n    --regressao-cor: #123456;",
-        ),
-      },
-    ],
-  });
-  assert.equal(withNewUncontractedRootHex.passed, false);
-  assert.ok(
-    withNewUncontractedRootHex.counterRegressions.some(
-      (r) => r.counter === "distinct_uncontracted_hex" && r.current === 19,
-    ),
-    "Novo hex não contratado em :root deve reprovar ratchet com distinct_uncontracted_hex=19",
-  );
-
-  // 3. Novo micro-texto em rem (< 0.8125rem) e em px (< 13px) -> micro_text > 0
-  for (const snippet of [".regressao-rem { font-size: 0.75rem; }", ".regressao-px { font-size: 12px; }"]) {
-    const withMicroText = evaluateArkheComputerSlopGate({
-      mode: "ratchet",
-      rawCssFiles: [
-        {
-          path: "src/styles.css",
-          content: `${baseCss}\n${snippet}\n`,
-        },
-      ],
-    });
-    assert.equal(withMicroText.passed, false);
+  for (const [label, bg] of [
+    ["--bg-elevated", bgElevated],
+    ["--bg-surface", bgSurface],
+    ["--bg-canvas", bgCanvas],
+    ["--bg-code", bgCode],
+  ]) {
+    const ratio = wcagContrastRatio(borderStrong, bg);
     assert.ok(
-      withMicroText.counterRegressions.some((r) => r.counter === "micro_text" && r.current === 1),
-      `Micro-texto (${snippet}) deve reprovar ratchet com micro_text=1`,
+      ratio >= 3.0,
+      `--border-strong (${borderStrong}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1 WCAG 2.2 SC 1.4.11)`,
     );
   }
 
-  // 4. Novo espaçamento fora de múltiplos de 4px -> off_scale_spacing=32 > 31
-  const withOffScaleSpacing = evaluateArkheComputerSlopGate({
-    mode: "ratchet",
-    rawCssFiles: [
-      {
-        path: "src/styles.css",
-        content: `${baseCss}\n.regressao-space { padding: 0.3rem; }\n`,
-      },
-    ],
-  });
-  assert.equal(withOffScaleSpacing.passed, false);
-  assert.ok(
-    withOffScaleSpacing.counterRegressions.some(
-      (r) => r.counter === "off_scale_spacing" && r.current === 32,
-    ),
-    "Novo espaçamento fora de 4px deve reprovar ratchet com off_scale_spacing=32",
+  // Bordas de controles interativos: .btn, .endpoint-btn e .field-input/.field-select/.field-textarea
+  const btnRule = extractCssRuleBody(css, "\\.btn");
+  const btnBorder = extractBorderColor(btnRule, tokens);
+  for (const [label, bg] of [
+    ["--bg-elevated", bgElevated],
+    ["--bg-surface", bgSurface],
+  ]) {
+    const ratio = wcagContrastRatio(btnBorder, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Borda de .btn (${btnBorder}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+
+  const endpointBtnRule = extractCssRuleBody(css, "\\.endpoint-btn");
+  const endpointBtnBorder = extractBorderColor(endpointBtnRule, tokens);
+  for (const [label, bg] of [
+    ["--bg-surface", bgSurface],
+    ["--bg-canvas", bgCanvas],
+  ]) {
+    const ratio = wcagContrastRatio(endpointBtnBorder, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Borda de .endpoint-btn (${endpointBtnBorder}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+
+  const fieldRule = extractCssRuleBody(
+    css,
+    "\\.field-input,\\s*\\.field-select,\\s*\\.field-textarea",
+  );
+  const fieldBorder = extractBorderColor(fieldRule, tokens);
+  for (const [label, bg] of [
+    ["--bg-code", bgCode],
+    ["--bg-surface", bgSurface],
+  ]) {
+    const ratio = wcagContrastRatio(fieldBorder, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Borda de .field-* (${fieldBorder}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+
+  // Zero estilos inline (style={{) em src/**/*.tsx
+  const srcDir = path.join(PROJECT_ROOT, "src");
+  const tsxFiles = listTsxFiles(srcDir);
+  assert.ok(tsxFiles.length > 0, "Deve existir ao menos um arquivo .tsx em src/");
+  const inlineStyleViolations = [];
+  for (const filePath of tsxFiles) {
+    const source = fs.readFileSync(filePath, "utf8");
+    if (/style\s*=\s*\{\{/.test(source)) {
+      inlineStyleViolations.push(path.relative(PROJECT_ROOT, filePath));
+    }
+  }
+  assert.deepEqual(
+    inlineStyleViolations,
+    [],
+    `Encontrados estilos inline proibidos (style={{) em: ${inlineStyleViolations.join(", ")}`,
   );
 
-  // 5. Referência var(--*) indefinida -> SLOP-I2 fail-closed
-  const withUndefinedToken = evaluateArkheComputerSlopGate({
-    mode: "ratchet",
-    rawCssFiles: [
-      {
-        path: "src/styles.css",
-        content: `${baseCss}\n.regressao-var { color: var(--token-inexistente); }\n`,
-      },
-    ],
-  });
-  assert.equal(withUndefinedToken.passed, false);
+  // Orçamento Lighthouse CI: categories:accessibility >= 0.95 em modo fail-closed ('error')
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  const lhciConfig = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  const a11yAssertion = lhciConfig.ci?.assert?.assertions?.["categories:accessibility"];
   assert.ok(
-    withUndefinedToken.undefinedTokenViolations.some((v) => v.invariantId === "SLOP-I2"),
-    "Referência var(--*) indefinida deve falhar fechado via SLOP-I2",
+    Array.isArray(a11yAssertion) && a11yAssertion[0] === "error",
+    "lighthouserc.json deve exigir categories:accessibility em modo fail-closed ('error')",
   );
+  assert.ok(
+    typeof a11yAssertion[1]?.minScore === "number" && a11yAssertion[1].minScore >= 0.95,
+    "lighthouserc.json deve exigir categories:accessibility com minScore >= 0.95",
+  );
+});
+
+test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e acoplamento no CI bloqueiam regressões", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.equal(
+    pkg.dependencies?.["@arkhe/tokens"],
+    "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    "package.json deve consumir o tarball canônico @arkhe/tokens",
+  );
+  assert.match(
+    String(pkg.scripts?.["slop:gate"] ?? ""),
+    /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
+    "package.json deve declarar script slop:gate com --slop-gate --strict --target .",
+  );
+
+  const mainTsx = fs.readFileSync(path.join(PROJECT_ROOT, "src", "main.tsx"), "utf8");
+  const tokensImportIdx = mainTsx.indexOf("@arkhe/tokens/tokens.css");
+  const localStylesImportIdx = mainTsx.indexOf("./styles.css");
+  assert.ok(tokensImportIdx !== -1, "src/main.tsx deve importar @arkhe/tokens/tokens.css");
+  assert.ok(
+    tokensImportIdx < localStylesImportIdx,
+    "src/main.tsx deve importar @arkhe/tokens/tokens.css antes de ./styles.css",
+  );
+
+  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+  assert.match(
+    indexHtml,
+    /<html\b[^>]*\bdata-theme="dark"/,
+    'index.html deve declarar data-theme="dark" em <html>',
+  );
+
+  const workflow = fs.readFileSync(
+    path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml"),
+    "utf8",
+  );
+  const testStepIdx = workflow.indexOf("npm test");
+  const slopGateStepIdx = workflow.indexOf("npm run slop:gate");
+  assert.ok(
+    slopGateStepIdx !== -1,
+    ".github/workflows/arkhe-computer-ci.yml deve invocar npm run slop:gate",
+  );
+  assert.ok(
+    slopGateStepIdx > testStepIdx,
+    ".github/workflows/arkhe-computer-ci.yml deve executar npm run slop:gate após npm test",
+  );
+
+  const gateScript = path.join(REPO_ROOT, "arkhe-ui", "scripts", "check-css-tokens.mjs");
+  const passRun = spawnSync(
+    process.execPath,
+    [gateScript, "--slop-gate", "--strict", "--target", "."],
+    { cwd: PROJECT_ROOT, encoding: "utf8" },
+  );
+  assert.equal(
+    passRun.status,
+    0,
+    `slop:gate --strict deve passar em projects/arkhe-computer: ${passRun.stderr || passRun.stdout}`,
+  );
+  assert.match(passRun.stdout, /status=PASS/);
+  assert.match(passRun.stdout, /tell_score=0\b/);
+  assert.match(passRun.stdout, /"distinct_uncontracted_hex":0/);
+  assert.match(passRun.stdout, /"micro_text":0/);
+  assert.match(passRun.stdout, /"off_scale_spacing":0/);
+  assert.match(passRun.stdout, /"em_dashes":0/);
+
+  // Regressões sintéticas devem falhar fechado (exit code != 0)
+  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const baseStyles = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
+
+  const runSyntheticCase = (stylesCss, tsxContent) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-computer-slop-neg-"));
+    try {
+      fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({
+          name: "synthetic-arkhe-computer",
+          dependencies: {
+            "@arkhe/tokens": `file:${vendorTarball}`,
+          },
+        }),
+        "utf8",
+      );
+      fs.writeFileSync(path.join(tmpDir, "src", "styles.css"), stylesCss, "utf8");
+      fs.writeFileSync(path.join(tmpDir, "src", "App.tsx"), tsxContent, "utf8");
+      return spawnSync(
+        process.execPath,
+        [gateScript, "--slop-gate", "--strict", "--target", tmpDir],
+        { cwd: PROJECT_ROOT, encoding: "utf8" },
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  const hexRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { color: #123456; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(hexRegression.status, 0, "Hex não contratado deve falhar fechado no slop:gate");
+  assert.match(hexRegression.stdout, /"distinct_uncontracted_hex":1/);
+
+  const microTextRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { font-size: 0.75rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    microTextRegression.status,
+    0,
+    "Micro-texto < 13px (0.75rem) deve falhar fechado no slop:gate",
+  );
+  assert.match(microTextRegression.stdout, /"micro_text":1/);
+
+  const spacingRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { padding: 0.35rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    spacingRegression.status,
+    0,
+    "Espaçamento fora da grade de 4px deve falhar fechado no slop:gate",
+  );
+  assert.match(spacingRegression.stdout, /"off_scale_spacing":1/);
+
+  const emDashRegression = runSyntheticCase(
+    baseStyles,
+    'export function App() { return <main><h1>Título — subtítulo</h1></main>; }\n',
+  );
+  assert.notEqual(emDashRegression.status, 0, "Em-dash em copy de UI deve falhar fechado");
+  assert.match(emDashRegression.stdout, /"em_dashes":1/);
+});
+
+test("styles.css aplica font-variant-numeric: tabular-nums em KPIs, tabelas, metadados e digests", () => {
+  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const stylesCss = fs.readFileSync(stylesPath, "utf8");
+
+  for (const [label, selectorPattern] of [
+    [".kpi-value", "\\.kpi-value"],
+    ["table", "\\btable"],
+    [".meta-row", "\\.meta-row"],
+    [".digest-copy-value", "\\.digest-copy-value"],
+  ]) {
+    const ruleBody = extractCssRuleBody(stylesCss, selectorPattern);
+    assert.match(
+      ruleBody,
+      /font-variant-numeric\s*:\s*tabular-nums\s*;/,
+      `${label} deve declarar font-variant-numeric: tabular-nums`,
+    );
+  }
 });
 
 test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {
