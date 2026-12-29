@@ -128,15 +128,6 @@ export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
   if (normalized in ROUTE_SEO_METADATA) {
     return ROUTE_SEO_METADATA[normalized as PublicRoutePath];
   }
-  if (normalized === "/creator") {
-    return {
-      title: "Arkhe Creator (PROPOSED) | Arkhe Computer",
-      description:
-        "Rota /creator em estado explícito PROPOSED: fluxo de criação e assinatura em Solana Devnet ainda em especificação, sem controles mortos.",
-      canonical: `${SITE_ORIGIN}/creator`,
-      robots: "noindex, follow",
-    };
-  }
   return NOT_FOUND_SEO_METADATA;
 }
 
