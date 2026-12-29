@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -695,16 +696,23 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   // Schema UsfAcMatrixTelemetryV1 + 16 portões AC-01..AC-16 + 25/25 labs LAB-01..LAB-25
   const telemetry = out.json.telemetry;
   assert.equal(telemetry.schema_version, "usf.telemetry.ac-matrix.v1");
-  const liveAgeSeconds = (Date.now() - Date.parse(telemetry.measured_at_utc)) / 1000;
-  const expectedLiveStatus =
-    liveAgeSeconds > telemetry.max_age_seconds || liveAgeSeconds < 0
-      ? "FAIL_CLOSED_EXPIRED"
-      : "VERIFIED";
-  assert.equal(telemetry.status, expectedLiveStatus);
+  const liveAgeMs = Date.now() - Date.parse(telemetry.measured_at_utc);
+  const expectedFreshnessStatus =
+    !Number.isFinite(liveAgeMs) || liveAgeMs < 0
+      ? "FAIL_CLOSED_INVALID"
+      : liveAgeMs > telemetry.max_age_seconds * 1000
+        ? "FAIL_CLOSED_EXPIRED"
+        : "VERIFIED";
+  assert.equal(telemetry.status, expectedFreshnessStatus);
   assert.equal(telemetry.normative_gates.freeze_gate, "FREEZE_GATE: NOT_AUTHORIZED");
   assert.ok(telemetry.normative_gates.authority_notice.includes("Sem autoridade de segurança"));
   assert.equal(telemetry.normative_gates.policy_authority_ref, "USF-FND-003");
   assert.match(telemetry.jcs_sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(
+    telemetry.jcs_sha256,
+    independentJcsSha256(telemetry),
+    "GET /api/usf telemetry.jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
 
   assert.equal(telemetry.ac_gates.length, 16);
   assert.equal(telemetry.ac_gates[0].ac_id, "AC-01");
@@ -818,8 +826,111 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
 
+function independentRfc8785Jcs(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("RFC 8785 JCS forbids non-finite numbers");
+    }
+    return JSON.stringify(value);
+  }
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) =>
+        item === undefined || typeof item === "function" || typeof item === "symbol"
+          ? "null"
+          : independentRfc8785Jcs(item),
+      )
+      .join(",")}]`;
+  }
+  if (typeof value === "object") {
+    if (typeof value.toJSON === "function") {
+      return independentRfc8785Jcs(value.toJSON());
+    }
+    const keys = Object.keys(value)
+      .filter((key) => {
+        const entry = value[key];
+        return entry !== undefined && typeof entry !== "function" && typeof entry !== "symbol";
+      })
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${independentRfc8785Jcs(value[key])}`)
+      .join(",")}}`;
+  }
+  throw new TypeError(`Unsupported value type for RFC 8785 JCS: ${typeof value}`);
+}
+
+function independentJcsSha256(telemetry) {
+  const { jcs_sha256: _ignored, ...payloadWithoutDigest } = telemetry;
+  const canonical = independentRfc8785Jcs(payloadWithoutDigest);
+  return `sha256:${crypto.createHash("sha256").update(canonical).digest("hex")}`;
+}
+
+test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_sha256", async () => {
+  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+
+  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
+  const maxAgeMs = USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds * 1000;
+
+  // 1. Fresh boundary (nowMs - measured_at_utc === max_age_seconds * 1000) -> VERIFIED + canonical JCS digest
+  const freshNowMs = measuredAtMs + maxAgeMs;
+  const freshView = buildUsfView({ nowMs: freshNowMs });
+  assert.equal(freshView.ok, true);
+  assert.equal(freshView.data.checkedAt, new Date(freshNowMs).toISOString());
+  assert.equal(freshView.data.telemetry.status, "VERIFIED");
+  assert.equal(
+    freshView.data.telemetry.jcs_sha256,
+    independentJcsSha256(freshView.data.telemetry),
+    "Fresh telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
+  assert.equal(
+    freshView.data.telemetry.jcs_sha256,
+    "sha256:8e417ead794811a3aba18ac61eac49fdee436da8542c618cff4badf35b2a0ddd",
+    "Fresh telemetry jcs_sha256 must match canonical RFC 8785 JCS golden vector",
+  );
+  assert.notEqual(
+    freshView.data.telemetry.jcs_sha256,
+    "sha256:16bb90adf3aa501d346dc7f8575bec031868cfbd2ff8473d3ef9540635862b3f",
+    "jcs_sha256 must not use non-canonical JSON.stringify key ordering",
+  );
+
+  // 2. Expired by 1ms (nowMs - measured_at_utc > max_age_seconds * 1000) -> FAIL_CLOSED_EXPIRED
+  const expiredBoundaryNowMs = measuredAtMs + maxAgeMs + 1;
+  const expiredBoundaryView = buildUsfView({ nowMs: expiredBoundaryNowMs });
+  assert.equal(expiredBoundaryView.ok, true);
+  assert.equal(expiredBoundaryView.data.checkedAt, new Date(expiredBoundaryNowMs).toISOString());
+  assert.equal(expiredBoundaryView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(
+    expiredBoundaryView.data.telemetry.jcs_sha256,
+    independentJcsSha256(expiredBoundaryView.data.telemetry),
+    "Expired telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
+
+  // 3. Exact reproduction timestamp (2026-12-28T21:23:44.000Z, actual_age_seconds = 77024 > 900)
+  const reproNowMs = Date.parse("2026-12-28T21:23:44.000Z");
+  const reproView = buildUsfView({ nowMs: reproNowMs });
+  assert.equal(reproView.ok, true);
+  assert.equal(reproView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(
+    reproView.data.telemetry.jcs_sha256,
+    independentJcsSha256(reproView.data.telemetry),
+  );
+
+  // 4. Invalid / future-skew timestamps fail closed as FAIL_CLOSED_INVALID
+  for (const invalidNowMs of [measuredAtMs - 1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const invalidView = buildUsfView({ nowMs: invalidNowMs });
+    assert.equal(invalidView.ok, true);
+    assert.equal(invalidView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.equal(
+      invalidView.data.telemetry.jcs_sha256,
+      independentJcsSha256(invalidView.data.telemetry),
+    );
+  }
+});
+
 test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits RFC 8785 JCS digest", async () => {
-  const crypto = await import("node:crypto");
   const ecosystem = await import("../lib/ecosystem.js");
 
   assert.equal(
@@ -896,10 +1007,10 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
     "Degraded FAIL_CLOSED_EXPIRED digest must differ from VERIFIED digest",
   );
 
-  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_EXPIRED
+  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_INVALID
   const futureClock = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-27T23:59:00.000Z") });
   assert.equal(futureClock.ok, true);
-  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_INVALID");
   assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
   assert.equal(futureClock.data.telemetry.jcs_sha256, refJcsSha256(futureClock.data.telemetry));
 
