@@ -26,9 +26,36 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, BinaryIO, TextIO
 
 import numpy as np
+
+try:
+    from mcp_strict_jsonrpc import (
+        DEFAULT_MAX_FRAME_BYTES,
+        JSONRPC_INTERNAL_ERROR,
+        JSONRPC_INVALID_PARAMS,
+        JSONRPC_METHOD_NOT_FOUND,
+        JsonRpcId,
+        StrictJsonRpcError,
+        format_jsonrpc_error,
+        format_jsonrpc_result,
+        parse_strict_jsonrpc_request,
+        read_bounded_line,
+    )
+except ImportError:
+    from lib.mcp_strict_jsonrpc import (
+        DEFAULT_MAX_FRAME_BYTES,
+        JSONRPC_INTERNAL_ERROR,
+        JSONRPC_INVALID_PARAMS,
+        JSONRPC_METHOD_NOT_FOUND,
+        JsonRpcId,
+        StrictJsonRpcError,
+        format_jsonrpc_error,
+        format_jsonrpc_result,
+        parse_strict_jsonrpc_request,
+        read_bounded_line,
+    )
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES CANÔNICAS
@@ -99,45 +126,7 @@ DKES_MAX_ELEMENTS = 1_000_000
 # Portão fail-closed de detecção de prompt injection e limite de tamanho na fronteira MCP
 MAX_MCP_INPUT_CHARS = 32_000
 MAX_MCP_NESTING_DEPTH = 32
-MAX_STDIO_FRAME_BYTES = 1_048_576  # 1 MiB
-
-
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Rejeita chaves JSON duplicadas em qualquer profundidade (F0.1 estrito)."""
-    obj: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError(f"duplicate key: {key!r}")
-        obj[key] = value
-    return obj
-
-
-def _reject_non_rfc_constant(constant: str) -> Any:
-    """Rejeita constantes numéricas não-RFC (NaN, Infinity, -Infinity)."""
-    raise ValueError(f"non-RFC JSON constant: {constant}")
-
-
-def _parse_strict_json_rpc(raw: str) -> Any:
-    """Faz parse estrito de JSON-RPC 2.0 sem chaves duplicadas nem constantes não-RFC."""
-    return json.loads(
-        raw,
-        object_pairs_hook=_reject_duplicate_keys,
-        parse_constant=_reject_non_rfc_constant,
-    )
-
-
-def _write_jsonrpc_error(code: int, message: str, req_id: Any = None) -> None:
-    """Escreve resposta de erro JSON-RPC 2.0 sanitizada em stdout."""
-    print(
-        json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": code, "message": message},
-            }
-        ),
-        flush=True,
-    )
+MAX_STDIO_FRAME_BYTES = DEFAULT_MAX_FRAME_BYTES
 
 
 _WHITESPACE_CONTROLS = frozenset({"\t", "\n", "\r", "\x0b", "\x0c"})
@@ -1469,71 +1458,59 @@ class GooseMCPCathedralServer:
             }
         return {"error": "Unknown prompt"}
 
-    def run_stdio_server(self):
-        """Executa servidor MCP via stdio (protocolo JSON-RPC 2.0 endurecido)."""
-        print(f"Cathedral MCP Server v{self.server_info['version']} starting...", file=sys.stderr)
-        print(f"Seal: {self.seal}", file=sys.stderr)
+    def run_stdio_server(
+        self,
+        *,
+        input_stream: TextIO | BinaryIO | None = None,
+        output_stream: TextIO | None = None,
+        error_stream: TextIO | None = None,
+        max_frame_bytes: int = MAX_STDIO_FRAME_BYTES,
+    ) -> None:
+        """Executa servidor MCP via stdio (protocolo JSON-RPC 2.0 estrito F0.1)."""
+        in_stream = sys.stdin if input_stream is None else input_stream
+        out_stream = sys.stdout if output_stream is None else output_stream
+        err_stream = sys.stderr if error_stream is None else error_stream
+
+        print(f"Cathedral MCP Server v{self.server_info['version']} starting...", file=err_stream)
+        print(f"Seal: {self.seal}", file=err_stream)
         print(
             f"Tools: {len(self.tools)} | Resources: {len(self.resources)} | Prompts: {len(self.prompts)}",
-            file=sys.stderr,
+            file=err_stream,
         )
 
         while True:
             is_notification = False
-            req_id: Any = None
+            req_id: JsonRpcId | None = None
             try:
-                line = sys.stdin.readline(MAX_STDIO_FRAME_BYTES + 1)
-                if not line:
+                line = read_bounded_line(in_stream, max_bytes=max_frame_bytes)
+                if line is None:
                     break
-
-                if len(line) > MAX_STDIO_FRAME_BYTES and not line.endswith("\n"):
-                    # Descarta o restante da linha excedente em blocos até \n ou EOF
-                    while True:
-                        discarded = sys.stdin.readline(65_536)
-                        if not discarded or discarded.endswith("\n"):
-                            break
-                    _write_jsonrpc_error(-32600, "Invalid Request: frame size limit exceeded")
+                if not line.strip():
                     continue
 
-                raw = line.rstrip("\r\n")
-                if not raw:
-                    continue
-                if len(raw.encode("utf-8")) > MAX_STDIO_FRAME_BYTES:
-                    _write_jsonrpc_error(-32600, "Invalid Request: frame size limit exceeded")
-                    continue
-
-                try:
-                    request = _parse_strict_json_rpc(raw)
-                except (json.JSONDecodeError, ValueError):
-                    _write_jsonrpc_error(-32700, "Parse error")
-                    continue
-
-                if not isinstance(request, dict):
-                    _write_jsonrpc_error(-32600, "Invalid Request")
-                    continue
-
-                is_notification = "id" not in request
-                req_id = request.get("id")
-
-                if "params" in request and not isinstance(request["params"], dict):
-                    _write_jsonrpc_error(-32602, "Invalid params", req_id=req_id)
-                    continue
-
-                method = request.get("method", "")
-                if not isinstance(method, str):
-                    _write_jsonrpc_error(-32600, "Invalid Request", req_id=req_id)
-                    continue
-
-                params = request.get("params", {})
+                request = parse_strict_jsonrpc_request(line)
+                is_notification = request.is_notification
+                req_id = request.req_id
+                method = request.method
+                params = request.params
 
                 if method == "initialize":
-                    response = self.handle_initialize()
+                    response: Any = self.handle_initialize()
                 elif method == "tools/list":
                     response = self.handle_tools_list()
                 elif method == "tools/call":
                     arguments = params.get("arguments", {})
                     if not isinstance(arguments, dict):
-                        _write_jsonrpc_error(-32602, "Invalid params", req_id=req_id)
+                        if not is_notification:
+                            out_stream.write(
+                                format_jsonrpc_error(
+                                    JSONRPC_INVALID_PARAMS,
+                                    "Invalid params",
+                                    req_id=req_id,
+                                )
+                                + "\n"
+                            )
+                            out_stream.flush()
                         continue
                     response = self.handle_tools_call(params.get("name"), arguments)
                 elif method == "resources/list":
@@ -1545,26 +1522,59 @@ class GooseMCPCathedralServer:
                 elif method == "prompts/get":
                     arguments = params.get("arguments")
                     if arguments is not None and not isinstance(arguments, dict):
-                        _write_jsonrpc_error(-32602, "Invalid params", req_id=req_id)
+                        if not is_notification:
+                            out_stream.write(
+                                format_jsonrpc_error(
+                                    JSONRPC_INVALID_PARAMS,
+                                    "Invalid params",
+                                    req_id=req_id,
+                                )
+                                + "\n"
+                            )
+                            out_stream.flush()
                         continue
                     response = self.handle_prompts_get(params.get("name"), arguments)
+                elif is_notification:
+                    continue
                 else:
-                    response = {"error": f"Unknown method: {method}"}
-
-                if not is_notification:
-                    print(
-                        json.dumps({"jsonrpc": "2.0", "id": req_id, "result": response}),
-                        flush=True,
+                    out_stream.write(
+                        format_jsonrpc_error(
+                            JSONRPC_METHOD_NOT_FOUND,
+                            "Método JSON-RPC não encontrado",
+                            req_id=req_id,
+                        )
+                        + "\n"
                     )
+                    out_stream.flush()
+                    continue
 
-            except Exception as e:
+                if is_notification or req_id is None:
+                    continue
+
+                out_stream.write(format_jsonrpc_result(req_id, response) + "\n")
+                out_stream.flush()
+
+            except StrictJsonRpcError as exc:
+                out_stream.write(
+                    format_jsonrpc_error(exc.code, exc.message, req_id=exc.req_id) + "\n"
+                )
+                out_stream.flush()
+            except Exception as exc:
                 print(
-                    f"Cathedral MCP Server internal error: {type(e).__name__}: {e}",
-                    file=sys.stderr,
+                    f"Cathedral MCP Server internal error: {type(exc).__name__}: {exc}",
+                    file=err_stream,
                     flush=True,
                 )
                 if not is_notification:
-                    _write_jsonrpc_error(-32603, "Internal error", req_id=req_id)
+                    out_stream.write(
+                        format_jsonrpc_error(
+                            JSONRPC_INTERNAL_ERROR,
+                            "Internal error",
+                            req_id=req_id,
+                        )
+                        + "\n"
+                    )
+                    out_stream.flush()
 
 
 # ══════════════════════════════════════════════════════════════════════════════

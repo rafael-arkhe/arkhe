@@ -749,6 +749,181 @@ def test_adversarial_unicode_tags_homoglyphs_and_acal_blocked():
     assert evaluator_called is False
 
 
+def test_strict_jsonrpc_codec_contract_unit():
+    from mcp_strict_jsonrpc import (
+        JSONRPC_INVALID_PARAMS,
+        JSONRPC_INVALID_REQUEST,
+        JSONRPC_PARSE_ERROR,
+        FrameTooLargeError,
+        StrictJsonRpcError,
+        format_jsonrpc_error,
+        format_jsonrpc_result,
+        parse_strict_jsonrpc_request,
+        read_bounded_line,
+    )
+
+    # Leitura limitada com descarte seguro de linha oversize e recuperação no frame seguinte
+    stream = io.StringIO(
+        '{"oversize":"' + ("x" * 200) + '"}\n{"jsonrpc":"2.0","id":7,"method":"initialize"}\n'
+    )
+    with pytest.raises(FrameTooLargeError) as oversize_exc:
+        read_bounded_line(stream, max_bytes=64)
+    assert oversize_exc.value.code == JSONRPC_INVALID_REQUEST
+
+    next_line = read_bounded_line(stream, max_bytes=64)
+    assert next_line is not None
+    req = parse_strict_jsonrpc_request(next_line)
+    assert req.method == "initialize"
+    assert req.params == {}
+    assert req.req_id == 7
+    assert req.is_notification is False
+    assert read_bounded_line(stream, max_bytes=64) is None
+
+    # Rejeição F0.1: chaves duplicadas e colisão NFC
+    with pytest.raises(StrictJsonRpcError) as dup_exc:
+        parse_strict_jsonrpc_request(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","method":"tools/list"}'
+        )
+    assert dup_exc.value.code == JSONRPC_PARSE_ERROR
+
+    with pytest.raises(StrictJsonRpcError) as nfc_exc:
+        parse_strict_jsonrpc_request(
+            '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"caf\\u00e9":1,"cafe\\u0301":2}}'
+        )
+    assert nfc_exc.value.code == JSONRPC_PARSE_ERROR
+
+    # Rejeição F0.1: NaN e Infinity
+    for bad_const in ("NaN", "Infinity", "-Infinity"):
+        with pytest.raises(StrictJsonRpcError) as const_exc:
+            parse_strict_jsonrpc_request(
+                '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"val":' + bad_const + "}}"
+            )
+        assert const_exc.value.code == JSONRPC_PARSE_ERROR
+
+    # Envelope: params: null, lista raiz, id inválido
+    with pytest.raises(StrictJsonRpcError) as null_params_exc:
+        parse_strict_jsonrpc_request('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":null}')
+    assert null_params_exc.value.code == JSONRPC_INVALID_PARAMS
+    assert null_params_exc.value.req_id == 3
+
+    with pytest.raises(StrictJsonRpcError) as root_list_exc:
+        parse_strict_jsonrpc_request('[{"jsonrpc":"2.0","id":1,"method":"initialize"}]')
+    assert root_list_exc.value.code == JSONRPC_INVALID_REQUEST
+
+    for bad_id in ("null", "true", "false", "1.5", "[]"):
+        with pytest.raises(StrictJsonRpcError) as bad_id_exc:
+            parse_strict_jsonrpc_request(
+                '{"jsonrpc":"2.0","id":' + bad_id + ',"method":"initialize"}'
+            )
+        assert bad_id_exc.value.code == JSONRPC_INVALID_REQUEST
+        assert bad_id_exc.value.req_id is None
+
+    # Notificação (sem "id")
+    notif = parse_strict_jsonrpc_request('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+    assert notif.is_notification is True
+    assert notif.req_id is None
+
+    # Formatação sanitizada (sem quebra de linha nem caracteres de controle)
+    err_json = format_jsonrpc_error(
+        JSONRPC_INVALID_REQUEST, "erro\ncom\rcontrole\x00interno", req_id=9
+    )
+    assert "\n" not in err_json
+    assert "\r" not in err_json
+    err_obj = json.loads(err_json)
+    assert err_obj["jsonrpc"] == "2.0"
+    assert err_obj["id"] == 9
+    assert err_obj["error"]["code"] == JSONRPC_INVALID_REQUEST
+
+    res_json = format_jsonrpc_result(9, {"ok": True})
+    assert json.loads(res_json) == {"jsonrpc": "2.0", "id": 9, "result": {"ok": True}}
+
+
+def test_run_stdio_server_rejects_adversarial_payloads_and_silences_notifications(mcp_server):
+    from mcp_strict_jsonrpc import (
+        JSONRPC_INTERNAL_ERROR,
+        JSONRPC_INVALID_PARAMS,
+        JSONRPC_INVALID_REQUEST,
+        JSONRPC_METHOD_NOT_FOUND,
+        JSONRPC_PARSE_ERROR,
+    )
+
+    frames = [
+        # 1) Chaves duplicadas -> -32700
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","method":"tools/list"}',
+        # 2) Constante NaN -> -32700
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"x":NaN}}',
+        # 3) Frame oversize (> 128 bytes) -> -32600 + descarte seguro
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"blob":"' + ("A" * 256) + '"}}',
+        # 4) params: null -> -32602 com preservação do id=4
+        '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":null}',
+        # 5) Lista raiz -> -32600
+        '[{"jsonrpc":"2.0","id":5,"method":"initialize"}]',
+        # 6) Notificação válida (sem id) -> NENHUMA resposta emitida em stdout
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+        # 7) Método desconhecido -> -32601 sem ecoar payload bruto
+        '{"jsonrpc":"2.0","id":7,"method":"secret/unknown_probe"}',
+        # 8) Requisição válida após payloads adversariais -> resposta normal id=8
+        '{"jsonrpc":"2.0","id":8,"method":"initialize"}',
+    ]
+
+    stdin = io.StringIO("\n".join(frames) + "\n")
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+
+    mcp_server.run_stdio_server(
+        input_stream=stdin,
+        output_stream=stdout,
+        error_stream=stderr,
+        max_frame_bytes=128,
+    )
+
+    output_lines = [line for line in stdout.getvalue().splitlines() if line.strip()]
+    # 8 frames de entrada, 1 notificação silenciosa => exatamente 7 respostas
+    assert len(output_lines) == 7
+    responses = [json.loads(line) for line in output_lines]
+
+    assert responses[0]["error"]["code"] == JSONRPC_PARSE_ERROR
+    assert responses[0]["id"] is None
+
+    assert responses[1]["error"]["code"] == JSONRPC_PARSE_ERROR
+    assert responses[1]["id"] is None
+
+    assert responses[2]["error"]["code"] == JSONRPC_INVALID_REQUEST
+    assert responses[2]["id"] is None
+
+    assert responses[3]["error"]["code"] == JSONRPC_INVALID_PARAMS
+    assert responses[3]["id"] == 4
+
+    assert responses[4]["error"]["code"] == JSONRPC_INVALID_REQUEST
+    assert responses[4]["id"] is None
+
+    assert responses[5]["error"]["code"] == JSONRPC_METHOD_NOT_FOUND
+    assert responses[5]["id"] == 7
+    assert "secret/unknown_probe" not in responses[5]["error"]["message"]
+
+    assert responses[6]["id"] == 8
+    assert responses[6]["result"]["protocolVersion"] == "2024-11-05"
+
+    # Exceção interna no handler -> -32603 sanitizado sem vazar detalhe interno
+    def exploding_handler():
+        raise RuntimeError("TOKEN_SECRETO_INTERNO_DO_BACKEND")
+
+    mcp_server.handle_tools_list = exploding_handler
+    stdin_err = io.StringIO('{"jsonrpc":"2.0","id":9,"method":"tools/list"}\n')
+    stdout_err = io.StringIO()
+    mcp_server.run_stdio_server(
+        input_stream=stdin_err,
+        output_stream=stdout_err,
+        error_stream=io.StringIO(),
+    )
+    err_lines = [line for line in stdout_err.getvalue().splitlines() if line.strip()]
+    assert len(err_lines) == 1
+    err_resp = json.loads(err_lines[0])
+    assert err_resp["id"] == 9
+    assert err_resp["error"]["code"] == JSONRPC_INTERNAL_ERROR
+    assert "TOKEN_SECRETO_INTERNO_DO_BACKEND" not in err_resp["error"]["message"]
+
+
 def _run_stdio_session(monkeypatch, capsys, server, lines: list[str]) -> tuple[list[dict], str]:
     """Executa run_stdio_server com stdin simulado e retorna respostas JSON e stderr."""
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
@@ -825,7 +1000,9 @@ def test_stdio_rejects_non_dict_root_and_invalid_params_without_attribute_error(
     assert len(responses) == 5
     assert responses[0]["error"]["code"] == -32600
     assert "AttributeError" not in responses[0]["error"]["message"]
-    for idx in range(1, 5):
+    assert responses[1]["error"]["code"] == -32600
+    assert "AttributeError" not in responses[1]["error"]["message"]
+    for idx in range(2, 5):
         assert responses[idx]["error"]["code"] == -32602
         assert "AttributeError" not in responses[idx]["error"]["message"]
 
