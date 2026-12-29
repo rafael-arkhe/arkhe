@@ -69,6 +69,20 @@ export function VerificationPanel({
         </p>
       </div>
 
+      {sourceState === "loading" && (
+        <div className="usf-degraded-alert" role="status" aria-live="polite">
+          <div className="usf-degraded-alert-body">
+            <strong>Consultando backend:</strong> Verificando resposta JSON autoritativa de{" "}
+            <code>GET /api/chain</code> e <code>GET /api/status</code>.
+          </div>
+          {onRetry && (
+            <button type="button" className="btn" disabled>
+              Consultando...
+            </button>
+          )}
+        </div>
+      )}
+
       {isDegradedOrUnavailable && (
         <div className="usf-degraded-alert" role="alert">
           <div className="usf-degraded-alert-body">
