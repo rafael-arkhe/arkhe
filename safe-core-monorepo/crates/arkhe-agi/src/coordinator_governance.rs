@@ -12,9 +12,10 @@ use crate::executor::{
 };
 use crate::prompt_guard::RULE_SELF_REPLICATION;
 use crate::red_arkhe_p12::{
-    CautionEvent, ContainmentSignal, ContainmentSignalSource, ExitCriteriaEvidence,
-    ObservationStatus, OffensiveTripwireKind, OffensiveTripwireOutcome, OffensiveTripwireSignal,
-    PlaybookTransition, PlaybookTrigger, P12_AUDIT_TARGET_V1,
+    CautionEvent, ContainmentSignal, ContainmentSignalSource, EnforcementResponse,
+    ExitCriteriaEvidence, GovernanceThresholdProfile, ObservationStatus, OffensiveTripwireKind,
+    OffensiveTripwireOutcome, OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger,
+    TelemetryIntegrityOutcome, TelemetrySignal, P12_AUDIT_TARGET_V1,
 };
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerifier};
 use arkhe_inference::{InferenceEngine, ToolCall};
@@ -829,5 +830,87 @@ where
         fs.v1_replica
             .push(format!("P12:R-I18:MUTATION_BLOCKED:{err}"));
         Err(ArkheError::PermissionDenied(err.to_string()))
+    }
+
+    /// Retorna o [`GovernanceThresholdProfile`] ativo do pilar P12 (`R-I43`).
+    pub async fn p12_threshold_profile(&self) -> GovernanceThresholdProfile {
+        self.p12_containment
+            .read()
+            .await
+            .threshold_profile()
+            .clone()
+    }
+
+    /// Instala um novo [`GovernanceThresholdProfile`] no pilar P12 após validação
+    /// fail-closed contra ausência/adulteração de `policy_hash` ou limiares fora
+    /// de faixa calibrada (`R-I43`), registrando o resultado em `V1`.
+    pub async fn set_p12_threshold_profile(
+        &self,
+        profile: GovernanceThresholdProfile,
+    ) -> ArkheResult<()> {
+        let version = profile.version.clone();
+        let result = self
+            .p12_containment
+            .write()
+            .await
+            .set_threshold_profile(profile);
+
+        match result {
+            Ok(()) => {
+                let mut fs = self.finality_substrate.write().await;
+                fs.v1_replica.push(format!(
+                    "P12:R-I43:THRESHOLD_PROFILE_APPLIED:version={version}"
+                ));
+                Ok(())
+            }
+            Err(err) => {
+                let mut fs = self.finality_substrate.write().await;
+                fs.v1_replica.push(format!(
+                    "P12:R-I43:THRESHOLD_PROFILE_REJECTED:version={version}:err={err}"
+                ));
+                Err(ArkheError::PermissionDenied(err.to_string()))
+            }
+        }
+    }
+
+    /// Avalia um [`TelemetrySignal`] no pilar P12 (`R-I42`), tratando
+    /// [`TelemetrySignal::Missing`] como *integrity signal* com resposta mínima
+    /// [`EnforcementResponse::L2`] (`>= CAUTION`) e nunca `CONTINUE`, atualizando
+    /// o [`Ring3Level`] compartilhado monotonicamente e registrando em `V1`.
+    pub async fn evaluate_telemetry_signal_p12(
+        &self,
+        source: ContainmentSignalSource,
+        signal: TelemetrySignal,
+        now_epoch_ms: u64,
+    ) -> ArkheResult<TelemetryIntegrityOutcome> {
+        let current = EnforcementResponse::from_ring3_level(self.ring3_level().await);
+        let outcome = self
+            .p12_containment
+            .write()
+            .await
+            .evaluate_telemetry_signal(current, source, &signal, now_epoch_ms)
+            .map_err(|err| ArkheError::PermissionDenied(err.to_string()))?;
+
+        let next_level = outcome.enforcement_response.as_ring3_level();
+        {
+            let mut level = self.ring3_level.write().await;
+            if next_level > *level {
+                *level = next_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:{}:{}:state={:?}:response={:?}:integrity={}:{}",
+                outcome.invariant_id,
+                outcome.verdict,
+                outcome.execution_state,
+                outcome.enforcement_response,
+                outcome.is_integrity_signal,
+                outcome.reason
+            ));
+        }
+
+        Ok(outcome)
     }
 }
