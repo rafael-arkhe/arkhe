@@ -1613,8 +1613,8 @@ dependencies = [
  "arkhe-mhd",
  "arkhe-pqc",
  "arkhe-shadow",
- "bincode",
  "nalgebra",
+ "postcard",
  "rand 0.8.8",
  "serde",
  "serde_jcs",
@@ -2384,12 +2384,6 @@ name = "bech32"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efbd3e1070bbdf4cd88a75264e18e8a26f7cb5c6949eadf0ceb85fb159cf08f8"
-
-[[package]]
-name = "bincode"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd6a120d2e16b3e1b4a24bd70f23b12d3e16b81f113364a26935f8db7245452d"
 
 [[package]]
 name = "bindgen"

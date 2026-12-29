@@ -28,12 +28,18 @@ interface IAlloPool {
 ///            fail-closed, bloqueando novas aprovações e distribuições de royalties sobre o dataset.
 ///         3. Toda receita líquida de royalties é distribuída proporcionalmente com conservação exata
 ///            (`sum(shares) == netRevenue`, `sum(shares) + protocolFee == grossRevenue`, zero wei retido).
-contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliberationVerifier, IDataCoalitionTreasury {
+contract DataCoalitionTreasury is
+    AccessControl,
+    ReentrancyGuard,
+    IPluralDeliberationVerifier,
+    IDataCoalitionTreasury
+{
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
 
     bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v2");
     bytes32 public constant PROPOSAL_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_PROPOSAL:v1");
+    bytes32 public constant override DATASET_REGISTRAR_ROLE = keccak256("DATASET_REGISTRAR_ROLE");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant MAX_PROTOCOL_FEE_BPS = 1_000; // 10%
     uint16 public constant FLOOR_MIN_BRIDGING_SCORE_BPS = 5_000;
@@ -106,6 +112,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         minGroupCount = _minGroupCount;
         minGroupSupportBps = _minGroupSupportBps;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+        _grantRole(DATASET_REGISTRAR_ROLE, msg.sender);
     }
 
     /// @notice Computa o digest canônico dos parâmetros econômicos de execução (`P-06`).
@@ -116,6 +123,17 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         uint256 releaseAmount
     ) public pure override returns (bytes32) {
         return keccak256(abi.encode(datasetId, licensee, treasuryRecipient, releaseAmount));
+    }
+
+    /// @notice Computa o digest canônico de execução vinculado ao compromisso criptográfico do dataset (`P-06`).
+    function computeCoalitionExecutionDigest(
+        bytes32 datasetId,
+        bytes32 datasetCommitment,
+        address licensee,
+        address treasuryRecipient,
+        uint256 releaseAmount
+    ) public pure override returns (bytes32) {
+        return keccak256(abi.encode(datasetId, datasetCommitment, licensee, treasuryRecipient, releaseAmount));
     }
 
     /// @notice Computa o digest canônico `keccak256(abi.encode(...))` idêntico a `arkhe-reputation` e `arkhe-governance`.
@@ -184,9 +202,8 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         uint256 releaseAmount,
         bytes32 proposalSalt
     ) public pure override returns (bytes32) {
-        return keccak256(
-            abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt)
-        );
+        return
+            keccak256(abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt));
     }
 
     /// @notice Registra um dataset comunitário com partilha proporcional para distribuição de royalties.
@@ -195,7 +212,7 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         bytes32 contentHash,
         address[] calldata contributors,
         uint256[] calldata weights
-    ) external override {
+    ) external override onlyRole(DATASET_REGISTRAR_ROLE) {
         require(datasetId != bytes32(0), "FAIL_CLOSED: zero dataset");
         require(!datasets[datasetId].exists, "FAIL_CLOSED: dataset already registered");
         require(contentHash != bytes32(0), "FAIL_CLOSED: zero content hash");
@@ -216,8 +233,11 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
             totalWeight += weight;
         }
 
+        bytes32 datasetCommitment = keccak256(abi.encode(contentHash, contributors, weights));
+
         datasets[datasetId] = Dataset({
             contentHash: contentHash,
+            datasetCommitment: datasetCommitment,
             registrar: msg.sender,
             totalWeight: totalWeight,
             contributorCount: len,
@@ -302,9 +322,12 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
             computeProposalId(datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt);
         require(attestation.proposalId == expectedProposalId, "FAIL_CLOSED: proposal preimage mismatch");
 
-        bytes32 digest = _verifyAndConsumeAttestation(
-            attestation, signature, computeExecutionDigest(datasetId, licensee, treasuryRecipient, releaseAmount)
-        );
+        bytes32 expectedExecutionDigest = datasets[datasetId].exists
+            ? computeCoalitionExecutionDigest(
+                datasetId, datasets[datasetId].datasetCommitment, licensee, treasuryRecipient, releaseAmount
+            )
+            : computeExecutionDigest(datasetId, licensee, treasuryRecipient, releaseAmount);
+        bytes32 digest = _verifyAndConsumeAttestation(attestation, signature, expectedExecutionDigest);
 
         // Checks-Effects-Interactions
         licenses[attestation.proposalId] = LicenseRecord({
@@ -343,17 +366,25 @@ contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliber
         bytes32 datasetId,
         address licensee,
         uint256 minRoyalty,
+        bytes32 proposalSalt,
         PluralDeliberationAttestation calldata attestation,
         bytes calldata signature
     ) external override nonReentrant {
-        Dataset storage d = datasets[datasetId];
-        require(d.exists, "FAIL_CLOSED: unknown dataset");
-        require(d.revokedConsentCount == 0, "FAIL_CLOSED: dataset consent revoked");
+        require(datasets[datasetId].exists, "FAIL_CLOSED: unknown dataset");
+        require(datasets[datasetId].revokedConsentCount == 0, "FAIL_CLOSED: dataset consent revoked");
         require(licensee != address(0), "FAIL_CLOSED: zero licensee");
         require(minRoyalty > 0, "FAIL_CLOSED: zero min royalty");
+        require(
+            attestation.proposalId == computeProposalId(datasetId, licensee, address(0), minRoyalty, proposalSalt),
+            "FAIL_CLOSED: proposal preimage mismatch"
+        );
 
         bytes32 digest = _verifyAndConsumeAttestation(
-            attestation, signature, computeExecutionDigest(datasetId, licensee, address(0), minRoyalty)
+            attestation,
+            signature,
+            computeCoalitionExecutionDigest(
+                datasetId, datasets[datasetId].datasetCommitment, licensee, address(0), minRoyalty
+            )
         );
 
         licenses[attestation.proposalId] = LicenseRecord({

@@ -587,7 +587,12 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   // Schema UsfAcMatrixTelemetryV1 + 16 portões AC-01..AC-16 + 25/25 labs LAB-01..LAB-25
   const telemetry = out.json.telemetry;
   assert.equal(telemetry.schema_version, "usf.telemetry.ac-matrix.v1");
-  assert.equal(telemetry.status, "VERIFIED");
+  const liveAgeSeconds = (Date.now() - Date.parse(telemetry.measured_at_utc)) / 1000;
+  const expectedLiveStatus =
+    liveAgeSeconds > telemetry.max_age_seconds || liveAgeSeconds < 0
+      ? "FAIL_CLOSED_EXPIRED"
+      : "VERIFIED";
+  assert.equal(telemetry.status, expectedLiveStatus);
   assert.equal(telemetry.normative_gates.freeze_gate, "FREEZE_GATE: NOT_AUTHORIZED");
   assert.ok(telemetry.normative_gates.authority_notice.includes("Sem autoridade de segurança"));
   assert.equal(telemetry.normative_gates.policy_authority_ref, "USF-FND-003");
@@ -703,6 +708,184 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   assert.match(appSource, /path:\s*"\/usf"/, "src/App.tsx navigation must expose /usf");
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
+});
+
+test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits RFC 8785 JCS digest", async () => {
+  const crypto = await import("node:crypto");
+  const ecosystem = await import("../lib/ecosystem.js");
+
+  assert.equal(
+    typeof ecosystem.canonicalizeRfc8785Jcs,
+    "function",
+    "lib/ecosystem.js must export canonicalizeRfc8785Jcs()",
+  );
+  assert.equal(
+    typeof ecosystem.mapUsfStatusToCanonicalTauPtBr,
+    "function",
+    "lib/ecosystem.js must export mapUsfStatusToCanonicalTauPtBr()",
+  );
+
+  // Reference RFC 8785 JCS serializer matching arkhe-ui/src/app/usf-studio-model.ts
+  const refCanonicalize = (value) => {
+    if (value === null) return "null";
+    if (typeof value === "boolean") return value ? "true" : "false";
+    if (typeof value === "string") return JSON.stringify(value);
+    if (typeof value === "number") return Object.is(value, -0) ? "0" : JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? "null" : refCanonicalize(v))).join(",")}]`;
+    const keys = Object.keys(value).sort((a, b) => (a === b ? 0 : a < b ? -1 : 1));
+    const pairs = [];
+    for (const key of keys) {
+      if (value[key] === undefined) continue;
+      pairs.push(`${JSON.stringify(key)}:${refCanonicalize(value[key])}`);
+    }
+    return `{${pairs.join(",")}}`;
+  };
+  const refJcsSha256 = (telemetry) => {
+    const view = {
+      schema_version: telemetry.schema_version,
+      measured_at_utc: telemetry.measured_at_utc,
+      max_age_seconds: telemetry.max_age_seconds,
+      status: telemetry.status,
+      normative_gates: telemetry.normative_gates,
+      ac_gates: telemetry.ac_gates,
+      labs: telemetry.labs,
+    };
+    const hex = crypto.createHash("sha256").update(refCanonicalize(view), "utf8").digest("hex");
+    return `sha256:${hex}`;
+  };
+
+  // Fresh window: 5 minutes after 2026-12-28T00:00:00.000Z (<= max_age_seconds=900)
+  const fresh = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-28T00:05:00.000Z") });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.data.telemetry.status, "VERIFIED");
+  assert.equal(fresh.data.epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.equal(fresh.data.canonicalTauPtBr, "CONFIRMADO");
+  assert.equal(
+    fresh.data.telemetry.jcs_sha256,
+    refJcsSha256(fresh.data.telemetry),
+    "Fresh telemetry jcs_sha256 must match RFC 8785 JCS digest",
+  );
+  assert.equal(
+    fresh.data.telemetry.jcs_sha256,
+    "sha256:8e417ead794811a3aba18ac61eac49fdee436da8542c618cff4badf35b2a0ddd",
+    "Fresh telemetry jcs_sha256 must match arkhe-ui RFC 8785 JCS canonical digest",
+  );
+
+  // Expired window: 21 hours after 2026-12-28T00:00:00.000Z (> max_age_seconds=900)
+  const expired = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-28T21:00:00.000Z") });
+  assert.equal(expired.ok, true);
+  assert.equal(expired.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(expired.data.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(expired.data.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(
+    expired.data.telemetry.jcs_sha256,
+    refJcsSha256(expired.data.telemetry),
+    "Expired telemetry jcs_sha256 must be recomputed via RFC 8785 JCS over degraded status",
+  );
+  assert.notEqual(
+    expired.data.telemetry.jcs_sha256,
+    fresh.data.telemetry.jcs_sha256,
+    "Degraded FAIL_CLOSED_EXPIRED digest must differ from VERIFIED digest",
+  );
+
+  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_EXPIRED
+  const futureClock = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-27T23:59:00.000Z") });
+  assert.equal(futureClock.ok, true);
+  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(futureClock.data.telemetry.jcs_sha256, refJcsSha256(futureClock.data.telemetry));
+
+  // Pure mapping check
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("VERIFIED"), "CONFIRMADO");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_EXPIRED"), "HIPÓTESE");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_INVALID"), "HIPÓTESE");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_MISSING"), "NÃO ENCONTRADO");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("IMPLEMENTED"), "DERIVADO");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("DECLARED"), "REPORTADO");
+});
+
+test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without synthetic VERIFIED placeholders", async () => {
+  const snapshotSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "data", "snapshot.ts"),
+    "utf8",
+  );
+  const usfPanelSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  // snapshot.ts must not contain hardcoded VERIFIED telemetry status or synthetic .repeat(32) digests
+  const usfSnapshotSection = snapshotSource.slice(snapshotSource.indexOf("const USF_SNAPSHOT_GATES"));
+  assert.ok(
+    !/status:\s*"VERIFIED"/.test(usfSnapshotSection),
+    "USF_P7_SNAPSHOT must not hardcode telemetry status: 'VERIFIED'",
+  );
+  assert.ok(
+    !/epistemic_claim:\s*"VERIFIED"/.test(usfSnapshotSection),
+    "USF_P7_SNAPSHOT must not hardcode synthetic lab epistemic_claim: 'VERIFIED'",
+  );
+  assert.ok(
+    !usfSnapshotSection.includes(".repeat(32)"),
+    "USF_P7_SNAPSHOT must not use synthetic placeholder digests (.repeat(32))",
+  );
+  assert.match(
+    usfSnapshotSection,
+    /status:\s*"FAIL_CLOSED_(EXPIRED|MISSING)"/,
+    "USF_P7_SNAPSHOT must declare explicit fail-closed fallback status",
+  );
+  assert.match(
+    usfSnapshotSection,
+    /epistemicTauLabelPtBr:\s*"(HIPÓTESE|NÃO ENCONTRADO)"/,
+    "USF_P7_SNAPSHOT must declare canonical pt-BR tau label for fallback state",
+  );
+
+  // Verify USF_P7_SNAPSHOT jcs_sha256 is a real 64-hex RFC 8785 digest (not a7a7...)
+  const jcsMatch = usfSnapshotSection.match(/jcs_sha256:\s*"(sha256:[0-9a-f]{64})"/);
+  assert.ok(jcsMatch, "USF_P7_SNAPSHOT must declare a literal 64-hex sha256 jcs_sha256 digest");
+  assert.notEqual(
+    jcsMatch[1],
+    `sha256:${"a7".repeat(32)}`,
+    "USF_P7_SNAPSHOT jcs_sha256 must not be synthetic a7a7... placeholder",
+  );
+
+  // UsfPanel.tsx must project canonical pt-BR tau labels and preserve technical codes in title/data-epistemic-status
+  assert.ok(
+    !usfPanelSource.includes(">{payload.telemetry.status}<"),
+    "UsfPanel.tsx must not render raw payload.telemetry.status as visible tau label",
+  );
+  assert.ok(
+    !usfPanelSource.includes(">{lab.epistemic_claim}<"),
+    "UsfPanel.tsx must not render raw lab.epistemic_claim as visible tau label",
+  );
+  assert.ok(
+    !/O-06:\s*\{payload\.agiChecklist\.o06Status\}/.test(usfPanelSource),
+    "UsfPanel.tsx must not render raw payload.agiChecklist.o06Status as visible tau label",
+  );
+  assert.match(
+    usfPanelSource,
+    /data-epistemic-status=\{payload\.telemetry\.status\}/,
+    "UsfPanel.tsx must preserve technical telemetry.status in data-epistemic-status",
+  );
+  assert.match(
+    usfPanelSource,
+    /data-epistemic-status=\{lab\.epistemic_claim\}/,
+    "UsfPanel.tsx must preserve technical lab.epistemic_claim in data-epistemic-status",
+  );
+  assert.match(
+    usfPanelSource,
+    /CONFIRMADO/,
+    "UsfPanel.tsx must map VERIFIED to canonical pt-BR CONFIRMADO",
+  );
+  assert.match(
+    usfPanelSource,
+    /HIPÓTESE/,
+    "UsfPanel.tsx must map degraded fail-closed status to canonical pt-BR HIPÓTESE",
+  );
+  assert.match(
+    usfPanelSource,
+    /NÃO ENCONTRADO/,
+    "UsfPanel.tsx must map missing status to canonical pt-BR NÃO ENCONTRADO",
+  );
 });
 
 test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
