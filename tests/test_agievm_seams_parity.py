@@ -597,8 +597,22 @@ class TestAgievmSeamsParity(unittest.TestCase):
             manifest, seams_dir, root_module = self._copy_fixture(tmp_path)
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
             seams_codes = manifest_data["seams"]["reason_codes"]
-            self.assertEqual(len(seams_codes), 85)
+            self.assertEqual(len(seams_codes), 96)
             for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
+                self.assertIn(code, seams_codes)
+            for code in (
+                "REJECTED_EP_QUORUM_NOT_FOUND",
+                "REJECTED_EP_QUORUM_REVOKED",
+                "REJECTED_EP_QUORUM_INVALID_WINDOW",
+                "REJECTED_EP_QUORUM_EXPIRED",
+                "REJECTED_EP_QUORUM_INSUFFICIENT",
+                "REJECTED_EP_QUORUM_OUT_OF_ORDER",
+                "REJECTED_EP_QUORUM_RISK_MISMATCH",
+                "REJECTED_EP_QUORUM_LEASH_REQUIRED",
+                "REJECTED_EP_QUORUM_LEASH_INVALID",
+                "REJECTED_EP_QUORUM_LEASH_EXPIRED",
+                "REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION",
+            ):
                 self.assertIn(code, seams_codes)
 
             chain_dir = _write_synthetic_arkhe_chain(
@@ -607,7 +621,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
             ok_proc = _run_parity(manifest, seams_dir, root_module, arkhe_chain_dir=chain_dir)
             self.assertEqual(ok_proc.returncode, 0, msg=ok_proc.stdout + ok_proc.stderr)
-            self.assertIn("85/85 códigos Solidity", ok_proc.stdout)
+            self.assertIn("96/96 códigos Solidity", ok_proc.stdout)
 
             # Injetar código Solidity não mapeado deve falhar com exit code 1.
             rc_sol = chain_dir / "contracts" / "agievm" / "src" / "ReasonCodes.sol"
@@ -1393,7 +1407,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
 
     def test_safety_plane_l7_domain_isolation_and_quorum_parity(self) -> None:
         """Verifica matriz L7 de ContainmentDomain, quórum 2-de-3 e bloqueio por drift de digests `seams.sources`."""
-        expected_manifest_sha = "c6faf2a512483b03f48e9faa1a81f788ca6ac129c822495c7aba1d615dbd0b01"
+        expected_manifest_sha = "f4fbf518892abbdc3311d729779d5f468e00998637e12ab7099e52db55723a23"
         ok_proc = _run_parity(
             MANIFEST_PATH,
             SEAMS_DIR,
