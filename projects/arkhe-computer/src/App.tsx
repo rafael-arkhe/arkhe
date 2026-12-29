@@ -175,7 +175,7 @@ export function App() {
               "Validação determinística via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
             )}
             <DevnetVerifyForm />
-            <ApiExplorer />
+            <ApiExplorer initialPath="/api/verify" />
           </>
         );
 

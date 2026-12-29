@@ -1,0 +1,60 @@
+# Supressões explícitas e restritas por caminho para achados pré-existentes no branch main
+# (fora do escopo de projects/arkhe-computer). Não suprime achados em outros arquivos.
+secrets:
+  - id: github-pat
+    paths:
+      - safe-core-monorepo/crates/arkhe-agi/src/compliance.rs
+      - safe-core-monorepo/crates/arkhe-agi/src/executor.rs
+    statement: "Fixtures sintéticos de testes unitários de DLP (token GitHub PAT fictício) em safe-core-monorepo/crates/arkhe-agi"
+
+vulnerabilities:
+  - id: GHSA-5j98-2g5x-46v6
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (hickory-resolver 0.25.2 -> 0.26.2, major 0.x); fora do escopo do PR projects/arkhe-computer"
+  - id: GHSA-82j2-j2ch-gfr8
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (rustls-webpki 0.102.8 -> 0.103.13, major 0.x); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-32314
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (yamux 0.12.1 -> 0.13.10, major 0.x); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-115905
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (zip 7.4.0 -> 9.0.5, major bump); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-115907
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (zip 7.4.0 -> 9.0.0, major bump); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-115908
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (zip 7.4.0 -> 9.0.0, major bump); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-115909
+    paths:
+      - Cargo.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em Cargo.lock raiz (zip 7.4.0 -> 9.0.0, major bump); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-69247
+    paths:
+      - uv.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em uv.lock raiz (cryptography 46.0.7 -> 50.0.0, major bump); fora do escopo do PR projects/arkhe-computer"
+  - id: CVE-2026-69249
+    paths:
+      - uv.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em uv.lock raiz (cryptography 46.0.7 -> 49.0.0, major bump); fora do escopo do PR projects/arkhe-computer"
+  - id: GHSA-537c-gmf6-5ccf
+    paths:
+      - uv.lock
+    expired_at: 2027-01-31
+    statement: "Vulnerabilidade pré-existente em uv.lock raiz (cryptography 46.0.7 -> 48.0.1, major bump); fora do escopo do PR projects/arkhe-computer"

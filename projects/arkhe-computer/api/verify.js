@@ -15,7 +15,7 @@ export default async function handler(req, res) {
   if (!prep.ok) return;
 
   const query = getQueryParams(req);
-  let input = query;
+  let body = {};
 
   if (prep.method === "POST") {
     const parsed = await readJsonBody(req, { maxBytes: MAX_VERIFY_BODY_BYTES });
@@ -23,10 +23,10 @@ export default async function handler(req, res) {
       sendError(res, parsed.status, parsed.code, parsed.message);
       return;
     }
-    input = parsed.data;
+    body = parsed.data;
   }
 
-  const network = String(input.network || query.network || "devnet").trim().toLowerCase();
+  const network = String(body.network ?? query.network ?? "devnet").trim().toLowerCase();
   if (network !== "devnet") {
     sendError(
       res,
@@ -37,7 +37,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  const signature = String(input.signature || input.tx || "").trim();
+  const signature = String(body.signature ?? body.tx ?? query.signature ?? query.tx ?? "").trim();
   if (!signature || !BASE58_SIG_RE.test(signature)) {
     sendError(
       res,
@@ -48,9 +48,10 @@ export default async function handler(req, res) {
     return;
   }
 
+  const skipLiveRaw = body.skipLive ?? query.skipLive ?? "";
   const skipLive =
-    input.skipLive === true ||
-    String(input.skipLive || query.skipLive || "").toLowerCase() === "true" ||
+    skipLiveRaw === true ||
+    String(skipLiveRaw).toLowerCase() === "true" ||
     process.env.ARKHE_SKIP_LIVE === "1";
 
   if (skipLive) {

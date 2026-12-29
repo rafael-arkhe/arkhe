@@ -510,6 +510,30 @@
     resize: vertical;
   }
 
+  .btn:disabled,
+  .endpoint-btn:disabled,
+  .field-input:disabled,
+  .field-select:disabled,
+  .field-textarea:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .explorer-status {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+  }
+
+  .explorer-alert {
+    font-size: 0.86rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-sm);
+    background-color: var(--status-err-bg);
+    border: 1px solid var(--status-err-border);
+    color: var(--status-err-text);
+    font-weight: 500;
+  }
+
   .table-wrap {
     overflow-x: auto;
     border: 1px solid var(--border-subtle);

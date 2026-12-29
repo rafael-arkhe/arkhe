@@ -118,12 +118,19 @@ export function UsfPanel() {
   const [labQuery, setLabQuery] = useState<string>("");
   const activeRef = useRef<boolean>(true);
   const requestSeqRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadLiveUsf = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const requestSeq = ++requestSeqRef.current;
     setIsRetrying(true);
     try {
-      const response = await fetch("/api/usf", { method: "GET" });
+      const response = await fetch("/api/usf", {
+        method: "GET",
+        signal: controller.signal,
+      });
       const contentType = response.headers.get("content-type") || "";
       if (!response.ok || !contentType.includes("application/json")) {
         throw new Error(`HTTP ${response.status} (${contentType || "sem content-type"})`);
@@ -141,6 +148,9 @@ export function UsfPanel() {
         setFetchError(null);
       }
     } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
         const reason =
           error instanceof Error && error.message
@@ -164,6 +174,7 @@ export function UsfPanel() {
     void loadLiveUsf();
     return () => {
       activeRef.current = false;
+      abortControllerRef.current?.abort();
     };
   }, [loadLiveUsf]);
 
@@ -261,7 +272,6 @@ export function UsfPanel() {
           </button>
         </div>
       )}
-
       <section className="section" aria-labelledby="usf-summary-heading">
         <div className="section-header">
           <h2 id="usf-summary-heading">Resumo Verificável USF P7 (Fases F0–F12)</h2>
