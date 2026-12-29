@@ -10,7 +10,7 @@
 
 namespace AgievmSeams
 
-/-- Os 96 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 96 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6 + EP-QUORUM). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED

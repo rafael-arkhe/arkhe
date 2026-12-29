@@ -37,9 +37,9 @@ jobs:
           import os
           import tomllib
           from pathlib import Path
-          # Únicos módulos Python permitidos na raiz:
-          # - bindings FFI ABI do kernel Lean 4 (gerados/validados por tools/scripts/sync_agi_params.py e testados em lean-matrix.yml);
-          # - artefato de auditoria congelado AACA v0.6.17 e sua suíte suplementar de homologação H-185..H-189 (também referenciados em pyproject.toml).
+          # Únicos módulos Python permitidos na raiz: bindings FFI ABI do kernel Lean 4
+          # (gerados/validados por tools/scripts/sync_agi_params.py e testados em lean-matrix.yml)
+          # e artefatos congelados de homologação AACA v0.6.17 (documentados em pyproject.toml).
           allowed_root_py = {
               "agi_validators.py",
               "agi_validators_abi.py",
