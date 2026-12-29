@@ -28,7 +28,13 @@ jobs:
       - name: Toolchain Rust (stable)
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Install elan + Lean 4.32.0 (pinned v4.5.0, SHA-256 verified)
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          shared-key: root-rust-workspace
+
+      - name: Install elan (pinned v4.5.0, SHA-256 verified)
         env:
           ELAN_VERSION: v4.5.0
           ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
@@ -44,12 +50,6 @@ jobs:
           "${tmp_dir}/elan-init" -y --default-toolchain "${LEAN_TOOLCHAIN}"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: . -> target
-          shared-key: root-rust-workspace
-
       - name: Run arkhe-monorepo package tests
         run: |
           set -euo pipefail
@@ -57,3 +57,8 @@ jobs:
           args=()
           for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
           cargo test "${args[@]}" --no-fail-fast
+
+      - name: Run Lean kernel FFI integration tests (arkhe-monorepo)
+        run: |
+          set -euo pipefail
+          cargo test -p arkhe-lean-bridge -p arkhe-gpu -p arkhe-orchestrator-gate --no-fail-fast -- --ignored

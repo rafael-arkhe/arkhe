@@ -193,9 +193,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# scryer-prolog 0.10.0 aciona precondition check de NonNull::new_unchecked em
-# Heap::clear durante testes em modo debug no Rust 1.85+; mantemos debug-assertions
-# ativas em todos os crates Arkhe e desativamos apenas no pacote upstream.
+# scryer-prolog 0.10.0 chama `alloc::dealloc(ptr::null_mut(), ...)` em `Heap::clear`,
+# disparando `ub_checks` em modo debug no Rust >= 1.100.
 [profile.dev.package.scryer-prolog]
 debug-assertions = false
 

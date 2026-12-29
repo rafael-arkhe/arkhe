@@ -15,8 +15,8 @@
 use arkhe_pqc::auth_kem::PqcIdentity;
 use arkhe_pqc::sign::{quantum_verify, QuantumSigner, SignatureError};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use sha3::Sha3_256;
+use sha2::{Digest as _, Sha256};
+use sha3::{Digest as _, Sha3_256};
 
 /// Arkhe Nostr event kinds (whitepaper §3.1).
 pub mod kinds {
@@ -67,10 +67,10 @@ fn unhex(s: &str) -> Vec<u8> {
 /// standard relays treat it as non-signing. Arkhe-side verification uses the
 /// ML-DSA key directly.
 pub fn pqc_to_pubkey(identity: &PqcIdentity) -> String {
-    let mut h = <Sha3_256 as sha3::Digest>::new();
-    sha3::Digest::update(&mut h, &identity.dsa_public);
-    sha3::Digest::update(&mut h, &identity.kem_public);
-    let digest = sha3::Digest::finalize(h);
+    let mut h = Sha3_256::new();
+    h.update(&identity.dsa_public);
+    h.update(&identity.kem_public);
+    let digest = h.finalize();
     hex(&digest[..32])
 }
 

@@ -45,6 +45,8 @@ from tools.ledger_v0616 import (
 )
 from tools.ledger_v0616 import crypto_and_locks_v0616 as cl_mod
 from tools.ledger_v0616.crypto_and_locks_v0616 import (
+    HEX64_RE,
+    HEX128_RE,
     AdjudicationError,
     AuthorityTrustStore,
     FaultInjectedError,
@@ -54,9 +56,12 @@ from tools.ledger_v0616.crypto_and_locks_v0616 import (
     assert_safe_path_no_symlinks,
     canonical_bytes,
     canonical_json,
+    is_hex64,
     sha256_bytes,
     sha256_file,
     sha256_json,
+    strict_json_load_v0616,
+    strict_json_loads_v0616,
     write_append_fsync,
     write_atomic_replace,
 )
@@ -1705,6 +1710,383 @@ def test_static_audit_quarantine_and_recover_has_no_redundant_if_true() -> None:
             and node.test.value is True
         ):
             pytest.fail("Bloco redundante `if True:` encontrado em quarantine_and_recover_segment")
+
+
+def test_f01_strict_json_and_hex_rejects_shadowing_nan_and_whitespace(tmp_path: Path) -> None:
+    """Guardrail F0.1/V-01/V-05: rejeita JSON permissivo (shadowing/NaN/1e309/NFC/surrogates/UTF-8)
+    e hex Ed25519 não-canônico (newline, whitespace, maiúsculas) em modo estritamente fail-closed.
+    """
+    from tools.ledger_v0616 import (
+        HEX64_RE,
+        HEX128_RE,
+        is_hex64,
+        strict_json_load_v0616,
+        strict_json_loads_v0616,
+    )
+    from tools.ledger_v0616.ledger_v0616 import tx_intent_journal_path
+
+    # 1. Contrato F0.1 direto em strict_json_loads_v0616 e strict_json_load_v0616
+    for poisoned_json in (
+        '{"event_id":"SHADOWED_FORGERY","event_id":"ev-001"}',
+        '{"e\u0301":1,"\u00e9":2}',
+        '{"score":NaN}',
+        '{"score":Infinity}',
+        '{"score":-Infinity}',
+        '{"score":1e309}',
+        '{"score":-1e309}',
+        '{"bad":"\\ud800"}',
+        b"\xff\xfe",
+    ):
+        with pytest.raises(IntegrityError):
+            strict_json_loads_v0616(poisoned_json, context="TEST_F01")
+
+    poisoned_file = tmp_path / "poisoned_direct.json"
+    poisoned_file.write_text('{"a":1,"a":2}', encoding="utf-8")
+    with pytest.raises(IntegrityError, match="TEST_F01_FILE"):
+        strict_json_load_v0616(str(poisoned_file), context="TEST_F01_FILE")
+
+    # 2. Validação estrita dos 3 pontos hex (HEX64_RE/register_principal, from_private_hex, verify_action_signature)
+    signers, ts = make_standard_pki()
+    valid_pub_hex = signers["orchestrator"].public_key_hex()
+    valid_priv_hex = signers["orchestrator"].private_key_hex()
+
+    assert HEX64_RE.fullmatch(valid_pub_hex) is not None
+    assert HEX64_RE.match(valid_pub_hex + "\n") is None
+    assert is_hex64(valid_pub_hex) is True
+    assert is_hex64(valid_pub_hex + "\n") is False
+    assert is_hex64(" " + valid_pub_hex) is False
+    assert is_hex64(valid_pub_hex.upper()) is False
+
+    # Ponto hex #1: register_principal deve rejeitar newline final, espaços e maiúsculas
+    ts_probe = AuthorityTrustStore()
+    for bad_pub in (
+        valid_pub_hex + "\n",
+        " " + valid_pub_hex,
+        valid_pub_hex + " ",
+        valid_pub_hex.upper(),
+    ):
+        with pytest.raises(IntegrityError, match="INVALID_ED25519_PUBKEY_HEX"):
+            ts_probe.register_principal(
+                principal_id="probe-principal-01",
+                public_key_hex=bad_pub,
+                roles=["orchestrator"],
+            )
+
+    # Ponto hex #2: PrincipalSigner.from_private_hex deve rejeitar whitespace, newline, uppercase e formatos inválidos
+    invalid_priv_inputs = (
+        f" \t{valid_priv_hex[:32]} \n {valid_priv_hex[32:]} ",
+        f"{valid_priv_hex}\n",
+        f" {valid_priv_hex}",
+        f"{valid_priv_hex} ",
+        f"{valid_priv_hex}\t",
+        f"{valid_priv_hex[:16]}\t{valid_priv_hex[16:]}",
+        valid_priv_hex.upper(),
+        f"0x{valid_priv_hex}",
+        valid_priv_hex[:-2],
+    )
+    for bad_hex in invalid_priv_inputs:
+        with pytest.raises(IntegrityError, match="INVALID_ED25519_PRIVKEY_HEX"):
+            PrincipalSigner.from_private_hex("core-orchestrator-01", "orchestrator", bad_hex)
+
+    # Controle positivo: 64 chars hex ASCII minúsculos continuam aceitos
+    rebuilt = PrincipalSigner.from_private_hex(
+        "core-orchestrator-01", "orchestrator", valid_priv_hex
+    )
+    assert rebuilt.public_key_hex() == valid_pub_hex
+
+    # Ponto hex #3: AuthorityTrustStore.verify_action_signature deve rejeitar maiúsculas e whitespace em 128 chars
+    sample_payload = {"ok": True}
+    valid_sig = signers["orchestrator"].sign_obj("AACA-LEDGER-EVENT-v0.6.16", sample_payload)
+    assert HEX128_RE.fullmatch(valid_sig) is not None
+    assert HEX128_RE.fullmatch(valid_sig.upper()) is None
+    ws_sig_128 = " " + valid_sig[1:-1] + " "
+    assert len(ws_sig_128) == 128
+    for bad_sig in (valid_sig.upper(), ws_sig_128):
+        with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+            ts.verify_action_signature(
+                operation="TRANSITION_HYPOTHESIS",
+                principal_id=signers["orchestrator"].principal_id,
+                claimed_role=signers["orchestrator"].role,
+                domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+                signed_payload=sample_payload,
+                signature_hex=bad_sig,
+            )
+
+    # 3. PoCs ao vivo nos pontos JSON (replay_v0616, quarantine_and_recover_segment, AnchorAuthorityService e sidecars)
+    base = str(tmp_path)
+    anc_path = os.path.join(base, "anchor.json")
+    anc = AnchorAuthorityService(
+        anc_path,
+        ts,
+        authority_signer=signers["anchor"],
+        allowed_root=base,
+    )
+    anc.initialize_empty_registry()
+
+    clean_path = os.path.join(base, "clean.jsonl")
+    register_new_ledger(clean_path, anc, ledger_id="led-f01-clean")
+    LedgerV0616(clean_path, anc).transition(
+        "ev-f01-1", "H-F01", "CREATE", "INIT", signer=signers["orchestrator"]
+    )
+    valid_line = Path(clean_path).read_text(encoding="utf-8").strip()
+    assert valid_line.startswith("{")
+
+    # (a) replay_v0616 deve falhar fechado (IntegrityError) para shadowing, NaN, Infinity, 1e309, NFC, surrogate e UTF-8 inválido
+    poisoned_payloads = {
+        "duplicate_shadow": '{"event_id":"SHADOWED_FORGERY",' + valid_line[1:],
+        "nan_shadow": '{"event_id":"SHADOWED_FORGERY","event_id":NaN,' + valid_line[1:],
+        "inf_shadow": '{"event_id":Infinity,' + valid_line[1:],
+        "overflow_1e309": '{"event_id":1e309,' + valid_line[1:],
+        "nfc_collision": '{"caf\u00e9":1,"cafe\u0301":2,' + valid_line[1:],
+        "utf16_surrogate": '{"event_id":"\\ud800",' + valid_line[1:],
+    }
+    for name, payload in poisoned_payloads.items():
+        poisoned_path = os.path.join(base, f"replay_{name}.jsonl")
+        Path(poisoned_path).write_text(payload + "\n", encoding="utf-8")
+        with pytest.raises(IntegrityError, match="INVALID_JSON_ON_REPLAY"):
+            replay_v0616(poisoned_path, ts)
+
+    invalid_utf8_path = os.path.join(base, "replay_invalid_utf8.jsonl")
+    Path(invalid_utf8_path).write_bytes(b"\xff\xfe\n")
+    with pytest.raises(IntegrityError, match="INVALID_JSON_ON_REPLAY"):
+        replay_v0616(invalid_utf8_path, ts)
+
+    # (b) quarantine_and_recover_segment deve isolar linha envenenada em quarentena (0 eventos recuperados)
+    src_path = os.path.join(base, "poisoned_src.jsonl")
+    quar_path = os.path.join(base, "poisoned_src.quarantine.jsonl")
+    rec_path = os.path.join(base, "poisoned_rec.jsonl")
+    register_new_ledger(src_path, anc, ledger_id="led-f01-src")
+    write_atomic_replace(src_path, (poisoned_payloads["duplicate_shadow"] + "\n").encode("utf-8"))
+    manifest = quarantine_and_recover_segment(
+        src_path, quar_path, rec_path, anc, recovered_ledger_id="led-f01-rec"
+    )
+    assert manifest["valid_events_recovered"] == 0
+    assert manifest["tail_integrity_failed"] is True
+    assert Path(rec_path).read_bytes() == b""
+
+    # (c) AnchorAuthorityService.load_verified_unlocked deve rejeitar anchor.json sombreado, NaN ou 1e309
+    orig_anchor_text = Path(anc_path).read_text(encoding="utf-8").strip()
+    assert orig_anchor_text.startswith("{")
+    for anchor_poison in (
+        '{"schema":"SHADOWED_FORGERY",' + orig_anchor_text[1:],
+        '{"schema":NaN,' + orig_anchor_text[1:],
+        '{"schema":1e309,' + orig_anchor_text[1:],
+    ):
+        write_atomic_replace(anc_path, anchor_poison.encode("utf-8"))
+        with pytest.raises(IntegrityError, match="ANCHOR_CORRUPT_JSON"):
+            anc.load_verified_unlocked()
+    write_atomic_replace(anc_path, orig_anchor_text.encode("utf-8"))
+    assert anc.load_verified_unlocked()["schema"] == "aaca-anchor-registry-v0.6.16"
+
+    # (d) Sidecars (manifest) e tx_intent journal com chave sombreada também falham fechado
+    mf_p = manifest_sidecar_path(rec_path)
+    orig_mf_text = Path(mf_p).read_text(encoding="utf-8").strip()
+    write_atomic_replace(mf_p, ('{"schema":"SHADOWED_FORGERY",' + orig_mf_text[1:]).encode("utf-8"))
+    rec_led = LedgerV0616(rec_path, anc)
+    with pytest.raises(IntegrityError, match="CORRUPT_MANIFEST_SIDECAR"):
+        rec_led.resume_from_recovery(signers["approver"], True)
+    write_atomic_replace(mf_p, orig_mf_text.encode("utf-8"))
+
+    tx_p = tx_intent_journal_path(clean_path)
+    write_atomic_replace(tx_p, b'{"schema":"SHADOWED","schema":"aaca-tx-intent-journal-v0.6.16"}')
+    with pytest.raises(IntegrityError, match="CORRUPT_TX_INTENT_JOURNAL"):
+        LedgerV0616(clean_path, anc).reconcile_in_flight_tx()
+    os.unlink(tx_p)
+
+
+def test_f01_replay_and_ledger_reject_duplicate_json_keys_and_nan(tmp_path: Path) -> None:
+    """Guardrail 1 (F0.1): replay_v0616, quarentena, âncora e sidecars rejeitam JSON permissivo."""
+    for poisoned_json in (
+        '{"event_id":"SHADOWED_FORGERY","event_id":"ev-001"}',
+        '{"e\u0301":1,"\u00e9":2}',
+        '{"score":NaN}',
+        '{"score":Infinity}',
+        '{"score":-Infinity}',
+        '{"score":1e309}',
+        '{"score":-1e309}',
+        '{"bad":"\\ud800"}',
+        b"\xff\xfe",
+    ):
+        with pytest.raises(IntegrityError):
+            strict_json_loads_v0616(poisoned_json)
+
+    sample_json = tmp_path / "strict_load_poison.json"
+    sample_json.write_text('{"k":1,"k":2}', encoding="utf-8")
+    with open(sample_json, encoding="utf-8") as fp, pytest.raises(IntegrityError):
+        strict_json_load_v0616(fp)
+
+    signers, ts = make_standard_pki()
+    base = str(tmp_path)
+    anc_path = os.path.join(base, "anchor.json")
+    anc = AnchorAuthorityService(
+        anc_path,
+        ts,
+        authority_signer=signers["anchor"],
+        allowed_root=base,
+    )
+    anc.initialize_empty_registry()
+
+    clean_path = os.path.join(base, "clean.jsonl")
+    register_new_ledger(clean_path, anc, ledger_id="led-f01-clean")
+    LedgerV0616(clean_path, anc).transition(
+        "ev-f01-1", "H-F01", "CREATE", "INIT", signer=signers["orchestrator"]
+    )
+    valid_line = Path(clean_path).read_text(encoding="utf-8").strip()
+    assert valid_line.startswith("{")
+
+    # (a) replay_v0616 rejeita chaves duplicadas, NaN, Infinity, 1e309, colisão NFC, surrogates e UTF-8 inválido
+    poisoned_payloads = {
+        "duplicate_shadow": '{"event_id":"SHADOWED_FORGERY",' + valid_line[1:],
+        "nan_shadow": '{"event_id":NaN,' + valid_line[1:],
+        "inf_shadow": '{"event_id":Infinity,' + valid_line[1:],
+        "overflow_1e309": '{"event_id":1e309,' + valid_line[1:],
+        "nfc_collision": '{"caf\u00e9":1,"cafe\u0301":2,' + valid_line[1:],
+        "utf16_surrogate": '{"event_id":"\\ud800",' + valid_line[1:],
+    }
+    for label, poisoned_line in poisoned_payloads.items():
+        poisoned_path = os.path.join(base, f"replay_{label}.jsonl")
+        Path(poisoned_path).write_text(poisoned_line + "\n", encoding="utf-8")
+        with pytest.raises(IntegrityError, match="INVALID_JSON_ON_REPLAY"):
+            replay_v0616(poisoned_path, ts)
+
+    invalid_utf8_path = os.path.join(base, "replay_invalid_utf8.jsonl")
+    Path(invalid_utf8_path).write_bytes(b"\xff\xfe\n")
+    with pytest.raises(IntegrityError, match="INVALID_JSON_ON_REPLAY"):
+        replay_v0616(invalid_utf8_path, ts)
+
+    # (b) quarantine_and_recover_segment isola linha com chave duplicada em quarentena (0 eventos recuperados)
+    src_path = os.path.join(base, "poisoned_src.jsonl")
+    quar_path = os.path.join(base, "poisoned_src.quarantine.jsonl")
+    rec_path = os.path.join(base, "poisoned_rec.jsonl")
+    register_new_ledger(src_path, anc, ledger_id="led-f01-src")
+    Path(src_path).write_text(poisoned_payloads["duplicate_shadow"] + "\n", encoding="utf-8")
+    manifest = quarantine_and_recover_segment(
+        src_path, quar_path, rec_path, anc, recovered_ledger_id="led-f01-rec"
+    )
+    assert manifest["valid_events_recovered"] == 0
+    assert manifest["tail_integrity_failed"] is True
+    assert Path(rec_path).read_bytes() == b""
+
+    # (c) AnchorAuthorityService.load_verified_unlocked rejeita anchor.json sombreado, NaN ou 1e309
+    orig_anchor_text = Path(anc_path).read_text(encoding="utf-8").strip()
+    assert orig_anchor_text.startswith("{")
+    for anchor_poison in (
+        '{"schema":"SHADOWED_FORGERY",' + orig_anchor_text[1:],
+        '{"schema":NaN,' + orig_anchor_text[1:],
+        '{"schema":1e309,' + orig_anchor_text[1:],
+    ):
+        write_atomic_replace(anc_path, anchor_poison.encode("utf-8"))
+        with pytest.raises(IntegrityError, match="ANCHOR_CORRUPT_JSON"):
+            anc.load_verified_unlocked()
+    write_atomic_replace(anc_path, orig_anchor_text.encode("utf-8"))
+    assert anc.load_verified_unlocked()["schema"] == "aaca-anchor-registry-v0.6.16"
+
+    # (d) Sidecar de manifesto com chave duplicada ou NaN falha fechado em resume_from_recovery
+    mf_p = manifest_sidecar_path(rec_path)
+    orig_mf_text = Path(mf_p).read_text(encoding="utf-8").strip()
+    write_atomic_replace(mf_p, ('{"schema":"SHADOWED_FORGERY",' + orig_mf_text[1:]).encode("utf-8"))
+    rec_led = LedgerV0616(rec_path, anc)
+    with pytest.raises(IntegrityError):
+        rec_led.resume_from_recovery(signers["approver"], True)
+
+
+def test_f01_hex64_rejects_trailing_newline_and_from_private_hex_rejects_whitespace() -> None:
+    """Guardrail 1 (F0.1): HEX64_RE rejeita '\\n' final e from_private_hex rejeita whitespace/não-canônico."""
+    signers, ts = make_standard_pki()
+    valid_pub_hex = signers["orchestrator"].public_key_hex()
+    valid_priv_hex = signers["orchestrator"].private_key_hex()
+
+    assert HEX64_RE.fullmatch(valid_pub_hex) is not None
+    assert HEX64_RE.fullmatch(valid_pub_hex + "\n") is None
+    assert is_hex64(valid_pub_hex) is True
+    assert is_hex64(valid_pub_hex + "\n") is False
+    assert is_hex64(" " + valid_pub_hex) is False
+    assert is_hex64(valid_pub_hex.upper()) is False
+
+    with pytest.raises(IntegrityError, match="INVALID_ED25519_PUBKEY_HEX"):
+        ts.register_principal(
+            principal_id="newline-pubkey-principal",
+            public_key_hex=valid_pub_hex + "\n",
+            roles=["orchestrator"],
+        )
+
+    invalid_priv_inputs = (
+        f" \t{valid_priv_hex[:32]} \n {valid_priv_hex[32:]} ",
+        f"{valid_priv_hex}\n",
+        f" {valid_priv_hex}",
+        f"{valid_priv_hex} ",
+        f"{valid_priv_hex}\t",
+        f"{valid_priv_hex[:16]}\t{valid_priv_hex[16:]}",
+        valid_priv_hex.upper(),
+        f"0x{valid_priv_hex}",
+        valid_priv_hex[:-2],
+    )
+    for bad_hex in invalid_priv_inputs:
+        with pytest.raises(IntegrityError, match="INVALID_ED25519_PRIVKEY_HEX"):
+            PrincipalSigner.from_private_hex("core-orchestrator-01", "orchestrator", bad_hex)
+
+    # Controle positivo: 64 dígitos hex ASCII minúsculos continuam aceitos
+    rebuilt = PrincipalSigner.from_private_hex(
+        "core-orchestrator-01", "orchestrator", valid_priv_hex
+    )
+    assert rebuilt.public_key_hex() == valid_pub_hex
+
+
+def test_f01_verify_action_signature_rejects_uppercase_or_whitespace_hex() -> None:
+    """Guardrail 1 (F0.1): verify_action_signature rejeita assinatura hex maiúscula ou com whitespace."""
+    signers, ts = make_standard_pki()
+    orch = signers["orchestrator"]
+    sample_payload = {"action": "f01-check", "ok": True}
+    valid_sig = orch.sign_obj("AACA-LEDGER-EVENT-v0.6.16", sample_payload)
+
+    assert HEX128_RE.fullmatch(valid_sig) is not None
+    assert HEX128_RE.fullmatch(valid_sig.upper()) is None
+    assert HEX128_RE.fullmatch(valid_sig + "\n") is None
+
+    # Controle positivo: assinatura canônica minúscula de 128 chars é aceita
+    ts.verify_action_signature(
+        operation="TRANSITION_HYPOTHESIS",
+        principal_id=orch.principal_id,
+        claimed_role=orch.role,
+        domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+        signed_payload=sample_payload,
+        signature_hex=valid_sig,
+    )
+
+    # Hex maiúsculo não-canônico deve ser rejeitado
+    with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=orch.principal_id,
+            claimed_role=orch.role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+            signed_payload=sample_payload,
+            signature_hex=valid_sig.upper(),
+        )
+
+    # Whitespace dentro de string de 128 chars deve ser rejeitado
+    ws_sig_128 = " " + valid_sig[1:-1] + " "
+    assert len(ws_sig_128) == 128
+    with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=orch.principal_id,
+            claimed_role=orch.role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+            signed_payload=sample_payload,
+            signature_hex=ws_sig_128,
+        )
+
+    # Newline final (129 chars) deve ser rejeitado
+    with pytest.raises(AdjudicationError, match="MALFORMED_ED25519_SIGNATURE_HEX"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=orch.principal_id,
+            claimed_role=orch.role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+            signed_payload=sample_payload,
+            signature_hex=valid_sig + "\n",
+        )
 
 
 def test_ledger_v0616_comprehensive_homologation_suite(tmp_path: Path) -> None:

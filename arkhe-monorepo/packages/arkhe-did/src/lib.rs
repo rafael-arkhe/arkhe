@@ -505,11 +505,11 @@ mod tests {
     use k256::ecdsa::SigningKey;
 
     fn signer() -> (SigningKey, String) {
-        let mut rng = rand::rngs::OsRng;
-        let mut buf = [0u8; 32];
+        use rand::RngCore;
         let signing = loop {
-            rand::RngCore::fill_bytes(&mut rng, &mut buf);
-            if let Ok(sk) = SigningKey::from_bytes((&buf).into()) {
+            let mut bytes = [0u8; 32];
+            rand::rngs::OsRng.fill_bytes(&mut bytes);
+            if let Ok(sk) = SigningKey::from_bytes(&bytes.into()) {
                 break sk;
             }
         };

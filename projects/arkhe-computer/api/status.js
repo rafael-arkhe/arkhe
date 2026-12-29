@@ -1,6 +1,7 @@
 import { getQueryParams, prepareResponse, sendJson } from "../lib/backend.js";
 import {
   ARKHE_ARCHITECTURE_LAYERS,
+  ARKHE_CAPABILITIES_REGISTRY,
   ARKHE_CHAIN_SPEC,
   ARKHE_REPOSITORIES,
   buildCapabilityRegistry,
@@ -14,8 +15,10 @@ async function probeDevnetRpc(skipLive) {
       network: "devnet",
       reachable: false,
       mode: "offline_fallback",
+      latencyMs: null,
     };
   }
+  const startedAt = Date.now();
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
@@ -31,6 +34,7 @@ async function probeDevnetRpc(skipLive) {
         network: "devnet",
         reachable: true,
         mode: "live",
+        latencyMs: Math.max(0, Date.now() - startedAt),
       };
     }
   } catch {
@@ -40,6 +44,7 @@ async function probeDevnetRpc(skipLive) {
     network: "devnet",
     reachable: false,
     mode: "offline_fallback",
+    latencyMs: null,
   };
 }
 
@@ -66,15 +71,8 @@ export default async function handler(req, res) {
     platform: {
       service: "arkhe.computer",
       version: "2.0.0",
-      capabilities: [
-        "overview-v2",
-        "architecture-filters",
-        "chain-gates-audit",
-        "chain-inspect-fail-closed",
-        "experiment-lab-audit",
-        "devnet-receipt-verify",
-        "devnet-readonly-rpc",
-      ],
+      capabilities: ARKHE_CAPABILITIES_REGISTRY.map((entry) => entry.id),
+      capabilitiesRegistry: ARKHE_CAPABILITIES_REGISTRY,
     },
     architecture: {
       layersCount: ARKHE_ARCHITECTURE_LAYERS.length,

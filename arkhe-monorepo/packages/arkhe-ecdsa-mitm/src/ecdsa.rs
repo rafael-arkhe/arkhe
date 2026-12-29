@@ -101,11 +101,10 @@ mod tests {
     use super::*;
 
     fn random_signing_key() -> SigningKey {
-        let mut rng = OsRng;
-        let mut buf = [0u8; 32];
         loop {
-            rng.fill_bytes(&mut buf);
-            if let Ok(sk) = SigningKey::from_bytes((&buf).into()) {
+            let mut bytes = [0u8; 32];
+            OsRng.fill_bytes(&mut bytes);
+            if let Ok(sk) = SigningKey::from_bytes(&bytes.into()) {
                 return sk;
             }
         }
