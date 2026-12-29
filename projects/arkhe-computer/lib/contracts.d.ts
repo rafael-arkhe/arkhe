@@ -15,6 +15,33 @@ export type ArkheChainInspectKind =
 
 export type ArkheArchitectureView = "summary" | "full";
 
+export type ArkheCapabilityStatus =
+  | "AVAILABLE"
+  | "LOCAL_BUILD"
+  | "PROPOSED"
+  | "UNAVAILABLE"
+  | "DEGRADED"
+  | "UNKNOWN";
+
+export type ArkheCapabilitySurfaceId =
+  | "home"
+  | "verify_blake3"
+  | "verify_solana_devnet"
+  | "creator_solana_devnet"
+  | "chain_workbench"
+  | "usf_telemetry"
+  | "developer_portal"
+  | "docs";
+
+export interface ArkheCapabilityEntry {
+  status: ArkheCapabilityStatus;
+  justification: string;
+  route: string;
+  backendDependency: string;
+}
+
+export type ArkheCapabilityRegistry = Record<ArkheCapabilitySurfaceId, ArkheCapabilityEntry>;
+
 export interface ArkheRepository {
   id: string;
   slug: string;
@@ -139,6 +166,7 @@ export interface ArkheOverviewResponse {
     repositories: ArkheRepository[];
     recentMilestones: ArkheMilestone[];
   };
+  capabilities: ArkheCapabilityRegistry;
   endpoints: ArkheEndpointSpec[];
 }
 
@@ -323,6 +351,7 @@ export interface ArkheStatusResponse {
   schema: "arkhe.status.v2";
   status: "ok" | "degraded";
   checkedAt: string;
+  capabilities: ArkheCapabilityRegistry;
   platform: {
     service: string;
     version: string;

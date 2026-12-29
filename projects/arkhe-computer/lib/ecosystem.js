@@ -376,7 +376,118 @@ export function summarizeGates(gates) {
   };
 }
 
-export function buildOverview() {
+export const ARKHE_CAPABILITY_STATUSES = Object.freeze([
+  "AVAILABLE",
+  "LOCAL_BUILD",
+  "PROPOSED",
+  "UNAVAILABLE",
+  "DEGRADED",
+  "UNKNOWN",
+]);
+
+export const ARKHE_CAPABILITY_SURFACES = Object.freeze([
+  "home",
+  "verify_blake3",
+  "verify_solana_devnet",
+  "creator_solana_devnet",
+  "chain_workbench",
+  "usf_telemetry",
+  "developer_portal",
+  "docs",
+]);
+
+export function buildCapabilityRegistry({ devnetRpcReachable = null } = {}) {
+  const verifySolanaDevnet =
+    devnetRpcReachable === true
+      ? Object.freeze({
+          status: "AVAILABLE",
+          justification:
+            "RPC Solana Devnet acessível na sonda atual; endpoints GET/POST /api/verify e POST /api/rpc somente leitura operacionais.",
+          route: "/verify",
+          backendDependency: "/api/verify, /api/rpc, https://api.devnet.solana.com",
+        })
+      : devnetRpcReachable === false
+        ? Object.freeze({
+            status: "DEGRADED",
+            justification:
+              "RPC Solana Devnet inacessível ou modo skipLive ativo; verificações degradam fail-closed para verified: false (HOLD).",
+            route: "/verify",
+            backendDependency: "/api/verify, /api/rpc, https://api.devnet.solana.com",
+          })
+        : Object.freeze({
+            status: "UNKNOWN",
+            justification:
+              "Disponibilidade ao vivo do RPC Solana Devnet não sondada nesta rota; consulte GET /api/status para verificação ativa.",
+            route: "/verify",
+            backendDependency: "/api/status, /api/verify, /api/rpc",
+          });
+
+  const creatorSolanaDevnet =
+    devnetRpcReachable === false
+      ? Object.freeze({
+          status: "UNAVAILABLE",
+          justification:
+            "RPC Solana Devnet inacessível e portal sem custódia server-side (/api/rpc somente leitura); preparação on-chain indisponível.",
+          route: "/creator",
+          backendDependency: "/api/status, carteira Solana compatível no navegador",
+        })
+      : Object.freeze({
+          status: "PROPOSED",
+          justification:
+            "Rota /creator oferece preparação e revisão pré-assinatura para Solana Devnet com carteira externa compatível; envio on-chain não é custodiado pelo backend (/api/rpc somente leitura).",
+          route: "/creator",
+          backendDependency: "/api/status, carteira Solana compatível no navegador",
+        });
+
+  return Object.freeze({
+    home: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Portal inicial hidratado de forma autoritativa por GET /api/overview e GET /api/status com fallback fail-closed explícito.",
+      route: "/",
+      backendDependency: "/api/overview, /api/status",
+    }),
+    verify_blake3: Object.freeze({
+      status: "UNAVAILABLE",
+      justification:
+        "Cálculo local BLAKE3 em WASM pertence ao pacote @arkhe/ui (arkhe-verify-wasm) e não está empacotado no portal serverless arkhe.computer.",
+      route: "/verify",
+      backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+    }),
+    verify_solana_devnet: verifySolanaDevnet,
+    creator_solana_devnet: creatorSolanaDevnet,
+    chain_workbench: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Consulta de gates via GET /api/chain e inspeção estrutural determinística SHA-256 via POST /api/chain-inspect operacionais.",
+      route: "/chain",
+      backendDependency: "/api/chain, /api/chain-inspect",
+    }),
+    usf_telemetry: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Telemetria USF P7 servida por GET /api/usf com contrato UsfAcMatrixTelemetryV1, jcs_sha256 e política fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
+      route: "/usf",
+      backendDependency: "/api/usf",
+    }),
+    developer_portal: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Explorador interativo e especificação pública servidos por GET /api/spec e endpoints serverless v2 com política mesma origem.",
+      route: "/developers",
+      backendDependency: "/api/spec, /api/*",
+    }),
+    docs: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Documentação técnica, limites de confiança e especificação de contratos servidos por GET /api/spec.",
+      route: "/docs",
+      backendDependency: "/api/spec",
+    }),
+  });
+}
+
+export function buildOverview({ devnetRpcReachable = null } = {}) {
   return {
     schema: "arkhe.overview.v2",
     checkedAt: new Date().toISOString(),
@@ -410,6 +521,7 @@ export function buildOverview() {
       repositories: ARKHE_REPOSITORIES,
       recentMilestones: ARKHE_RECENT_MILESTONES,
     },
+    capabilities: buildCapabilityRegistry({ devnetRpcReachable }),
     endpoints: ARKHE_API_ENDPOINTS,
   };
 }

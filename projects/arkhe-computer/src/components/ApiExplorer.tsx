@@ -126,16 +126,68 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
     case "/api/status":
       return {
         schema: "arkhe.status.v2",
-        status: "ok",
+        status: "degraded",
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         checkedAt,
         source: "static-preview-fallback",
-        architecture: {
-          layersCount: ARCHITECTURE_LAYERS.length,
-          repositoriesCount: CONNECTED_REPOSITORIES.length,
+        capabilities: {
+          home: {
+            status: "DEGRADED",
+            justification: "Prévia estática sem runtime serverless; backend indisponível.",
+            route: "/",
+            backendDependency: "/api/overview, /api/status",
+          },
+          verify_blake3: {
+            status: "UNAVAILABLE",
+            justification: "BLAKE3 WASM local pertence ao pacote @arkhe/ui.",
+            route: "/verify",
+            backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+          },
+          verify_solana_devnet: {
+            status: "DEGRADED",
+            justification: "Sem resposta ao vivo de /api/status; fail-closed.",
+            route: "/verify",
+            backendDependency: "/api/verify, /api/rpc",
+          },
+          creator_solana_devnet: {
+            status: "UNAVAILABLE",
+            justification: "Backend /api/status indisponível em prévia estática.",
+            route: "/creator",
+            backendDependency: "/api/status, carteira Solana compatível",
+          },
+          chain_workbench: {
+            status: "DEGRADED",
+            justification: "Endpoints /api/chain e /api/chain-inspect indisponíveis offline.",
+            route: "/chain",
+            backendDependency: "/api/chain, /api/chain-inspect",
+          },
+          usf_telemetry: {
+            status: "DEGRADED",
+            justification: "Endpoint /api/usf indisponível offline; degradado para HOLD.",
+            route: "/usf",
+            backendDependency: "/api/usf",
+          },
+          developer_portal: {
+            status: "DEGRADED",
+            justification: "Runtime serverless indisponível em prévia estática.",
+            route: "/developers",
+            backendDependency: "/api/spec",
+          },
+          docs: {
+            status: "AVAILABLE",
+            justification: "Documentação estática disponível; contratos ao vivo requerem /api/spec.",
+            route: "/docs",
+            backendDependency: "/api/spec",
+          },
         },
         arkheChain: {
-          agiChecklist: CHAIN_SPEC.agiChecklist,
-          rattleM1A: CHAIN_SPEC.rattleM1A,
+          devnetRpc: {
+            network: "devnet",
+            reachable: false,
+            mode: "offline_fallback",
+          },
         },
       };
     case "/api/chain-inspect": {

@@ -72,6 +72,16 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.8",
   },
   {
+    path: "/creator",
+    navLabel: "Creator",
+    title: "Arkhe Creator (Solana Devnet) | Arkhe Computer",
+    description:
+      "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
+    canonical: `${SITE_ORIGIN}/creator`,
+    changefreq: "weekly",
+    priority: "0.7",
+  },
+  {
     path: "/developers",
     navLabel: "Desenvolvedores",
     title: "Desenvolvedores e APIs Públicas | Arkhe Computer",

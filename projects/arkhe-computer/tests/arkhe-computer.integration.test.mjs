@@ -2091,6 +2091,7 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/chain",
   "/usf",
   "/verify",
+  "/creator",
   "/developers",
   "/docs",
   "/status",
@@ -2262,6 +2263,7 @@ test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra
     "/chain",
     "/usf",
     "/verify",
+    "/creator",
     "/developers",
     "/docs",
     "/status",
@@ -3348,3 +3350,149 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
     "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
   );
 });
+
+test("consumer-failing: GET /api/status retorna status degraded e verify_solana_devnet DEGRADED quando devnetRpc.reachable === false", async () => {
+  const { default: statusHandler } = await import("../api/status.js");
+  const { default: overviewHandler } = await import("../api/overview.js");
+  const { ARKHE_CAPABILITY_STATUSES, ARKHE_CAPABILITY_SURFACES } = await import(
+    "../lib/ecosystem.js"
+  );
+
+  // 1. Offline / skipLive=true -> devnetRpc.reachable === false -> status === "degraded"
+  const offlineRes = createMockRes();
+  await statusHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/status?skipLive=true",
+      query: { skipLive: "true" },
+    }),
+    offlineRes,
+  );
+  const offlineOut = offlineRes._dump();
+  assert.equal(offlineOut.statusCode, 200);
+  assert.equal(offlineOut.json.arkheChain.devnetRpc.reachable, false);
+  assert.equal(
+    offlineOut.json.status,
+    "degraded",
+    "GET /api/status nunca deve retornar 'ok' quando devnetRpc.reachable === false",
+  );
+  assert.equal(offlineOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
+  assert.equal(offlineOut.json.capabilities.creator_solana_devnet.status, "UNAVAILABLE");
+  assert.equal(offlineOut.json.capabilities.verify_blake3.status, "UNAVAILABLE");
+
+  for (const surface of ARKHE_CAPABILITY_SURFACES) {
+    const entry = offlineOut.json.capabilities[surface];
+    assert.ok(entry, `Capacidade '${surface}' ausente em /api/status`);
+    assert.ok(
+      ARKHE_CAPABILITY_STATUSES.includes(entry.status),
+      `Estado inválido '${entry.status}' para capacidade '${surface}'`,
+    );
+    assert.ok(
+      typeof entry.justification === "string" && entry.justification.length >= 16,
+      `Justificativa verificável ausente para '${surface}'`,
+    );
+  }
+
+  // 2. Simulação controlada de RPC Devnet alcançável vs erro de rede
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ jsonrpc: "2.0", result: "ok", id: 1 }),
+    });
+    const liveRes = createMockRes();
+    await statusHandler(createMockReq({ method: "GET", url: "/api/status" }), liveRes);
+    const liveOut = liveRes._dump();
+    assert.equal(liveOut.statusCode, 200);
+    assert.equal(liveOut.json.arkheChain.devnetRpc.reachable, true);
+    assert.equal(liveOut.json.status, "ok");
+    assert.equal(liveOut.json.capabilities.verify_solana_devnet.status, "AVAILABLE");
+    assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "PROPOSED");
+
+    globalThis.fetch = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    const failedRpcRes = createMockRes();
+    await statusHandler(createMockReq({ method: "GET", url: "/api/status" }), failedRpcRes);
+    const failedOut = failedRpcRes._dump();
+    assert.equal(failedOut.statusCode, 200);
+    assert.equal(failedOut.json.arkheChain.devnetRpc.reachable, false);
+    assert.equal(failedOut.json.status, "degraded");
+    assert.equal(failedOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 3. GET /api/overview também expõe o registro canônico capabilities com as 8 superfícies
+  const overviewRes = createMockRes();
+  await overviewHandler(createMockReq({ method: "GET", url: "/api/overview" }), overviewRes);
+  const overviewOut = overviewRes._dump();
+  assert.equal(overviewOut.statusCode, 200);
+  assert.ok(overviewOut.json.capabilities, "GET /api/overview deve expor campo capabilities");
+  for (const surface of ARKHE_CAPABILITY_SURFACES) {
+    assert.ok(
+      overviewOut.json.capabilities[surface],
+      `GET /api/overview deve declarar capacidade '${surface}'`,
+    );
+  }
+});
+
+test("I-07 autoridade de backend: App.tsx, EcosystemPanel e VerificationPanel hidratam da API sem apresentar snapshot estático como estado vivo", () => {
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const ecoSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "EcosystemPanel.tsx"),
+    "utf8",
+  );
+  const verSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  for (const endpoint of ["/api/overview", "/api/architecture", "/api/chain", "/api/status"]) {
+    assert.ok(
+      appSource.includes(endpoint),
+      `src/App.tsx deve hidratar a UI a partir de ${endpoint}`,
+    );
+  }
+  assert.doesNotMatch(
+    ecoSource,
+    /CONNECTED_REPOSITORIES/,
+    "EcosystemPanel não deve importar CONNECTED_REPOSITORIES estáticos como estado vivo",
+  );
+  assert.doesNotMatch(
+    verSource,
+    /\bCHAIN_SPEC\b/,
+    "VerificationPanel não deve importar CHAIN_SPEC estático como estado vivo",
+  );
+  assert.match(appSource, /\/creator/, "App.tsx deve registrar a rota /creator");
+  assert.match(appSource, /CreatorPanel/, "App.tsx deve renderizar CreatorPanel em /creator");
+});
+
+test("README.md mantém paridade 100% com todos os endpoints em api/*.js e declara ID de projeto Vercel correto", () => {
+  const readme = fs.readFileSync(path.join(PROJECT_ROOT, "README.md"), "utf8");
+  const apiDir = path.join(PROJECT_ROOT, "api");
+  const apiFiles = fs
+    .readdirSync(apiDir)
+    .filter((file) => file.endsWith(".js"))
+    .sort();
+
+  assert.ok(apiFiles.length >= 10, `Esperados >= 10 endpoints em api/*.js (encontrados ${apiFiles.length})`);
+  for (const file of apiFiles) {
+    const endpointPath = `/api/${file.replace(/\.js$/, "")}`;
+    assert.ok(
+      readme.includes(endpointPath),
+      `README.md deve documentar o endpoint real ${endpointPath} (arquivo api/${file})`,
+    );
+  }
+
+  assert.ok(
+    readme.includes("prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3"),
+    "README.md deve declarar o ID de projeto Vercel correto (prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3)",
+  );
+  assert.ok(
+    !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
+    "README.md não deve mais conter o ID de projeto Vercel legado",
+  );
+});
+
