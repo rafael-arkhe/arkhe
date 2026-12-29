@@ -74,12 +74,13 @@ pub use prompt_guard::{
     ProvenanceTrustLevel, ScreenOutcome, RULE_SELF_REPLICATION,
 };
 pub use red_arkhe_p12::{
-    BehavioralContainmentEngine, CautionEvent, ContainmentError, ContainmentSignal,
-    ContainmentSignalSource, ExitCriteria, ExitCriteriaEvidence, ExitCriteriaTable,
-    ImmutablePlaybookFsm, MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind,
-    OffensiveTripwireOutcome, OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger,
-    CAUTION_VERDICT, DEFAULT_ARI_THRESHOLD_BPS, DEFAULT_PRDS_THRESHOLD_BPS,
-    DEFAULT_TMD_THRESHOLD_BPS, P12_AUDIT_TARGET_V1,
+    compose_enforcement_responses, BehavioralContainmentEngine, CautionEvent, ContainmentError,
+    ContainmentSignal, ContainmentSignalSource, EnforcementResponse, ExecutionState, ExitCriteria,
+    ExitCriteriaEvidence, ExitCriteriaTable, GovernanceThresholdProfile, ImmutablePlaybookFsm,
+    MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind, OffensiveTripwireOutcome,
+    OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger, TelemetryIntegrityOutcome,
+    TelemetrySignal, CAUTION_VERDICT, CONTINUE_VERDICT, MAX_CALIBRATED_THRESHOLD_BPS,
+    MIN_CALIBRATED_THRESHOLD_BPS, P12_AUDIT_TARGET_V1,
 };
 pub use reflection::{
     AsmActionGate, AsmCandidateAct, AsmStateTransitionReceipt, AsmTransitionKind,
