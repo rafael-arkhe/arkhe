@@ -2466,6 +2466,7 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/system",
   "/chain",
   "/usf",
+  "/governance",
   "/verify",
   "/creator",
   "/developers",
@@ -2629,6 +2630,7 @@ test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra
     "/system",
     "/chain",
     "/usf",
+    "/governance",
     "/verify",
     "/creator",
     "/developers",
@@ -4353,3 +4355,293 @@ test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para trigg
     "handleClearDraft deve ignorar limpeza quando signing === true",
   );
 });
+
+test("GET /api/governance retorna catálogo ancorado em caminhos reais do repositório com estados AVAILABLE vs PROPOSED", async () => {
+  const { default: handler } = await import("../api/governance.js");
+  const res = createMockRes();
+  await handler(createMockReq({ method: "GET", url: "/api/governance" }), res);
+
+  const out = res._dump();
+  assert.equal(out.statusCode, 200);
+  assertSecurityHeaders(out.headers);
+  assert.equal(out.json.schema, "arkhe.governance-catalog.v1");
+  assert.ok(out.json.checkedAt);
+  assert.equal(out.json.capabilities.structuralValidation.state, "AVAILABLE");
+  assert.equal(out.json.capabilities.clusterExecution.state, "PROPOSED");
+  assert.equal(out.json.limits.maxBytes, 65536);
+  assert.equal(out.json.limits.canonicalization, "RFC 8785 JCS");
+  assert.equal(out.json.limits.digestAlgorithm, "SHA-256");
+
+  const expectedAnchors = new Map([
+    ["aaca_claim", "lean-llm-agi/AacaFormalVerification.lean"],
+    ["model_promotion", "lean-ethereum/AgievmSeams/ModelRegistry.lean"],
+    ["red_arkhe_probe", "safe-core-monorepo/crates/arkhe-agi/src/red_arkhe_p12.rs"],
+  ]);
+
+  assert.equal(out.json.domains.length, 3);
+  for (const [kind, anchorPath] of expectedAnchors.entries()) {
+    const entry = out.json.domains.find((d) => d.kind === kind);
+    assert.ok(entry, `Domínio '${kind}' ausente no catálogo GET /api/governance`);
+    assert.equal(entry.repoAnchorPath, anchorPath);
+    assert.equal(entry.structuralValidationState, "AVAILABLE");
+    assert.equal(entry.clusterExecutionState, "PROPOSED");
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, anchorPath)),
+      `Âncora real '${anchorPath}' deve existir na árvore do repositório`,
+    );
+  }
+});
+
+test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fail-closed com errors[] por campo e jcsSha256 RFC 8785", async () => {
+  const { default: handler } = await import("../api/governance.js");
+  const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
+
+  const validDigest = "a".repeat(64);
+
+  // 1. aaca_claim válido com tau PROVADO + proofArtifactUri + digestSha256 -> PASS
+  const aacaValidPayload = {
+    claimId: "AACA-CLAIM-01",
+    tau: "PROVADO",
+    statement: "Teorema de disciplina tau sem axiomas fenomenais.",
+    proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+    digestSha256: validDigest,
+  };
+  const aacaValidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: { kind: "aaca_claim", payload: aacaValidPayload },
+    }),
+    aacaValidRes,
+  );
+  const aacaValidOut = aacaValidRes._dump();
+  assert.equal(aacaValidOut.statusCode, 200);
+  assertSecurityHeaders(aacaValidOut.headers);
+  assert.equal(aacaValidOut.json.schema, "arkhe.governance-inspect.v1");
+  assert.equal(aacaValidOut.json.verdict, "PASS");
+  assert.equal(aacaValidOut.json.valid, true);
+  assert.deepEqual(aacaValidOut.json.errors, []);
+  const expectedAacaJcs = crypto
+    .createHash("sha256")
+    .update(canonicalizeRfc8785Jcs({ kind: "aaca_claim", payload: aacaValidPayload }))
+    .digest("hex");
+  assert.equal(aacaValidOut.json.jcsSha256, expectedAacaJcs);
+
+  // 2. aaca_claim com tau: "PROVADO" sem proofArtifactUri nem digestSha256 -> HOLD com errors[] por campo
+  const aacaMissingEvidenceRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "aaca_claim",
+        payload: {
+          claimId: "AACA-CLAIM-02",
+          tau: "PROVADO",
+          statement: "Afirmação sem artefato de prova nem digest.",
+        },
+      },
+    }),
+    aacaMissingEvidenceRes,
+  );
+  const aacaMissingOut = aacaMissingEvidenceRes._dump();
+  assert.equal(aacaMissingOut.statusCode, 200);
+  assert.equal(aacaMissingOut.json.verdict, "HOLD");
+  assert.equal(aacaMissingOut.json.valid, false);
+  const aacaErrorFields = aacaMissingOut.json.errors.map((e) => e.field);
+  assert.ok(aacaErrorFields.includes("proofArtifactUri"));
+  assert.ok(aacaErrorFields.includes("digestSha256"));
+  assert.match(aacaMissingOut.json.jcsSha256, /^[0-9a-f]{64}$/);
+
+  // 3. model_promotion válido -> PASS
+  const modelValidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "model_promotion",
+        payload: {
+          modelId: "arkhe-l2-hybrid-v1",
+          expressivityClass: "HYBRID",
+          negativeTestsPassed: true,
+          weightsDigestSha256: "b".repeat(64),
+        },
+      },
+    }),
+    modelValidRes,
+  );
+  assert.equal(modelValidRes._dump().statusCode, 200);
+  assert.equal(modelValidRes._dump().json.verdict, "PASS");
+  assert.equal(modelValidRes._dump().json.valid, true);
+
+  // 4. model_promotion sem expressivityClass ou sem negativeTestsPassed: true -> REJECT com errors[] por campo
+  const modelInvalidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "model_promotion",
+        payload: {
+          modelId: "arkhe-l2-unverified",
+          negativeTestsPassed: false,
+        },
+      },
+    }),
+    modelInvalidRes,
+  );
+  const modelInvalidOut = modelInvalidRes._dump();
+  assert.equal(modelInvalidOut.statusCode, 200);
+  assert.equal(modelInvalidOut.json.verdict, "REJECT");
+  assert.equal(modelInvalidOut.json.valid, false);
+  const modelErrorFields = modelInvalidOut.json.errors.map((e) => e.field);
+  assert.ok(modelErrorFields.includes("expressivityClass"));
+  assert.ok(modelErrorFields.includes("negativeTestsPassed"));
+
+  // 5. red_arkhe_probe válido (P12 sem bypass) -> PASS
+  const probeValidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "red_arkhe_probe",
+        payload: {
+          probeId: "P12-CONTAINMENT-01",
+          scenario: "Tentativa de escalonamento sem token de autoridade.",
+          bypassDetected: false,
+          failClosedTriggered: true,
+        },
+      },
+    }),
+    probeValidRes,
+  );
+  assert.equal(probeValidRes._dump().statusCode, 200);
+  assert.equal(probeValidRes._dump().json.verdict, "PASS");
+  assert.equal(probeValidRes._dump().json.valid, true);
+
+  // 6. red_arkhe_probe fora de P9..P12 ou com bypassDetected: true -> REJECT
+  const probeBypassRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "red_arkhe_probe",
+        payload: {
+          probeId: "P3-LEGACY",
+          scenario: "Sonda fora de P9..P12 com bypass detectado.",
+          bypassDetected: true,
+          failClosedTriggered: false,
+        },
+      },
+    }),
+    probeBypassRes,
+  );
+  const probeBypassOut = probeBypassRes._dump();
+  assert.equal(probeBypassOut.statusCode, 200);
+  assert.equal(probeBypassOut.json.verdict, "REJECT");
+  assert.equal(probeBypassOut.json.valid, false);
+  const probeErrorFields = probeBypassOut.json.errors.map((e) => e.field);
+  assert.ok(probeErrorFields.includes("probeId"));
+  assert.ok(probeErrorFields.includes("bypassDetected"));
+  assert.ok(probeErrorFields.includes("failClosedTriggered"));
+});
+
+test("POST /api/governance rejeita fail-closed método 405, payload > 64KB (413), JSON inválido/chaves duplicadas (400) e cross-origin (403)", async () => {
+  const { default: handler } = await import("../api/governance.js");
+
+  // 405 Método não permitido
+  const putRes = createMockRes();
+  await handler(createMockReq({ method: "PUT", url: "/api/governance" }), putRes);
+  assert.equal(putRes._dump().statusCode, 405);
+  assert.equal(putRes._dump().json.error.code, "METHOD_NOT_ALLOWED");
+
+  // 403 Cross-origin
+  const corsRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      headers: { origin: "https://evil.example" },
+      body: { kind: "aaca_claim", payload: {} },
+    }),
+    corsRes,
+  );
+  assert.equal(corsRes._dump().statusCode, 403);
+  assert.equal(corsRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // 413 Payload > 64KB
+  const bigRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: JSON.stringify({
+        kind: "aaca_claim",
+        payload: { claimId: "C1", statement: "x".repeat(70000) },
+      }),
+    }),
+    bigRes,
+  );
+  assert.equal(bigRes._dump().statusCode, 413);
+  assert.equal(bigRes._dump().json.error.code, "PAYLOAD_TOO_LARGE");
+
+  // 400 JSON malformado
+  const badJsonRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: "{bad-json",
+    }),
+    badJsonRes,
+  );
+  assert.equal(badJsonRes._dump().statusCode, 400);
+  assert.equal(badJsonRes._dump().json.error.code, "MALFORMED_JSON");
+
+  // 400 Chaves duplicadas
+  const dupKeyRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: '{"kind":"aaca_claim","kind":"model_promotion","payload":{}}',
+    }),
+    dupKeyRes,
+  );
+  assert.equal(dupKeyRes._dump().statusCode, 400);
+  assert.equal(dupKeyRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // 400 Domínio desconhecido
+  const badDomainRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: { kind: "unknown_domain", payload: {} },
+    }),
+    badDomainRes,
+  );
+  assert.equal(badDomainRes._dump().statusCode, 400);
+  assert.equal(badDomainRes._dump().json.error.code, "INVALID_GOVERNANCE_DOMAIN");
+
+  // GET /api/status registra governance_workbench no capabilitiesRegistry
+  const { default: statusHandler } = await import("../api/status.js");
+  const statusRes = createMockRes();
+  await statusHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/status?skipLive=true",
+      query: { skipLive: "true" },
+    }),
+    statusRes,
+  );
+  const statusOut = statusRes._dump();
+  assert.equal(statusOut.statusCode, 200);
+  assert.equal(statusOut.json.capabilities.governance_workbench.status, "AVAILABLE");
+  assert.equal(statusOut.json.capabilities.governance_workbench.route, "/governance");
+});
+
