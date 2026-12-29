@@ -1,5 +1,9 @@
-import { useState } from "react";
-import type { ArkheChainInspectKind } from "../../lib/contracts";
+import { useEffect, useRef, useState } from "react";
+import type {
+  ArkheApiErrorPayload,
+  ArkheChainInspectFallbackResponse,
+  ArkheChainInspectKind,
+} from "../../lib/contracts";
 import {
   ARCHITECTURE_LAYERS,
   CHAIN_SPEC,
@@ -34,7 +38,6 @@ const INSPECT_KINDS: ArkheChainInspectKind[] = [
 function buildLocalFallback(
   path: ExplorablePath,
   inspectKind: ArkheChainInspectKind,
-  inspectPayloadText: string,
 ): unknown {
   const checkedAt = new Date().toISOString();
   switch (path) {
@@ -106,27 +109,17 @@ function buildLocalFallback(
         },
       };
     case "/api/chain-inspect": {
-      try {
-        const parsed = JSON.parse(inspectPayloadText) as Record<string, unknown>;
-        return {
-          schema: "arkhe.chain-inspect.v2",
-          valid: true,
-          kind: inspectKind,
-          checkedAt,
-          source: "static-preview-fallback",
-          summary: {
-            fieldCount: Object.keys(parsed).length,
-            requiredKeysPresent: Object.keys(parsed).sort(),
-          },
-        };
-      } catch {
-        return {
-          error: {
-            code: "MALFORMED_JSON",
-            message: "JSON malformado no campo de payload.",
-          },
-        };
-      }
+      const failClosedFallback: ArkheChainInspectFallbackResponse = {
+        schema: "arkhe.chain-inspect.v2",
+        valid: false,
+        epistemicStatus: "HOLD",
+        kind: inspectKind,
+        checkedAt,
+        source: "static-preview-fallback",
+        reason:
+          "Validação remota indisponível em prévia estática/modo offline; fail-closed como não validado (HOLD).",
+      };
+      return failClosedFallback;
     }
   }
 }
@@ -138,49 +131,131 @@ export function ApiExplorer() {
     JSON.stringify({ id: "anchor-2026-12-28", epoch: 48, network: "devnet" }, null, 2),
   );
   const [loading, setLoading] = useState(false);
+  const [errorAlert, setErrorAlert] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string>("Selecione um endpoint e clique em Executar.");
   const [responseText, setResponseText] = useState<string>(
-    JSON.stringify(buildLocalFallback("/api/overview", "anchor", "{}"), null, 2),
+    JSON.stringify(buildLocalFallback("/api/overview", "anchor"), null, 2),
   );
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const selectedEndpoint = PUBLIC_ENDPOINTS.find((ep) => ep.path === selectedPath);
 
   async function runRequest() {
+    setErrorAlert(null);
+
+    const isPost = selectedPath === "/api/chain-inspect";
+    let parsedInspectPayload: Record<string, unknown> | null = null;
+
+    if (isPost) {
+      let rawParsed: unknown;
+      try {
+        rawParsed = JSON.parse(inspectPayload);
+      } catch {
+        const message = "JSON malformado no campo de payload. Corrija a sintaxe antes de enviar.";
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "MALFORMED_JSON",
+            message,
+          },
+        };
+        setErrorAlert(message);
+        setStatusNote("Requisição bloqueada localmente (validação fail-closed).");
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        return;
+      }
+
+      if (!rawParsed || typeof rawParsed !== "object" || Array.isArray(rawParsed)) {
+        const message = "O payload deve ser um objeto JSON não nulo (ex.: {\"id\": \"anchor-1\"}).";
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "INVALID_ARTIFACT_PAYLOAD",
+            message,
+          },
+        };
+        setErrorAlert(message);
+        setStatusNote("Requisição bloqueada localmente (validação fail-closed).");
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        return;
+      }
+
+      parsedInspectPayload = rawParsed as Record<string, unknown>;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setStatusNote(`Consultando ${selectedPath}...`);
     try {
-      const isPost = selectedPath === "/api/chain-inspect";
       const fetchInit: RequestInit = isPost
         ? {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               kind: inspectKind,
-              payload: JSON.parse(inspectPayload),
+              payload: parsedInspectPayload,
             }),
+            signal: controller.signal,
           }
-        : { method: "GET" };
+        : { method: "GET", signal: controller.signal };
 
       const res = await fetch(selectedPath, fetchInit);
       const contentType = res.headers.get("content-type") || "";
       if (!contentType.includes("application/json")) {
-        const fallback = buildLocalFallback(selectedPath, inspectKind, inspectPayload);
+        const fallback = buildLocalFallback(selectedPath, inspectKind);
         setResponseText(JSON.stringify(fallback, null, 2));
-        setStatusNote(
-          "Prévia estática local (sem runtime serverless Vercel): exibindo contrato canônico local.",
-        );
+        if (isPost) {
+          setErrorAlert(
+            "Runtime serverless indisponível para /api/chain-inspect: resultado mantido em fail-closed (valid: false / HOLD).",
+          );
+          setStatusNote("Prévia estática local: inspeção remota não executada (HOLD).");
+        } else {
+          setStatusNote(
+            "Prévia estática local (sem runtime serverless Vercel): exibindo contrato canônico local.",
+          );
+        }
         return;
       }
 
       const data = await res.json();
       setResponseText(JSON.stringify(data, null, 2));
+      if (!res.ok) {
+        setErrorAlert(`HTTP ${res.status} retornado por ${selectedPath}.`);
+      }
       setStatusNote(`HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`);
-    } catch {
-      const fallback = buildLocalFallback(selectedPath, inspectKind, inspectPayload);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      const fallback = buildLocalFallback(selectedPath, inspectKind);
       setResponseText(JSON.stringify(fallback, null, 2));
-      setStatusNote("Modo offline/fallback: exibindo contrato canônico local.");
+      if (isPost) {
+        setErrorAlert(
+          "Falha de rede ao consultar /api/chain-inspect: resultado mantido em fail-closed (valid: false / HOLD).",
+        );
+        setStatusNote("Modo offline/fallback: inspeção mantida em HOLD.");
+      } else {
+        setErrorAlert(`Falha de rede ao consultar ${selectedPath}; exibindo fallback local.`);
+        setStatusNote("Modo offline/fallback: exibindo contrato canônico local.");
+      }
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+      }
     }
   }
 
@@ -203,10 +278,12 @@ export function ApiExplorer() {
                 type="button"
                 className="endpoint-btn"
                 aria-pressed={selectedPath === epPath}
+                disabled={loading}
                 onClick={() => {
                   setSelectedPath(epPath);
+                  setErrorAlert(null);
                   setResponseText(
-                    JSON.stringify(buildLocalFallback(epPath, inspectKind, inspectPayload), null, 2),
+                    JSON.stringify(buildLocalFallback(epPath, inspectKind), null, 2),
                   );
                   setStatusNote(`Contrato selecionado: ${epPath}`);
                 }}
@@ -248,6 +325,7 @@ export function ApiExplorer() {
                   id="inspect-kind-select"
                   className="field-select"
                   value={inspectKind}
+                  disabled={loading}
                   onChange={(e) => setInspectKind(e.target.value as ArkheChainInspectKind)}
                 >
                   {INSPECT_KINDS.map((kind) => (
@@ -264,9 +342,20 @@ export function ApiExplorer() {
                 id="inspect-payload-input"
                 className="field-textarea"
                 value={inspectPayload}
-                onChange={(e) => setInspectPayload(e.target.value)}
+                disabled={loading}
+                aria-invalid={Boolean(errorAlert)}
+                onChange={(e) => {
+                  setInspectPayload(e.target.value);
+                  if (errorAlert) setErrorAlert(null);
+                }}
               />
             </div>
+          )}
+
+          {errorAlert && (
+            <p role="alert" className="alert-error">
+              {errorAlert}
+            </p>
           )}
 
           <p role="status" aria-live="polite" style={{ fontSize: "0.84rem" }}>

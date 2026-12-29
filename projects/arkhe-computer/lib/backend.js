@@ -9,10 +9,98 @@ export const SECURITY_HEADERS = Object.freeze({
 
 const ALLOWED_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ALLOWED_CANONICAL_HOSTS = new Set(["arkhe.computer", "www.arkhe.computer"]);
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function normalizeHost(rawHost) {
   if (!rawHost || typeof rawHost !== "string") return "";
   return rawHost.trim().toLowerCase().replace(/:\d+$/, "");
+}
+
+function findStrictJsonKeyViolation(rawJson) {
+  const stack = [];
+  const len = rawJson.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = rawJson[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push({ type: "object", keys: new Set(), expectKey: true });
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      stack.push({ type: "array" });
+      i++;
+      continue;
+    }
+    if (ch === "]") {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.type === "object") {
+        top.expectKey = true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === ":") {
+      const top = stack[stack.length - 1];
+      if (top?.type === "object") {
+        top.expectKey = false;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      const start = i;
+      i++;
+      while (i < len) {
+        if (rawJson[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (rawJson[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      const top = stack[stack.length - 1];
+      if (top?.type === "object" && top.expectKey) {
+        const key = JSON.parse(rawJson.slice(start, i));
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
+          return {
+            code: "FORBIDDEN_JSON_KEY",
+            message: `Chave JSON proibida detectada: '${key}'.`,
+          };
+        }
+        if (top.keys.has(key)) {
+          return {
+            code: "DUPLICATE_JSON_KEY",
+            message: `Chave JSON duplicada detectada: '${key}'.`,
+          };
+        }
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+      continue;
+    }
+    i++;
+  }
+
+  return null;
 }
 
 export function isSameOriginAllowed(req) {
@@ -27,18 +115,26 @@ export function isSameOriginAllowed(req) {
     return false;
   }
 
+  const protocol = parsed.protocol.toLowerCase();
   const originHost = parsed.hostname.toLowerCase();
-  const protocol = parsed.protocol;
   const requestHost = normalizeHost(headers.host || headers.Host || "");
 
-  if (ALLOWED_CANONICAL_HOSTS.has(originHost)) {
-    return protocol === "https:" && (!requestHost || ALLOWED_CANONICAL_HOSTS.has(requestHost));
-  }
   if (ALLOWED_LOCAL_HOSTS.has(originHost)) {
-    return (
-      (protocol === "http:" || protocol === "https:") &&
-      (!requestHost || ALLOWED_LOCAL_HOSTS.has(requestHost))
-    );
+    if (protocol !== "http:" && protocol !== "https:") {
+      return false;
+    }
+    return !requestHost || ALLOWED_LOCAL_HOSTS.has(requestHost);
+  }
+
+  if (protocol !== "https:") {
+    return false;
+  }
+
+  if (requestHost && originHost === requestHost) {
+    return true;
+  }
+  if (ALLOWED_CANONICAL_HOSTS.has(originHost)) {
+    return true;
   }
   return false;
 }
@@ -127,129 +223,6 @@ export function getQueryParams(req) {
   return merged;
 }
 
-function hasDuplicateJsonKey(rawText) {
-  const len = rawText.length;
-  let i = 0;
-
-  function skipWs() {
-    while (i < len) {
-      const ch = rawText[i];
-      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
-        i += 1;
-      } else {
-        break;
-      }
-    }
-  }
-
-  function readString() {
-    const start = i;
-    i += 1; // opening quote
-    while (i < len) {
-      const ch = rawText[i];
-      if (ch === "\\") {
-        i += 2;
-      } else if (ch === '"') {
-        i += 1;
-        return JSON.parse(rawText.slice(start, i));
-      } else {
-        i += 1;
-      }
-    }
-    return "";
-  }
-
-  function scanObject() {
-    i += 1; // '{'
-    skipWs();
-    if (i < len && rawText[i] === "}") {
-      i += 1;
-      return false;
-    }
-    const seen = new Set();
-    while (i < len) {
-      skipWs();
-      const key = readString();
-      if (seen.has(key)) {
-        return true;
-      }
-      seen.add(key);
-      skipWs();
-      if (i < len && rawText[i] === ":") {
-        i += 1;
-      }
-      if (scanValue()) {
-        return true;
-      }
-      skipWs();
-      if (i < len && rawText[i] === ",") {
-        i += 1;
-        continue;
-      }
-      if (i < len && rawText[i] === "}") {
-        i += 1;
-      }
-      return false;
-    }
-    return false;
-  }
-
-  function scanArray() {
-    i += 1; // '['
-    skipWs();
-    if (i < len && rawText[i] === "]") {
-      i += 1;
-      return false;
-    }
-    while (i < len) {
-      if (scanValue()) {
-        return true;
-      }
-      skipWs();
-      if (i < len && rawText[i] === ",") {
-        i += 1;
-        continue;
-      }
-      if (i < len && rawText[i] === "]") {
-        i += 1;
-      }
-      return false;
-    }
-    return false;
-  }
-
-  function scanValue() {
-    skipWs();
-    if (i >= len) return false;
-    const ch = rawText[i];
-    if (ch === "{") return scanObject();
-    if (ch === "[") return scanArray();
-    if (ch === '"') {
-      readString();
-      return false;
-    }
-    while (i < len) {
-      const c = rawText[i];
-      if (
-        c === " " ||
-        c === "\t" ||
-        c === "\r" ||
-        c === "\n" ||
-        c === "," ||
-        c === "]" ||
-        c === "}" ||
-        c === ":"
-      ) {
-        break;
-      }
-      i += 1;
-    }
-    return false;
-  }
-
-  return scanValue();
-}
-
 export async function readJsonBody(req, { maxBytes = 65536 } = {}) {
   let rawText = "";
 
@@ -305,12 +278,13 @@ export async function readJsonBody(req, { maxBytes = 65536 } = {}) {
         message: "O payload deve ser um objeto JSON.",
       };
     }
-    if (hasDuplicateJsonKey(rawText)) {
+    const keyViolation = findStrictJsonKeyViolation(rawText);
+    if (keyViolation) {
       return {
         ok: false,
         status: 400,
-        code: "DUPLICATE_JSON_KEY",
-        message: "Chave JSON duplicada não é permitida (F0.1).",
+        code: keyViolation.code,
+        message: keyViolation.message,
       };
     }
     return { ok: true, data, rawText, byteLength };
