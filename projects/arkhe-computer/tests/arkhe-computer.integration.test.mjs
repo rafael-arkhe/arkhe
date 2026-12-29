@@ -2417,6 +2417,25 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
   assert.match(emDashRegression.stdout, /"em_dashes":1/);
 });
 
+test("styles.css aplica font-variant-numeric: tabular-nums em KPIs, tabelas, metadados e digests", () => {
+  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const stylesCss = fs.readFileSync(stylesPath, "utf8");
+
+  for (const [label, selectorPattern] of [
+    [".kpi-value", "\\.kpi-value"],
+    ["table", "\\btable"],
+    [".meta-row", "\\.meta-row"],
+    [".digest-copy-value", "\\.digest-copy-value"],
+  ]) {
+    const ruleBody = extractCssRuleBody(stylesCss, selectorPattern);
+    assert.match(
+      ruleBody,
+      /font-variant-numeric\s*:\s*tabular-nums\s*;/,
+      `${label} deve declarar font-variant-numeric: tabular-nums`,
+    );
+  }
+});
+
 test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {
   const { default: handler } = await import("../api/csp-report.js");
   const { classifyCspViolation } = await import("../lib/backend.js");
