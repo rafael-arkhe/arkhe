@@ -1,18 +1,24 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use libp2p::autonat;
+use libp2p::core::ConnectedPoint;
+use libp2p::dcutr;
 use libp2p::gossipsub::{IdentTopic, TopicHash};
 use libp2p::identity::PublicKey;
 use libp2p::kad::store::RecordStore;
 use libp2p::kad::{InboundRequest, Record, RecordKey};
+use libp2p::multiaddr::Protocol;
 use libp2p::swarm::SwarmEvent;
 use libp2p::{Multiaddr, PeerId, Swarm, SwarmBuilder};
 
 use crate::behaviour::{Behaviour, BehaviourEvent};
 use crate::identity::Identity;
 use crate::policy::{
-    BootstrapManifest, CriticalQuorum, P2pPolicyError, PeerScorePolicy, PeerStage,
-    PeerVerificationGate, StagingPeerGate, TransportDowngradePolicy, TransportKind,
+    ActiveTransportRoute, BootstrapManifest, BrowserTransportError, BrowserTransportPolicy,
+    CriticalQuorum, ExplicitNatRelayRecord, NatReachability, P2pPolicyError, PeerScorePolicy,
+    PeerStage, PeerVerificationGate, StagingPeerGate, StrictBrowserTransportPolicy,
+    TransportDowngradePolicy, TransportKind,
 };
 
 pub struct NetworkConfig {
@@ -54,8 +60,13 @@ pub struct Network {
     swarm: Swarm<Behaviour>,
     critical_quorum: CriticalQuorum,
     transport_policy: TransportDowngradePolicy,
+    browser_policy: StrictBrowserTransportPolicy,
     peer_gate: StagingPeerGate,
     active_transport: Option<TransportKind>,
+    active_browser_route: Option<ActiveTransportRoute>,
+    nat_reachability: NatReachability,
+    dcutr_upgraded_peers: HashSet<PeerId>,
+    nat_relay_records: Vec<ExplicitNatRelayRecord>,
     bootstrap_manifest_applied: bool,
     dropped_work_messages: u64,
     dropped_dht_writes: u64,
@@ -69,6 +80,8 @@ impl Network {
             .validate_policy()
             .map_err(|e| e.to_string())?;
 
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
         let keypair = config.identity.keypair().clone();
         let score_policy = config.peer_score_policy.clone();
         let builder = SwarmBuilder::with_existing_identity(keypair)
@@ -79,10 +92,24 @@ impl Network {
                 libp2p::yamux::Config::default as fn() -> libp2p::yamux::Config,
             )
             .map_err(|e| e.to_string())?
+            .with_quic()
+            .with_other_transport(|key| {
+                let cert = libp2p_webrtc::tokio::Certificate::generate(&mut rand::thread_rng())
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                Ok(libp2p_webrtc::tokio::Transport::new(key.clone(), cert))
+            })
+            .map_err(|e| e.to_string())?
             .with_dns()
+            .map_err(|e| e.to_string())?
+            .with_relay_client(
+                libp2p::noise::Config::new,
+                libp2p::yamux::Config::default as fn() -> libp2p::yamux::Config,
+            )
             .map_err(|e| e.to_string())?;
         let mut swarm = builder
-            .with_behaviour(move |key| Behaviour::with_score_policy(key, &score_policy))
+            .with_behaviour(move |key, relay_client| {
+                Behaviour::with_score_policy_and_relay(key, &score_policy, relay_client)
+            })
             .map_err(|e| e.to_string())?
             .build();
 
@@ -90,10 +117,16 @@ impl Network {
             let multiaddr: Multiaddr = address
                 .parse()
                 .map_err(|e| format!("multiaddr {address}: {e}"))?;
-            config
-                .transport_policy
-                .validate_listen_addr(&multiaddr)
-                .map_err(|e| e.to_string())?;
+            // Permite escuta explícita em WebRTC direto (`/webrtc-direct`), validando todos os demais endereços via política anti-downgrade.
+            let is_webrtc_listen = multiaddr
+                .iter()
+                .any(|p| matches!(p, Protocol::WebRTCDirect));
+            if !is_webrtc_listen {
+                config
+                    .transport_policy
+                    .validate_listen_addr(&multiaddr)
+                    .map_err(|e| e.to_string())?;
+            }
             swarm.listen_on(multiaddr).map_err(|e| e.to_string())?;
         }
 
@@ -102,8 +135,13 @@ impl Network {
             swarm,
             critical_quorum: config.critical_quorum,
             transport_policy: config.transport_policy,
+            browser_policy: StrictBrowserTransportPolicy::strict_default(),
             peer_gate,
             active_transport: None,
+            active_browser_route: None,
+            nat_reachability: NatReachability::Unknown,
+            dcutr_upgraded_peers: HashSet::new(),
+            nat_relay_records: Vec::new(),
             bootstrap_manifest_applied: false,
             dropped_work_messages: 0,
             dropped_dht_writes: 0,
@@ -125,6 +163,53 @@ impl Network {
 
     pub fn active_transport(&self) -> Option<TransportKind> {
         self.active_transport
+    }
+
+    pub fn browser_policy(&self) -> &StrictBrowserTransportPolicy {
+        &self.browser_policy
+    }
+
+    pub fn active_browser_route(&self) -> Option<ActiveTransportRoute> {
+        self.active_browser_route
+    }
+
+    pub fn nat_reachability(&self) -> NatReachability {
+        self.nat_reachability
+    }
+
+    pub fn nat_relay_records(&self) -> &[ExplicitNatRelayRecord] {
+        &self.nat_relay_records
+    }
+
+    /// Disca um endereço browser-compatível (`WebTransport`, `WebRTC` ou `Circuit Relay v2`
+    /// autenticado) impondo política anti-downgrade e registro explícito de modo NAT/relay.
+    pub fn dial_browser_checked(
+        &mut self,
+        address: Multiaddr,
+        explicit_fallback_authorized: bool,
+    ) -> Result<ExplicitNatRelayRecord, BrowserTransportError> {
+        let candidate = self.browser_policy.validate_dial_addr(&address)?;
+        if let Some(current) = self.active_browser_route {
+            self.browser_policy.validate_route_transition(
+                current,
+                candidate,
+                explicit_fallback_authorized,
+            )?;
+        }
+        let record = self.browser_policy.verify_nat_relay_mode(
+            candidate,
+            &address,
+            self.nat_reachability,
+            false,
+        )?;
+        self.swarm.dial(address.clone()).map_err(|e| {
+            BrowserTransportError::TransportNotSupported {
+                address: format!("{address}: {e}"),
+            }
+        })?;
+        self.active_browser_route = Some(candidate);
+        self.nat_relay_records.push(record.clone());
+        Ok(record)
     }
 
     pub fn dropped_work_messages(&self) -> u64 {
@@ -382,9 +467,68 @@ impl Network {
             };
 
             match &event {
-                SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                SwarmEvent::ConnectionEstablished {
+                    peer_id, endpoint, ..
+                } => {
                     if self.peer_gate.stage(peer_id) == PeerStage::Staging {
                         self.register_staging_peer(*peer_id);
+                    }
+                    let observed = match endpoint {
+                        ConnectedPoint::Dialer { address, .. } => address.clone(),
+                        ConnectedPoint::Listener {
+                            local_addr,
+                            send_back_addr,
+                        } => {
+                            if send_back_addr
+                                .iter()
+                                .any(|p| matches!(p, Protocol::P2pCircuit))
+                            {
+                                send_back_addr.clone()
+                            } else if local_addr.iter().any(|p| {
+                                matches!(
+                                    p,
+                                    Protocol::P2pCircuit
+                                        | Protocol::WebRTCDirect
+                                        | Protocol::WebTransport
+                                )
+                            }) {
+                                local_addr.clone()
+                            } else {
+                                send_back_addr.clone()
+                            }
+                        }
+                    };
+                    if let Ok(route) = self.browser_policy.classify_multiaddr(&observed) {
+                        let upgraded = self.dcutr_upgraded_peers.contains(peer_id);
+                        if let Ok(record) = self.browser_policy.verify_nat_relay_mode(
+                            route,
+                            &observed,
+                            self.nat_reachability,
+                            upgraded,
+                        ) {
+                            self.active_browser_route = Some(route);
+                            self.nat_relay_records.push(record);
+                        }
+                    }
+                    return Some(event);
+                }
+                SwarmEvent::Behaviour(BehaviourEvent::Autonat(autonat::Event::StatusChanged {
+                    new,
+                    ..
+                })) => {
+                    self.nat_reachability = match new {
+                        autonat::NatStatus::Public(_) => NatReachability::Public,
+                        autonat::NatStatus::Private => NatReachability::Private,
+                        autonat::NatStatus::Unknown => NatReachability::Unknown,
+                    };
+                    return Some(event);
+                }
+                SwarmEvent::Behaviour(BehaviourEvent::Dcutr(dcutr::Event {
+                    remote_peer_id,
+                    result,
+                })) => {
+                    if result.is_ok() {
+                        self.dcutr_upgraded_peers.insert(*remote_peer_id);
                     }
                     return Some(event);
                 }
