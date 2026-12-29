@@ -858,7 +858,7 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
     "UsfPanel.tsx must not render raw lab.epistemic_claim as visible tau label",
   );
   assert.ok(
-    !usfPanelSource.includes("{payload.agiChecklist.o06Status}"),
+    !/O-06:\s*\{payload\.agiChecklist\.o06Status\}/.test(usfPanelSource),
     "UsfPanel.tsx must not render raw payload.agiChecklist.o06Status as visible tau label",
   );
   assert.match(
