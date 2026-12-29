@@ -2099,7 +2099,8 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
 
     def test_min_supported_ptbr_hub_sha_fails_closed_regardless_of_max_lag(self) -> None:
         old_pre_f01_sha = "8608b97a3af861b3eca06b2a4e2f19549a4379b4"
-        expected_min_ptbr_sha = "b9f17f335f12925a1f396d54a32eeeddec3f2778"
+        prior_min_ptbr_sha = "b9f17f335f12925a1f396d54a32eeeddec3f2778"
+        expected_min_ptbr_sha = "22bfa3beff14b2d90758a2a0d7569213fb117c12"
 
         canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(
@@ -2107,7 +2108,8 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             expected_min_ptbr_sha,
         )
 
-        # Direct audit rejects pre-F0.1 pin 8608b97a when min_supported_ptbr_hub_sha is b9f17f33.
+        # Direct audit rejects pre-F0.1 pin 8608b97a and prior floor b9f17f33 when
+        # min_supported_ptbr_hub_sha is 22bfa3be.
         direct_findings = drift.audit_ptbr_min_supported_sha(
             {"rafael-arkhe/arkhe-chain": old_pre_f01_sha},
             expected_min_ptbr_sha,
@@ -2115,6 +2117,13 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
         self.assertEqual([f.category for f in direct_findings], ["ptbr-below-min-sha"])
         self.assertIn(old_pre_f01_sha, direct_findings[0].message)
         self.assertIn(expected_min_ptbr_sha, direct_findings[0].message)
+        prior_floor_findings = drift.audit_ptbr_min_supported_sha(
+            {"rafael-arkhe/arkhe-chain": prior_min_ptbr_sha},
+            expected_min_ptbr_sha,
+        )
+        self.assertEqual([f.category for f in prior_floor_findings], ["ptbr-below-min-sha"])
+        self.assertIn(prior_min_ptbr_sha, prior_floor_findings[0].message)
+        self.assertIn(expected_min_ptbr_sha, prior_floor_findings[0].message)
         self.assertEqual(
             drift.audit_ptbr_min_supported_sha(
                 {"rafael-arkhe/arkhe-chain": expected_min_ptbr_sha},
@@ -2284,7 +2293,7 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             )
             self.assertEqual(rc_bad_min, 1)
 
-            # 5) Real pre-F0.1 pin 8608b97a is rejected against b9f17f33 via CLI even with max_lag=50.
+            # 5) Real pre-F0.1 pin 8608b97a is rejected against 22bfa3be via CLI even with max_lag=50.
             no_git_hub = ws / "arkhe-nogit"
             no_git_hub.mkdir(parents=True, exist_ok=True)
             real_manifest = no_git_hub / "guardrail-hub-manifest.json"
