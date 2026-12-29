@@ -2,6 +2,16 @@ name: arkhe-computer CI
 
 on:
   workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: 'Alvo opcional de deploy pré-compilado na Vercel (none, preview ou production em main)'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - preview
+          - production
   push:
     branches:
       - main
@@ -13,6 +23,11 @@ on:
       - 'toolchain-manifest.json'
       - '.github/workflows/arkhe-computer-ci.yml'
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
     paths:
       - 'projects/arkhe-computer/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
@@ -35,6 +50,8 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    outputs:
+      arkhe_computer_changed: ${{ steps.path_guard.outputs.arkhe_computer_changed }}
     defaults:
       run:
         working-directory: projects/arkhe-computer
@@ -43,6 +60,40 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verificar se paths de projects/arkhe-computer/** mudaram
+        id: path_guard
+        working-directory: .
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEPLOY_TARGET: ${{ inputs.deploy_target }}
+        run: |
+          set -euo pipefail
+          changed="false"
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ "${DEPLOY_TARGET:-none}" != "none" ]]; then
+              changed="true"
+            fi
+          elif [[ "${EVENT_NAME}" == "pull_request" && -n "${PR_BASE_SHA:-}" ]]; then
+            if git diff --name-only "${PR_BASE_SHA}" "${HEAD_SHA}" | grep -q '^projects/arkhe-computer/'; then
+              changed="true"
+            fi
+          elif [[ "${EVENT_NAME}" == "push" ]]; then
+            if [[ -n "${BEFORE_SHA:-}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              if git diff --name-only "${BEFORE_SHA}" "${HEAD_SHA}" | grep -q '^projects/arkhe-computer/'; then
+                changed="true"
+              fi
+            else
+              if git diff-tree --no-commit-id --name-only -r "${HEAD_SHA}" | grep -q '^projects/arkhe-computer/'; then
+                changed="true"
+              fi
+            fi
+          fi
+          echo "arkhe_computer_changed=${changed}" >> "$GITHUB_OUTPUT"
 
       - name: Ler versão de Node fixada em toolchain-manifest.json
         id: manifest
@@ -87,3 +138,156 @@ jobs:
 
       - name: Verificar Lighthouse CI (CWV e SEO)
         run: npm run check:lhci
+
+  deploy-preview:
+    name: Deploy Vercel Preview (--prebuilt + smoke)
+    needs: [verify]
+    if: >-
+      needs.verify.outputs.arkhe_computer_changed == 'true' && (
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         contains(github.event.pull_request.labels.*.name, 'deploy-preview')) ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'preview')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: arkhe-computer-preview
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: projects/arkhe-computer
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ler versão de Node fixada em toolchain-manifest.json
+        id: manifest
+        working-directory: .
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          data = json.loads(pathlib.Path("toolchain-manifest.json").read_text(encoding="utf-8"))
+          print(f"node_version={data['node']['version']}")
+          PY
+
+      - name: Setup Node (fixado pelo manifesto)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.manifest.outputs.node_version }}
+          cache: 'npm'
+          cache-dependency-path: projects/arkhe-computer/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Compilar artefato pré-compilado e publicar Preview na Vercel
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_CLI_VERSION: '41.7.4'
+        run: |
+          set -euo pipefail
+          for var_name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [[ -z "${!var_name:-}" ]]; then
+              echo "::error::FAIL_CLOSED: segredo obrigatório ${var_name} ausente no ambiente arkhe-computer-preview."
+              exit 1
+            fi
+          done
+          npx --yes "vercel@${VERCEL_CLI_VERSION}" pull --yes --environment=preview --token="${VERCEL_TOKEN}"
+          npx --yes "vercel@${VERCEL_CLI_VERSION}" build --token="${VERCEL_TOKEN}"
+          RAW_DEPLOY_OUT="$(npx --yes "vercel@${VERCEL_CLI_VERSION}" deploy --prebuilt --token="${VERCEL_TOKEN}")"
+          DEPLOY_URL="$(printf '%s\n' "${RAW_DEPLOY_OUT}" | grep -Eo 'https://[A-Za-z0-9.-]+' | tail -n 1)"
+          if [[ -z "${DEPLOY_URL}" ]]; then
+            echo "::error::FAIL_CLOSED: não foi possível extrair URL HTTPS válida do vercel deploy --prebuilt."
+            exit 1
+          fi
+          echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Executar smoke HTTP pós-deploy (/api/usf, /api/governance, /api/lab, /api/status)
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node scripts/post-deploy-smoke.mjs --url "${DEPLOY_URL}"
+
+  deploy-production:
+    name: Deploy Vercel Produção G7 (--prebuilt + smoke)
+    needs: [verify]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.verify.outputs.arkhe_computer_changed == 'true' && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: arkhe-computer-production-g7
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: projects/arkhe-computer
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ler versão de Node fixada em toolchain-manifest.json
+        id: manifest
+        working-directory: .
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          data = json.loads(pathlib.Path("toolchain-manifest.json").read_text(encoding="utf-8"))
+          print(f"node_version={data['node']['version']}")
+          PY
+
+      - name: Setup Node (fixado pelo manifesto)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.manifest.outputs.node_version }}
+          cache: 'npm'
+          cache-dependency-path: projects/arkhe-computer/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Compilar artefato pré-compilado e publicar Produção na Vercel
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_CLI_VERSION: '41.7.4'
+        run: |
+          set -euo pipefail
+          for var_name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [[ -z "${!var_name:-}" ]]; then
+              echo "::error::FAIL_CLOSED: segredo obrigatório ${var_name} ausente no ambiente arkhe-computer-production-g7."
+              exit 1
+            fi
+          done
+          npx --yes "vercel@${VERCEL_CLI_VERSION}" pull --yes --environment=production --token="${VERCEL_TOKEN}"
+          npx --yes "vercel@${VERCEL_CLI_VERSION}" build --prod --token="${VERCEL_TOKEN}"
+          RAW_DEPLOY_OUT="$(npx --yes "vercel@${VERCEL_CLI_VERSION}" deploy --prebuilt --prod --token="${VERCEL_TOKEN}")"
+          DEPLOY_URL="$(printf '%s\n' "${RAW_DEPLOY_OUT}" | grep -Eo 'https://[A-Za-z0-9.-]+' | tail -n 1)"
+          if [[ -z "${DEPLOY_URL}" ]]; then
+            echo "::error::FAIL_CLOSED: não foi possível extrair URL HTTPS válida do vercel deploy --prebuilt --prod."
+            exit 1
+          fi
+          echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Executar smoke HTTP pós-deploy (/api/usf, /api/governance, /api/lab, /api/status)
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node scripts/post-deploy-smoke.mjs --url "${DEPLOY_URL}"

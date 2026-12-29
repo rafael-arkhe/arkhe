@@ -519,190 +519,6 @@ test("consumer-failing: triggerBlobDownload e triggerJsonBlobDownload falham fec
   assert.deepEqual(revokedUrls, ["blob:arkhe-verify-1", "blob:arkhe-verify-2"]);
 });
 
-function collectRustTestsInDir(repoRoot, crateName, crateRelPath) {
-  const baseDir = path.join(repoRoot, crateRelPath);
-  const testAttrRe = /^#\[(?:[A-Za-z0-9_]+::)*test(?:\(|\]|\s|$)/;
-  const fnDeclRe = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\b/;
-  const discovered = [];
-
-  function walk(dir) {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile() && entry.name.endsWith(".rs")) {
-        const relInCrate = path.relative(baseDir, fullPath).split(path.sep).join("/");
-        const relRepo = path.relative(repoRoot, fullPath).split(path.sep).join("/");
-        const lines = fs.readFileSync(fullPath, "utf8").split(/\r?\n/);
-        let inTestAttr = false;
-        for (let idx = 0; idx < lines.length; idx += 1) {
-          const stripped = lines[idx].trim();
-          if (testAttrRe.test(stripped)) {
-            inTestAttr = true;
-            continue;
-          }
-          if (inTestAttr) {
-            if (stripped === "" || stripped.startsWith("#[") || stripped.startsWith("//")) {
-              continue;
-            }
-            const match = fnDeclRe.exec(stripped);
-            if (match) {
-              const testName = match[1];
-              discovered.push({
-                id: `${crateName}::${relInCrate}::${testName}`,
-                crate: crateName,
-                file: relRepo,
-                module: relInCrate,
-                line: idx + 1,
-                test_name: testName,
-              });
-            }
-            inTestAttr = false;
-          }
-        }
-      }
-    }
-  }
-
-  walk(baseDir);
-  return discovered;
-}
-
-test("RUST-TEST-INVENTORY.json e RUST-TS-SEMANTIC-PARITY-MATRIX.md cobrem 100% dos 175 testes Rust (147 arkhe-verify-wasm + 28 arkhe-ui/src-tauri)", () => {
-  const repoRoot = path.resolve(PROJECT_ROOT, "..", "..");
-  const inventoryPath = path.join(PROJECT_ROOT, "RUST-TEST-INVENTORY.json");
-  const matrixPath = path.join(PROJECT_ROOT, "RUST-TS-SEMANTIC-PARITY-MATRIX.md");
-
-  assert.equal(fs.existsSync(inventoryPath), true, "RUST-TEST-INVENTORY.json deve existir");
-  assert.equal(fs.existsSync(matrixPath), true, "RUST-TS-SEMANTIC-PARITY-MATRIX.md deve existir");
-
-  const inventory = JSON.parse(fs.readFileSync(inventoryPath, "utf8"));
-  const matrixMd = fs.readFileSync(matrixPath, "utf8");
-
-  assert.equal(inventory.schema, "arkhe.rust-test-inventory.v1");
-  assert.equal(inventory.scope.total_tests, 175);
-  assert.equal(Array.isArray(inventory.tests), true);
-  assert.equal(inventory.tests.length, 175);
-
-  const liveWasmTests = collectRustTestsInDir(
-    repoRoot,
-    "arkhe-verify-wasm",
-    "safe-core-monorepo/crates/arkhe-verify-wasm",
-  );
-  const liveTauriTests = collectRustTestsInDir(
-    repoRoot,
-    "arkhe-ui-tauri",
-    "arkhe-ui/src-tauri",
-  );
-  assert.equal(liveWasmTests.length, 147, "arkhe-verify-wasm deve possuir 147 testes Rust");
-  assert.equal(liveTauriTests.length, 28, "arkhe-ui/src-tauri deve possuir 28 testes Rust");
-
-  const liveAll = [...liveWasmTests, ...liveTauriTests].sort((a, b) => {
-    if (a.crate !== b.crate) return a.crate < b.crate ? -1 : 1;
-    if (a.file !== b.file) return a.file < b.file ? -1 : 1;
-    if (a.line !== b.line) return a.line - b.line;
-    return a.test_name < b.test_name ? -1 : a.test_name > b.test_name ? 1 : 0;
-  });
-  assert.equal(liveAll.length, 175);
-
-  const validDispositions = new Set([
-    "PORTED_WITH_EQUIVALENT_ASSERTIONS",
-    "RUST_SPECIFIC_TEST_RETAINED",
-    "NOT_PORTED_WITH_JUSTIFICATION",
-  ]);
-  const observedDispositions = {
-    PORTED_WITH_EQUIVALENT_ASSERTIONS: 0,
-    RUST_SPECIFIC_TEST_RETAINED: 0,
-    NOT_PORTED_WITH_JUSTIFICATION: 0,
-  };
-  const seenIds = new Set();
-  const invById = new Map();
-
-  for (let i = 0; i < inventory.tests.length; i += 1) {
-    const entry = inventory.tests[i];
-    const live = liveAll[i];
-
-    assert.equal(seenIds.has(entry.id), false, `ID duplicado no inventário: ${entry.id}`);
-    seenIds.add(entry.id);
-    invById.set(entry.id, entry);
-
-    assert.equal(entry.id, live.id, `Ordem ou cobertura divergente no índice ${i}`);
-    assert.equal(entry.crate, live.crate);
-    assert.equal(entry.file, live.file);
-    assert.equal(entry.module, live.module);
-    assert.equal(entry.line, live.line);
-    assert.equal(entry.test_name, live.test_name);
-
-    assert.equal(
-      validDispositions.has(entry.disposition),
-      true,
-      `Disposição inválida em ${entry.id}: ${entry.disposition}`,
-    );
-    observedDispositions[entry.disposition] += 1;
-
-    assert.equal(
-      typeof entry.justification === "string" && entry.justification.trim().length > 0,
-      true,
-      `Justificativa obrigatória ausente em ${entry.id}`,
-    );
-    assert.equal(
-      typeof entry.rust_ci_workflow === "string" && entry.rust_ci_workflow.startsWith(".github/workflows/"),
-      true,
-      `Workflow Rust CI inválido em ${entry.id}`,
-    );
-
-    if (entry.disposition === "PORTED_WITH_EQUIVALENT_ASSERTIONS") {
-      assert.equal(entry.module, "src/hash.rs");
-      assert.equal(Array.isArray(entry.ts_equivalent) && entry.ts_equivalent.length > 0, true);
-      for (const ref of entry.ts_equivalent) {
-        const tsTestPath = path.join(repoRoot, ref.file);
-        assert.equal(fs.existsSync(tsTestPath), true, `Arquivo TS ausente: ${ref.file}`);
-        const tsSource = fs.readFileSync(tsTestPath, "utf8");
-        assert.equal(
-          tsSource.includes(ref.test_name),
-          true,
-          `Teste TS '${ref.test_name}' não encontrado em ${ref.file}`,
-        );
-      }
-    } else {
-      assert.deepEqual(entry.ts_equivalent, []);
-    }
-  }
-
-  assert.deepEqual(inventory.dispositions_summary, observedDispositions);
-  assert.equal(
-    observedDispositions.PORTED_WITH_EQUIVALENT_ASSERTIONS +
-      observedDispositions.RUST_SPECIFIC_TEST_RETAINED +
-      observedDispositions.NOT_PORTED_WITH_JUSTIFICATION,
-    175,
-  );
-  assert.equal(observedDispositions.PORTED_WITH_EQUIVALENT_ASSERTIONS, 2);
-
-  // Validar cobertura 100% na matriz Markdown sem entradas ausentes ou órfãs
-  const matrixSectionStart = matrixMd.indexOf("## Matriz Completa de Disposições (175 Testes)");
-  assert.notEqual(matrixSectionStart, -1, "Seção da matriz completa ausente no Markdown");
-  const matrixSection = matrixMd.slice(matrixSectionStart);
-  const rowRe = /^\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|/gm;
-  const matrixRows = new Map();
-  let rowMatch;
-  while ((rowMatch = rowRe.exec(matrixSection)) !== null) {
-    const [, id, fileLine, disposition] = rowMatch;
-    assert.equal(matrixRows.has(id), false, `ID duplicado na matriz Markdown: ${id}`);
-    matrixRows.set(id, { fileLine, disposition });
-  }
-
-  assert.equal(matrixRows.size, 175, "Matriz Markdown deve listar exatamente 175 testes");
-  for (const [id, entry] of invById.entries()) {
-    const row = matrixRows.get(id);
-    assert.ok(row, `Teste ausente na matriz Markdown: ${id}`);
-    assert.equal(row.fileLine, `${entry.file}:${entry.line}`, `Arquivo:linha divergente em ${id}`);
-    assert.equal(row.disposition, entry.disposition, `Disposição divergente na matriz para ${id}`);
-  }
-});
-
 const REPO_ROOT = path.resolve(PROJECT_ROOT, "..", "..");
 const RUST_HASH_RS_PATH = path.join(
   REPO_ROOT,
@@ -911,7 +727,29 @@ test("consumer-failing: paridade diferencial hash.rs (Rust) <-> src/lib/blake3.t
   assert.equal(sha256Hex(""), sha256EmptyMatch[1]);
 });
 
-test("consumer-failing: RUST-TEST-INVENTORY.json contabiliza 100% dos 175 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
+test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos 175 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
+  // Garante fonte única canônica em docs/ e falha se cópias divergentes reaparecerem na raiz
+  assert.equal(
+    fs.existsSync(INVENTORY_JSON_PATH),
+    true,
+    "Fonte canônica docs/RUST-TEST-INVENTORY.json deve existir",
+  );
+  assert.equal(
+    fs.existsSync(PARITY_MATRIX_MD_PATH),
+    true,
+    "Fonte canônica docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md deve existir",
+  );
+  assert.equal(
+    fs.existsSync(path.join(PROJECT_ROOT, "RUST-TEST-INVENTORY.json")),
+    false,
+    "Cópia duplicada RUST-TEST-INVENTORY.json na raiz é proibida; use apenas docs/RUST-TEST-INVENTORY.json",
+  );
+  assert.equal(
+    fs.existsSync(path.join(PROJECT_ROOT, "RUST-TS-SEMANTIC-PARITY-MATRIX.md")),
+    false,
+    "Cópia duplicada RUST-TS-SEMANTIC-PARITY-MATRIX.md na raiz é proibida; use apenas docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md",
+  );
+
   const inventory = JSON.parse(fs.readFileSync(INVENTORY_JSON_PATH, "utf8"));
   const contractMd = fs.readFileSync(REFACTOR_CONTRACT_MD_PATH, "utf8");
   const matrixMd = fs.readFileSync(PARITY_MATRIX_MD_PATH, "utf8");

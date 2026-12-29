@@ -38,11 +38,20 @@ npm run test:e2e:lint
 npm run test:e2e
 ```
 
-## Deploy na Vercel
+## Deploy na Vercel (Pré-Compilado via GitHub Actions)
 
-Configure o **Root Directory** do projeto Vercel `arkhe-computer` (`prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3`) para `projects/arkhe-computer` ou execute:
+O projeto Vercel `arkhe-computer` (`prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3`, **Root Directory** `projects/arkhe-computer`) tem o deploy automático pelo webhook Git de todo o monorepo desabilitado via `"git": { "deploymentEnabled": false }` em `projects/arkhe-computer/vercel.json`, evitando esgotar a cota diária da Vercel em PRs que não alteram o portal.
+
+As publicações são executadas exclusivamente por `.github/workflows/arkhe-computer-ci.yml` com `vercel build` + `vercel deploy --prebuilt` somente quando caminhos em `projects/arkhe-computer/**` mudam e todos os gates (`test`, `slop:gate`, `check:types`, `build`, `test:e2e:lint`, `test:e2e`, `check:lhci`) passam:
+
+- **Preview (`deploy-preview`)**: acionado em PRs do mesmo repositório marcados com a label `deploy-preview` (ou `workflow_dispatch` com `deploy_target=preview`), usando o ambiente protegido `arkhe-computer-preview`.
+- **Produção (`deploy-production`)**: acionado em `main` sob aprovação manual G7 no ambiente protegido `arkhe-computer-production-g7`.
+- **Segredos obrigatórios nos ambientes**: `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (e opcionalmente `VERCEL_AUTOMATION_BYPASS_SECRET` para previews protegidos).
+- **Smoke HTTP pós-deploy**: executa `npm run smoke:post-deploy -- --url <URL>` contra `/api/usf`, `/api/governance`, `/api/lab` e `/api/status`, falhando fechado se `/api/usf` retornar `passed_ac_gates > 0` sob `FAIL_CLOSED_EXPIRED`.
+
+Para executar o smoke localmente contra uma URL publicada:
 
 ```bash
 cd projects/arkhe-computer
-vercel --prod
+npm run smoke:post-deploy -- --url https://arkhe-computer.vercel.app
 ```
