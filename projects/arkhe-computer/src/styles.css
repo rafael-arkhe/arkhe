@@ -221,12 +221,12 @@
   }
 
   .header-inner {
-    width: min(78rem, 100% - 2rem);
+    width: min(80rem, 100% - 1.5rem);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: 0.25rem;
   }
 
   .brand {
@@ -268,7 +268,7 @@
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
     text-decoration: none;
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     font-weight: 500;
     white-space: nowrap;
     border: 1px solid transparent;
@@ -857,6 +857,85 @@
     margin-block-end: 0.75rem;
   }
 
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .workbench-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .workbench-grid > * {
+    min-width: 0;
+  }
+
+  @media (min-width: 56rem) {
+    .workbench-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .workbench-textarea {
+    min-height: 12rem;
+  }
+
+  .workbench-dl {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .workbench-dl-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-block-end: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .workbench-dl-row:last-child {
+    border-bottom: none;
+    padding-block-end: 0;
+  }
+
+  .workbench-dl dt {
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+
+  .workbench-dl dd {
+    margin: 0;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    word-break: break-word;
+  }
+
+  .workbench-errors {
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-sm);
+    background-color: var(--status-error-bg);
+    border: 1px solid var(--status-error-border);
+    color: var(--status-error-text);
+  }
+
+  .workbench-errors h4 {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+  }
+
   .header-controls {
     display: flex;
     flex-wrap: wrap;
@@ -866,7 +945,7 @@
 
   .theme-select {
     font-family: inherit;
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
   }
 
   .api-state-box {

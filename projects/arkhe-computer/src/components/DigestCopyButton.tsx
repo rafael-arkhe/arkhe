@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 export interface DigestCopyButtonProps {
-  /** Valor completo do digest/hash criptográfico a ser copiado, ou null quando não há evidência ao vivo. */
+  /** Valor completo do digest/hash criptográfico a ser copiado, ou null quando indisponível. */
   value: string | null;
   /** Rótulo legível usado em aria-label e anúncios acessíveis em pt-BR. */
   label: string;
@@ -31,21 +31,18 @@ export function DigestCopyButton({
   if (!value) {
     return (
       <span className="digest-copy">
-        <code
-          className="digest-copy-value"
-          title={`Sem ${label} criptográfico ao vivo (null)`}
-        >
-          Sem evidência ao vivo (null)
-        </code>
+        <span className="badge badge-warn" aria-label={`${label} indisponível`}>
+          UNAVAILABLE
+        </span>
       </span>
     );
   }
 
-  const digestValue = value;
+  const resolvedValue = value;
   const preview =
-    digestValue.length > previewLength
-      ? `${digestValue.slice(0, previewLength)}…`
-      : digestValue;
+    resolvedValue.length > previewLength
+      ? `${resolvedValue.slice(0, previewLength)}…`
+      : resolvedValue;
 
   async function handleCopy() {
     if (resetTimerRef.current !== null) {
@@ -62,7 +59,7 @@ export function DigestCopyButton({
         throw new Error("API de área de transferência indisponível.");
       }
 
-      await navigator.clipboard.writeText(digestValue);
+      await navigator.clipboard.writeText(resolvedValue);
       setCopyStatus("copied");
       setErrorMessage(null);
       resetTimerRef.current = setTimeout(() => {
@@ -77,7 +74,7 @@ export function DigestCopyButton({
 
   return (
     <span className="digest-copy">
-      <code className="digest-copy-value" title={digestValue}>
+      <code className="digest-copy-value" title={resolvedValue}>
         {preview}
       </code>
       <button

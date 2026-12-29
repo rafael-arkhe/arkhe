@@ -178,11 +178,11 @@ function buildMockCapabilities(devnetReachable: boolean) {
       backendDependency: "/api/status, carteira Solana",
     },
     chain_workbench: {
-      status: "PROPOSED",
+      status: "AVAILABLE",
       justification:
-        "Workbench interativo em /chain encontra-se em estado PROPOSED; GET /api/chain e POST /api/chain-inspect estão AVAILABLE via /developers.",
+        "Chain Workbench interativo operacional em /chain com validação estrita por kind (POST /api/chain-inspect, RFC 8785 JCS) e consulta de gates de release (GET /api/chain).",
       route: "/chain",
-      backendDependency: "/api/chain, /api/chain-inspect (via /developers)",
+      backendDependency: "/api/chain, /api/chain-inspect",
     },
     usf_telemetry: {
       status: "AVAILABLE",
@@ -420,7 +420,7 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
       "AVAILABLE",
     );
     await expect(page.locator('[data-capability-surface="chain_workbench"]')).toHaveText(
-      "PROPOSED",
+      "AVAILABLE",
     );
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
@@ -428,11 +428,11 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
       await page.screenshot({ path: "/tmp/e2e-functional-truth-status.png", fullPage: true });
     }
 
-    // 3. /chain declara workbench PROPOSED coerente com /status, hidrata gates do backend e filtra por estado
+    // 3. /chain monta ChainWorkbench AVAILABLE coerente com /status, hidrata gates do backend e filtra por estado
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Chain" }).click();
     await expect(page).toHaveURL(/\/chain$/);
     await expect(
-      page.getByRole("heading", { level: 2, name: "Workbench Interativo de Inspeção: PROPOSED" }),
+      page.getByRole("heading", { level: 2, name: "Chain Workbench (Inspeção Estrita de Artefatos)" }),
     ).toBeVisible();
     await expect(page.getByText("Exibindo 2 de 2 gates de release.")).toBeVisible();
     await page.getByRole("group", { name: "Filtrar gates por estado" }).getByRole("button", { name: "Pendente" }).click();

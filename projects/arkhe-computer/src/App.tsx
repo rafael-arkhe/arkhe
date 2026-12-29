@@ -11,6 +11,7 @@ import type {
 } from "../lib/contracts";
 import { ApiExplorer } from "./components/ApiExplorer";
 import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
+import { ChainWorkbench } from "./components/ChainWorkbench";
 import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
@@ -752,40 +753,7 @@ export function App() {
               "Consenso, AGIEVM, PQC & Gates de Release",
               "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
             )}
-            <section
-              className="usf-authority-banner"
-              aria-labelledby="chain-workbench-status-heading"
-            >
-              <div className="card-title-row">
-                <h2 id="chain-workbench-status-heading">
-                  Workbench Interativo de Inspeção: PROPOSED
-                </h2>
-                <span className="badge badge-warn">PROPOSED · UI EM ENTREGA</span>
-              </div>
-              <p>
-                A inspeção interativa de artefatos via navegador nesta rota{" "}
-                <code>/chain</code> encontra-se no estado <strong>PROPOSED</strong> até a
-                entrega dedicada da interface. O contrato de backend fail-closed{" "}
-                <code>POST /api/chain-inspect</code> (com validação obrigatória por{" "}
-                <code>kind</code> e digest RFC 8785 JCS) está{" "}
-                <strong>AVAILABLE</strong> via{" "}
-                <a
-                  href="/developers"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate("/developers");
-                  }}
-                >
-                  Developer Portal
-                </a>
-                .
-              </p>
-              <div className="meta-row usf-authority-meta">
-                <span>workbench (/chain): PROPOSED</span>
-                <span>POST /api/chain-inspect: AVAILABLE</span>
-                <span>portal: /developers</span>
-              </div>
-            </section>
+            <ChainWorkbench />
             <VerificationPanel
               chainData={chainRes.data}
               statusData={statusRes.data}

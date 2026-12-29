@@ -2,7 +2,7 @@
 
 > **Arquiteto-Ω** — Catedral OS
 > Produção industrial: DNSSEC ativo, Redis Cluster, stone-cli CI/CD,
-> BLS12-381 em Sepolia, cache DID, monitor DNSSEC, dashboards.
+> BLS12-381 em Sepolia, cache DID e monitor DNSSEC.
 
 Consolidação das capacidades dos blocos **v13** (on-chain completo) e
 **v15** (produção industrial) em um único motor de governança.
@@ -51,9 +51,6 @@ bloco_470/
 │   └── bls_verifier_v15.py                  # B1 — verificação on-chain via EIP-2537
 ├── monitor/
 │   └── trust_monitor_v13.py                 # O5 — alertas de trust + canais
-├── dashboard/
-│   ├── operator_dashboard_v13.py            # O6 — métricas operacionais
-│   └── dashboard_bls_v15.py                 # V1 — BLS12-381 + comparação de curvas
 └── docs/
     ├── HANDOVER_v13.md
     └── HANDOVER_v15.md
@@ -71,13 +68,13 @@ bloco_470/
 | B1 | BLS12-381 em Sepolia | — | ✅ | `onchain/contracts/verifiers/BLS12_381Verifier.sol`, `bls_verifier_v15.py` |
 | C1 | Cache Redis DID (validUntil) | — | ✅ | `did/did_cache_v15.py` |
 | M1 | Monitor DNSSEC | — | ✅ | `dnssec/dnssec_monitor_v15.py` |
-| V1 | Dashboard BLS12-381 | — | ✅ | `dashboard/dashboard_bls_v15.py` |
+| V1 | Dashboard BLS12-381 | — | Descontinuado | Protótipo removido (dados sintéticos sem testes) |
 | O1 | Deploy verifiers Sepolia | ✅ | ✅ | `onchain/*` |
 | O2 | did:web + DNS/DNSSEC | ✅ | ✅ | `did/did_web_server_v13.py` |
 | O3 | Cache Redis DID | ✅ | ✅ | `did/did_cache_v13.py` |
 | O4 | zk-STARKs Cairo + stone-cli | ✅ | ✅ | `stark/*` |
 | O5 | Trust monitor + alertas | ✅ | ✅ | `monitor/trust_monitor_v13.py` |
-| O6 | Operator dashboard | ✅ | ✅ | `dashboard/operator_dashboard_v13.py` |
+| O6 | Operator dashboard | Descontinuado | Descontinuado | Protótipo removido (dados sintéticos sem testes) |
 
 ---
 
@@ -108,11 +105,9 @@ PRIVATE_KEY=... SEPOLIA_RPC_URL=... npx hardhat run scripts/deploy-verifier.js -
 # 6. Verificação BLS12-381
 export BLS_VERIFIER_ADDRESS=0x...
 python onchain/bls_verifier_v15.py
-
-# 7. Dashboards
-streamlit run dashboard/operator_dashboard_v13.py
-streamlit run dashboard/dashboard_bls_v15.py
 ```
+
+> **Nota sobre dashboards protótipo (O6 / V1):** os protótipos Streamlit `dashboard/operator_dashboard_v13.py` e `dashboard/dashboard_bls_v15.py` foram descontinuados e removidos após auditoria via `git grep` confirmar ausência de consumidores ativos em CI/Docker/Compose e presença de dados sintéticos sem testes (`random.random()` e `hash(str(i))`). A camada de visualização com fonte real e testes permanece concentrada nas superfícies canônicas de `rafael-arkhe/arkhe-chain` (`catedral-os/dash_app.py` e `arkhe-rf/dashboard.py`).
 
 ---
 
