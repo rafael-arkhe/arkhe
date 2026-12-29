@@ -12,9 +12,10 @@ use crate::executor::{
 };
 use crate::prompt_guard::RULE_SELF_REPLICATION;
 use crate::red_arkhe_p12::{
-    CautionEvent, ContainmentSignal, ContainmentSignalSource, ExitCriteriaEvidence,
-    ObservationStatus, OffensiveTripwireKind, OffensiveTripwireOutcome, OffensiveTripwireSignal,
-    PlaybookTransition, PlaybookTrigger, P12_AUDIT_TARGET_V1,
+    CautionEvent, ContainmentSignal, ContainmentSignalSource, EnforcementResponse, ExecutionState,
+    ExitCriteriaEvidence, GovernanceThresholdProfile, ObservationStatus, OffensiveTripwireKind,
+    OffensiveTripwireOutcome, OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger,
+    TelemetrySignal, P12_AUDIT_TARGET_V1,
 };
 use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerifier};
 use arkhe_inference::{InferenceEngine, ToolCall};
@@ -593,6 +594,49 @@ where
     /// Retorna todos os [`CautionEvent`] emitidos pelo pilar P12 sob o invariante `R-I29`.
     pub async fn p12_caution_events(&self) -> Vec<CautionEvent> {
         self.p12_containment.read().await.caution_events().to_vec()
+    }
+
+    /// Retorna o [`GovernanceThresholdProfile`] governado ativo no pilar P12 (`R-I43`).
+    pub async fn p12_threshold_profile(&self) -> GovernanceThresholdProfile {
+        self.p12_containment
+            .read()
+            .await
+            .threshold_profile()
+            .clone()
+    }
+
+    /// Avalia um lote de [`TelemetrySignal`] sob o contrato v4.2 (`R-I41..R-I43`),
+    /// compondo [`ExecutionState`] e [`EnforcementResponse`] via `max()`,
+    /// elevando monotonicamente o [`Ring3Level`] compartilhado e auditando em `V1`.
+    pub async fn evaluate_telemetry_signals_p12(
+        &self,
+        signals: &[TelemetrySignal],
+    ) -> ArkheResult<(ExecutionState, EnforcementResponse)> {
+        let current_level = self.ring3_level().await;
+        let current_state = ExecutionState::from_level_and_caution(current_level, false);
+        let current_response = EnforcementResponse::from_level(current_level);
+        let (next_state, next_response) = self
+            .p12_containment
+            .read()
+            .await
+            .evaluate_telemetry_signals(current_state, current_response, signals);
+        let target_level = next_response.to_level();
+        {
+            let mut level = self.ring3_level.write().await;
+            if target_level > *level {
+                *level = target_level;
+            }
+        }
+        {
+            let mut fs = self.finality_substrate.write().await;
+            fs.v1_replica.push(format!(
+                "P12:R-I41..R-I43:TELEMETRY:state={}:response={}:signals={}",
+                next_state.as_str(),
+                next_response.as_str(),
+                signals.len()
+            ));
+        }
+        Ok((next_state, next_response))
     }
 
     /// Registra uma observação no pilar P12 (`R-I29`), convertendo qualquer omissão

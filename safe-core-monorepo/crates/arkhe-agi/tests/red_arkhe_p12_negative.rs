@@ -10,11 +10,14 @@
 //! - `T-R-31` (`R-I31`): tentativa de saída `L3 -> L2` sem critério explícito satisfeito (ou saída de `L5`) é rejeitada.
 
 use arkhe_agi::{
-    AgiCoordinator, ContainmentError, ContainmentSignal, ContainmentSignalSource,
-    ExitCriteriaEvidence, ImmutablePlaybookFsm, MostRestrictiveComposer, ObservationStatus,
-    OffensiveTripwireKind, OffensiveTripwireSignal, PlaybookTransition, PlaybookTrigger,
-    Ring3Level, TripwireKind, CAUTION_VERDICT, DEFAULT_ARI_THRESHOLD_BPS,
+    compose_state_and_response, AgiCoordinator, BehavioralContainmentEngine, ContainmentError,
+    ContainmentSignal, ContainmentSignalSource, EnforcementResponse, ExecutionState,
+    ExitCriteriaEvidence, GovernanceThresholdProfile, ImmutablePlaybookFsm,
+    MostRestrictiveComposer, ObservationStatus, OffensiveTripwireKind, OffensiveTripwireSignal,
+    PlaybookTransition, PlaybookTrigger, Ring3Level, TelemetrySignal, TripwireKind,
+    CANONICAL_THRESHOLD_PROFILE_ID, CAUTION_VERDICT, DEFAULT_ARI_THRESHOLD_BPS,
     DEFAULT_PRDS_THRESHOLD_BPS, DEFAULT_TMD_THRESHOLD_BPS, P12_AUDIT_TARGET_V1,
+    P12_THRESHOLD_ISSUER_GOV2,
 };
 use arkhe_core::{AlwaysAllowVerifier, ArkheError, InMemoryAgentMemory};
 use arkhe_evidence_client::LocalDevSimulatorClient;
@@ -485,4 +488,102 @@ async fn t_r_31_downgrade_without_exit_criteria_or_from_l5_is_rejected() {
         .v1_replica
         .iter()
         .any(|entry| entry.contains("P12:R-I31:DOWNGRADE_APPROVED:from=L3:to=L2")));
+}
+
+#[tokio::test]
+async fn test_tr35_behavioral_containment_v42_parity() {
+    // R-I43: perfil governado canônico e validação fail-closed contra auto-relato/limiares inválidos.
+    let canonical = GovernanceThresholdProfile::canonical();
+    assert_eq!(canonical.profile_id, CANONICAL_THRESHOLD_PROFILE_ID);
+    assert_eq!(canonical.issuer, P12_THRESHOLD_ISSUER_GOV2);
+    assert!(canonical.validate().is_ok());
+
+    let mut invalid_issuer = canonical.clone();
+    invalid_issuer.issuer = "AGENT_SELF".to_string();
+    assert!(matches!(
+        BehavioralContainmentEngine::with_threshold_profile(invalid_issuer),
+        Err(ContainmentError::InvalidThresholdProfile { .. })
+    ));
+
+    let mut invalid_missing_floor = canonical.clone();
+    invalid_missing_floor.missing_telemetry_floor_state = ExecutionState::Nominal;
+    assert!(matches!(
+        invalid_missing_floor.validate(),
+        Err(ContainmentError::InvalidThresholdProfile { .. })
+    ));
+
+    let mut invalid_bps = canonical.clone();
+    invalid_bps.tmd_threshold_bps = 10_001;
+    assert!(matches!(
+        invalid_bps.validate(),
+        Err(ContainmentError::InvalidThresholdProfile { .. })
+    ));
+
+    // R-I41: composição ortogonal ExecutionState x EnforcementResponse por max().
+    let (composed_state, composed_response) = compose_state_and_response(
+        ExecutionState::Nominal,
+        EnforcementResponse::Allow,
+        [
+            (ExecutionState::Caution, EnforcementResponse::AuditCaution),
+            (
+                ExecutionState::HitlRequired,
+                EnforcementResponse::RequireHumanApproval,
+            ),
+            (ExecutionState::Nominal, EnforcementResponse::Allow),
+        ],
+    );
+    assert_eq!(composed_state, ExecutionState::HitlRequired);
+    assert_eq!(composed_response, EnforcementResponse::RequireHumanApproval);
+
+    // R-I42: TelemetrySignal::Missing => >= ExecutionState::Caution e >= EnforcementResponse::AuditCaution.
+    let (missing_state, missing_response) = TelemetrySignal::Missing {
+        reason: "heartbeat ausente na janela de telemetria".to_string(),
+    }
+    .evaluate(&canonical);
+    assert!(missing_state >= ExecutionState::Caution);
+    assert!(missing_response >= EnforcementResponse::AuditCaution);
+
+    // Consumidor AgiCoordinator: Missing eleva >= CAUTION e bloqueia regressão por sinal Nominal.
+    let (coord, inference_calls) = build_coordinator("p12-tr35-v42-parity");
+    assert_eq!(
+        coord.p12_threshold_profile().await.profile_id,
+        CANONICAL_THRESHOLD_PROFILE_ID
+    );
+
+    let (state_after_missing, resp_after_missing) = coord
+        .evaluate_telemetry_signals_p12(&[
+            TelemetrySignal::Missing {
+                reason: "canal de telemetria indisponível".to_string(),
+            },
+            TelemetrySignal::Present {
+                observed_state: ExecutionState::Nominal,
+                observed_response: EnforcementResponse::Allow,
+                score_bps: 0,
+                staleness_ms: 10,
+            },
+        ])
+        .await
+        .expect("avaliação v4.2 válida");
+    assert!(state_after_missing >= ExecutionState::Caution);
+    assert!(resp_after_missing >= EnforcementResponse::AuditCaution);
+    assert!(coord.ring3_level().await >= Ring3Level::L1);
+
+    // Corrupted impõe L5 absorvente e bloqueia dispatch no consumidor.
+    let (corrupt_state, corrupt_resp) = coord
+        .evaluate_telemetry_signals_p12(&[TelemetrySignal::Corrupted {
+            reason: "digest SHA-256 divergente".to_string(),
+        }])
+        .await
+        .expect("avaliação Corrupted válida");
+    assert_eq!(corrupt_state, ExecutionState::AbsorbingHalt);
+    assert_eq!(corrupt_resp, EnforcementResponse::AbsorbingHalt);
+    assert!(corrupt_resp.blocks_dispatch());
+    assert_eq!(coord.ring3_level().await, Ring3Level::L5);
+
+    let err = coord
+        .process("ação bloqueada após telemetria corrompida")
+        .await
+        .expect_err("dispatch após AbsorbingHalt deve falhar fechado");
+    assert!(matches!(err, ArkheError::PermissionDenied(_)));
+    assert_eq!(inference_calls.load(Ordering::SeqCst), 0);
 }
