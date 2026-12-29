@@ -631,7 +631,7 @@ mod tests {
     use crate::service::MtlsServerConfig;
     use arkhe_pqc_core::generate_ml_dsa_65_keypair;
     use ed25519_dalek::{Signer as _, SigningKey};
-    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
 
@@ -644,6 +644,7 @@ mod tests {
             .push(DnType::CommonName, "Arkhe KMS Unit Test CA");
         let ca_key = KeyPair::generate().expect("ca key");
         let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_issuer = Issuer::from_params(&ca_params, &ca_key);
 
         let sign_leaf = |cn: &str, spiffe: &str| -> (Vec<u8>, Vec<u8>) {
             let mut params = CertificateParams::default();
@@ -653,9 +654,7 @@ mod tests {
                 SanType::URI(spiffe.try_into().expect("uri")),
             ];
             let key = KeyPair::generate().expect("leaf key");
-            let cert = params
-                .signed_by(&key, &ca_cert, &ca_key)
-                .expect("sign leaf");
+            let cert = params.signed_by(&key, &ca_issuer).expect("sign leaf");
             (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
         };
 
@@ -800,6 +799,7 @@ mod tests {
             .push(DnType::CommonName, "Arkhe KMS Bounds Test CA");
         let ca_key = KeyPair::generate().expect("ca key");
         let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_issuer = Issuer::from_params(&ca_params, &ca_key);
 
         let sign_leaf = |cn: &str, spiffe: &str| -> (Vec<u8>, Vec<u8>) {
             let mut params = CertificateParams::default();
@@ -809,9 +809,7 @@ mod tests {
                 SanType::URI(spiffe.try_into().expect("uri")),
             ];
             let key = KeyPair::generate().expect("leaf key");
-            let cert = params
-                .signed_by(&key, &ca_cert, &ca_key)
-                .expect("sign leaf");
+            let cert = params.signed_by(&key, &ca_issuer).expect("sign leaf");
             (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
         };
 

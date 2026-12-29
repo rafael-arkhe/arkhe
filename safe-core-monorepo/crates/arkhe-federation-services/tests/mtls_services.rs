@@ -19,7 +19,7 @@ use arkhe_federation_services::{
 };
 use ed25519_dalek::SigningKey;
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, SanType,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair, SanType,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,8 +29,7 @@ use tonic::transport::Server;
 
 struct TestPki {
     ca_pem: Vec<u8>,
-    ca_cert: rcgen::Certificate,
-    ca_key: KeyPair,
+    ca_issuer: Issuer<'static, KeyPair>,
 }
 
 impl TestPki {
@@ -43,11 +42,8 @@ impl TestPki {
         let ca_key = KeyPair::generate().unwrap();
         let ca_cert = params.self_signed(&ca_key).unwrap();
         let ca_pem = ca_cert.pem().into_bytes();
-        Self {
-            ca_pem,
-            ca_cert,
-            ca_key,
-        }
+        let ca_issuer = Issuer::new(params, ca_key);
+        Self { ca_pem, ca_issuer }
     }
 
     fn issue(&self, dns_name: &str) -> MtlsMaterials {
@@ -60,7 +56,7 @@ impl TestPki {
             SanType::DnsName("localhost".try_into().unwrap()),
         ];
         let key = KeyPair::generate().unwrap();
-        let cert = params.signed_by(&key, &self.ca_cert, &self.ca_key).unwrap();
+        let cert = params.signed_by(&key, &self.ca_issuer).unwrap();
         MtlsMaterials {
             ca_cert_pem: self.ca_pem.clone(),
             cert_pem: cert.pem().into_bytes(),

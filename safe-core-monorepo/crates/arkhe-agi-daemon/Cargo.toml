@@ -54,6 +54,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 arkhe-agi-daemon = { path = ".", features = ["test-utils"] }
+arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
 arkhe-epistemic = { path = "../../../arkhe-monorepo/packages/arkhe-epistemic" }
 arkhe-orchestrator-gate = { path = "../../../arkhe-monorepo/packages/arkhe-orchestrator-gate" }
 # Mesmo em testes de integração, `arkhe-evidence-service` é executado como processo

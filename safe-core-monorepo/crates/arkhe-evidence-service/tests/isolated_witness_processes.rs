@@ -17,7 +17,7 @@ use arkhe_evidence_service::{MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES};
 use arkhe_pqc_core::generate_ml_dsa_65_keypair;
 use arkhe_tee::derive_report_data;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
 use tempfile::TempDir;
 
 fn write_file_with_mode(path: &Path, bytes: &[u8], mode: u32) {
@@ -47,6 +47,7 @@ fn generate_pki(dir: &Path, server_spiffe: &str) -> (PathBuf, PathBuf, PathBuf, 
         .push(DnType::CommonName, "Arkhe Isolated Custody Test CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+    let ca_issuer = Issuer::from_params(&ca_params, &ca_key);
 
     let mut params = CertificateParams::default();
     params
@@ -57,9 +58,7 @@ fn generate_pki(dir: &Path, server_spiffe: &str) -> (PathBuf, PathBuf, PathBuf, 
         SanType::URI(server_spiffe.try_into().expect("uri")),
     ];
     let leaf_key = KeyPair::generate().expect("leaf key");
-    let leaf_cert = params
-        .signed_by(&leaf_key, &ca_cert, &ca_key)
-        .expect("sign leaf");
+    let leaf_cert = params.signed_by(&leaf_key, &ca_issuer).expect("sign leaf");
 
     let ca_pem = ca_cert.pem().into_bytes();
     let server_cert_pem = leaf_cert.pem().into_bytes();
