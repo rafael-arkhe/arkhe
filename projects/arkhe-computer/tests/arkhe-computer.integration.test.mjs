@@ -2838,7 +2838,7 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
 
-const CANONICAL_PUBLIC_ROUTES = [
+const PRIMARY_CANONICAL_ROUTES = [
   "/",
   "/platform",
   "/system",
@@ -2848,25 +2848,69 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/lab",
   "/network",
   "/verify",
+];
+
+const SECONDARY_CANONICAL_ROUTES = [
   "/creator",
   "/developers",
   "/docs",
   "/status",
 ];
 
-test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS without omissions or duplicates", () => {
+const CANONICAL_PUBLIC_ROUTES = [
+  ...PRIMARY_CANONICAL_ROUTES,
+  ...SECONDARY_CANONICAL_ROUTES,
+];
+
+test("public/sitemap.xml covers all 13 canonical public routes across PRIMARY_NAV_ITEMS and SECONDARY_NAV_ITEMS with accessible disclosure menu", () => {
   const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
   const sitemapXml = fs.readFileSync(sitemapPath, "utf8");
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
 
-  // Extrai todas as rotas declaradas em NAV_ITEMS de App.tsx
-  const navMatch = appSource.match(/const\s+NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/);
-  assert.ok(navMatch, "App.tsx must declare NAV_ITEMS");
-  const navRoutes = [...navMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  // Extrai rotas primárias (header) e secundárias (menu disclosure) de App.tsx
+  const primaryMatch = appSource.match(
+    /const\s+PRIMARY_NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  assert.ok(primaryMatch, "App.tsx must declare PRIMARY_NAV_ITEMS");
+  const primaryRoutes = [...primaryMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
-    navRoutes,
+    primaryRoutes,
+    PRIMARY_CANONICAL_ROUTES,
+    "PRIMARY_NAV_ITEMS must match the 9 primary header routes",
+  );
+
+  const secondaryMatch = appSource.match(
+    /const\s+SECONDARY_NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  assert.ok(secondaryMatch, "App.tsx must declare SECONDARY_NAV_ITEMS");
+  const secondaryRoutes = [...secondaryMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    secondaryRoutes,
+    SECONDARY_CANONICAL_ROUTES,
+    "SECONDARY_NAV_ITEMS must match the 4 secondary disclosure routes (/creator, /developers, /docs, /status)",
+  );
+
+  assert.deepEqual(
+    [...primaryRoutes, ...secondaryRoutes],
     CANONICAL_PUBLIC_ROUTES,
-    "NAV_ITEMS must match the 9 canonical public routes",
+    "PRIMARY_NAV_ITEMS + SECONDARY_NAV_ITEMS must cover all 13 canonical public routes without omissions or duplicates",
+  );
+
+  // Garante menu disclosure acessível com <button aria-expanded>, aria-controls e fechamento via Escape
+  assert.match(
+    appSource,
+    /aria-expanded=\{moreMenuOpen\}/,
+    "App.tsx must render a disclosure toggle button with aria-expanded",
+  );
+  assert.match(
+    appSource,
+    /aria-controls="nav-secondary-menu"/,
+    "App.tsx disclosure button must reference #nav-secondary-menu via aria-controls",
+  );
+  assert.match(
+    appSource,
+    /event\.key\s*===\s*"Escape"/,
+    "App.tsx disclosure menu must support closing with the Escape key",
   );
 
   // Parseia todas as tags <loc>...</loc> de public/sitemap.xml
@@ -2885,7 +2929,7 @@ test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS wit
   assert.deepEqual(
     locMatches,
     expectedLocs,
-    `public/sitemap.xml must cover all 9 canonical routes exactly (found ${locMatches.length}: ${locMatches.join(", ")})`,
+    `public/sitemap.xml must cover all 13 canonical routes exactly (found ${locMatches.length}: ${locMatches.join(", ")})`,
   );
 });
 
