@@ -3348,3 +3348,191 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
     "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
   );
 });
+
+const CANONICAL_CAPABILITY_STATES = [
+  "AVAILABLE",
+  "LOCAL_BUILD",
+  "PROPOSED",
+  "UNAVAILABLE",
+  "DEGRADED",
+  "UNKNOWN",
+];
+
+test("GET /api/status reflete degradação real quando devnetRpc.reachable === false e publica Registro de Capacidades com os 6 estados canônicos", async () => {
+  const { default: handler } = await import("../api/status.js");
+
+  // 1. Cenário degradado via skipLive=true
+  const offlineRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/status?skipLive=true",
+      query: { skipLive: "true" },
+    }),
+    offlineRes,
+  );
+  const offlineOut = offlineRes._dump();
+  assert.equal(offlineOut.statusCode, 200);
+  assert.equal(offlineOut.json.schema, "arkhe.status.v2");
+  assert.equal(
+    offlineOut.json.arkheChain.devnetRpc.reachable,
+    false,
+    "skipLive=true deve reportar devnetRpc.reachable === false",
+  );
+  assert.equal(
+    offlineOut.json.status,
+    "degraded",
+    "status deve ser 'degraded' quando devnetRpc.reachable === false",
+  );
+  assert.equal(offlineOut.json.capabilities.schema, "arkhe.capabilities.v1");
+  assert.deepEqual(
+    offlineOut.json.capabilities.states,
+    CANONICAL_CAPABILITY_STATES,
+    "capabilities.states deve expor os 6 estados canônicos exatos",
+  );
+  for (const state of CANONICAL_CAPABILITY_STATES) {
+    assert.equal(
+      typeof offlineOut.json.capabilities.summary[state],
+      "number",
+      `capabilities.summary deve contabilizar o estado canônico ${state}`,
+    );
+  }
+  const degradedDevnetCap = offlineOut.json.capabilities.registry.find(
+    (entry) => entry.id === "devnet-verify-rpc",
+  );
+  assert.ok(degradedDevnetCap, "Registro deve incluir capacidade devnet-verify-rpc");
+  assert.equal(degradedDevnetCap.state, "DEGRADED");
+
+  const creatorCap = offlineOut.json.capabilities.registry.find(
+    (entry) => entry.id === "arkhe-creator",
+  );
+  assert.ok(creatorCap, "Registro deve incluir capacidade arkhe-creator");
+  assert.equal(creatorCap.route, "/creator");
+  assert.equal(creatorCap.state, "PROPOSED");
+
+  // 2. Cenário degradado por falha real de rede/HTTP no probeDevnetRpc (sem skipLive)
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    const rpcDownRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "GET",
+        url: "/api/status",
+        query: {},
+      }),
+      rpcDownRes,
+    );
+    const rpcDownOut = rpcDownRes._dump();
+    assert.equal(rpcDownOut.statusCode, 200);
+    assert.equal(rpcDownOut.json.arkheChain.devnetRpc.reachable, false);
+    assert.equal(rpcDownOut.json.status, "degraded");
+    assert.equal(
+      rpcDownOut.json.capabilities.registry.find((entry) => entry.id === "devnet-verify-rpc")?.state,
+      "DEGRADED",
+    );
+
+    // 3. Cenário saudável quando RPC Devnet responde ok
+    globalThis.fetch = async () => ({ ok: true, status: 200 });
+    const liveRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "GET",
+        url: "/api/status",
+        query: {},
+      }),
+      liveRes,
+    );
+    const liveOut = liveRes._dump();
+    assert.equal(liveOut.statusCode, 200);
+    assert.equal(liveOut.json.arkheChain.devnetRpc.reachable, true);
+    assert.equal(liveOut.json.arkheChain.devnetRpc.mode, "live");
+    assert.equal(liveOut.json.status, "ok");
+    assert.equal(
+      liveOut.json.capabilities.registry.find((entry) => entry.id === "devnet-verify-rpc")?.state,
+      "AVAILABLE",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 nem controles mortos", async () => {
+  const ts = (await import("typescript")).default;
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  assert.match(appSource, /case\s+"\/creator"\s*:/, "App.tsx deve tratar a rota /creator");
+  const creatorBranchMatch = appSource.match(
+    /case\s+"\/creator"\s*:([\s\S]*?)default\s*:/,
+  );
+  assert.ok(creatorBranchMatch, "Bloco da rota /creator deve estar presente em renderRouteContent");
+  const creatorBranch = creatorBranchMatch[1];
+  assert.match(creatorBranch, /\bPROPOSED\b/, "Rota /creator deve declarar explicitamente estado PROPOSED");
+  assert.doesNotMatch(
+    creatorBranch,
+    /\bdisabled\b/,
+    "Rota /creator não deve expor controles mortos ou botões desabilitados falsos",
+  );
+
+  // Avalia resolveRouteSeoMetadata('/creator') para garantir que não cai em 404
+  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const neededNames = new Set([
+    "normalizePath",
+    "SITE_ORIGIN",
+    "ROUTE_SEO_METADATA",
+    "NOT_FOUND_SEO_METADATA",
+    "resolveRouteSeoMetadata",
+  ]);
+  const snippets = [];
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
+      snippets.push(appSource.slice(stmt.pos, stmt.end));
+    } else if (ts.isVariableStatement(stmt)) {
+      const hasNeeded = stmt.declarationList.declarations.some(
+        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
+      );
+      if (hasNeeded) {
+        snippets.push(appSource.slice(stmt.pos, stmt.end));
+      }
+    }
+  }
+  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
+  const compiled = ts.transpileModule(pureTs, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
+    `${compiled}\nreturn { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
+  )();
+
+  const creatorMeta = resolveRouteSeoMetadata("/creator");
+  assert.notDeepEqual(
+    creatorMeta,
+    NOT_FOUND_SEO_METADATA,
+    "/creator não deve resolver para metadados de 404",
+  );
+  assert.match(creatorMeta.title, /PROPOSED/);
+  assert.equal(creatorMeta.canonical, "https://arkhe.computer/creator");
+});
+
+test("README.md lista todos os endpoints serverless reais de api/*.js e referencia o projeto Vercel correto", () => {
+  const readme = fs.readFileSync(path.join(PROJECT_ROOT, "README.md"), "utf8");
+  const apiFiles = fs
+    .readdirSync(path.join(PROJECT_ROOT, "api"))
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => `/api/${file.replace(/\.js$/, "")}`);
+
+  for (const endpoint of apiFiles) {
+    assert.ok(
+      readme.includes(endpoint),
+      `README.md deve documentar o endpoint real ${endpoint}`,
+    );
+  }
+  assert.ok(
+    readme.includes("prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3"),
+    "README.md deve referenciar o ID do projeto Vercel prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3",
+  );
+  assert.ok(
+    !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
+    "README.md não deve conter o ID antigo do projeto Vercel",
+  );
+});

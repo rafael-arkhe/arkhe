@@ -179,4 +179,51 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer").toEqual([]);
     expect(consoleErrors, "Nenhum erro de console deve ocorrer").toEqual([]);
   });
+
+  test("renderiza /creator sem 404 exibindo estado explícito PROPOSED e sem erros de console ou CSP", async ({
+    page,
+    browserName,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await installCspViolationCollector(page);
+    const externalRequests = await enforceHermeticNetwork(page);
+
+    const creatorResponse = await page.goto("/creator", { waitUntil: "domcontentloaded" });
+    expect(creatorResponse, "Resposta HTTP ausente para /creator").not.toBeNull();
+    expect(creatorResponse?.status(), "Rota /creator deve retornar HTTP 200 sem 404").toBe(200);
+
+    await expect(page.getByRole("heading", { level: 1, name: "Arkhe Creator" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "PROPOSED" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Página não encontrada" })).toHaveCount(0);
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-creator.png", fullPage: true });
+    }
+
+    // Verifica que a ação de navegação real para /status funciona sem controles mortos
+    await page.getByRole("button", { name: "Ver Status e Capacidades" }).click();
+    await expect(page).toHaveURL(/\/status$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Saúde da Plataforma e Gates Atuais" }),
+    ).toBeVisible();
+
+    const cspViolations = await page.evaluate(
+      () => (window as InstrumentedWindow).__arkheComputerCspViolations ?? [],
+    );
+    expect(externalRequests, "Nenhuma requisição externa deve ser disparada em /creator").toEqual([]);
+    expect(cspViolations, "Nenhuma violação de CSP deve ocorrer em /creator").toEqual([]);
+    expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /creator").toEqual([]);
+    expect(consoleErrors, "Nenhum erro de console deve ocorrer em /creator").toEqual([]);
+  });
 });
