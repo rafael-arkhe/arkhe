@@ -147,7 +147,9 @@ def test_rejects_unknown_id_invalid_state_and_non_strict_json(tmp_path: Path) ->
         )
 
     nan_file = tmp_path / "nan.json"
-    nan_file.write_text('{"items": {"RC-M01": {"status": "TESTED", "notes": NaN}}}', encoding="utf-8")
+    nan_file.write_text(
+        '{"items": {"RC-M01": {"status": "TESTED", "notes": NaN}}}', encoding="utf-8"
+    )
     with pytest.raises(rc_gate.RealityCompilerGateError, match="FAIL_CLOSED"):
         rc_gate.load_matrix_file(nan_file)
 
