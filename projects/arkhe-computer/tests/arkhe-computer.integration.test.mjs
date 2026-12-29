@@ -240,6 +240,7 @@ test("index.html and public assets satisfy fail-closed SEO on-page and PWA contr
 
   const sitemap = fs.readFileSync(sitemapPath, "utf8");
   assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/usf<\/loc>/);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.lang, "pt-BR");
@@ -322,7 +323,12 @@ test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to
   assert.match(workflow, /\bnpm test\b/);
   assert.match(workflow, /\bnpm run check:types\b/);
   assert.match(workflow, /\bnpm run build\b/);
-  assert.match(workflow, /lhci.*autorun/);
+  assert.match(workflow, /\bnpm run test:e2e:lint\b/);
+  assert.match(workflow, /\bnpm run test:e2e\b/);
+  assert.match(workflow, /\bnpm run check:lhci\b/);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.match(pkg.scripts?.["check:lhci"] || "", /lhci.*autorun/);
 
   const usesMatches = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
   assert.ok(usesMatches.length >= 2, "Workflow must use actions/checkout and actions/setup-node");
