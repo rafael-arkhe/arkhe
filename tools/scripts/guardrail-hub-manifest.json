@@ -71,6 +71,15 @@
       ]
     }
   ],
+  "optional_reusable_workflows": [
+    {
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml",
+      "ref_input": "",
+      "hub_paths": [
+        ".github/workflows/reusable-trivy-scan.yml"
+      ]
+    }
+  ],
   "repositories": [
     {
       "repo": "rafael-arkhe/arkhe-chain",
