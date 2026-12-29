@@ -190,6 +190,13 @@ function buildMockCapabilities(devnetReachable: boolean) {
       route: "/usf",
       backendDependency: "/api/usf",
     },
+    network_browser_node: {
+      status: "AVAILABLE",
+      justification:
+        "Painel /network do Browser Node P6 operacional no navegador; limitações permanentes P2P-AC07: sem daemon Tor local, sem túnel WireGuard local e sem listening TCP direto.",
+      route: "/network",
+      backendDependency: "nenhuma no servidor (WebCrypto/IndexedDB local e relays P2 autenticados)",
+    },
     developer_portal: {
       status: "AVAILABLE",
       justification: "GET /api/spec e explorador operacionais.",
@@ -405,7 +412,9 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     await expect(page.getByRole("link", { name: "rafael-arkhe/arkhe" }).first()).toBeVisible();
 
     // 2. /status exibe Registro de Capacidades com verify_solana_devnet: DEGRADED e creator_solana_devnet: UNAVAILABLE
-    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Status" }).click();
+    const primaryNav = page.getByRole("navigation", { name: "Navegação principal" });
+    await primaryNav.getByRole("button", { name: "Mais" }).click();
+    await primaryNav.getByRole("link", { name: "Status" }).click();
     await expect(page).toHaveURL(/\/status$/);
     await expect(
       page.getByRole("heading", { level: 2, name: "Registro de Capacidades (Autoridade de Backend)" }),
@@ -446,7 +455,8 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     await expect(page.getByRole("alert")).toContainText("Assinatura Base58 inválida");
 
     // 5. /creator: fronteira honesta sem carteira + fluxo negativo (digest inválido) + persistência pós-reload
-    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Creator" }).click();
+    await primaryNav.getByRole("button", { name: "Mais" }).click();
+    await primaryNav.getByRole("link", { name: "Creator" }).click();
     await expect(page).toHaveURL(/\/creator$/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Arkhe Creator: Preparação e Revisão Pré-Assinatura" }),
@@ -476,7 +486,8 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     await expect(page.getByLabel("Digest SHA-256 do conteúdo (64 hex):")).toHaveValue(validSha256);
 
     // 6. /developers e /docs: limites de confiança e fluxo negativo de JSON malformado no ApiExplorer
-    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Desenvolvedores" }).click();
+    await primaryNav.getByRole("button", { name: "Mais" }).click();
+    await primaryNav.getByRole("link", { name: "Desenvolvedores" }).click();
     await expect(page).toHaveURL(/\/developers$/);
     await expect(page.getByRole("heading", { level: 2, name: "Limites de Confiança (Trust Boundaries)" })).toBeVisible();
     const explorer = page.locator('section[aria-labelledby="explorer-heading"]');
@@ -485,7 +496,8 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     await page.getByRole("button", { name: "Executar requisição" }).click();
     await expect(explorer.getByRole("alert")).toContainText("JSON malformado");
 
-    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Documentação" }).click();
+    await primaryNav.getByRole("button", { name: "Mais" }).click();
+    await primaryNav.getByRole("link", { name: "Documentação" }).click();
     await expect(page).toHaveURL(/\/docs$/);
     await expect(page.getByRole("heading", { level: 1, name: "Contratos Públicos de API e Limites de Confiança" })).toBeVisible();
 

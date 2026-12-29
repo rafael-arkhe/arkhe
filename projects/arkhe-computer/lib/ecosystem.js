@@ -197,12 +197,12 @@ export function buildCapabilityRegistry({
     }),
     Object.freeze({
       id: "network-browser-node",
-      name: "Browser Node P6 (Rede P2P)",
+      name: "Browser Node P6 e Painel de Rede P2P",
       route: "/network",
       endpoint: null,
       state: "AVAILABLE",
       reason:
-        "Identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) operacional no navegador; limitações permanentes explícitas conforme P2P-AC07: NO_LOCAL_TOR_DAEMON, NO_LOCAL_WIREGUARD, NO_DIRECT_TCP_LISTENING.",
+        "Painel /network operacional com identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) e cliente P2P restrito aos relays P2 (WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local (NO_LOCAL_TOR_DAEMON), sem túnel WireGuard local (NO_LOCAL_WIREGUARD) e sem listening TCP direto (NO_DIRECT_TCP_LISTENING).",
     }),
     Object.freeze({
       id: "chain-artifact-inspect",
@@ -323,10 +323,10 @@ export function buildCapabilityRegistry({
     network_browser_node: Object.freeze({
       status: "AVAILABLE",
       justification:
-        "Identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) operacional em /network; limitações permanentes explícitas conforme P2P-AC07: NO_LOCAL_TOR_DAEMON, NO_LOCAL_WIREGUARD, NO_DIRECT_TCP_LISTENING.",
+        "Painel /network do Browser Node P6 operacional no navegador (DID:key Ed25519 não-extraível em IndexedDB, relays autenticados P2 via WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local (NO_LOCAL_TOR_DAEMON), sem túnel WireGuard local (NO_LOCAL_WIREGUARD) e sem listening TCP direto (NO_DIRECT_TCP_LISTENING).",
       route: "/network",
       backendDependency:
-        "nenhuma (WebCrypto Ed25519 não-extraível em IndexedDB; relays P2 opcionais via wss://relay-{1,2}.arkhe.computer)",
+        "nenhuma no servidor (WebCrypto/IndexedDB local e relays P2 autenticados via WebTransport/WebRTC/Circuit Relay v2)",
       limitations: Object.freeze([
         "NO_LOCAL_TOR_DAEMON",
         "NO_LOCAL_WIREGUARD",
@@ -1745,6 +1745,39 @@ const ALLOWED_AACA_TAU = new Set([
 ]);
 const ALLOWED_EXPRESSIVITY_CLASSES = new Set(["TC0", "NC1", "HYBRID"]);
 
+function resolveGovernanceEpistemicTauPtBr({ kind, verdict, rawTau, clusterExecutionState }) {
+  if (verdict === "REJECT") {
+    return "HIPÓTESE";
+  }
+
+  if (kind === "aaca_claim") {
+    if (rawTau === "NÃO ENCONTRADO") {
+      return "NÃO ENCONTRADO";
+    }
+    if (verdict === "HOLD") {
+      return "HIPÓTESE";
+    }
+    if (rawTau === "REPORTADO") {
+      return "REPORTADO";
+    }
+    if (rawTau === "DERIVADO") {
+      return "DERIVADO";
+    }
+    if (rawTau === "PROVADO" || rawTau === "CONFIRMADO") {
+      // Runtime serverless stateless (clusterExecutionState === "PROPOSED") valida apenas o contrato estrutural.
+      return clusterExecutionState === "PROPOSED" ? "DERIVADO" : "CONFIRMADO";
+    }
+    return "HIPÓTESE";
+  }
+
+  if (verdict === "PASS") {
+    // Sondas RED-ARKHE e promoções L2 sem execução em cluster (PROPOSED) nunca são promovidas para CONFIRMADO.
+    return clusterExecutionState === "PROPOSED" ? "DERIVADO" : "CONFIRMADO";
+  }
+
+  return "HIPÓTESE";
+}
+
 export function buildGovernanceCatalog({ nowMs = Date.now() } = {}) {
   const checkedAt =
     typeof nowMs === "number" && Number.isFinite(nowMs)
@@ -1814,6 +1847,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
   const jcsSha256 = sha256Hex(canonicalEnvelope);
   const errors = [];
   let verdict = "PASS";
+  let rawTau = "";
 
   const promoteVerdict = (next) => {
     if (next === "REJECT") {
@@ -1842,7 +1876,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       promoteVerdict("REJECT");
     }
 
-    const rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
+    rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
     if (!rawTau || !ALLOWED_AACA_TAU.has(rawTau)) {
       errors.push({
         field: "tau",
@@ -1997,6 +2031,14 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       ? new Date(nowMs).toISOString()
       : new Date().toISOString();
 
+  const clusterExecutionState = domainMeta.clusterExecutionState;
+  const epistemicTauLabelPtBr = resolveGovernanceEpistemicTauPtBr({
+    kind,
+    verdict,
+    rawTau,
+    clusterExecutionState,
+  });
+
   return {
     ok: true,
     data: {
@@ -2004,7 +2046,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       kind,
       verdict,
       valid: verdict === "PASS",
-      epistemicTauLabelPtBr: verdict === "PASS" ? "CONFIRMADO" : "HIPÓTESE",
+      epistemicTauLabelPtBr,
       checkedAt,
       jcsSha256,
       errors,
@@ -2013,7 +2055,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
         fieldCount: Object.keys(payload).length,
         domainAnchor: domainMeta.repoAnchorPath,
         structuralValidationState: "AVAILABLE",
-        clusterExecutionState: "PROPOSED",
+        clusterExecutionState,
       },
     },
   };

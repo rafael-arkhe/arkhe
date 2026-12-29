@@ -23,7 +23,7 @@ import { NetworkPage } from "./app/network/page";
 import { SNAPSHOT_UPDATED_AT, TRUST_BOUNDARIES } from "./data/snapshot";
 import { applyRouteSeoToDocument, normalizeRoutePath } from "./route-seo";
 
-const NAV_ITEMS = [
+const PRIMARY_NAV_ITEMS = [
   { path: "/", label: "Início" },
   { path: "/platform", label: "Plataforma" },
   { path: "/system", label: "Sistema" },
@@ -33,11 +33,16 @@ const NAV_ITEMS = [
   { path: "/lab", label: "Lab" },
   { path: "/network", label: "Rede" },
   { path: "/verify", label: "Verificar" },
+] as const;
+
+const SECONDARY_NAV_ITEMS = [
   { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
   { path: "/docs", label: "Documentação" },
   { path: "/status", label: "Status" },
 ] as const;
+
+const NAV_ITEMS = [...PRIMARY_NAV_ITEMS, ...SECONDARY_NAV_ITEMS] as const;
 
 export type PublicRoutePath = (typeof NAV_ITEMS)[number]["path"];
 
@@ -183,6 +188,7 @@ function capabilityBadgeClass(status: ArkheCapabilityStatus): string {
 export function App() {
   const [route, setRoute] = useState<string>(() => normalizeRoutePath(window.location.pathname));
   const [theme, setTheme] = useState<ThemePreference>(() => readSavedTheme());
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [overviewRes, setOverviewRes] =
     useState<BackendResource<ArkheOverviewResponse>>(INITIAL_RESOURCE);
   const [architectureRes, setArchitectureRes] =
@@ -193,12 +199,42 @@ export function App() {
   const [specRes, setSpecRes] = useState<BackendResource<ArkheApiSpec>>(INITIAL_RESOURCE);
 
   const abortRef = useRef<AbortController | null>(null);
+  const disclosureRef = useRef<HTMLLIElement | null>(null);
+  const disclosureButtonRef = useRef<HTMLButtonElement | null>(null);
+  const isSecondaryRouteActive = SECONDARY_NAV_ITEMS.some((item) => item.path === route);
 
   useEffect(() => {
-    const onPopState = () => setRoute(normalizeRoutePath(window.location.pathname));
+    const onPopState = () => {
+      setRoute(normalizeRoutePath(window.location.pathname));
+      setMoreMenuOpen(false);
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    if (!moreMenuOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMoreMenuOpen(false);
+        disclosureButtonRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (disclosureRef.current && !disclosureRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [moreMenuOpen]);
 
   useEffect(() => {
     applyRouteSeoToDocument(route);
@@ -363,6 +399,7 @@ export function App() {
 
   function navigate(targetPath: string) {
     const next = normalizeRoutePath(targetPath);
+    setMoreMenuOpen(false);
     if (next !== route) {
       window.history.pushState({}, "", next);
       setRoute(next);
@@ -1071,7 +1108,7 @@ export function App() {
           <div className="header-controls">
             <nav aria-label="Navegação principal">
               <ul className="nav-list">
-                {NAV_ITEMS.map((item) => {
+                {PRIMARY_NAV_ITEMS.map((item) => {
                   const isActive = route === item.path;
                   return (
                     <li key={item.path}>
@@ -1089,6 +1126,56 @@ export function App() {
                     </li>
                   );
                 })}
+                <li
+                  ref={disclosureRef}
+                  className="nav-disclosure"
+                  onBlur={(e) => {
+                    if (
+                      moreMenuOpen &&
+                      !e.currentTarget.contains(e.relatedTarget as Node | null)
+                    ) {
+                      setMoreMenuOpen(false);
+                    }
+                  }}
+                >
+                  <button
+                    ref={disclosureButtonRef}
+                    type="button"
+                    className={`nav-disclosure-toggle${isSecondaryRouteActive ? " nav-disclosure-active" : ""}`}
+                    aria-expanded={moreMenuOpen}
+                    aria-controls="nav-secondary-menu"
+                    onClick={() => setMoreMenuOpen((open) => !open)}
+                  >
+                    <span>Mais</span>
+                    <span className="nav-disclosure-caret" aria-hidden="true">
+                      ▾
+                    </span>
+                  </button>
+                  <ul
+                    id="nav-secondary-menu"
+                    className="nav-disclosure-menu"
+                    hidden={!moreMenuOpen}
+                  >
+                    {SECONDARY_NAV_ITEMS.map((item) => {
+                      const isActive = route === item.path;
+                      return (
+                        <li key={item.path}>
+                          <a
+                            href={item.path}
+                            className="nav-disclosure-link"
+                            aria-current={isActive ? "page" : undefined}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigate(item.path);
+                            }}
+                          >
+                            {item.label}
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
               </ul>
             </nav>
 
