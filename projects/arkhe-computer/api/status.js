@@ -3,6 +3,7 @@ import {
   ARKHE_ARCHITECTURE_LAYERS,
   ARKHE_CHAIN_SPEC,
   ARKHE_REPOSITORIES,
+  buildCapabilityRegistry,
 } from "../lib/ecosystem.js";
 
 const SOLANA_DEVNET_RPC = "https://api.devnet.solana.com";
@@ -52,11 +53,15 @@ export default async function handler(req, res) {
     process.env.ARKHE_SKIP_LIVE === "1";
 
   const devnetRpc = await probeDevnetRpc(skipLive);
+  const capabilities = buildCapabilityRegistry({
+    devnetReachable: devnetRpc.reachable,
+  });
 
   sendJson(res, 200, {
     schema: "arkhe.status.v2",
-    status: "ok",
+    status: devnetRpc.reachable ? "ok" : "degraded",
     checkedAt: new Date().toISOString(),
+    capabilities,
     platform: {
       service: "arkhe.computer",
       version: "2.0.0",
