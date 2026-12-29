@@ -11,6 +11,8 @@ from __future__ import annotations
 from typing import Any, Protocol, runtime_checkable
 
 from .crypto_and_locks_v0616 import (
+    HEX64_RE,
+    HEX128_RE,
     AdjudicationError,
     AuthorityTrustStore,
     FaultInjectedError,
@@ -20,9 +22,12 @@ from .crypto_and_locks_v0616 import (
     PrincipalSigner,
     canonical_bytes,
     canonical_json,
+    is_hex64,
     sha256_bytes,
     sha256_file,
     sha256_json,
+    strict_json_load_v0616,
+    strict_json_loads_v0616,
 )
 from .domain_semantics_v0616 import (
     ProjectionV0616,
@@ -134,6 +139,8 @@ __all__ = [
     "CANONICAL_SOURCE_SHA256",
     "CONTRACT_VERSION",
     "FaultInjectedError",
+    "HEX64_RE",
+    "HEX128_RE",
     "IntegrityError",
     "KernelFileLock",
     "LedgerV0616",
@@ -148,6 +155,7 @@ __all__ = [
     "canonical_bytes",
     "canonical_json",
     "compute_m4_pass",
+    "is_hex64",
     "quarantine_and_recover_segment",
     "register_new_ledger",
     "replay_v0616",
@@ -156,4 +164,6 @@ __all__ = [
     "sha256_file",
     "sha256_json",
     "sign_and_finalize_event",
+    "strict_json_load_v0616",
+    "strict_json_loads_v0616",
 ]
