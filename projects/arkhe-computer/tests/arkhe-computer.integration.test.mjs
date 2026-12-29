@@ -163,19 +163,16 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
-  assert.ok(
-    !csp.includes("require-trusted-types-for"),
-    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
-  );
-
-  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
-  assert.ok(
-    cspReportOnly.includes("require-trusted-types-for 'script'"),
-    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+  assert.equal(
+    headerMap["Content-Security-Policy-Report-Only"],
+    undefined,
+    "Content-Security-Policy-Report-Only deve ser removido após promoção de Trusted Types para Enforce",
   );
 
   assert.equal(headerMap["X-Content-Type-Options"], "nosniff");
