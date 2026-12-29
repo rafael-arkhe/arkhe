@@ -344,7 +344,7 @@ export function DevnetVerifyForm() {
           {statusNote}
         </p>
 
-        <pre className="code-panel">
+        <pre className="code-panel" tabIndex={0}>
           <code>{responseText}</code>
         </pre>
       </div>

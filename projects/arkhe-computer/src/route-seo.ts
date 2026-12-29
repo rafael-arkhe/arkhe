@@ -6,7 +6,7 @@ export interface RouteSeoEntry {
   readonly title: string;
   readonly description: string;
   readonly canonical: string | null;
-  readonly robots?: "index, follow" | "noindex, nofollow";
+  readonly robots: "index, follow" | "noindex, nofollow";
   readonly changefreq: "daily" | "weekly" | "monthly";
   readonly priority: string;
 }
@@ -19,6 +19,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Portal oficial arkhe.computer: arquitetura verificável dos 5 repositórios do ecossistema Arkhe (USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS e RBB).",
     canonical: `${SITE_ORIGIN}/`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "1.0",
   },
@@ -29,6 +30,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Visão estrutural das 5 camadas arquiteturais do ecossistema Arkhe, de provas formais Lean 4 até interoperabilidade institucional na RBB.",
     canonical: `${SITE_ORIGIN}/platform`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
   },
@@ -39,6 +41,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Integração entre o núcleo constitucional rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
     canonical: `${SITE_ORIGIN}/system`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -49,6 +52,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Consenso, AGIEVM, criptografia pós-quântica (PQC), Checklist AGI Verificável 48/48 (100%) e transparência operacional em Rattle M1-A.",
     canonical: `${SITE_ORIGIN}/chain`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
   },
@@ -59,6 +63,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25 e fronteira fail-closed somente leitura.",
     canonical: `${SITE_ORIGIN}/usf`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
   },
@@ -69,6 +74,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Inspeção determinística de artefatos via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
     canonical: `${SITE_ORIGIN}/verify`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -79,6 +85,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Contratos públicos de API serverless v2 do portal arkhe.computer com política fail-closed, limites de confiança e cabeçalhos de segurança estritos.",
     canonical: `${SITE_ORIGIN}/developers`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -89,6 +96,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Documentação técnica dos limites de confiança, contratos de API v2 e garantias fail-closed do ecossistema verificável Arkhe Computer.",
     canonical: `${SITE_ORIGIN}/docs`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.8",
   },
@@ -99,6 +107,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Saúde operacional da plataforma arkhe.computer, estado dos 5 repositórios conectados e situação atual dos gates de release.",
     canonical: `${SITE_ORIGIN}/status`,
+    robots: "index, follow",
     changefreq: "daily",
     priority: "0.8",
   },
@@ -110,7 +119,8 @@ export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   title: "Página não encontrada | Arkhe Computer",
   description:
     "A rota solicitada não faz parte do portal verificável arkhe.computer. Retorne à página inicial para explorar os repositórios e APIs.",
-  canonical: `${SITE_ORIGIN}/`,
+  canonical: null,
+  robots: "noindex, nofollow",
   changefreq: "monthly",
   priority: "0.1",
 };
@@ -155,7 +165,8 @@ function replaceRequiredTag(
 export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): string {
   const safeTitle = escapeHtml(seo.title);
   const safeDescription = escapeHtml(seo.description);
-  const safeCanonical = escapeHtml(seo.canonical);
+  const safeRobots = escapeHtml(seo.robots);
+  const safeCanonical = seo.canonical ? escapeHtml(seo.canonical) : null;
 
   let output = templateHtml;
 
@@ -171,12 +182,32 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta name="description" content="${safeDescription}" />`,
     'meta[name="description"]',
   );
-  output = replaceRequiredTag(
-    output,
-    /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i,
-    `<link rel="canonical" href="${safeCanonical}" />`,
-    'link[rel="canonical"]',
-  );
+
+  const robotsTag = `<meta name="robots" content="${safeRobots}" />`;
+  const robotsPattern = /<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i;
+  if (robotsPattern.test(output)) {
+    output = output.replace(robotsPattern, () => robotsTag);
+  } else {
+    output = replaceRequiredTag(
+      output,
+      /(<meta\b[^>]*\bname=["']description["'][^>]*\/?>)/i,
+      `<meta name="description" content="${safeDescription}" />\n    ${robotsTag}`,
+      'meta[name="description"]',
+    );
+  }
+
+  const canonicalPattern = /[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*\/?>\r?\n?/i;
+  if (safeCanonical !== null) {
+    output = replaceRequiredTag(
+      output,
+      /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i,
+      `<link rel="canonical" href="${safeCanonical}" />`,
+      'link[rel="canonical"]',
+    );
+  } else {
+    output = output.replace(canonicalPattern, "");
+  }
+
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\/?>/i,
@@ -189,12 +220,19 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
   );
-  output = replaceRequiredTag(
-    output,
-    /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i,
-    `<meta property="og:url" content="${safeCanonical}" />`,
-    'meta[property="og:url"]',
-  );
+
+  const ogUrlPattern = /[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>\r?\n?/i;
+  if (safeCanonical !== null) {
+    output = replaceRequiredTag(
+      output,
+      /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i,
+      `<meta property="og:url" content="${safeCanonical}" />`,
+      'meta[property="og:url"]',
+    );
+  } else {
+    output = output.replace(ogUrlPattern, "");
+  }
+
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bname=["']twitter:title["'][^>]*\/?>/i,
@@ -217,15 +255,19 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     );
   }
   const parsedJsonLd = JSON.parse(jsonLdMatch[2]) as Record<string, unknown>;
-  const updatedJsonLd = {
+  const updatedJsonLd: Record<string, unknown> = {
     ...parsedJsonLd,
     "@context": "https://schema.org",
     "@type": seo.path === "/" ? "WebSite" : "WebPage",
     name: seo.path === "/" ? "Arkhe Computer" : seo.title,
-    url: seo.canonical,
     inLanguage: "pt-BR",
     description: seo.description,
   };
+  if (seo.canonical !== null) {
+    updatedJsonLd.url = seo.canonical;
+  } else {
+    delete updatedJsonLd.url;
+  }
   const serializedJsonLd = JSON.stringify(updatedJsonLd, null, 2).replace(/</g, "\\u003c");
   output = output.replace(
     jsonLdPattern,
@@ -243,23 +285,59 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
 
   document.title = seo.title;
 
-  const setMetaContent = (selector: string, content: string) => {
-    const element = document.querySelector<HTMLMetaElement>(selector);
+  const upsertMetaContent = (
+    selector: string,
+    attrName: "name" | "property",
+    attrValue: string,
+    content: string,
+  ) => {
+    let element = document.querySelector<HTMLMetaElement>(selector);
+    if (!element && document.head) {
+      element = document.createElement("meta");
+      element.setAttribute(attrName, attrValue);
+      document.head.appendChild(element);
+    }
     if (element) {
       element.setAttribute("content", content);
     }
   };
 
-  setMetaContent('meta[name="description"]', seo.description);
-  setMetaContent('meta[property="og:title"]', seo.title);
-  setMetaContent('meta[property="og:description"]', seo.description);
-  setMetaContent('meta[property="og:url"]', seo.canonical);
-  setMetaContent('meta[name="twitter:title"]', seo.title);
-  setMetaContent('meta[name="twitter:description"]', seo.description);
+  upsertMetaContent('meta[name="description"]', "name", "description", seo.description);
+  upsertMetaContent('meta[name="robots"]', "name", "robots", seo.robots);
+  upsertMetaContent('meta[property="og:title"]', "property", "og:title", seo.title);
+  upsertMetaContent(
+    'meta[property="og:description"]',
+    "property",
+    "og:description",
+    seo.description,
+  );
+  upsertMetaContent('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
+  upsertMetaContent(
+    'meta[name="twitter:description"]',
+    "name",
+    "twitter:description",
+    seo.description,
+  );
+
+  const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+  if (seo.canonical !== null) {
+    upsertMetaContent('meta[property="og:url"]', "property", "og:url", seo.canonical);
+  } else if (ogUrlMeta) {
+    ogUrlMeta.remove();
+  }
 
   const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (canonicalLink) {
-    canonicalLink.setAttribute("href", seo.canonical);
+  if (seo.canonical !== null) {
+    if (canonicalLink) {
+      canonicalLink.setAttribute("href", seo.canonical);
+    } else if (document.head) {
+      const link = document.createElement("link");
+      link.setAttribute("rel", "canonical");
+      link.setAttribute("href", seo.canonical);
+      document.head.appendChild(link);
+    }
+  } else if (canonicalLink) {
+    canonicalLink.remove();
   }
 
   return seo;
