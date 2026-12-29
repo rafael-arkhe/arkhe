@@ -38,7 +38,7 @@ export const SITE_ORIGIN = "https://arkhe.computer";
 
 export const ROUTE_SEO_METADATA: Record<PublicRoutePath, RouteSeoMetadata> = {
   "/": {
-    title: "Arkhe Computer — Portal Verificável do Ecossistema Arkhe",
+    title: "Arkhe Computer: Portal Verificável do Ecossistema Arkhe",
     description:
       "Portal oficial arkhe.computer: arquitetura verificável dos 5 repositórios do ecossistema Arkhe (USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS e RBB).",
     canonical: `${SITE_ORIGIN}/`,
@@ -59,14 +59,14 @@ export const ROUTE_SEO_METADATA: Record<PublicRoutePath, RouteSeoMetadata> = {
     robots: "index, follow",
   },
   "/chain": {
-    title: "Arkhe Chain — AGIEVM, PQC e Gates | Arkhe Computer",
+    title: "Arkhe Chain: AGIEVM, PQC e Gates | Arkhe Computer",
     description:
       "Consenso, Checklist AGI Verificável 48/48 (100%), roteador PQC SignatureVerifierRouter, Firecracker/Landlock P0 e gates de release da Arkhe Chain.",
     canonical: `${SITE_ORIGIN}/chain`,
     robots: "index, follow",
   },
   "/usf": {
-    title: "USF P7 — Painel Verificável F0–F12 | Arkhe Computer",
+    title: "USF P7: Painel Verificável F0-F12 | Arkhe Computer",
     description:
       "Universal Systems Foundry: matriz normativa AC-01..AC-16, 25/25 laboratórios reais LAB-01..LAB-25 e telemetria fail-closed somente leitura.",
     canonical: `${SITE_ORIGIN}/usf`,
