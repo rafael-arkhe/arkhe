@@ -221,12 +221,12 @@
   }
 
   .header-inner {
-    width: min(78rem, 100% - 2rem);
+    width: min(80rem, 100% - 1.5rem);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: 0.25rem;
   }
 
   .brand {
@@ -268,7 +268,7 @@
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
     text-decoration: none;
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     font-weight: 500;
     white-space: nowrap;
     border: 1px solid transparent;
@@ -945,7 +945,7 @@
 
   .theme-select {
     font-family: inherit;
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
   }
 
   .api-state-box {
