@@ -1025,6 +1025,10 @@ export function inspectChainArtifact(body) {
 }
 
 const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
+function isPlaceholderSha256Digest(digest) {
+  return PLACEHOLDER_SHA256_RE.test(digest.slice("sha256:".length));
+}
 const USF_ARTIFACT_VERDICTS = new Set([
   "PASS",
   "FAIL",
@@ -1236,6 +1240,9 @@ export function validateUsfSignedArtifact(artifact) {
   if (typeof artifact.jcs_sha256 !== "string" || !SHA256_DIGEST_RE.test(artifact.jcs_sha256)) {
     return { ok: false, reason: "jcs_sha256 ausente ou malformado no manifesto USF." };
   }
+  if (isPlaceholderSha256Digest(artifact.jcs_sha256)) {
+    return { ok: false, reason: "jcs_sha256 contém digest placeholder trivial no manifesto USF." };
+  }
 
   if (!Array.isArray(artifact.ac_gates) || artifact.ac_gates.length !== USF_CANONICAL_AC_SPECS.length) {
     return { ok: false, reason: "Matriz ac_gates incompleta no manifesto USF." };
@@ -1252,6 +1259,12 @@ export function validateUsfSignedArtifact(artifact) {
       !SHA256_DIGEST_RE.test(entry.evidence_digest)
     ) {
       return { ok: false, reason: "Entrada de portão AC inválida no manifesto USF." };
+    }
+    if (isPlaceholderSha256Digest(entry.evidence_digest)) {
+      return {
+        ok: false,
+        reason: "Entrada de portão AC contém evidence_digest placeholder trivial no manifesto USF.",
+      };
     }
     gateMap.set(entry.ac_id, entry);
   }
@@ -1276,6 +1289,12 @@ export function validateUsfSignedArtifact(artifact) {
       !SHA256_DIGEST_RE.test(entry.probe_digest)
     ) {
       return { ok: false, reason: "Entrada de laboratório inválida no manifesto USF." };
+    }
+    if (isPlaceholderSha256Digest(entry.probe_digest)) {
+      return {
+        ok: false,
+        reason: "Entrada de laboratório contém probe_digest placeholder trivial no manifesto USF.",
+      };
     }
     labMap.set(entry.lab_id, entry);
   }
@@ -1733,7 +1752,6 @@ const GOVERNANCE_DOMAIN_MAP = Object.freeze(
 );
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
-const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
 const RED_ARKHE_PROBE_ID_RE = /^P(?:9|10|11|12)(?:-[A-Za-z0-9._-]+)?$/;
 // Taxonomia canônica pt-BR conforme governance/ptbr-glossary.v1.json::epistemicClarity.canonicalTauLabels
 const CANONICAL_AACA_TAU = Object.freeze([

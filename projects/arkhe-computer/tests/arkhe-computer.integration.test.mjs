@@ -7018,3 +7018,122 @@ test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_
     assert.match(netRegistryEntry.reason, /P2P-AC07/);
   }
 });
+
+test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam digests SHA-256 placeholder triviais em modo fail-closed (DEGRADED, sem CONFIRMADO)", async () => {
+  const { buildUsfView, validateUsfSignedArtifact, USF_AC_MATRIX_TELEMETRY_V1 } =
+    await import("../lib/ecosystem.js");
+
+  const baseArtifact = createSignedUsfArtifactFixture({
+    measuredAtUtc: USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc,
+    maxAgeSeconds: USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds,
+  });
+  const freshNowMs = Date.parse(baseArtifact.measured_at_utc) + 60_000;
+
+  // Controle positivo: manifesto real dentro do TTL é promovido normalmente.
+  const controlValidation = validateUsfSignedArtifact(baseArtifact);
+  assert.equal(controlValidation.ok, true);
+  const controlView = buildUsfView({ nowMs: freshNowMs, artifact: baseArtifact });
+  assert.equal(controlView.ok, true);
+  assert.equal(controlView.data.dataBoundary, "LIVE_VERIFIED");
+  assert.equal(controlView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+
+  const placeholderDigests = [
+    `sha256:${"0".repeat(64)}`,
+    `sha256:${"a".repeat(64)}`,
+    `sha256:${"f".repeat(64)}`,
+  ];
+
+  const recomputeJcs = (artifactWithoutJcs) => {
+    const { jcs_sha256: _ignored, ...base } = artifactWithoutJcs;
+    return {
+      ...base,
+      jcs_sha256: `sha256:${crypto
+        .createHash("sha256")
+        .update(independentRfc8785Jcs(base), "utf8")
+        .digest("hex")}`,
+    };
+  };
+
+  for (const placeholder of placeholderDigests) {
+    // 1. jcs_sha256 placeholder trivial deve falhar diretamente com ok: false
+    const placeholderJcsArtifact = {
+      ...baseArtifact,
+      jcs_sha256: placeholder,
+    };
+    const jcsValidation = validateUsfSignedArtifact(placeholderJcsArtifact);
+    assert.equal(jcsValidation.ok, false, `jcs_sha256 placeholder (${placeholder}) deve ser rejeitado`);
+    assert.match(jcsValidation.reason, /placeholder/i);
+
+    const jcsView = buildUsfView({ nowMs: freshNowMs, artifact: placeholderJcsArtifact });
+    assert.equal(jcsView.ok, true);
+    assert.equal(jcsView.data.dataBoundary, "DEGRADED");
+    assert.equal(jcsView.data.dataMode, "contract_snapshot");
+    assert.equal(jcsView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.notEqual(jcsView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.equal(jcsView.data.summary.passed_ac_gates, 0);
+    assert.equal(jcsView.data.summary.verified_labs, 0);
+
+    // 2. ac_gates[].evidence_digest placeholder com jcs_sha256 válido deve falhar fechado
+    const placeholderGateArtifact = recomputeJcs({
+      ...baseArtifact,
+      ac_gates: baseArtifact.ac_gates.map((entry, idx) =>
+        idx === 0 ? { ...entry, evidence_digest: placeholder } : entry,
+      ),
+    });
+    const gateValidation = validateUsfSignedArtifact(placeholderGateArtifact);
+    assert.equal(
+      gateValidation.ok,
+      false,
+      `ac_gates[].evidence_digest placeholder (${placeholder}) deve ser rejeitado`,
+    );
+    assert.match(gateValidation.reason, /placeholder/i);
+
+    const gateView = buildUsfView({ nowMs: freshNowMs, artifact: placeholderGateArtifact });
+    assert.equal(gateView.ok, true);
+    assert.equal(gateView.data.dataBoundary, "DEGRADED");
+    assert.equal(gateView.data.dataMode, "contract_snapshot");
+    assert.equal(gateView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.notEqual(gateView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.equal(gateView.data.summary.passed_ac_gates, 0);
+    assert.equal(gateView.data.summary.verified_labs, 0);
+    assert.ok(
+      gateView.data.telemetry.ac_gates.every(
+        (g) => g.evidence_digest === null && g.evidence_status === "UNAVAILABLE" && g.verdict === "UNKNOWN",
+      ),
+    );
+
+    // 3. labs[].probe_digest placeholder com jcs_sha256 válido deve falhar fechado
+    const placeholderLabArtifact = recomputeJcs({
+      ...baseArtifact,
+      labs: baseArtifact.labs.map((entry, idx) =>
+        idx === 0 ? { ...entry, probe_digest: placeholder } : entry,
+      ),
+    });
+    const labValidation = validateUsfSignedArtifact(placeholderLabArtifact);
+    assert.equal(
+      labValidation.ok,
+      false,
+      `labs[].probe_digest placeholder (${placeholder}) deve ser rejeitado`,
+    );
+    assert.match(labValidation.reason, /placeholder/i);
+
+    const labView = buildUsfView({ nowMs: freshNowMs, artifact: placeholderLabArtifact });
+    assert.equal(labView.ok, true);
+    assert.equal(labView.data.dataBoundary, "DEGRADED");
+    assert.equal(labView.data.dataMode, "contract_snapshot");
+    assert.equal(labView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.notEqual(labView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.equal(labView.data.summary.passed_ac_gates, 0);
+    assert.equal(labView.data.summary.verified_labs, 0);
+    assert.ok(
+      labView.data.telemetry.labs.every(
+        (l) =>
+          l.probe_digest === null &&
+          l.evidence_status === "UNAVAILABLE" &&
+          l.epistemic_claim === "STALE_UNVERIFIED" &&
+          l.verdict === "UNKNOWN",
+      ),
+    );
+  }
+});
+
