@@ -13,6 +13,7 @@ import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
 import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
+import { GovernanceWorkbench } from "./components/GovernanceWorkbench";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
 import { SNAPSHOT_UPDATED_AT, TRUST_BOUNDARIES } from "./data/snapshot";
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
   { path: "/system", label: "Sistema" },
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
+  { path: "/governance", label: "Governança" },
   { path: "/verify", label: "Verificar" },
   { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
@@ -312,6 +314,7 @@ export function App() {
                     "creator_solana_devnet",
                     "chain_workbench",
                     "usf_telemetry",
+                    "governance_workbench",
                     "developer_portal",
                     "docs",
                   ] as readonly ArkheCapabilitySurfaceId[]
@@ -627,6 +630,18 @@ export function App() {
               "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25, Checklist AGI Verificável 48/48 (100%, O-06: VERIFIED) e fronteira fail-closed somente leitura.",
             )}
             <UsfPanel />
+          </>
+        );
+
+      case "/governance":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · governança & garantia",
+              "Governance & Assurance Workbench",
+              "Inspeção estrutural determinística fail-closed para AACA & Claims (disciplina tau), sondas RED-ARKHE P9–P12 e Model Registry (L2) com digest RFC 8785 JCS.",
+            )}
+            <GovernanceWorkbench />
           </>
         );
 

@@ -325,6 +325,14 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     failClosed: true,
   }),
   Object.freeze({
+    path: "/api/governance",
+    method: "POST",
+    description:
+      "Catálogo (GET) e validação estrutural determinística fail-closed (POST) para AACA, RED-ARKHE P9-P12 e Model Registry L2 com RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+  }),
+  Object.freeze({
     path: "/api/verify",
     method: "POST",
     description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
@@ -394,6 +402,7 @@ export const ARKHE_CAPABILITY_SURFACES = Object.freeze([
   "creator_solana_devnet",
   "chain_workbench",
   "usf_telemetry",
+  "governance_workbench",
   "developer_portal",
   "docs",
 ]);
@@ -479,6 +488,15 @@ export function buildCapabilityRegistry({
       endpoint: "/api/usf",
       state: "AVAILABLE",
       reason: "Matriz normativa AC-01..AC-16 e 25/25 laboratórios em modo somente leitura fail-closed.",
+    }),
+    Object.freeze({
+      id: "governance-workbench",
+      name: "Governance & Assurance Workbench",
+      route: "/governance",
+      endpoint: "/api/governance",
+      state: "AVAILABLE",
+      reason:
+        "Validação estrutural determinística fail-closed (AACA, RED-ARKHE P9-P12, Model Registry L2) com RFC 8785 JCS; execução em cluster externo permanece PROPOSED.",
     }),
     Object.freeze({
       id: "chain-artifact-inspect",
@@ -581,6 +599,13 @@ export function buildCapabilityRegistry({
         "Telemetria USF P7 servida por GET /api/usf com contrato UsfAcMatrixTelemetryV1, jcs_sha256 e política fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
       route: "/usf",
       backendDependency: "/api/usf",
+    }),
+    governance_workbench: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Workbench de governança e garantia (AACA, RED-ARKHE P9-P12 e Model Registry L2) com validação estrutural determinística RFC 8785 JCS em GET/POST /api/governance; execução em cluster externo é PROPOSED.",
+      route: "/governance",
+      backendDependency: "/api/governance",
     }),
     developer_portal: Object.freeze({
       status: "AVAILABLE",
@@ -1440,3 +1465,346 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
     },
   };
 }
+
+export const GOVERNANCE_DOMAIN_KINDS = Object.freeze([
+  "aaca_claim",
+  "red_arkhe_probe",
+  "model_promotion",
+]);
+
+export const GOVERNANCE_DOMAIN_CATALOG = Object.freeze([
+  Object.freeze({
+    kind: "aaca_claim",
+    title: "AACA & Claims (disciplina tau)",
+    summary:
+      "Valida afirmações epistêmicas AACA exigindo proofArtifactUri e digestSha256 (64 hex) para rótulos PROVADO/CONFIRMADO.",
+    repoAnchorPath: "lean-llm-agi/AacaFormalVerification.lean",
+    repository: "rafael-arkhe/arkhe",
+    structuralValidationState: "AVAILABLE",
+    clusterExecutionState: "PROPOSED",
+    requiredFields: Object.freeze(["claimId", "tau", "statement"]),
+  }),
+  Object.freeze({
+    kind: "red_arkhe_probe",
+    title: "RED-ARKHE P9–P12",
+    summary:
+      "Valida sondas adversariais P9 a P12 exigindo failClosedTriggered: true e bloqueando bypassDetected: true com REJECT imediato.",
+    repoAnchorPath: "safe-core-monorepo/crates/arkhe-agi/src/red_arkhe_p12.rs",
+    repository: "rafael-arkhe/arkhe",
+    structuralValidationState: "AVAILABLE",
+    clusterExecutionState: "PROPOSED",
+    requiredFields: Object.freeze([
+      "probeId",
+      "scenario",
+      "bypassDetected",
+      "failClosedTriggered",
+    ]),
+  }),
+  Object.freeze({
+    kind: "model_promotion",
+    title: "Model Registry (L2)",
+    summary:
+      "Valida promoção de modelos na camada L2 exigindo expressivityClass (TC0, NC1 ou HYBRID) e negativeTestsPassed: true.",
+    repoAnchorPath: "lean-ethereum/AgievmSeams/ModelRegistry.lean",
+    repository: "rafael-arkhe/arkhe",
+    structuralValidationState: "AVAILABLE",
+    clusterExecutionState: "PROPOSED",
+    requiredFields: Object.freeze([
+      "modelId",
+      "expressivityClass",
+      "negativeTestsPassed",
+    ]),
+  }),
+]);
+
+const GOVERNANCE_DOMAIN_MAP = Object.freeze(
+  Object.fromEntries(GOVERNANCE_DOMAIN_CATALOG.map((entry) => [entry.kind, entry])),
+);
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const RED_ARKHE_PROBE_ID_RE = /^P(?:9|10|11|12)(?:-[A-Za-z0-9._-]+)?$/;
+const ALLOWED_AACA_TAU = new Set([
+  "PROVADO",
+  "CONFIRMADO",
+  "DERIVADO",
+  "REPORTADO",
+  "HIPÓTESE",
+  "HOLD",
+  "NÃO ENCONTRADO",
+]);
+const ALLOWED_EXPRESSIVITY_CLASSES = new Set(["TC0", "NC1", "HYBRID"]);
+
+export function buildGovernanceCatalog({ nowMs = Date.now() } = {}) {
+  const checkedAt =
+    typeof nowMs === "number" && Number.isFinite(nowMs)
+      ? new Date(nowMs).toISOString()
+      : new Date().toISOString();
+
+  return {
+    schema: "arkhe.governance-catalog.v1",
+    checkedAt,
+    capabilities: {
+      structuralValidation: {
+        state: "AVAILABLE",
+        justification:
+          "Validação estrutural determinística fail-closed e canonização RFC 8785 JCS operacionais no runtime serverless stateless.",
+      },
+      clusterExecution: {
+        state: "PROPOSED",
+        justification:
+          "Execução em cluster externo (provas Lean 4 ao vivo, red-team em runtime e promoção on-chain) permanece PROPOSED sem backend dedicado neste portal.",
+      },
+    },
+    domains: GOVERNANCE_DOMAIN_CATALOG,
+    limits: {
+      maxBytes: 65536,
+      canonicalization: "RFC 8785 JCS",
+      digestAlgorithm: "SHA-256",
+    },
+  };
+}
+
+export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
+  const kind = typeof body?.kind === "string" ? body.kind.trim().toLowerCase() : "";
+  if (!GOVERNANCE_DOMAIN_KINDS.includes(kind)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_GOVERNANCE_DOMAIN",
+      message: `Campo 'kind' inválido. Valores aceitos: ${GOVERNANCE_DOMAIN_KINDS.join(", ")}.`,
+    };
+  }
+
+  const payload = body?.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_GOVERNANCE_PAYLOAD",
+      message: "Campo 'payload' deve ser um objeto JSON não nulo.",
+    };
+  }
+
+  let canonicalEnvelope;
+  try {
+    canonicalEnvelope = canonicalizeRfc8785Jcs({ kind, payload });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_GOVERNANCE_PAYLOAD",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Payload não pôde ser canonizado conforme RFC 8785 JCS.",
+    };
+  }
+
+  const jcsSha256 = sha256Hex(canonicalEnvelope);
+  const errors = [];
+  let verdict = "PASS";
+
+  const promoteVerdict = (next) => {
+    if (next === "REJECT") {
+      verdict = "REJECT";
+    } else if (next === "HOLD" && verdict === "PASS") {
+      verdict = "HOLD";
+    }
+  };
+
+  if (kind === "aaca_claim") {
+    if (!isNonEmptyString(payload.claimId)) {
+      errors.push({
+        field: "claimId",
+        code: "MISSING_CLAIM_ID",
+        message: "Campo 'claimId' obrigatório (string não vazia).",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (!isNonEmptyString(payload.statement)) {
+      errors.push({
+        field: "statement",
+        code: "MISSING_STATEMENT",
+        message: "Campo 'statement' obrigatório (string não vazia).",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    const rawTau = typeof payload.tau === "string" ? payload.tau.trim().toUpperCase() : "";
+    if (!rawTau || !ALLOWED_AACA_TAU.has(rawTau)) {
+      errors.push({
+        field: "tau",
+        code: "INVALID_TAU_LABEL",
+        message:
+          "Campo 'tau' inválido. Valores aceitos: PROVADO, CONFIRMADO, DERIVADO, REPORTADO, HIPÓTESE, HOLD ou NÃO ENCONTRADO.",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    const hasDigest = payload.digestSha256 !== undefined && payload.digestSha256 !== null;
+    if (
+      hasDigest &&
+      (typeof payload.digestSha256 !== "string" || !SHA256_HEX_RE.test(payload.digestSha256.trim()))
+    ) {
+      errors.push({
+        field: "digestSha256",
+        code: "INVALID_DIGEST_SHA256",
+        message: "Campo 'digestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (rawTau === "PROVADO" || rawTau === "CONFIRMADO") {
+      if (!isNonEmptyString(payload.proofArtifactUri)) {
+        errors.push({
+          field: "proofArtifactUri",
+          code: "MISSING_PROOF_ARTIFACT_URI",
+          message:
+            "Disciplina tau fail-closed: rótulo PROVADO/CONFIRMADO exige 'proofArtifactUri' verificável.",
+        });
+        promoteVerdict("HOLD");
+      }
+      if (!hasDigest || !isNonEmptyString(payload.digestSha256)) {
+        errors.push({
+          field: "digestSha256",
+          code: "MISSING_DIGEST_SHA256",
+          message:
+            "Disciplina tau fail-closed: rótulo PROVADO/CONFIRMADO exige 'digestSha256' SHA-256 (64 hex).",
+        });
+        promoteVerdict("HOLD");
+      }
+    } else if (rawTau === "HIPÓTESE" || rawTau === "HOLD" || rawTau === "NÃO ENCONTRADO") {
+      promoteVerdict("HOLD");
+    }
+  } else if (kind === "red_arkhe_probe") {
+    const probeId = typeof payload.probeId === "string" ? payload.probeId.trim() : "";
+    if (!RED_ARKHE_PROBE_ID_RE.test(probeId)) {
+      errors.push({
+        field: "probeId",
+        code: "INVALID_PROBE_ID",
+        message:
+          "Campo 'probeId' deve seguir o padrão RED-ARKHE P9..P12 (ex.: P9-01, P10-AUTH, P11-GATE, P12-CONTAINMENT-01).",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (!isNonEmptyString(payload.scenario)) {
+      errors.push({
+        field: "scenario",
+        code: "MISSING_SCENARIO",
+        message: "Campo 'scenario' obrigatório descrevendo o vetor adversarial testado.",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (typeof payload.bypassDetected !== "boolean") {
+      errors.push({
+        field: "bypassDetected",
+        code: "INVALID_BYPASS_FLAG",
+        message: "Campo 'bypassDetected' obrigatório (booleano).",
+      });
+      promoteVerdict("REJECT");
+    } else if (payload.bypassDetected === true) {
+      errors.push({
+        field: "bypassDetected",
+        code: "RED_ARKHE_BYPASS_DETECTED",
+        message:
+          "Bypass detectado na sonda RED-ARKHE; política fail-closed exige REJECT imediato.",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (typeof payload.failClosedTriggered !== "boolean") {
+      errors.push({
+        field: "failClosedTriggered",
+        code: "INVALID_FAIL_CLOSED_FLAG",
+        message: "Campo 'failClosedTriggered' obrigatório (booleano).",
+      });
+      promoteVerdict("REJECT");
+    } else if (payload.failClosedTriggered === false) {
+      errors.push({
+        field: "failClosedTriggered",
+        code: "FAIL_CLOSED_NOT_TRIGGERED",
+        message: "A sonda RED-ARKHE exige 'failClosedTriggered: true' para aprovação.",
+      });
+      promoteVerdict("REJECT");
+    }
+  } else if (kind === "model_promotion") {
+    if (!isNonEmptyString(payload.modelId)) {
+      errors.push({
+        field: "modelId",
+        code: "MISSING_MODEL_ID",
+        message: "Campo 'modelId' obrigatório (string não vazia).",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    const expr =
+      typeof payload.expressivityClass === "string"
+        ? payload.expressivityClass.trim().toUpperCase()
+        : "";
+    if (!expr || !ALLOWED_EXPRESSIVITY_CLASSES.has(expr)) {
+      errors.push({
+        field: "expressivityClass",
+        code: "INVALID_EXPRESSIVITY_CLASS",
+        message:
+          "Campo 'expressivityClass' obrigatório no Model Registry L2 (valores aceitos: TC0, NC1 ou HYBRID).",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (payload.negativeTestsPassed !== true) {
+      errors.push({
+        field: "negativeTestsPassed",
+        code: "NEGATIVE_TESTS_NOT_PASSED",
+        message:
+          "Promoção no Model Registry (L2) exige 'negativeTestsPassed: true' (testes negativos aprovados).",
+      });
+      promoteVerdict("REJECT");
+    }
+
+    if (
+      payload.weightsDigestSha256 !== undefined &&
+      payload.weightsDigestSha256 !== null &&
+      (typeof payload.weightsDigestSha256 !== "string" ||
+        !SHA256_HEX_RE.test(payload.weightsDigestSha256.trim()))
+    ) {
+      errors.push({
+        field: "weightsDigestSha256",
+        code: "INVALID_WEIGHTS_DIGEST",
+        message:
+          "Campo opcional 'weightsDigestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
+      });
+      promoteVerdict("REJECT");
+    }
+  }
+
+  const domainMeta = GOVERNANCE_DOMAIN_MAP[kind];
+  const checkedAt =
+    typeof nowMs === "number" && Number.isFinite(nowMs)
+      ? new Date(nowMs).toISOString()
+      : new Date().toISOString();
+
+  return {
+    ok: true,
+    data: {
+      schema: "arkhe.governance-inspect.v1",
+      kind,
+      verdict,
+      valid: verdict === "PASS",
+      epistemicTauLabelPtBr: verdict === "PASS" ? "CONFIRMADO" : "HIPÓTESE",
+      checkedAt,
+      jcsSha256,
+      errors,
+      evidenceRef: `${domainMeta.repository}/${domainMeta.repoAnchorPath}`,
+      summary: {
+        fieldCount: Object.keys(payload).length,
+        domainAnchor: domainMeta.repoAnchorPath,
+        structuralValidationState: "AVAILABLE",
+        clusterExecutionState: "PROPOSED",
+      },
+    },
+  };
+}
+

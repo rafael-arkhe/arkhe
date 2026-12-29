@@ -3,6 +3,7 @@ import type {
   ArkheApiErrorPayload,
   ArkheChainInspectFallbackResponse,
   ArkheChainInspectKind,
+  GovernanceDomainKind,
 } from "../../lib/contracts";
 import {
   ARCHITECTURE_LAYERS,
@@ -25,6 +26,7 @@ const EXPLORABLE_PATHS = [
   "/api/architecture",
   "/api/chain",
   "/api/usf",
+  "/api/governance",
   "/api/spec",
   "/api/status",
   "/api/chain-inspect",
@@ -68,8 +70,15 @@ type ReadOnlyRpcMethod = (typeof READ_ONLY_RPC_METHODS)[number];
 
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
+const GOVERNANCE_KINDS: GovernanceDomainKind[] = [
+  "aaca_claim",
+  "red_arkhe_probe",
+  "model_promotion",
+];
+
 interface FallbackContext {
   inspectKind: ArkheChainInspectKind;
+  governanceKind: GovernanceDomainKind;
   verifySignature: string;
   rpcMethod: ReadOnlyRpcMethod;
 }
@@ -118,6 +127,18 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
     case "/api/usf":
       return {
         ...USF_P7_SNAPSHOT,
+        checkedAt,
+        source: "static-preview-fallback",
+      };
+    case "/api/governance":
+      return {
+        schema: "arkhe.governance-inspect.v1",
+        kind: ctx.governanceKind,
+        verdict: "HOLD",
+        valid: false,
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         checkedAt,
         source: "static-preview-fallback",
       };
@@ -174,6 +195,12 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
             justification: "Endpoint /api/usf indisponível offline; degradado para HOLD.",
             route: "/usf",
             backendDependency: "/api/usf",
+          },
+          governance_workbench: {
+            status: "DEGRADED",
+            justification: "Endpoint /api/governance indisponível offline; degradado para HOLD.",
+            route: "/governance",
+            backendDependency: "/api/governance",
           },
           developer_portal: {
             status: "DEGRADED",
@@ -258,6 +285,20 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
   const [inspectPayload, setInspectPayload] = useState<string>(
     JSON.stringify({ id: "anchor-2026-12-28", epoch: 48, network: "devnet" }, null, 2),
   );
+  const [governanceKind, setGovernanceKind] = useState<GovernanceDomainKind>("aaca_claim");
+  const [governancePayload, setGovernancePayload] = useState<string>(
+    JSON.stringify(
+      {
+        claimId: "AACA-CLAIM-01",
+        tau: "PROVADO",
+        statement: "Teorema de disciplina tau sem axiomas fenomenais.",
+        proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+        digestSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      },
+      null,
+      2,
+    ),
+  );
   const [verifySignature, setVerifySignature] = useState<string>(
     "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
   );
@@ -272,6 +313,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
     JSON.stringify(
       buildLocalFallback(defaultPath, {
         inspectKind: "anchor",
+        governanceKind: "aaca_claim",
         verifySignature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
         rpcMethod: "getHealth",
       }),
@@ -297,6 +339,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       JSON.stringify(
         buildLocalFallback(initialPath, {
           inspectKind,
+          governanceKind,
           verifySignature,
           rpcMethod,
         }),
@@ -310,6 +353,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
   const selectedEndpoint = PUBLIC_ENDPOINTS.find((ep) => ep.path === selectedPath);
   const currentFallbackCtx: FallbackContext = {
     inspectKind,
+    governanceKind,
     verifySignature,
     rpcMethod,
   };
@@ -362,6 +406,54 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind: inspectKind,
+          payload: parsed,
+        }),
+      };
+    } else if (selectedPath === "/api/governance") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(governancePayload);
+      } catch {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "MALFORMED_JSON",
+            message: "JSON malformado no campo de payload de governança.",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: JSON malformado no campo de payload de governança.",
+        });
+        return;
+      }
+
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "INVALID_GOVERNANCE_PAYLOAD",
+            message: "O payload de governança deve ser um objeto JSON não nulo (ex.: { ... }).",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: o payload de governança deve ser um objeto JSON não nulo.",
+        });
+        return;
+      }
+
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: governanceKind,
           payload: parsed,
         }),
       };
@@ -678,6 +770,38 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 disabled={loading}
                 aria-invalid={feedback.kind === "validation_error"}
                 onChange={(e) => setInspectPayload(e.target.value)}
+              />
+            </div>
+          )}
+
+          {selectedPath === "/api/governance" && (
+            <div>
+              <div className="form-row">
+                <label htmlFor="governance-kind-select">Domínio de governança (kind):</label>
+                <select
+                  id="governance-kind-select"
+                  className="field-select"
+                  value={governanceKind}
+                  disabled={loading}
+                  onChange={(e) => setGovernanceKind(e.target.value as GovernanceDomainKind)}
+                >
+                  {GOVERNANCE_KINDS.map((kind) => (
+                    <option key={kind} value={kind}>
+                      {kind}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label htmlFor="governance-explorer-payload-input" className="field-label">
+                Payload JSON de governança (máximo 64 KB):
+              </label>
+              <textarea
+                id="governance-explorer-payload-input"
+                className="field-textarea"
+                value={governancePayload}
+                disabled={loading}
+                aria-invalid={feedback.kind === "validation_error"}
+                onChange={(e) => setGovernancePayload(e.target.value)}
               />
             </div>
           )}

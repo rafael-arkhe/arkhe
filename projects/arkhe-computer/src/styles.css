@@ -408,6 +408,7 @@
     font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
+    overflow-wrap: anywhere;
   }
 
   .badge {
@@ -500,7 +501,8 @@
     background-color: var(--accent-hover);
   }
 
-  .btn[aria-pressed="true"] {
+  .btn[aria-pressed="true"],
+  .btn[aria-selected="true"] {
     background-color: var(--status-info-bg);
     color: var(--status-info-text);
     border-color: var(--accent);
@@ -802,6 +804,10 @@
     gap: 1rem;
   }
 
+  .verify-workbench-grid > * {
+    min-width: 0;
+  }
+
   .verify-progress-wrap {
     display: flex;
     flex-direction: column;
@@ -815,6 +821,7 @@
   }
 
   .verify-digest-box {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
@@ -822,6 +829,7 @@
     border-radius: var(--radius-sm);
     background-color: var(--bg-elevated);
     border: 1px solid var(--border-subtle);
+    overflow-wrap: anywhere;
   }
 
   .tabular-value {

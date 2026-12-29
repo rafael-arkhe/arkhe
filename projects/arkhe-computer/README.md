@@ -19,6 +19,7 @@ Portal web oficial e APIs serverless de [`https://arkhe.computer/`](https://arkh
 - `GET /api/spec` (`Cache-Control: public, max-age=300, s-maxage=3600`)
 - `GET /api/status` (`arkhe.status.v2`; `?skipLive=true`, fail-closed: retorna `status: "ok" | "degraded"` quando `devnetRpc.reachable === false` e publica o Registro de Capacidades `capabilities` com os 6 estados canônicos)
 - `POST /api/chain-inspect` (`maxBytes: 65536`; `kind`: `genesis`, `anchor`, `bundle`, `status`, `packet`, `lease`)
+- `GET / POST /api/governance` (`maxBytes: 65536`; catálogo `arkhe.governance-catalog.v1` e validação estrutural determinística fail-closed `arkhe.governance-inspect.v1` para `aaca_claim`, `red_arkhe_probe` P9–P12 e `model_promotion` L2 com RFC 8785 JCS)
 - `GET / POST /api/verify` (Solana Devnet fail-closed; aceita query string ou corpo JSON, `maxBytes: 4096`)
 - `POST /api/rpc` (JSON-RPC 2.0 somente leitura restrito à Solana Devnet, máximo 12 KB)
 - `POST /api/csp-report` (coletor fail-closed de telemetria CSP/Trusted Types com redação LGPD, `maxBytes: 16384`, HTTP 204)

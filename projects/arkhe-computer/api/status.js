@@ -71,6 +71,7 @@ export default async function handler(req, res) {
         "architecture-filters",
         "chain-gates-audit",
         "chain-inspect-fail-closed",
+        "governance-assurance-workbench",
         "devnet-receipt-verify",
         "devnet-readonly-rpc",
       ],

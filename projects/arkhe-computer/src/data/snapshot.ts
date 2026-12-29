@@ -329,6 +329,14 @@ export const PUBLIC_ENDPOINTS: ArkheEndpointSpec[] = [
     failClosed: true,
   },
   {
+    path: "/api/governance",
+    method: "POST",
+    description:
+      "Catálogo (GET) e validação estrutural determinística fail-closed (POST) para AACA, RED-ARKHE P9-P12 e Model Registry L2 com RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+  },
+  {
     path: "/api/verify",
     method: "POST",
     description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",

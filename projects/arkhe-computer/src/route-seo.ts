@@ -68,6 +68,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.9",
   },
   {
+    path: "/governance",
+    navLabel: "Governança",
+    title: "Governança e Garantia (Workbench) | Arkhe Computer",
+    description:
+      "Validação determinística fail-closed para AACA, RED-ARKHE P9–P12 e Model Registry L2 com disciplina tau e digest RFC 8785 JCS.",
+    canonical: `${SITE_ORIGIN}/governance`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.9",
+  },
+  {
     path: "/verify",
     navLabel: "Verificar",
     title: "Verificação Fail-Closed Devnet | Arkhe Computer",
