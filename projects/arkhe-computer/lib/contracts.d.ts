@@ -15,6 +15,49 @@ export type ArkheChainInspectKind =
 
 export type ArkheArchitectureView = "summary" | "full";
 
+export type ArkheCapabilityStatus =
+  | "AVAILABLE"
+  | "LOCAL_BUILD"
+  | "PROPOSED"
+  | "UNAVAILABLE"
+  | "DEGRADED"
+  | "UNKNOWN";
+
+export type ArkheCapabilityState = ArkheCapabilityStatus;
+
+export type ArkheCapabilitySurfaceId =
+  | "home"
+  | "verify_blake3"
+  | "verify_solana_devnet"
+  | "creator_solana_devnet"
+  | "chain_workbench"
+  | "usf_telemetry"
+  | "developer_portal"
+  | "docs";
+
+export interface ArkheCapabilityEntry {
+  status: ArkheCapabilityStatus;
+  justification: string;
+  route: string;
+  backendDependency: string;
+}
+
+export interface ArkheCapabilityListEntry {
+  id: string;
+  name: string;
+  route: string;
+  endpoint: string | null;
+  state: ArkheCapabilityState;
+  reason: string;
+}
+
+export type ArkheCapabilityRegistry = Record<ArkheCapabilitySurfaceId, ArkheCapabilityEntry> & {
+  schema?: "arkhe.capabilities.v1";
+  states?: ArkheCapabilityState[];
+  summary?: Record<ArkheCapabilityState, number>;
+  registry?: ArkheCapabilityListEntry[];
+};
+
 export interface ArkheRepository {
   id: string;
   slug: string;
@@ -139,6 +182,7 @@ export interface ArkheOverviewResponse {
     repositories: ArkheRepository[];
     recentMilestones: ArkheMilestone[];
   };
+  capabilities: ArkheCapabilityRegistry;
   endpoints: ArkheEndpointSpec[];
 }
 
@@ -354,30 +398,6 @@ export interface ArkheChainResponse {
     checkedAt: string;
     note?: string;
   };
-}
-
-export type ArkheCapabilityState =
-  | "AVAILABLE"
-  | "LOCAL_BUILD"
-  | "PROPOSED"
-  | "UNAVAILABLE"
-  | "DEGRADED"
-  | "UNKNOWN";
-
-export interface ArkheCapabilityEntry {
-  id: string;
-  name: string;
-  route: string;
-  endpoint: string | null;
-  state: ArkheCapabilityState;
-  reason: string;
-}
-
-export interface ArkheCapabilityRegistry {
-  schema: "arkhe.capabilities.v1";
-  states: ArkheCapabilityState[];
-  summary: Record<ArkheCapabilityState, number>;
-  registry: ArkheCapabilityEntry[];
 }
 
 export interface ArkheStatusResponse {
