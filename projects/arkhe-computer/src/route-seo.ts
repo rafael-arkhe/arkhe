@@ -85,6 +85,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     description:
       "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
     canonical: `${SITE_ORIGIN}/creator`,
+    robots: "index, follow",
     changefreq: "weekly",
     priority: "0.7",
   },
