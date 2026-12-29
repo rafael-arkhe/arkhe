@@ -14,7 +14,7 @@ const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> =
 export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheChainGate[] } = {}) {
   const [gateFilter, setGateFilter] = useState<"all" | ArkheGateStatus>("all");
 
-  const filteredGates =
+  const visibleGates =
     gateFilter === "all"
       ? gates
       : gates.filter((gate) => gate.status === gateFilter);
@@ -86,8 +86,8 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
         ))}
       </div>
 
-      <p role="status" aria-live="polite" className="section-subtitle" style={{ marginBlockEnd: "0.75rem" }}>
-        Exibindo {filteredGates.length} de {gates.length} gates de release.
+      <p role="status" aria-live="polite" className="section-subtitle status-count">
+        Exibindo {visibleGates.length} de {gates.length} gates de release.
       </p>
 
       <div className="table-wrap" style={{ marginBlockEnd: "1.5rem" }}>
@@ -101,7 +101,7 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
             </tr>
           </thead>
           <tbody>
-            {filteredGates.length === 0 ? (
+            {visibleGates.length === 0 ? (
               <tr role="status">
                 <td colSpan={4}>
                   Nenhum gate corresponde ao filtro selecionado.{" "}
@@ -115,7 +115,7 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
                 </td>
               </tr>
             ) : (
-              filteredGates.map((gate) => (
+              visibleGates.map((gate) => (
                 <tr key={gate.id}>
                   <td>
                     <strong>{gate.name}</strong>

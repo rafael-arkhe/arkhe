@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkHtmlApp } from "../../../arkhe-ui/scripts/check-seo-onpage.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(PROJECT_ROOT, "..", "..");
 
 const EXPECTED_REPOSITORIES = [
   {
@@ -147,16 +150,33 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
 
   const csp = headerMap["Content-Security-Policy"] || "";
   assert.ok(!csp.includes("unsafe-eval"), "CSP must not allow unsafe-eval");
+  assert.ok(
+    !csp.includes("img-src 'self' data: https:"),
+    "CSP img-src must not allow arbitrary https: origins",
+  );
   for (const directive of [
     "default-src 'self'",
+    "script-src 'self'",
+    "script-src-attr 'none'",
+    "img-src 'self' data:;",
     "object-src 'none'",
-    "base-uri 'self'",
+    "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    "form-action 'none'",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
+  assert.ok(
+    !csp.includes("require-trusted-types-for"),
+    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
+  );
+
+  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
+  assert.ok(
+    cspReportOnly.includes("require-trusted-types-for 'script'"),
+    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+  );
 
   assert.equal(headerMap["X-Content-Type-Options"], "nosniff");
   assert.equal(headerMap["Referrer-Policy"], "strict-origin-when-cross-origin");
@@ -181,34 +201,140 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
   );
 });
 
-test("index.html and public PWA assets provide complete SEO/PWA metadata in pt-BR", () => {
-  const html = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
-  assert.match(html, /<html\s+lang="pt-BR"/);
-  assert.match(html, /<meta\s+name="viewport"/);
-  assert.match(html, /<meta\s+name="description"/);
-  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"/);
-  assert.match(html, /property="og:title"/);
-  assert.match(html, /property="og:description"/);
-  assert.match(html, /property="og:type"/);
-  assert.match(html, /property="og:url"/);
-  assert.match(html, /property="og:site_name"/);
-  assert.match(html, /name="twitter:card"/);
-  assert.match(html, /name="twitter:title"/);
-  assert.match(html, /name="twitter:description"/);
-  assert.match(html, /<link\s+rel="manifest"\s+href="\/manifest\.webmanifest"/);
-  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"/);
-  assert.match(html, /<meta\s+name="theme-color"/);
-
+test("index.html and public assets satisfy fail-closed SEO on-page and PWA contract in pt-BR", () => {
+  const indexHtmlPath = path.join(PROJECT_ROOT, "index.html");
+  const robotsPath = path.join(PROJECT_ROOT, "public", "robots.txt");
+  const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
   const manifestPath = path.join(PROJECT_ROOT, "public", "manifest.webmanifest");
   const faviconPath = path.join(PROJECT_ROOT, "public", "favicon.svg");
-  assert.ok(fs.existsSync(manifestPath), "public/manifest.webmanifest must exist");
+
+  const seoReport = checkHtmlApp({
+    name: "arkhe-computer",
+    indexHtmlPath,
+    robotsPath,
+    sitemapPath,
+    manifestPath,
+    rootDir: PROJECT_ROOT,
+  });
+
+  assert.equal(
+    seoReport.ok,
+    true,
+    `Falhas de SEO on-page em projects/arkhe-computer: ${seoReport.violations
+      .map((v) => `[${v.code}] ${v.file}: ${v.message}`)
+      .join("; ")}`,
+  );
+
+  const html = fs.readFileSync(indexHtmlPath, "utf8");
+  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"/);
+  assert.match(html, /property="og:url"\s+content="https:\/\/arkhe\.computer\/"/);
+  assert.match(html, /property="og:site_name"/);
+  assert.match(html, /name="twitter:title"/);
+  assert.match(html, /name="twitter:description"/);
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"/);
+  assert.match(html, /<meta\s+name="theme-color"/);
   assert.ok(fs.existsSync(faviconPath), "public/favicon.svg must exist");
+
+  const robots = fs.readFileSync(robotsPath, "utf8");
+  assert.match(robots, /^Sitemap:\s*https:\/\/arkhe\.computer\/sitemap\.xml\s*$/m);
+
+  const sitemap = fs.readFileSync(sitemapPath, "utf8");
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/<\/loc>/);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.lang, "pt-BR");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.display, "standalone");
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0);
+});
+
+test("lighthouserc.json enforces strict CWV and SEO budgets over ./dist", () => {
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  assert.ok(fs.existsSync(lhciPath), "projects/arkhe-computer/lighthouserc.json must exist");
+
+  const config = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  assert.equal(config.ci?.collect?.staticDistDir, "./dist");
+  assert.ok(
+    typeof config.ci?.collect?.settings?.chromeFlags === "string" &&
+      config.ci.collect.settings.chromeFlags.includes("--no-sandbox"),
+    "lighthouserc.json must configure headless Chrome flags with --no-sandbox for CI",
+  );
+
+  const assertions = config.ci?.assert?.assertions;
+  assert.ok(assertions && typeof assertions === "object", "lighthouserc.json must define assertions");
+
+  const lcp = assertions["largest-contentful-paint"];
+  assert.ok(Array.isArray(lcp) && lcp[0] === "error", "LCP assertion must be fail-closed ('error')");
+  assert.ok(
+    typeof lcp[1]?.maxNumericValue === "number" && lcp[1].maxNumericValue <= 2500,
+    "LCP budget must be <= 2500ms",
+  );
+
+  const cls = assertions["cumulative-layout-shift"];
+  assert.ok(Array.isArray(cls) && cls[0] === "error", "CLS assertion must be fail-closed ('error')");
+  assert.ok(
+    typeof cls[1]?.maxNumericValue === "number" && cls[1].maxNumericValue <= 0.1,
+    "CLS budget must be <= 0.1",
+  );
+
+  const fid = assertions["max-potential-fid"];
+  assert.ok(
+    Array.isArray(fid) && fid[0] === "error",
+    "max-potential-fid assertion must be fail-closed ('error')",
+  );
+  assert.ok(
+    typeof fid[1]?.maxNumericValue === "number" && fid[1].maxNumericValue <= 200,
+    "max-potential-fid budget must be <= 200ms",
+  );
+
+  const seo = assertions["categories:seo"];
+  assert.ok(
+    Array.isArray(seo) && seo[0] === "error",
+    "categories:seo assertion must be fail-closed ('error')",
+  );
+  assert.ok(
+    typeof seo[1]?.minScore === "number" && seo[1].minScore >= 0.9,
+    "categories:seo budget must be >= 0.9",
+  );
+});
+
+test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to CI with least privilege and SHA-pinned actions", () => {
+  const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
+  assert.ok(
+    fs.existsSync(workflowPath),
+    ".github/workflows/arkhe-computer-ci.yml must exist",
+  );
+
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(
+    workflow,
+    /['"]?projects\/arkhe-computer\/\*\*['"]?/,
+    "Workflow must filter paths on projects/arkhe-computer/**",
+  );
+  assert.match(
+    workflow,
+    /permissions:\s*\n\s+contents:\s*read/,
+    "Workflow must declare permissions: contents: read",
+  );
+  assert.match(workflow, /^concurrency:/m, "Workflow must declare top-level concurrency");
+  assert.match(workflow, /working-directory:\s*projects\/arkhe-computer/);
+  assert.match(workflow, /\bnpm ci\b/);
+  assert.match(workflow, /\bnpm test\b/);
+  assert.match(workflow, /\bnpm run check:types\b/);
+  assert.match(workflow, /\bnpm run build\b/);
+  assert.match(workflow, /lhci.*autorun/);
+
+  const usesMatches = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
+  assert.ok(usesMatches.length >= 2, "Workflow must use actions/checkout and actions/setup-node");
+  for (const [, target] of usesMatches) {
+    if (!target.startsWith("./")) {
+      assert.match(
+        target,
+        /@[0-9a-f]{40}$/,
+        `External action "${target}" must be pinned to a 40-char commit SHA`,
+      );
+    }
+  }
 });
 
 test("GET /api/overview returns arkhe.overview.v2 with exact 5 connected repos and updated chain gates", async () => {
@@ -445,6 +571,64 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     crossOriginRes,
   );
   assert.equal(crossOriginRes._dump().statusCode, 403);
+  assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // Cross-origin with spoofed x-forwarded-host -> 403 CROSS_ORIGIN_FORBIDDEN
+  const spoofedHostRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      body: { kind: "genesis", payload: { id: "g1" } },
+    }),
+    spoofedHostRes,
+  );
+  assert.equal(spoofedHostRes._dump().statusCode, 403);
+  assert.equal(spoofedHostRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // HTTP downgrade on canonical host -> 403 CROSS_ORIGIN_FORBIDDEN
+  const httpDowngradeRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      headers: { origin: "http://arkhe.computer" },
+      body: { kind: "genesis", payload: { id: "g1" } },
+    }),
+    httpDowngradeRes,
+  );
+  assert.equal(httpDowngradeRes._dump().statusCode, 403);
+  assert.equal(httpDowngradeRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // Duplicate JSON key at top level (F0.1) -> 400 DUPLICATE_JSON_KEY
+  const dupKeyRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: '{"kind":"genesis","kind":"anchor","payload":{"id":"g1"}}',
+    }),
+    dupKeyRes,
+  );
+  assert.equal(dupKeyRes._dump().statusCode, 400);
+  assert.equal(dupKeyRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // Duplicate JSON key in nested payload (F0.1) -> 400 DUPLICATE_JSON_KEY
+  const nestedDupKeyRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: '{"kind":"genesis","payload":{"id":"g1","id":"g2"}}',
+    }),
+    nestedDupKeyRes,
+  );
+  assert.equal(nestedDupKeyRes._dump().statusCode, 400);
+  assert.equal(nestedDupKeyRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
 
 test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet, disallowed methods, and oversized payloads", async () => {
@@ -478,13 +662,46 @@ test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet,
     verifyCrossRes,
   );
   assert.equal(verifyCrossRes._dump().statusCode, 403);
+  assert.equal(verifyCrossRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
 
-  // verify: offline fallback succeeds with fail-closed verified: false
+  // verify: reject cross-origin even with spoofed x-forwarded-host
+  const verifySpoofedHostRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/verify?signature=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp&skipLive=true",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      query: { signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", skipLive: "true" },
+    }),
+    verifySpoofedHostRes,
+  );
+  assert.equal(verifySpoofedHostRes._dump().statusCode, 403);
+  assert.equal(verifySpoofedHostRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // verify: reject HTTP downgrade on canonical host
+  const verifyHttpDowngradeRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/verify?signature=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp&skipLive=true",
+      headers: { origin: "http://arkhe.computer" },
+      query: { signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", skipLive: "true" },
+    }),
+    verifyHttpDowngradeRes,
+  );
+  assert.equal(verifyHttpDowngradeRes._dump().statusCode, 403);
+  assert.equal(verifyHttpDowngradeRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // verify: offline fallback succeeds with fail-closed verified: false on HTTPS canonical origin
   const verifyOfflineRes = createMockRes();
   await verifyHandler(
     createMockReq({
       method: "GET",
       url: "/api/verify?signature=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp&network=devnet&skipLive=true",
+      headers: { origin: "https://arkhe.computer" },
       query: {
         signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
         network: "devnet",
@@ -550,6 +767,65 @@ test("GET /api/verify and POST /api/rpc fail closed on cross-origin, non-devnet,
     crossRpcRes,
   );
   assert.equal(crossRpcRes._dump().statusCode, 403);
+  assert.equal(crossRpcRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // rpc: reject cross-origin with spoofed x-forwarded-host
+  const spoofedRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+      body: { jsonrpc: "2.0", id: 1, method: "getHealth" },
+    }),
+    spoofedRpcRes,
+  );
+  assert.equal(spoofedRpcRes._dump().statusCode, 403);
+  assert.equal(spoofedRpcRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // rpc: reject HTTP downgrade on canonical host
+  const httpDowngradeRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      headers: { origin: "http://arkhe.computer" },
+      body: { jsonrpc: "2.0", id: 1, method: "getHealth" },
+    }),
+    httpDowngradeRpcRes,
+  );
+  assert.equal(httpDowngradeRpcRes._dump().statusCode, 403);
+  assert.equal(httpDowngradeRpcRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // rpc: reject duplicate JSON keys including Unicode-escaped duplicate (F0.1)
+  const dupRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      body: '{"jsonrpc":"2.0","id":1,"method":"getHealth","\\u006dethod":"sendTransaction"}',
+    }),
+    dupRpcRes,
+  );
+  assert.equal(dupRpcRes._dump().statusCode, 400);
+  assert.equal(dupRpcRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // rpc: allow local HTTP origin when host is local (non-regression)
+  const localRpcRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc?skipLive=true",
+      headers: { origin: "http://localhost:5173", host: "localhost:4173" },
+      query: { skipLive: "true" },
+      body: '{"jsonrpc":"2.0","id":1,"method":"getHealth","params":[{"note":"{\\"a\\":1,\\"a\\":2}"}]}',
+    }),
+    localRpcRes,
+  );
+  assert.equal(localRpcRes._dump().statusCode, 200);
 });
 
 test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs, 48/48 AGI checklist, fail-closed authority state, filters, and 403/405 guards", async () => {
@@ -587,16 +863,23 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   // Schema UsfAcMatrixTelemetryV1 + 16 portões AC-01..AC-16 + 25/25 labs LAB-01..LAB-25
   const telemetry = out.json.telemetry;
   assert.equal(telemetry.schema_version, "usf.telemetry.ac-matrix.v1");
-  const liveAgeSeconds = (Date.now() - Date.parse(telemetry.measured_at_utc)) / 1000;
-  const expectedLiveStatus =
-    liveAgeSeconds > telemetry.max_age_seconds || liveAgeSeconds < 0
-      ? "FAIL_CLOSED_EXPIRED"
-      : "VERIFIED";
-  assert.equal(telemetry.status, expectedLiveStatus);
+  const liveAgeMs = Date.now() - Date.parse(telemetry.measured_at_utc);
+  const expectedFreshnessStatus =
+    !Number.isFinite(liveAgeMs) || liveAgeMs < 0
+      ? "FAIL_CLOSED_INVALID"
+      : liveAgeMs > telemetry.max_age_seconds * 1000
+        ? "FAIL_CLOSED_EXPIRED"
+        : "VERIFIED";
+  assert.equal(telemetry.status, expectedFreshnessStatus);
   assert.equal(telemetry.normative_gates.freeze_gate, "FREEZE_GATE: NOT_AUTHORIZED");
   assert.ok(telemetry.normative_gates.authority_notice.includes("Sem autoridade de segurança"));
   assert.equal(telemetry.normative_gates.policy_authority_ref, "USF-FND-003");
   assert.match(telemetry.jcs_sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(
+    telemetry.jcs_sha256,
+    independentJcsSha256(telemetry),
+    "GET /api/usf telemetry.jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
 
   assert.equal(telemetry.ac_gates.length, 16);
   assert.equal(telemetry.ac_gates[0].ac_id, "AC-01");
@@ -710,8 +993,111 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
 
+function independentRfc8785Jcs(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("RFC 8785 JCS forbids non-finite numbers");
+    }
+    return JSON.stringify(value);
+  }
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) =>
+        item === undefined || typeof item === "function" || typeof item === "symbol"
+          ? "null"
+          : independentRfc8785Jcs(item),
+      )
+      .join(",")}]`;
+  }
+  if (typeof value === "object") {
+    if (typeof value.toJSON === "function") {
+      return independentRfc8785Jcs(value.toJSON());
+    }
+    const keys = Object.keys(value)
+      .filter((key) => {
+        const entry = value[key];
+        return entry !== undefined && typeof entry !== "function" && typeof entry !== "symbol";
+      })
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${independentRfc8785Jcs(value[key])}`)
+      .join(",")}}`;
+  }
+  throw new TypeError(`Unsupported value type for RFC 8785 JCS: ${typeof value}`);
+}
+
+function independentJcsSha256(telemetry) {
+  const { jcs_sha256: _ignored, ...payloadWithoutDigest } = telemetry;
+  const canonical = independentRfc8785Jcs(payloadWithoutDigest);
+  return `sha256:${crypto.createHash("sha256").update(canonical).digest("hex")}`;
+}
+
+test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_sha256", async () => {
+  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+
+  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
+  const maxAgeMs = USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds * 1000;
+
+  // 1. Fresh boundary (nowMs - measured_at_utc === max_age_seconds * 1000) -> VERIFIED + canonical JCS digest
+  const freshNowMs = measuredAtMs + maxAgeMs;
+  const freshView = buildUsfView({ nowMs: freshNowMs });
+  assert.equal(freshView.ok, true);
+  assert.equal(freshView.data.checkedAt, new Date(freshNowMs).toISOString());
+  assert.equal(freshView.data.telemetry.status, "VERIFIED");
+  assert.equal(
+    freshView.data.telemetry.jcs_sha256,
+    independentJcsSha256(freshView.data.telemetry),
+    "Fresh telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
+  assert.equal(
+    freshView.data.telemetry.jcs_sha256,
+    "sha256:8e417ead794811a3aba18ac61eac49fdee436da8542c618cff4badf35b2a0ddd",
+    "Fresh telemetry jcs_sha256 must match canonical RFC 8785 JCS golden vector",
+  );
+  assert.notEqual(
+    freshView.data.telemetry.jcs_sha256,
+    "sha256:16bb90adf3aa501d346dc7f8575bec031868cfbd2ff8473d3ef9540635862b3f",
+    "jcs_sha256 must not use non-canonical JSON.stringify key ordering",
+  );
+
+  // 2. Expired by 1ms (nowMs - measured_at_utc > max_age_seconds * 1000) -> FAIL_CLOSED_EXPIRED
+  const expiredBoundaryNowMs = measuredAtMs + maxAgeMs + 1;
+  const expiredBoundaryView = buildUsfView({ nowMs: expiredBoundaryNowMs });
+  assert.equal(expiredBoundaryView.ok, true);
+  assert.equal(expiredBoundaryView.data.checkedAt, new Date(expiredBoundaryNowMs).toISOString());
+  assert.equal(expiredBoundaryView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(
+    expiredBoundaryView.data.telemetry.jcs_sha256,
+    independentJcsSha256(expiredBoundaryView.data.telemetry),
+    "Expired telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
+
+  // 3. Exact reproduction timestamp (2026-12-28T21:23:44.000Z, actual_age_seconds = 77024 > 900)
+  const reproNowMs = Date.parse("2026-12-28T21:23:44.000Z");
+  const reproView = buildUsfView({ nowMs: reproNowMs });
+  assert.equal(reproView.ok, true);
+  assert.equal(reproView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(
+    reproView.data.telemetry.jcs_sha256,
+    independentJcsSha256(reproView.data.telemetry),
+  );
+
+  // 4. Invalid / future-skew timestamps fail closed as FAIL_CLOSED_INVALID
+  for (const invalidNowMs of [measuredAtMs - 1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const invalidView = buildUsfView({ nowMs: invalidNowMs });
+    assert.equal(invalidView.ok, true);
+    assert.equal(invalidView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.equal(
+      invalidView.data.telemetry.jcs_sha256,
+      independentJcsSha256(invalidView.data.telemetry),
+    );
+  }
+});
+
 test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits RFC 8785 JCS digest", async () => {
-  const crypto = await import("node:crypto");
   const ecosystem = await import("../lib/ecosystem.js");
 
   assert.equal(
@@ -788,10 +1174,10 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
     "Degraded FAIL_CLOSED_EXPIRED digest must differ from VERIFIED digest",
   );
 
-  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_EXPIRED
+  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_INVALID
   const futureClock = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-27T23:59:00.000Z") });
   assert.equal(futureClock.ok, true);
-  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_INVALID");
   assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
   assert.equal(futureClock.data.telemetry.jcs_sha256, refJcsSha256(futureClock.data.telemetry));
 
@@ -888,6 +1274,175 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
   );
 });
 
+test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
+  const explorerPath = path.join(PROJECT_ROOT, "src", "components", "ApiExplorer.tsx");
+  const contractsPath = path.join(PROJECT_ROOT, "lib", "contracts.d.ts");
+  const source = fs.readFileSync(explorerPath, "utf8");
+  const contractsSource = fs.readFileSync(contractsPath, "utf8");
+
+  // Contract types must define fail-closed HOLD fallback
+  assert.match(
+    contractsSource,
+    /interface\s+ArkheChainInspectFallbackResponse[\s\S]*?valid:\s*false;[\s\S]*?epistemicStatus:\s*"HOLD";/,
+    "lib/contracts.d.ts must define ArkheChainInspectFallbackResponse with valid: false and epistemicStatus: HOLD",
+  );
+
+  // buildLocalFallback must never emit valid: true for /api/chain-inspect
+  const fallbackMatch = source.match(
+    /function\s+buildLocalFallback[\s\S]*?\n\}\n/,
+  );
+  assert.ok(fallbackMatch, "ApiExplorer.tsx must define buildLocalFallback");
+  const fallbackBody = fallbackMatch[0];
+  assert.doesNotMatch(
+    fallbackBody,
+    /\bvalid\s*:\s*true\b/,
+    "buildLocalFallback must never return valid: true offline",
+  );
+  assert.match(
+    fallbackBody,
+    /case\s+"\/api\/chain-inspect":[\s\S]*?valid:\s*false[\s\S]*?epistemicStatus:\s*"HOLD"/,
+    "buildLocalFallback('/api/chain-inspect') must fail closed with valid: false and epistemicStatus: 'HOLD'",
+  );
+
+  // JSON.parse(inspectPayload) must happen BEFORE fetch() and report errors in role="alert"
+  const runRequestMatch = source.match(/async\s+function\s+runRequest\(\)[\s\S]*?\n  \}\n/);
+  assert.ok(runRequestMatch, "ApiExplorer.tsx must define runRequest()");
+  const runRequestBody = runRequestMatch[0];
+  const parseIdx = runRequestBody.indexOf("JSON.parse(inspectPayload)");
+  const fetchIdx = runRequestBody.indexOf("await fetch(");
+  assert.ok(parseIdx !== -1, "runRequest must parse inspectPayload");
+  assert.ok(fetchIdx !== -1, "runRequest must call fetch");
+  assert.ok(
+    parseIdx < fetchIdx,
+    "JSON.parse(inspectPayload) must execute before fetch() to avoid masking invalid JSON as offline fallback",
+  );
+  assert.match(
+    runRequestBody,
+    /Array\.isArray\(/,
+    "runRequest must reject non-object/array JSON payloads before fetch",
+  );
+
+  // AbortController, role="alert", and disabled={loading} on all interactive controls
+  assert.match(source, /new\s+AbortController\(\)/, "ApiExplorer must instantiate AbortController");
+  assert.match(source, /signal:\s*controller\.signal/, "ApiExplorer must pass AbortController signal to fetch");
+  assert.match(source, /role="alert"/, "ApiExplorer must render validation/network errors in role='alert'");
+
+  const disabledLoadingMatches = source.match(/disabled=\{loading\}/g) || [];
+  assert.ok(
+    disabledLoadingMatches.length >= 4,
+    `ApiExplorer must set disabled={loading} on endpoint buttons, submit button, select, and textarea (found ${disabledLoadingMatches.length})`,
+  );
+});
+
+test("devnetVerifyFormValidatesSignatureAndFailsClosed", async () => {
+  const { default: verifyHandler } = await import("../api/verify.js");
+
+  // 1. Backend POST /api/verify contract: reject invalid Base58 signature -> 400
+  const invalidSigRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: { signature: "0OIl-invalid-signature!", network: "devnet" },
+    }),
+    invalidSigRes,
+  );
+  assert.equal(invalidSigRes._dump().statusCode, 400);
+  assert.equal(invalidSigRes._dump().json.error.code, "INVALID_SIGNATURE");
+
+  // 2. Backend POST /api/verify contract: reject non-devnet network -> 400
+  const badNetRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "mainnet-beta",
+      },
+    }),
+    badNetRes,
+  );
+  assert.equal(badNetRes._dump().statusCode, 400);
+  assert.equal(badNetRes._dump().json.error.code, "UNSUPPORTED_NETWORK");
+
+  // 3. Backend POST /api/verify contract: reject cross-origin -> 403
+  const crossRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      headers: { origin: "https://evil.example" },
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    crossRes,
+  );
+  assert.equal(crossRes._dump().statusCode, 403);
+
+  // 4. Backend POST /api/verify contract: offline fallback fails closed with verified: false
+  const offlineRes = createMockRes();
+  await verifyHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/verify",
+      body: {
+        signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        network: "devnet",
+        skipLive: true,
+      },
+    }),
+    offlineRes,
+  );
+  const offlineOut = offlineRes._dump();
+  assert.equal(offlineOut.statusCode, 200);
+  assertSecurityHeaders(offlineOut.headers);
+  assert.equal(offlineOut.json.verified, false);
+  assert.equal(offlineOut.json.network, "devnet");
+  assert.equal(offlineOut.json.mode, "offline_fallback");
+
+  // 5. Dedicated component src/components/DevnetVerifyForm.tsx and /verify mount in App.tsx
+  const formPath = path.join(PROJECT_ROOT, "src", "components", "DevnetVerifyForm.tsx");
+  assert.ok(fs.existsSync(formPath), "src/components/DevnetVerifyForm.tsx must exist");
+  const formSource = fs.readFileSync(formPath, "utf8");
+
+  assert.match(
+    formSource,
+    /\[1-9A-HJ-NP-Za-km-z\]\{32,88\}/,
+    "DevnetVerifyForm must validate Base58 signatures client-side",
+  );
+  assert.match(
+    formSource,
+    /fetch\(\s*"\/api\/verify"[\s\S]*?method:\s*"POST"/,
+    "DevnetVerifyForm must submit POST /api/verify",
+  );
+  assert.match(
+    formSource,
+    /fetch\(\s*"\/api\/rpc"[\s\S]*?method:\s*"POST"/,
+    "DevnetVerifyForm must support read-only POST /api/rpc",
+  );
+  assert.match(
+    formSource,
+    /value="devnet"[\s\S]*?disabled/,
+    "DevnetVerifyForm must lock the network selector to devnet",
+  );
+  assert.match(formSource, /new\s+AbortController\(\)/, "DevnetVerifyForm must use AbortController");
+  assert.match(formSource, /role="alert"/, "DevnetVerifyForm must expose assertive role='alert' errors");
+  assert.match(formSource, /verified:\s*false/, "DevnetVerifyForm must fail closed with verified: false");
+  assert.match(formSource, /disabled=\{loading\}/, "DevnetVerifyForm must disable controls while loading");
+
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(appSource, /import\s+\{\s*DevnetVerifyForm\s*\}\s+from\s+"\.\/components\/DevnetVerifyForm"/);
+  assert.match(
+    appSource,
+    /case\s+"\/verify":[\s\S]*?<DevnetVerifyForm\s*\/>/,
+    "App.tsx must mount <DevnetVerifyForm /> directly in the /verify route",
+  );
+});
+
 test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
   const {
     USF_P7_SNAPSHOT,
@@ -896,12 +1451,14 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
     buildUsfUrlSearch,
   } = await import("../src/data/snapshot.ts");
 
-  // Pure fail-closed degradation contract: degrades fallback and VERIFIED payloads to HOLD / HIPÓTESE without mutating inputs
+  // Pure fail-closed degradation contract in snapshot.ts: degrades fallback and VERIFIED payloads to HOLD / HIPÓTESE without mutating inputs
   assert.equal(USF_P7_SNAPSHOT.telemetry.status, "FAIL_CLOSED_EXPIRED");
   const degradedFallback = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
   assert.equal(degradedFallback.telemetry.status, "HOLD");
   assert.equal(degradedFallback.epistemicTauLabelPtBr, "HIPÓTESE");
   assert.equal(degradedFallback.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(degradedFallback.summary.passed_ac_gates, 0);
+  assert.equal(degradedFallback.summary.verified_labs, 0);
   assert.equal(
     USF_P7_SNAPSHOT.telemetry.status,
     "FAIL_CLOSED_EXPIRED",
@@ -953,28 +1510,110 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
   );
   assert.equal(buildUsfUrlSearch("?gate=AC-06", { gate: "ALL", status: "ALL" }), "");
 
-  // Consumer wiring in UsfPanel.tsx: fail-closed HOLD, alert + retry, AbortController, URL sync, digest copy
-  const usfPanelSource = fs.readFileSync(
+  const contractsSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "contracts.d.ts"), "utf8");
+  const digestSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "DigestCopyButton.tsx"),
+    "utf8",
+  );
+  const usfSource = fs.readFileSync(
     path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
     "utf8",
   );
-  assert.ok(
-    !/catch\s*\{\s*(?:\/\/[^\n]*\n\s*)*\}/.test(usfPanelSource),
-    "UsfPanel.tsx must not contain a silent empty catch {} block",
+
+  // Contrato HOLD em UsfTelemetryFreshnessStatus
+  assert.match(
+    contractsSource,
+    /UsfTelemetryFreshnessStatus[\s\S]*?"HOLD"/,
+    "UsfTelemetryFreshnessStatus must allow HOLD for fail-closed degradation",
   );
-  assert.match(usfPanelSource, /degradeUsfSnapshotToHold/, "UsfPanel.tsx must call degradeUsfSnapshotToHold");
-  assert.match(usfPanelSource, /new AbortController\(/, "UsfPanel.tsx must use AbortController in useEffect");
-  assert.match(usfPanelSource, /signal:\s*controller\.signal/, "UsfPanel.tsx must pass AbortController signal to fetch");
-  assert.match(usfPanelSource, /role="alert"/, "UsfPanel.tsx must render role=\"alert\" banner on fetch failure");
-  assert.match(usfPanelSource, /Tentar novamente/, "UsfPanel.tsx must render 'Tentar novamente' retry button");
-  assert.match(usfPanelSource, /disabled=\{loadingLive\}/, "Retry button must be disabled while loadingLive is true");
-  assert.match(usfPanelSource, /parseUsfUrlFilters/, "UsfPanel.tsx must initialize filters from window.location.search");
-  assert.match(usfPanelSource, /window\.location\.search/, "UsfPanel.tsx must read window.location.search");
-  assert.match(usfPanelSource, /window\.history\.replaceState/, "UsfPanel.tsx must sync filters via window.history.replaceState");
-  assert.match(usfPanelSource, /navigator\.clipboard\.writeText/, "UsfPanel.tsx must copy full digests via navigator.clipboard.writeText");
-  assert.match(usfPanelSource, /jcs_sha256/, "UsfPanel.tsx must support copying jcs_sha256");
-  assert.match(usfPanelSource, /evidence_digest/, "UsfPanel.tsx must support copying evidence_digest");
-  assert.match(usfPanelSource, /probe_digest/, "UsfPanel.tsx must support copying probe_digest");
+
+  // Contrato e implementação de DigestCopyButton
+  assert.match(digestSource, /export interface DigestCopyButtonProps/, "DigestCopyButtonProps must be exported");
+  assert.match(digestSource, /\bvalue\s*:\s*string/, "DigestCopyButtonProps must define value: string");
+  assert.match(digestSource, /\blabel\s*:\s*string/, "DigestCopyButtonProps must define label: string");
+  assert.match(
+    digestSource,
+    /\bpreviewLength\?\s*:\s*number/,
+    "DigestCopyButtonProps must define optional previewLength?: number",
+  );
+  assert.match(
+    digestSource,
+    /navigator\.clipboard[\s\S]*?writeText/,
+    "DigestCopyButton must copy full digest using navigator.clipboard.writeText",
+  );
+  assert.match(
+    digestSource,
+    /try\s*\{[\s\S]*?catch/,
+    "DigestCopyButton must handle clipboard errors with try/catch without silent failure",
+  );
+  assert.match(
+    digestSource,
+    /role="status"[\s\S]*?Copiado/,
+    "DigestCopyButton must announce 'Copiado' in a role='status' live region",
+  );
+  assert.match(
+    digestSource,
+    /role="alert"/,
+    "DigestCopyButton must announce clipboard errors in a role='alert' region",
+  );
+
+  // Degradação fail-closed VERIFIED -> HOLD e AbortController em UsfPanel
+  assert.match(
+    usfSource,
+    /export function degradeUsfSnapshotToHold\s*\(/,
+    "UsfPanel must export degradeUsfSnapshotToHold",
+  );
+  assert.match(
+    usfSource,
+    /function degradeUsfSnapshotToHold[\s\S]*?status:\s*"HOLD"/,
+    "degradeUsfSnapshotToHold must degrade telemetry.status to HOLD",
+  );
+  assert.doesNotMatch(
+    usfSource,
+    /catch\s*\{\s*(\/\/[^\n]*\n\s*)?\}/,
+    "UsfPanel must not contain a silent empty catch {} block",
+  );
+  assert.match(usfSource, /new AbortController\(/, "UsfPanel must use AbortController for live fetches");
+  assert.match(usfSource, /signal:\s*controller\.signal/, "UsfPanel must pass AbortController signal to fetch");
+  assert.match(
+    usfSource,
+    /role="alert"/,
+    "UsfPanel must render an assertive role='alert' banner when /api/usf fails",
+  );
+  assert.match(
+    usfSource,
+    /Tentar novamente/,
+    "UsfPanel must render a 'Tentar novamente' retry button when degraded to HOLD",
+  );
+
+  // Sincronização bidirecional de ?gate= e ?status= com window.location.search
+  assert.match(
+    usfSource,
+    /new URLSearchParams\(window\.location\.search\)/,
+    "UsfPanel must read ?gate= and ?status= from window.location.search via URLSearchParams",
+  );
+  assert.match(
+    usfSource,
+    /window\.history\.replaceState/,
+    "UsfPanel must sync filter changes back to the URL via window.history.replaceState",
+  );
+  assert.match(usfSource, /params\.get\("gate"\)/, "UsfPanel must read ?gate= query param");
+  assert.match(usfSource, /params\.get\("status"\)/, "UsfPanel must read ?status= query param");
+  assert.match(usfSource, /params\.set\("gate"/, "UsfPanel must write ?gate= query param");
+  assert.match(usfSource, /params\.set\("status"/, "UsfPanel must write ?status= query param");
+
+  // Substituição das 3 renderizações duplicadas de .slice(0, 23) por DigestCopyButton
+  assert.doesNotMatch(
+    usfSource,
+    /\.slice\(0,\s*23\)/,
+    "UsfPanel must remove duplicated .slice(0, 23) digest renderings",
+  );
+  const digestUsages = usfSource.match(/<DigestCopyButton\b/g) || [];
+  assert.equal(
+    digestUsages.length,
+    3,
+    "UsfPanel must use DigestCopyButton for jcs_sha256, evidence_digest, and probe_digest",
+  );
 });
 
 test("verificationPanelRendersEmptyStateAndStatusCount", () => {
@@ -986,21 +1625,270 @@ test("verificationPanelRendersEmptyStateAndStatusCount", () => {
   assert.match(
     verificationSource,
     /role="status"/,
-    "VerificationPanel.tsx must announce filtered gate count in a role=\"status\" region",
+    "VerificationPanel must render a role='status' region announcing visible gate count",
   );
   assert.match(
     verificationSource,
     /<tr\s+role="status">/,
-    "VerificationPanel.tsx must render <tr role=\"status\"> when filteredGates.length === 0",
+    "VerificationPanel must render <tr role='status'> when visibleGates.length === 0",
   );
   assert.match(
     verificationSource,
-    /filteredGates\.length\s*===\s*0/,
-    "VerificationPanel.tsx must check filteredGates.length === 0 for empty state",
+    /visibleGates\.length/,
+    "VerificationPanel must render the count of visibleGates",
+  );
+  assert.match(
+    verificationSource,
+    /visibleGates\.length\s*===\s*0/,
+    "VerificationPanel must handle the empty state when visibleGates.length === 0",
+  );
+  assert.match(
+    verificationSource,
+    /colSpan=\{4\}/,
+    "VerificationPanel empty state row must span all 4 table columns",
   );
   assert.match(
     verificationSource,
     /Limpar filtro/,
-    "VerificationPanel.tsx empty state must include a 'Limpar filtro' button",
+    "VerificationPanel empty state must provide a 'Limpar filtro' reset button",
   );
+  assert.match(
+    verificationSource,
+    /setGateFilter\("all"\)/,
+    "VerificationPanel 'Limpar filtro' button must reset gateFilter to 'all'",
+  );
+});
+
+test("isSameOriginAllowed bloqueia bypass por x-forwarded-host e downgrade HTTP (fail-closed)", async () => {
+  const { isSameOriginAllowed } = await import("../lib/backend.js");
+  const { default: chainInspectHandler } = await import("../api/chain-inspect.js");
+  const { default: rpcHandler } = await import("../api/rpc.js");
+
+  // Bypass via x-forwarded-host forjado deve falhar fechado mesmo sem ou com Host canônico
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        "x-forwarded-host": "evil.example",
+        origin: "https://evil.example",
+      },
+    }),
+    false,
+    "x-forwarded-host forjado não pode autorizar origem externa",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        "x-forwarded-host": "evil.example",
+        origin: "https://evil.example",
+      },
+    }),
+    false,
+    "x-forwarded-host isolado não pode autorizar origem externa",
+  );
+
+  // Downgrade HTTP em hosts canônicos e same-host não local deve falhar fechado
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://arkhe.computer",
+      },
+    }),
+    false,
+    "Downgrade http://arkhe.computer deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://www.arkhe.computer",
+      },
+    }),
+    false,
+    "Downgrade http://www.arkhe.computer deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "preview-arkhe.vercel.app",
+        origin: "http://preview-arkhe.vercel.app",
+      },
+    }),
+    false,
+    "Downgrade HTTP em host de preview não local deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "javascript://arkhe.computer",
+      },
+    }),
+    false,
+    "Esquema não-HTTPS javascript:// deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://localhost:4173",
+      },
+    }),
+    false,
+    "Origem local não pode acessar host canônico remoto",
+  );
+
+  // Origens válidas permanecem permitidas
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "https://arkhe.computer",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "https://www.arkhe.computer",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "preview-arkhe.vercel.app",
+        origin: "https://preview-arkhe.vercel.app",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "localhost:4173",
+        origin: "http://localhost:4173",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "[::1]:4173",
+        origin: "http://[::1]:4173",
+      },
+    }),
+    true,
+  );
+
+  // Integração: endpoints bloqueiam x-forwarded-host e downgrade HTTP com HTTP 403
+  const xfhRes = createMockRes();
+  await chainInspectHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      headers: {
+        host: "arkhe.computer",
+        "x-forwarded-host": "evil.example",
+        origin: "https://evil.example",
+      },
+      body: { kind: "genesis", payload: { id: "g1" } },
+    }),
+    xfhRes,
+  );
+  assert.equal(xfhRes._dump().statusCode, 403);
+  assert.equal(xfhRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  const downgradeRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://arkhe.computer",
+      },
+      body: { jsonrpc: "2.0", id: 1, method: "getHealth" },
+    }),
+    downgradeRes,
+  );
+  assert.equal(downgradeRes._dump().statusCode, 403);
+  assert.equal(downgradeRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+});
+
+test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicadas e proibidas (fail-closed)", async () => {
+  const { readJsonBody } = await import("../lib/backend.js");
+  const { default: chainInspectHandler } = await import("../api/chain-inspect.js");
+  const { default: rpcHandler } = await import("../api/rpc.js");
+
+  // Chave duplicada na raiz
+  const topDup = await readJsonBody({
+    body: '{"method":"getHealth","method":"sendTransaction"}',
+  });
+  assert.equal(topDup.ok, false);
+  assert.equal(topDup.status, 400);
+  assert.equal(topDup.code, "DUPLICATE_JSON_KEY");
+
+  // Chave duplicada em objeto aninhado
+  const nestedDup = await readJsonBody({
+    body: '{"kind":"genesis","payload":{"id":"a","id":"b"}}',
+  });
+  assert.equal(nestedDup.ok, false);
+  assert.equal(nestedDup.status, 400);
+  assert.equal(nestedDup.code, "DUPLICATE_JSON_KEY");
+
+  // Chave duplicada via escape Unicode (F0.1)
+  const unicodeDup = await readJsonBody({
+    body: '{"jsonrpc":"2.0","method":"getHealth","\\u006dethod":"sendTransaction"}',
+  });
+  assert.equal(unicodeDup.ok, false);
+  assert.equal(unicodeDup.status, 400);
+  assert.equal(unicodeDup.code, "DUPLICATE_JSON_KEY");
+
+  // Chave proibida de poluição de protótipo
+  for (const forbiddenKey of ["__proto__", "constructor", "prototype"]) {
+    const protoRes = await readJsonBody({
+      body: `{"kind":"genesis","payload":{"${forbiddenKey}":{"polluted":true}}}`,
+    });
+    assert.equal(protoRes.ok, false, `Chave proibida ${forbiddenKey} deve falhar fechado`);
+    assert.equal(protoRes.status, 400);
+    assert.equal(protoRes.code, "FORBIDDEN_JSON_KEY");
+  }
+
+  // Objetos irmãos distintos podem compartilhar o mesmo nome de chave
+  const validSiblings = await readJsonBody({
+    body: '{"kind":"bundle","payload":{"items":[{"id":"a"},{"id":"b"}],"extra":{"id":"c"}}}',
+  });
+  assert.equal(validSiblings.ok, true);
+
+  // Integração: POST /api/chain-inspect rejeita chave duplicada aninhada com HTTP 400
+  const inspectDupRes = createMockRes();
+  await chainInspectHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: '{"kind":"genesis","payload":{"id":"g1","id":"g2"}}',
+    }),
+    inspectDupRes,
+  );
+  assert.equal(inspectDupRes._dump().statusCode, 400);
+  assert.equal(inspectDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // Integração: POST /api/rpc rejeita chave duplicada com escape Unicode com HTTP 400
+  const rpcDupRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      body: '{"jsonrpc":"2.0","id":1,"method":"getHealth","\\u006dethod":"sendTransaction"}',
+    }),
+    rpcDupRes,
+  );
+  assert.equal(rpcDupRes._dump().statusCode, 400);
+  assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });

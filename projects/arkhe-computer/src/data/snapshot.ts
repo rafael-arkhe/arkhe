@@ -553,6 +553,11 @@ export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfRe
     ...snapshot,
     epistemicTauLabelPtBr: "HIPÓTESE",
     canonicalTauPtBr: "HIPÓTESE",
+    summary: {
+      ...snapshot.summary,
+      passed_ac_gates: 0,
+      verified_labs: 0,
+    },
     telemetry: {
       ...snapshot.telemetry,
       status: "HOLD",

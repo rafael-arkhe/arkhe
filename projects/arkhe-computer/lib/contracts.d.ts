@@ -253,6 +253,13 @@ export interface UsfAcMatrixSummary {
   declared_or_not_run_labs: number;
 }
 
+export interface ArkheUsfViewOptions {
+  gate?: string | null;
+  status?: string | null;
+  lab?: string | null;
+  nowMs?: number;
+}
+
 export interface ArkheUsfResponse {
   schema: "arkhe.usf.v1";
   contractVersion: "usf-p7-contract/v1";
@@ -353,20 +360,74 @@ export interface ArkheChainInspectResponse {
   };
 }
 
+export interface ArkheChainInspectFallbackResponse {
+  schema: "arkhe.chain-inspect.v2";
+  valid: false;
+  epistemicStatus: "HOLD";
+  kind: ArkheChainInspectKind;
+  checkedAt: string;
+  source: "static-preview-fallback";
+  reason: string;
+}
+
+export type ArkheApiErrorCode =
+  | "MALFORMED_JSON"
+  | "INVALID_ARTIFACT_PAYLOAD"
+  | "INVALID_SIGNATURE"
+  | "UNSUPPORTED_NETWORK"
+  | "NETWORK_UNAVAILABLE";
+
+export interface ArkheApiErrorPayload {
+  valid?: false;
+  verified?: false;
+  epistemicStatus: "HOLD";
+  checkedAt: string;
+  error: {
+    code: ArkheApiErrorCode;
+    message: string;
+  };
+}
+
+export interface ArkheVerifyRequest {
+  signature: string;
+  network: "devnet";
+  skipLive?: boolean;
+}
+
 export interface ArkheVerifyResponse {
   schema: "arkhe.verify.v2";
   network: "devnet";
   signature: string;
   verified: boolean;
   mode: "live" | "offline_fallback";
+  epistemicStatus?: "VERIFIED" | "HOLD";
   checkedAt: string;
   reason?: string;
 }
 
+export interface ArkheVerifyFailClosedResponse extends ArkheVerifyResponse {
+  network: "devnet";
+  verified: false;
+  mode: "offline_fallback";
+  epistemicStatus: "HOLD";
+  reason: string;
+}
+
+export type ArkheReadOnlyRpcMethod =
+  | "getHealth"
+  | "getVersion"
+  | "getSlot"
+  | "getBlockHeight"
+  | "getEpochInfo"
+  | "getLatestBlockhash"
+  | "getTransaction"
+  | "getSignatureStatuses"
+  | "getAccountInfo";
+
 export interface ArkheRpcRequest {
   jsonrpc: "2.0";
   id: string | number;
-  method: string;
+  method: ArkheReadOnlyRpcMethod | string;
   params?: unknown[];
   network?: "devnet";
 }
