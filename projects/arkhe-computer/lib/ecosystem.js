@@ -711,6 +711,87 @@ export const USF_LAB_ENTRIES = Object.freeze(
   ),
 );
 
+function compareUtf16CodeUnits(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function serializeJcsNode(value, seen) {
+  if (value === null) return "null";
+  const kind = typeof value;
+  if (kind === "boolean") return value ? "true" : "false";
+  if (kind === "string") return JSON.stringify(value);
+  if (kind === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error(
+        `Número não finito rejeitado pela serialização RFC 8785 JCS (${String(value)}).`,
+      );
+    }
+    return Object.is(value, -0) ? "0" : JSON.stringify(value);
+  }
+  if (kind !== "object") {
+    throw new Error(`Tipo não serializável em RFC 8785 JCS (${kind}).`);
+  }
+  if (seen.has(value)) {
+    throw new Error("Referência circular detectada durante serialização RFC 8785 JCS.");
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const items = value.map((item) => (item === undefined ? "null" : serializeJcsNode(item, seen)));
+      return `[${items.join(",")}]`;
+    }
+    const sortedKeys = Object.keys(value).sort(compareUtf16CodeUnits);
+    const pairs = [];
+    for (const key of sortedKeys) {
+      const entry = value[key];
+      if (entry === undefined) continue;
+      pairs.push(`${JSON.stringify(key)}:${serializeJcsNode(entry, seen)}`);
+    }
+    return `{${pairs.join(",")}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+export function canonicalizeRfc8785Jcs(value) {
+  return serializeJcsNode(value, new Set());
+}
+
+export function computeUsfTelemetryJcsSha256(telemetryBase) {
+  const digestView = {
+    schema_version: telemetryBase.schema_version,
+    measured_at_utc: telemetryBase.measured_at_utc,
+    max_age_seconds: telemetryBase.max_age_seconds,
+    status: telemetryBase.status,
+    normative_gates: telemetryBase.normative_gates,
+    ac_gates: telemetryBase.ac_gates,
+    labs: telemetryBase.labs,
+  };
+  return `sha256:${sha256Hex(canonicalizeRfc8785Jcs(digestView))}`;
+}
+
+export function mapUsfStatusToCanonicalTauPtBr(status) {
+  const normalized = typeof status === "string" ? status.trim().toUpperCase() : "";
+  switch (normalized) {
+    case "VERIFIED":
+      return "CONFIRMADO";
+    case "IMPLEMENTED":
+      return "DERIVADO";
+    case "DECLARED":
+      return "REPORTADO";
+    case "FAIL_CLOSED_MISSING":
+    case "MISSING":
+    case "":
+      return "NÃO ENCONTRADO";
+    case "FAIL_CLOSED_EXPIRED":
+    case "FAIL_CLOSED_INVALID":
+    case "HOLD":
+    default:
+      return "HIPÓTESE";
+  }
+}
+
 const USF_TELEMETRY_BASE = Object.freeze({
   schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
   measured_at_utc: `${SNAPSHOT_DATE}T00:00:00.000Z`,
@@ -723,13 +804,13 @@ const USF_TELEMETRY_BASE = Object.freeze({
 
 export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
   ...USF_TELEMETRY_BASE,
-  jcs_sha256: `sha256:${sha256Hex(JSON.stringify(USF_TELEMETRY_BASE))}`,
+  jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
 });
 
 const VALID_USF_GATE_IDS = new Set(USF_AC_MATRIX_GATES.map((g) => g.ac_id));
 const VALID_USF_LAB_IDS = new Set(USF_LAB_ENTRIES.map((l) => l.lab_id));
 
-export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
+export function buildUsfView({ gate = null, status = null, lab = null, nowMs = Date.now() } = {}) {
   const normalizedGate = gate ? String(gate).trim().toUpperCase() : null;
   if (normalizedGate && !VALID_USF_GATE_IDS.has(normalizedGate)) {
     return {
@@ -760,6 +841,27 @@ export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
     };
   }
 
+  const effectiveNowMs =
+    typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const measuredAtMs = Date.parse(USF_TELEMETRY_BASE.measured_at_utc);
+  const ageSeconds = (effectiveNowMs - measuredAtMs) / 1000;
+  const isExpiredOrInvalidClock =
+    !Number.isFinite(measuredAtMs) ||
+    ageSeconds > USF_TELEMETRY_BASE.max_age_seconds ||
+    ageSeconds < 0;
+
+  const telemetryBase = isExpiredOrInvalidClock
+    ? Object.freeze({
+        ...USF_TELEMETRY_BASE,
+        status: "FAIL_CLOSED_EXPIRED",
+      })
+    : USF_TELEMETRY_BASE;
+  const telemetry = Object.freeze({
+    ...telemetryBase,
+    jcs_sha256: computeUsfTelemetryJcsSha256(telemetryBase),
+  });
+  const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
+
   const filteredGates = USF_AC_MATRIX_GATES.filter((entry) => {
     if (normalizedGate && entry.ac_id !== normalizedGate) return false;
     if (normalizedStatus && entry.verdict !== normalizedStatus) return false;
@@ -786,7 +888,9 @@ export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
       contractVersion: USF_P7_CONTRACT_VERSION,
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
-      checkedAt: new Date().toISOString(),
+      checkedAt: new Date(effectiveNowMs).toISOString(),
+      epistemicTauLabelPtBr: canonicalTauPtBr,
+      canonicalTauPtBr,
       authorityBanner: USF_AUTHORITY_BANNER,
       failClosedPolicy: USF_FAIL_CLOSED_POLICY,
       agiChecklist: {
@@ -809,7 +913,7 @@ export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
         verified_labs: verifiedLabs,
         declared_or_not_run_labs: declaredOrNotRunLabs,
       },
-      telemetry: USF_AC_MATRIX_TELEMETRY_V1,
+      telemetry,
       filteredGates,
       filteredLabs,
     },

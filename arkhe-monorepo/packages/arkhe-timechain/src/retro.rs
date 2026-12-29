@@ -55,7 +55,7 @@ impl Dispersion {
 
 /// A compressed prediction a node shares with the peer network.
 ///
-/// The echo is `bincode`/`serde`-serialisable so it can be forwarded over UDP.
+/// The echo is `postcard`/`serde`-serialisable so it can be forwarded over UDP.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EchoSignal {
     /// Which node produced the echo.
