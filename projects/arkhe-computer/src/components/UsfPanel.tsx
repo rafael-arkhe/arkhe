@@ -10,6 +10,7 @@ import { DigestCopyButton } from "./DigestCopyButton";
 
 function mapUsfStatusToCanonicalTauPtBr(status: string): EpistemicTauLabelPtBr {
   switch (status.trim().toUpperCase()) {
+    case "FRESH":
     case "VERIFIED":
       return "CONFIRMADO";
     case "IMPLEMENTED":
@@ -17,9 +18,11 @@ function mapUsfStatusToCanonicalTauPtBr(status: string): EpistemicTauLabelPtBr {
     case "DECLARED":
       return "REPORTADO";
     case "FAIL_CLOSED_MISSING":
+    case "UNAVAILABLE":
     case "MISSING":
     case "":
       return "NÃO ENCONTRADO";
+    case "STALE_UNVERIFIED":
     case "FAIL_CLOSED_EXPIRED":
     case "FAIL_CLOSED_INVALID":
     case "HOLD":
@@ -36,6 +39,7 @@ const VERDICT_FILTERS: ReadonlyArray<{ value: "ALL" | UsfEvidenceVerdict; label:
   { value: "NOT_RUN", label: "NOT_RUN" },
   { value: "BLOCKED", label: "BLOCKED" },
   { value: "INVALID", label: "INVALID" },
+  { value: "UNKNOWN", label: "UNKNOWN" },
 ];
 
 const VALID_GATE_IDS = new Set<string>(
@@ -87,6 +91,22 @@ function syncUrlFilters(gate: "ALL" | UsfAcGateId, verdict: "ALL" | UsfEvidenceV
 }
 
 export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
+  const degradedGates = snapshot.telemetry.ac_gates.map((gate) => ({
+    ...gate,
+    verdict: "UNKNOWN" as const,
+    evidence_digest: null,
+    digest_source: null,
+    evidence_status: "UNAVAILABLE" as const,
+  }));
+  const degradedLabs = snapshot.telemetry.labs.map((lab) => ({
+    ...lab,
+    epistemic_claim: "STALE_UNVERIFIED" as const,
+    verdict: "UNKNOWN" as const,
+    probe_digest: null,
+    digest_source: null,
+    evidence_status: "UNAVAILABLE" as const,
+  }));
+
   return {
     ...snapshot,
     epistemicTauLabelPtBr: "HIPÓTESE",
@@ -95,11 +115,16 @@ export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfRe
       ...snapshot.summary,
       passed_ac_gates: 0,
       verified_labs: 0,
+      declared_or_not_run_labs: degradedLabs.length,
     },
     telemetry: {
       ...snapshot.telemetry,
       status: "HOLD",
+      ac_gates: degradedGates,
+      labs: degradedLabs,
     },
+    filteredGates: degradedGates,
+    filteredLabs: degradedLabs,
   };
 }
 
@@ -117,6 +142,7 @@ const NON_PROMOTABLE_FAIL_CLOSED_STATUSES = new Set<ArkheUsfResponse["telemetry"
   "FAIL_CLOSED_EXPIRED",
   "FAIL_CLOSED_INVALID",
   "FAIL_CLOSED_MISSING",
+  "UNAVAILABLE",
 ]);
 
 export function resolveUsfConnectivityState(
@@ -151,10 +177,13 @@ export function resolveUsfConnectivityState(
     };
   }
 
+  const isFresh =
+    currentPayload.telemetry.status === "FRESH" ||
+    currentPayload.telemetry.status === "VERIFIED";
+
   return {
     payload: currentPayload,
-    dataSource:
-      currentPayload.telemetry.status === "VERIFIED" ? "live" : "degraded-hold",
+    dataSource: isFresh ? "live" : "degraded-hold",
     reasonCode: null,
     alertMessage: null,
     shouldRevalidate: true,
@@ -222,10 +251,15 @@ export function UsfPanel() {
         throw new Error("Schema de resposta inválido para /api/usf.");
       }
       if (activeRef.current && requestSeqRef.current === requestSeq) {
+        const isLiveFresh = json.telemetry.status === "FRESH";
         payloadRef.current = json;
         setPayload(json);
-        setDataSource("live");
-        setFetchError(null);
+        setDataSource(isLiveFresh ? "live" : "degraded-hold");
+        setFetchError(
+          isLiveFresh
+            ? null
+            : `Telemetria USF em estado DEGRADED / UNKNOWN (${json.telemetry.status}). Contadores de portões e laboratórios rebaixados fail-closed para 0 até ingestão de artefato assinado dentro do TTL.`,
+        );
       }
     } catch (error) {
       if (controller.signal.aborted) {
@@ -316,6 +350,8 @@ export function UsfPanel() {
     };
   }, []);
 
+  const isTelemetryFresh = payload.telemetry.status === "FRESH";
+
   const visibleGates = payload.telemetry.ac_gates.filter((gate) => {
     if (selectedGate !== "ALL" && gate.ac_id !== selectedGate) return false;
     if (selectedVerdict !== "ALL" && gate.verdict !== selectedVerdict) return false;
@@ -353,7 +389,11 @@ export function UsfPanel() {
             {payload.authorityBanner.freeze_gate_label} ·{" "}
             {payload.authorityBanner.security_authority_label}
           </h2>
-          <span className="badge badge-warn">SOMENTE LEITURA · FAIL-CLOSED</span>
+          <span className="badge badge-warn">
+            {isTelemetryFresh
+              ? "SOMENTE LEITURA · FAIL-CLOSED"
+              : `DEGRADED · UNKNOWN (${payload.telemetry.status})`}
+          </span>
         </div>
         <p>
           O portal público <code>arkhe.computer</code> é estritamente somente leitura e{" "}
@@ -407,17 +447,29 @@ export function UsfPanel() {
           <div className="kpi-card">
             <p className="kpi-label">Portões Normativos (AC-01..AC-16)</p>
             <p className="kpi-value">
-              {payload.summary.passed_ac_gates}/{payload.summary.total_ac_gates} PASS
+              {isTelemetryFresh
+                ? `${payload.summary.passed_ac_gates}/${payload.summary.total_ac_gates} PASS`
+                : `DEGRADED · ${payload.summary.passed_ac_gates}/${payload.summary.total_ac_gates} UNKNOWN`}
             </p>
-            <p className="kpi-sub">Contrato UsfAcMatrixTelemetryV1</p>
+            <p className="kpi-sub">
+              {isTelemetryFresh
+                ? "Contrato UsfAcMatrixTelemetryV1 (artefato assinado FRESH)"
+                : payload.summary.stale_snapshot_passed_ac_gates !== null
+                  ? `Histórico expirado não promovido (${payload.summary.stale_snapshot_passed_ac_gates}/${payload.summary.total_ac_gates})`
+                  : "Telemetria expirada ou indisponível (fail-closed)"}
+            </p>
           </div>
           <div className="kpi-card">
             <p className="kpi-label">Laboratórios Reais (LAB-01..LAB-25)</p>
             <p className="kpi-value">
-              {payload.summary.verified_labs}/{payload.summary.total_labs} verificados
+              {isTelemetryFresh
+                ? `${payload.summary.verified_labs}/${payload.summary.total_labs} verificados`
+                : `DEGRADED · ${payload.summary.verified_labs}/${payload.summary.total_labs} UNKNOWN`}
             </p>
             <p className="kpi-sub">
-              Implementados: {payload.summary.implemented_labs}/{payload.summary.total_labs}
+              {isTelemetryFresh
+                ? `Implementados: ${payload.summary.implemented_labs}/${payload.summary.total_labs}`
+                : "Estado epistêmico rebaixado (STALE_UNVERIFIED)"}
             </p>
           </div>
           <div className="kpi-card">
@@ -548,7 +600,7 @@ export function UsfPanel() {
                     <td>
                       <span
                         className={`badge ${
-                          gate.verdict === "PASS" ? "badge-ok" : "badge-warn"
+                          isTelemetryFresh && gate.verdict === "PASS" ? "badge-ok" : "badge-warn"
                         }`}
                       >
                         {gate.verdict}
@@ -625,7 +677,11 @@ export function UsfPanel() {
                     <td>{lab.domain}</td>
                     <td>
                       <span
-                        className="badge badge-info"
+                        className={`badge ${
+                          isTelemetryFresh && lab.epistemic_claim === "VERIFIED"
+                            ? "badge-info"
+                            : "badge-warn"
+                        }`}
                         title={lab.epistemic_claim}
                         data-epistemic-status={lab.epistemic_claim}
                       >
@@ -634,7 +690,9 @@ export function UsfPanel() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${lab.verdict === "PASS" ? "badge-ok" : "badge-warn"}`}
+                        className={`badge ${
+                          isTelemetryFresh && lab.verdict === "PASS" ? "badge-ok" : "badge-warn"
+                        }`}
                       >
                         {lab.verdict}
                       </span>
