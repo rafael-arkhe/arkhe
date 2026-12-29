@@ -15,8 +15,8 @@
 use arkhe_pqc::auth_kem::PqcIdentity;
 use arkhe_pqc::sign::{quantum_verify, QuantumSigner, SignatureError};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use sha3::Sha3_256;
+use sha2::{Digest as _, Sha256};
+use sha3::{Digest as _, Sha3_256};
 
 /// Arkhe Nostr event kinds (whitepaper §3.1).
 pub mod kinds {

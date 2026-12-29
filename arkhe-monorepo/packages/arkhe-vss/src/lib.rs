@@ -39,7 +39,7 @@ use curve25519_dalek::{
     constants::RISTRETTO_BASEPOINT_POINT, ristretto::RistrettoPoint, scalar::Scalar,
     traits::Identity,
 };
-use rand::rngs::OsRng;
+use rand::{rngs::OsRng, RngCore};
 use std::collections::HashMap;
 
 /// Polinómio `f(x) = a_0 + a_1·x + … + a_{t-1}·x^{t-1}` e compromissos públicos
@@ -63,7 +63,9 @@ impl FeldmanDealer {
         let mut rng = OsRng;
         let mut coefficients = vec![secret];
         for _ in 1..threshold {
-            coefficients.push(Scalar::random(&mut rng));
+            let mut scalar_bytes = [0u8; 64];
+            rng.fill_bytes(&mut scalar_bytes);
+            coefficients.push(Scalar::from_bytes_mod_order_wide(&scalar_bytes));
         }
         let commitments: Vec<_> = coefficients
             .iter()
