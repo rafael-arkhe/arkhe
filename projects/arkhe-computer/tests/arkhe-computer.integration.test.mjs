@@ -1819,3 +1819,186 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
+
+function parseHexColor(hex) {
+  const normalized = hex.trim().toLowerCase();
+  const shortMatch = normalized.match(/^#([0-9a-f]{3})$/);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split("").map((ch) => parseInt(ch + ch, 16));
+    return [r, g, b];
+  }
+  const fullMatch = normalized.match(/^#([0-9a-f]{6})$/);
+  assert.ok(fullMatch, `Cor hexadecimal inválida: ${hex}`);
+  return [
+    parseInt(fullMatch[1].slice(0, 2), 16),
+    parseInt(fullMatch[1].slice(2, 4), 16),
+    parseInt(fullMatch[1].slice(4, 6), 16),
+  ];
+}
+
+function relativeLuminance(hex) {
+  const [r, g, b] = parseHexColor(hex).map((channel) => {
+    const srgb = channel / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function wcagContrastRatio(hexA, hexB) {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function parseRootCssTokens(cssText) {
+  const rootMatch = cssText.match(/:root\s*\{([\s\S]*?)\}/);
+  assert.ok(rootMatch, "src/styles.css deve declarar tokens em :root");
+  const tokens = {};
+  for (const match of rootMatch[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+    tokens[match[1]] = match[2].trim();
+  }
+  return tokens;
+}
+
+function resolveCssColor(value, tokens) {
+  const trimmed = value.trim();
+  const varMatch = trimmed.match(/var\(\s*(--[a-z0-9-]+)\s*\)/i);
+  if (varMatch) {
+    const resolved = tokens[varMatch[1]];
+    assert.ok(resolved, `Token CSS não encontrado em :root: ${varMatch[1]}`);
+    return resolved;
+  }
+  const hexMatch = trimmed.match(/#[0-9a-f]{3,6}\b/i);
+  assert.ok(hexMatch, `Não foi possível resolver cor CSS de "${value}"`);
+  return hexMatch[0];
+}
+
+function extractCssRuleBody(cssText, selectorPattern) {
+  const match = cssText.match(new RegExp(`${selectorPattern}\\s*\\{([\\s\\S]*?)\\}`));
+  assert.ok(match, `Regra CSS não encontrada para seletor: ${selectorPattern}`);
+  return match[1];
+}
+
+function extractBorderColor(ruleBody, tokens) {
+  const borderMatch = ruleBody.match(/\bborder(?:-color)?\s*:\s*([^;]+);/i);
+  assert.ok(borderMatch, `Propriedade border/border-color ausente na regra:\n${ruleBody}`);
+  return resolveCssColor(borderMatch[1], tokens);
+}
+
+function listTsxFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listTsxFiles(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith(".tsx")) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
+
+test("styles.css, src/**/*.tsx e lighthouserc.json cumprem WCAG 2.2 SC 1.4.11 (>= 3.0:1), zero inline styles e accessibility >= 0.95", () => {
+  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const css = fs.readFileSync(stylesPath, "utf8");
+  const tokens = parseRootCssTokens(css);
+
+  const borderStrong = tokens["--border-strong"];
+  const bgElevated = tokens["--bg-elevated"];
+  const bgSurface = tokens["--bg-surface"];
+  const bgCanvas = tokens["--bg-canvas"];
+  const fieldBg = "#070d18";
+
+  assert.ok(borderStrong, "--border-strong deve estar definido em :root");
+  assert.ok(bgElevated, "--bg-elevated deve estar definido em :root");
+  assert.ok(bgSurface, "--bg-surface deve estar definido em :root");
+  assert.ok(bgCanvas, "--bg-canvas deve estar definido em :root");
+
+  for (const [label, bg] of [
+    ["--bg-elevated", bgElevated],
+    ["--bg-surface", bgSurface],
+    ["--bg-canvas", bgCanvas],
+    ["#070d18", fieldBg],
+  ]) {
+    const ratio = wcagContrastRatio(borderStrong, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `--border-strong (${borderStrong}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1 WCAG 2.2 SC 1.4.11)`,
+    );
+  }
+
+  // Bordas de controles interativos: .btn, .endpoint-btn e .field-input/.field-select/.field-textarea
+  const btnRule = extractCssRuleBody(css, "\\.btn");
+  const btnBorder = extractBorderColor(btnRule, tokens);
+  for (const [label, bg] of [
+    ["--bg-elevated", bgElevated],
+    ["--bg-surface", bgSurface],
+  ]) {
+    const ratio = wcagContrastRatio(btnBorder, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Borda de .btn (${btnBorder}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+
+  const endpointBtnRule = extractCssRuleBody(css, "\\.endpoint-btn");
+  const endpointBtnBorder = extractBorderColor(endpointBtnRule, tokens);
+  for (const [label, bg] of [
+    ["--bg-surface", bgSurface],
+    ["--bg-canvas", bgCanvas],
+  ]) {
+    const ratio = wcagContrastRatio(endpointBtnBorder, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Borda de .endpoint-btn (${endpointBtnBorder}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+
+  const fieldRule = extractCssRuleBody(
+    css,
+    "\\.field-input,\\s*\\.field-select,\\s*\\.field-textarea",
+  );
+  const fieldBorder = extractBorderColor(fieldRule, tokens);
+  for (const [label, bg] of [
+    ["#070d18", fieldBg],
+    ["--bg-surface", bgSurface],
+  ]) {
+    const ratio = wcagContrastRatio(fieldBorder, bg);
+    assert.ok(
+      ratio >= 3.0,
+      `Borda de .field-* (${fieldBorder}) sobre ${label} (${bg}) tem contraste ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+
+  // Zero estilos inline (style={{) em src/**/*.tsx
+  const srcDir = path.join(PROJECT_ROOT, "src");
+  const tsxFiles = listTsxFiles(srcDir);
+  assert.ok(tsxFiles.length > 0, "Deve existir ao menos um arquivo .tsx em src/");
+  const inlineStyleViolations = [];
+  for (const filePath of tsxFiles) {
+    const source = fs.readFileSync(filePath, "utf8");
+    if (/style\s*=\s*\{\{/.test(source)) {
+      inlineStyleViolations.push(path.relative(PROJECT_ROOT, filePath));
+    }
+  }
+  assert.deepEqual(
+    inlineStyleViolations,
+    [],
+    `Encontrados estilos inline proibidos (style={{) em: ${inlineStyleViolations.join(", ")}`,
+  );
+
+  // Orçamento Lighthouse CI: categories:accessibility >= 0.95 em modo fail-closed ('error')
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  const lhciConfig = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  const a11yAssertion = lhciConfig.ci?.assert?.assertions?.["categories:accessibility"];
+  assert.ok(
+    Array.isArray(a11yAssertion) && a11yAssertion[0] === "error",
+    "lighthouserc.json deve exigir categories:accessibility em modo fail-closed ('error')",
+  );
+  assert.ok(
+    typeof a11yAssertion[1]?.minScore === "number" && a11yAssertion[1].minScore >= 0.95,
+    "lighthouserc.json deve exigir categories:accessibility com minScore >= 0.95",
+  );
+});
