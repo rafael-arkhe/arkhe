@@ -5866,3 +5866,269 @@ test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src s
   );
   assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
 });
+
+test("consumer-failing: vercel.json desabilita deploy automático por webhook Git e arkhe-computer-ci.yml executa vercel deploy --prebuilt condicional após todos os gates", () => {
+  const vercelConfig = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
+  );
+  assert.equal(
+    vercelConfig.git?.deploymentEnabled,
+    false,
+    "vercel.json deve declarar git.deploymentEnabled: false para desacoplar o webhook automático do monorepo",
+  );
+
+  const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+
+  assert.match(
+    workflow,
+    /arkhe_computer_changed:/,
+    "Job verify deve exportar output arkhe_computer_changed baseado em paths de projects/arkhe-computer/**",
+  );
+  assert.match(
+    workflow,
+    /^\s+deploy-preview:/m,
+    "Workflow deve declarar job condicional deploy-preview",
+  );
+  assert.match(
+    workflow,
+    /^\s+deploy-production:/m,
+    "Workflow deve declarar job condicional deploy-production",
+  );
+  assert.match(
+    workflow,
+    /needs:\s*\[verify\]/,
+    "Jobs de deploy devem depender de verify para bloquear deploy se qualquer gate falhar",
+  );
+  assert.match(
+    workflow,
+    /needs\.verify\.outputs\.arkhe_computer_changed\s*==\s*'true'/,
+    "Jobs de deploy devem exigir alteração em projects/arkhe-computer/**",
+  );
+  assert.match(
+    workflow,
+    /deploy-preview/,
+    "Preview em PR selecionado deve exigir label deploy-preview",
+  );
+  assert.match(
+    workflow,
+    /github\.event\.pull_request\.head\.repo\.full_name\s*==\s*github\.repository/,
+    "deploy-preview deve bloquear PRs de forks antes de acessar segredos",
+  );
+  assert.match(
+    workflow,
+    /arkhe-computer-production-g7/,
+    "deploy-production deve exigir ambiente protegido de aprovação G7 (arkhe-computer-production-g7)",
+  );
+  assert.match(
+    workflow,
+    /VERCEL_TOKEN/,
+    "Jobs de deploy devem usar segredo protegido VERCEL_TOKEN",
+  );
+  assert.match(
+    workflow,
+    /VERCEL_ORG_ID/,
+    "Jobs de deploy devem usar segredo protegido VERCEL_ORG_ID",
+  );
+  assert.match(
+    workflow,
+    /VERCEL_PROJECT_ID/,
+    "Jobs de deploy devem usar segredo protegido VERCEL_PROJECT_ID",
+  );
+  assert.match(
+    workflow,
+    /\bvercel(?:\S*)\s+build\b/,
+    "Jobs de deploy devem compilar artefato pré-compilado com vercel build",
+  );
+  assert.match(
+    workflow,
+    /\bvercel(?:\S*)\s+deploy\s+--prebuilt\b/,
+    "Jobs de deploy devem publicar artefato com vercel deploy --prebuilt",
+  );
+  assert.match(
+    workflow,
+    /scripts\/post-deploy-smoke\.mjs/,
+    "Jobs de deploy devem executar smoke HTTP pós-deploy via scripts/post-deploy-smoke.mjs",
+  );
+  assert.ok(
+    !/id-token:\s*write/.test(workflow),
+    "Workflow não deve declarar id-token: write",
+  );
+  assert.ok(
+    !/:\s*write\b/.test(workflow),
+    "Workflow deve manter permissões somente leitura (contents: read)",
+  );
+});
+
+test("consumer-failing: post-deploy-smoke.mjs valida /api/usf, /api/governance, /api/lab e /api/status contra servidor HTTP real", async () => {
+  const smokeScriptPath = path.join(PROJECT_ROOT, "scripts", "post-deploy-smoke.mjs");
+  assert.ok(
+    fs.existsSync(smokeScriptPath),
+    "projects/arkhe-computer/scripts/post-deploy-smoke.mjs deve existir",
+  );
+
+  const http = await import("node:http");
+  const { runPostDeploySmoke } = await import("../scripts/post-deploy-smoke.mjs");
+  const { default: usfHandler } = await import("../api/usf.js");
+  const { default: governanceHandler } = await import("../api/governance.js");
+  const { default: labHandler } = await import("../api/lab.js");
+  const { default: statusHandler } = await import("../api/status.js");
+
+  const prevSkipLive = process.env.ARKHE_SKIP_LIVE;
+  process.env.ARKHE_SKIP_LIVE = "1";
+
+  const routes = new Map([
+    ["/api/usf", usfHandler],
+    ["/api/governance", governanceHandler],
+    ["/api/lab", labHandler],
+    ["/api/status", statusHandler],
+  ]);
+
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    const handler = routes.get(pathname);
+    if (!handler) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "not_found" }));
+      return;
+    }
+    await handler(req, res);
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const result = await runPostDeploySmoke({
+      baseUrl,
+      allowLocalHttp: true,
+      maxRetries: 0,
+    });
+    assert.equal(result.ok, true, `Smoke pós-deploy deve passar: ${JSON.stringify(result)}`);
+    assert.deepEqual(
+      result.checks.map((c) => c.path),
+      ["/api/usf", "/api/governance", "/api/lab", "/api/status"],
+    );
+    assert.ok(result.checks.every((c) => c.ok === true));
+
+    const cliRun = spawnSync(
+      process.execPath,
+      [smokeScriptPath, "--url", baseUrl, "--allow-local-http", "--max-retries", "0"],
+      { encoding: "utf8" },
+    );
+    assert.equal(
+      cliRun.status,
+      0,
+      `CLI post-deploy-smoke.mjs deve retornar 0 em endpoints saudáveis: ${cliRun.stderr}`,
+    );
+  } finally {
+    server.close();
+    if (prevSkipLive === undefined) {
+      delete process.env.ARKHE_SKIP_LIVE;
+    } else {
+      process.env.ARKHE_SKIP_LIVE = prevSkipLive;
+    }
+  }
+});
+
+test("consumer-failing: post-deploy-smoke.mjs falha fechado se /api/usf retornar passed_ac_gates > 0 sob FAIL_CLOSED_EXPIRED", async () => {
+  const smokeScriptPath = path.join(PROJECT_ROOT, "scripts", "post-deploy-smoke.mjs");
+  const http = await import("node:http");
+  const { runPostDeploySmoke } = await import("../scripts/post-deploy-smoke.mjs");
+  const { default: governanceHandler } = await import("../api/governance.js");
+  const { default: labHandler } = await import("../api/lab.js");
+  const { default: statusHandler } = await import("../api/status.js");
+
+  const prevSkipLive = process.env.ARKHE_SKIP_LIVE;
+  process.env.ARKHE_SKIP_LIVE = "1";
+
+  let usfPayloadMode = "summary_leak";
+
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    if (pathname === "/api/usf") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      const payload =
+        usfPayloadMode === "summary_leak"
+          ? {
+              schema: "arkhe.usf.v1",
+              telemetry: { status: "FAIL_CLOSED_EXPIRED" },
+              summary: { total_ac_gates: 16, passed_ac_gates: 1 },
+              live_verification: { freshness_status: "FAIL_CLOSED_EXPIRED", passed_ac_gates: 0 },
+            }
+          : {
+              schema: "arkhe.usf.v1",
+              telemetry: { status: "FAIL_CLOSED_EXPIRED" },
+              summary: { total_ac_gates: 16, passed_ac_gates: 0 },
+              live_verification: { freshness_status: "FAIL_CLOSED_EXPIRED", passed_ac_gates: 3 },
+            };
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    if (pathname === "/api/governance") return governanceHandler(req, res);
+    if (pathname === "/api/lab") return labHandler(req, res);
+    if (pathname === "/api/status") return statusHandler(req, res);
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not_found" }));
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // 1. summary.passed_ac_gates > 0 sob FAIL_CLOSED_EXPIRED -> falha imediata
+    const summaryLeak = await runPostDeploySmoke({
+      baseUrl,
+      allowLocalHttp: true,
+      maxRetries: 0,
+    });
+    assert.equal(summaryLeak.ok, false);
+    const usfCheck1 = summaryLeak.checks.find((c) => c.path === "/api/usf");
+    assert.equal(usfCheck1?.ok, false);
+    assert.match(usfCheck1?.error || "", /FAIL_CLOSED_EXPIRED/);
+    assert.match(usfCheck1?.error || "", /passed_ac_gates/);
+
+    // 2. live_verification.passed_ac_gates > 0 sob FAIL_CLOSED_EXPIRED -> falha imediata
+    usfPayloadMode = "live_leak";
+    const liveLeak = await runPostDeploySmoke({
+      baseUrl,
+      allowLocalHttp: true,
+      maxRetries: 0,
+    });
+    assert.equal(liveLeak.ok, false);
+    const usfCheck2 = liveLeak.checks.find((c) => c.path === "/api/usf");
+    assert.equal(usfCheck2?.ok, false);
+    assert.match(usfCheck2?.error || "", /FAIL_CLOSED_EXPIRED/);
+
+    // 3. CLI sai com código != 0
+    const cliFail = spawnSync(
+      process.execPath,
+      [smokeScriptPath, "--url", baseUrl, "--allow-local-http", "--max-retries", "0"],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(
+      cliFail.status,
+      0,
+      "CLI post-deploy-smoke.mjs deve sair com erro quando /api/usf vaza passed_ac_gates > 0 sob FAIL_CLOSED_EXPIRED",
+    );
+
+    // 4. URL HTTP sem --allow-local-http falha fechado
+    const insecureRun = await runPostDeploySmoke({
+      baseUrl,
+      allowLocalHttp: false,
+      maxRetries: 0,
+    });
+    assert.equal(insecureRun.ok, false);
+    assert.match(insecureRun.error || "", /HTTPS/i);
+  } finally {
+    server.close();
+    if (prevSkipLive === undefined) {
+      delete process.env.ARKHE_SKIP_LIVE;
+    } else {
+      process.env.ARKHE_SKIP_LIVE = prevSkipLive;
+    }
+  }
+});
+
