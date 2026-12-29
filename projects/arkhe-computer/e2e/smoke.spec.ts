@@ -142,26 +142,18 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await page.getByRole("button", { name: "Executar requisição" }).click();
     await expect(explorerSection.locator("pre.code-panel")).toContainText('"schema": "arkhe.chain-inspect.v2"');
 
-    // 3. Navegação SPA para /chain e verificação do banner explícito PROPOSED / AVAILABLE
+    // 3. Navegação SPA para /chain e verificação do Chain Workbench interativo
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Chain" }).click();
     await expect(page).toHaveURL(/\/chain$/);
     await expect(
       page.getByRole("heading", {
         level: 2,
-        name: /Workbench Interativo de Inspeção: PROPOSED/,
+        name: "Chain Workbench (Inspeção Estrita de Artefatos)",
       }),
     ).toBeVisible();
     await expect(
-      page.locator('section[aria-labelledby="chain-workbench-status-heading"]'),
+      page.locator('section[aria-labelledby="chain-workbench-heading"]'),
     ).toContainText("POST /api/chain-inspect");
-    await expect(
-      page.locator('section[aria-labelledby="chain-workbench-status-heading"]'),
-    ).toContainText("AVAILABLE");
-    await expect(
-      page
-        .locator('section[aria-labelledby="chain-workbench-status-heading"]')
-        .getByRole("link", { name: "Developer Portal" }),
-    ).toBeVisible();
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain.png", fullPage: true });
@@ -235,6 +227,85 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(cspViolations, "Nenhuma violação de CSP deve ocorrer durante / e /usf").toEqual([]);
     expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer").toEqual([]);
     expect(consoleErrors, "Nenhum erro de console deve ocorrer").toEqual([]);
+  });
+
+  test("valida Chain Workbench em /chain com fluxo positivo (VALID + digest RFC 8785) e fluxo negativo ({} -> INVALID + campos ausentes)", async ({
+    page,
+    browserName,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await installCspViolationCollector(page);
+    const externalRequests = await enforceHermeticNetwork(page);
+
+    const chainResponse = await page.goto("/chain", { waitUntil: "domcontentloaded" });
+    expect(chainResponse?.status(), "Rota /chain deve retornar HTTP 200").toBe(200);
+
+    const workbenchSection = page.locator('section[aria-labelledby="chain-workbench-heading"]');
+    await expect(
+      workbenchSection.getByRole("heading", {
+        level: 2,
+        name: "Chain Workbench (Inspeção Estrita de Artefatos)",
+      }),
+    ).toBeVisible();
+
+    // Verifica que apenas os 6 kinds suportados pelo backend estão expostos
+    const kindSelect = workbenchSection.getByLabel("Tipo de artefato (kind):");
+    const optionValues = await kindSelect
+      .locator("option")
+      .evaluateAll((opts) => opts.map((opt) => (opt as HTMLOptionElement).value));
+    expect(optionValues).toEqual(["genesis", "anchor", "bundle", "status", "packet", "lease"]);
+
+    // Fluxo positivo: artefato genesis válido -> VALID + digest + OperationID
+    await workbenchSection
+      .getByRole("button", { name: "Inspecionar artefato (POST /api/chain-inspect)" })
+      .click();
+
+    await expect(workbenchSection.getByTestId("workbench-verdict")).toHaveText("VALID");
+    await expect(workbenchSection.getByTestId("workbench-operation-id")).toContainText(
+      /^chain-inspect-/,
+    );
+    await expect(workbenchSection.getByTestId("workbench-missing-keys")).toHaveText("nenhum");
+    await expect(workbenchSection.getByTestId("workbench-present-keys")).toContainText("chainId");
+    await expect(workbenchSection.getByTestId("workbench-digest")).not.toContainText("indisponível");
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain-valid.png", fullPage: true });
+    }
+
+    // Fluxo negativo: payload vazio {} -> INVALID + missingRequiredKeys explícitos
+    await workbenchSection.getByRole("button", { name: "Carregar payload inválido ({})" }).click();
+    await workbenchSection
+      .getByRole("button", { name: "Inspecionar artefato (POST /api/chain-inspect)" })
+      .click();
+
+    await expect(workbenchSection.getByTestId("workbench-verdict")).toHaveText("INVALID");
+    await expect(workbenchSection.getByTestId("workbench-missing-keys")).toContainText("chainId");
+    await expect(workbenchSection.getByTestId("workbench-missing-keys")).toContainText(
+      "genesisTime",
+    );
+    await expect(workbenchSection.getByTestId("workbench-missing-keys")).toContainText(
+      "initialHeight",
+    );
+    await expect(workbenchSection.getByTestId("workbench-missing-keys")).toContainText(
+      "validators",
+    );
+    await expect(workbenchSection.getByRole("alert")).toContainText("Campos obrigatórios ausentes");
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain-invalid.png", fullPage: true });
+    }
+
+    const cspViolations = await page.evaluate(
+      () => (window as InstrumentedWindow).__arkheComputerCspViolations ?? [],
+    );
+
+    expect(externalRequests, "Nenhuma requisição externa deve ser disparada em /chain").toEqual([]);
+    expect(cspViolations, "Nenhuma violação de CSP deve ocorrer em /chain").toEqual([]);
+    expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /chain").toEqual([]);
   });
 
   test("preserva contraste WCAG 2.2 AA computado em prefers-color-scheme light e dark", async ({
@@ -362,7 +433,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await payloadInput.fill('{"unrelated": true}');
     await inspectBtn.click();
     await expect(page.locator("[data-testid='chain-inspect-result']")).toContainText(
-      "INCOMPLETE_ARTIFACT_PAYLOAD",
+      "MISSING_REQUIRED_FIELD",
     );
     await expect(page.locator("[data-testid='chain-inspect-errors']")).toBeVisible();
 
@@ -592,7 +663,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         linkCount: linkRects.length,
       };
     });
-    expect(navLayout.linkCount, "Barra de navegação deve conter os 12 links públicos").toBe(12);
+    expect(navLayout.linkCount, "Barra de navegação deve conter os 13 links públicos").toBe(13);
     expect(
       navLayout.uniqueTops.length,
       `Links da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,

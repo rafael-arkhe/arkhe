@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { sha256Hex } from "./backend.js";
 import {
@@ -282,11 +283,11 @@ export function buildCapabilityRegistry({
     verify_solana_devnet: verifySolanaDevnet,
     creator_solana_devnet: creatorSolanaDevnet,
     chain_workbench: Object.freeze({
-      status: "PROPOSED",
+      status: "AVAILABLE",
       justification:
-        "Workbench interativo de inspeção de artefatos em /chain encontra-se em estado PROPOSED até entrega da UI dedicada; consulta de gates (GET /api/chain) e inspeção fail-closed (POST /api/chain-inspect) estão AVAILABLE via /developers.",
+        "Chain Workbench interativo operacional em /chain com validação estrita por kind (POST /api/chain-inspect, RFC 8785 JCS) e consulta de gates de release (GET /api/chain).",
       route: "/chain",
-      backendDependency: "/api/chain, /api/chain-inspect (via /developers)",
+      backendDependency: "/api/chain, /api/chain-inspect",
     }),
     usf_telemetry: Object.freeze({
       status: "AVAILABLE",
@@ -527,116 +528,370 @@ export const INSPECTABLE_KINDS = Object.freeze([
   "lease",
 ]);
 
-const isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
-const isNonNegativeInteger = (value) =>
-  typeof value === "number" && Number.isInteger(value) && value >= 0;
-const isNonEmptyArray = (value) => Array.isArray(value) && value.length > 0;
+export const CHAIN_INSPECT_LIMITS = Object.freeze({
+  maxBytes: 65536,
+  maxDepth: 16,
+  maxKeys: 256,
+  maxArrayLength: 256,
+  maxStringLength: 16384,
+});
 
-export const INSPECTABLE_ARTIFACT_SCHEMAS = Object.freeze({
+const HEX_DIGEST_64_RE = /^(?:sha256:)?[0-9a-f]{64}$/;
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const FORBIDDEN_INSPECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export const CHAIN_ARTIFACT_SCHEMAS = Object.freeze({
   genesis: Object.freeze({
-    required: Object.freeze(["chainId", "epoch", "id"]),
-    validators: Object.freeze({
-      id: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      chainId: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      epoch: Object.freeze({
-        check: isNonNegativeInteger,
-        description: "deve ser um inteiro finito maior ou igual a zero",
-      }),
+    schemaId: "arkhe.chain-artifact.genesis.v1",
+    requiredKeys: Object.freeze(["chainId", "genesisTime", "initialHeight", "validators"]),
+    fields: Object.freeze({
+      chainId: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      genesisTime: Object.freeze({ type: "isoTimestamp" }),
+      initialHeight: Object.freeze({ type: "nonNegativeInteger" }),
+      validators: Object.freeze({ type: "nonEmptyObjectArray" }),
     }),
   }),
   anchor: Object.freeze({
-    required: Object.freeze(["epoch", "id", "network"]),
-    validators: Object.freeze({
-      id: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      epoch: Object.freeze({
-        check: isNonNegativeInteger,
-        description: "deve ser um inteiro finito maior ou igual a zero",
-      }),
-      network: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
+    schemaId: "arkhe.chain-artifact.anchor.v1",
+    requiredKeys: Object.freeze(["id", "epoch", "network", "rootHash"]),
+    fields: Object.freeze({
+      id: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      epoch: Object.freeze({ type: "nonNegativeInteger" }),
+      network: Object.freeze({ type: "nonEmptyString", maxLength: 64 }),
+      rootHash: Object.freeze({ type: "hexDigest64" }),
     }),
   }),
   bundle: Object.freeze({
-    required: Object.freeze(["id", "items"]),
-    validators: Object.freeze({
-      id: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      items: Object.freeze({
-        check: isNonEmptyArray,
-        description: "deve ser um array JSON não vazio",
-      }),
+    schemaId: "arkhe.chain-artifact.bundle.v1",
+    requiredKeys: Object.freeze(["bundleId", "version", "artifacts", "digest"]),
+    fields: Object.freeze({
+      bundleId: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      version: Object.freeze({ type: "nonEmptyString", maxLength: 64 }),
+      artifacts: Object.freeze({ type: "nonEmptyObjectArray" }),
+      digest: Object.freeze({ type: "hexDigest64" }),
     }),
   }),
   status: Object.freeze({
-    required: Object.freeze(["epoch", "id", "state"]),
-    validators: Object.freeze({
-      id: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
+    schemaId: "arkhe.chain-artifact.status.v1",
+    requiredKeys: Object.freeze(["nodeId", "height", "state", "checkedAt"]),
+    fields: Object.freeze({
+      nodeId: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      height: Object.freeze({ type: "nonNegativeInteger" }),
       state: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
+        type: "enum",
+        allowed: Object.freeze(["healthy", "degraded", "halted", "syncing"]),
       }),
-      epoch: Object.freeze({
-        check: isNonNegativeInteger,
-        description: "deve ser um inteiro finito maior ou igual a zero",
-      }),
+      checkedAt: Object.freeze({ type: "isoTimestamp" }),
     }),
   }),
   packet: Object.freeze({
-    required: Object.freeze(["destination", "id", "sequence", "source"]),
-    validators: Object.freeze({
-      id: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      sequence: Object.freeze({
-        check: isNonNegativeInteger,
-        description: "deve ser um inteiro finito maior ou igual a zero",
-      }),
-      source: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      destination: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
+    schemaId: "arkhe.chain-artifact.packet.v1",
+    requiredKeys: Object.freeze([
+      "sequence",
+      "sourceChannel",
+      "destinationChannel",
+      "payloadHash",
+    ]),
+    fields: Object.freeze({
+      sequence: Object.freeze({ type: "positiveInteger" }),
+      sourceChannel: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      destinationChannel: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      payloadHash: Object.freeze({ type: "hexDigest64" }),
     }),
   }),
   lease: Object.freeze({
-    required: Object.freeze(["expiresAt", "holder", "id"]),
-    validators: Object.freeze({
-      id: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      holder: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
-      expiresAt: Object.freeze({
-        check: isNonEmptyString,
-        description: "deve ser uma string não vazia",
-      }),
+    schemaId: "arkhe.chain-artifact.lease.v1",
+    requiredKeys: Object.freeze(["leaseId", "holder", "epoch", "expiresAt"]),
+    fields: Object.freeze({
+      leaseId: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      holder: Object.freeze({ type: "nonEmptyString", maxLength: 128 }),
+      epoch: Object.freeze({ type: "nonNegativeInteger" }),
+      expiresAt: Object.freeze({ type: "isoTimestamp" }),
     }),
   }),
 });
 
+function validatePayloadLimits(rootPayload) {
+  const errors = [];
+  const state = { totalKeys: 0 };
+  const activePath = new Set();
+
+  function walk(node, depth, fieldPath) {
+    if (errors.length >= 32) return;
+
+    if (depth > CHAIN_INSPECT_LIMITS.maxDepth) {
+      errors.push({
+        field: fieldPath,
+        code: "MAX_DEPTH_EXCEEDED",
+        expected: `profundidade <= ${CHAIN_INSPECT_LIMITS.maxDepth}`,
+        message: `Profundidade máxima (${CHAIN_INSPECT_LIMITS.maxDepth}) excedida em '${fieldPath}'.`,
+      });
+      return;
+    }
+
+    if (node === null || node === undefined) return;
+
+    const kind = typeof node;
+    if (kind === "number") {
+      if (!Number.isFinite(node)) {
+        errors.push({
+          field: fieldPath,
+          code: "INVALID_FIELD_VALUE",
+          expected: "número finito",
+          message: `Número não finito rejeitado em '${fieldPath}'.`,
+        });
+      }
+      return;
+    }
+
+    if (kind === "string") {
+      if (node.length > CHAIN_INSPECT_LIMITS.maxStringLength) {
+        errors.push({
+          field: fieldPath,
+          code: "MAX_STRING_LENGTH_EXCEEDED",
+          expected: `string <= ${CHAIN_INSPECT_LIMITS.maxStringLength} caracteres`,
+          message: `Comprimento máximo de string (${CHAIN_INSPECT_LIMITS.maxStringLength}) excedido em '${fieldPath}'.`,
+        });
+      }
+      return;
+    }
+
+    if (kind !== "object") return;
+
+    if (activePath.has(node)) {
+      errors.push({
+        field: fieldPath,
+        code: "CANONICALIZATION_ERROR",
+        expected: "árvore JSON acíclica",
+        message: `Referência circular detectada em '${fieldPath}'.`,
+      });
+      return;
+    }
+
+    activePath.add(node);
+    try {
+      if (Array.isArray(node)) {
+        if (node.length > CHAIN_INSPECT_LIMITS.maxArrayLength) {
+          errors.push({
+            field: fieldPath,
+            code: "MAX_ARRAY_LENGTH_EXCEEDED",
+            expected: `array com no máximo ${CHAIN_INSPECT_LIMITS.maxArrayLength} itens`,
+            message: `Limite de itens de array (${CHAIN_INSPECT_LIMITS.maxArrayLength}) excedido em '${fieldPath}'.`,
+          });
+          return;
+        }
+        for (let idx = 0; idx < node.length; idx++) {
+          walk(node[idx], depth + 1, `${fieldPath}[${idx}]`);
+        }
+        return;
+      }
+
+      const ownKeys = Object.keys(node);
+      for (const key of ownKeys) {
+        if (FORBIDDEN_INSPECT_KEYS.has(key)) {
+          errors.push({
+            field: fieldPath ? `${fieldPath}.${key}` : key,
+            code: "FORBIDDEN_JSON_KEY",
+            expected: "chave JSON segura",
+            message: `Chave JSON proibida '${key}' detectada no payload.`,
+          });
+          continue;
+        }
+        state.totalKeys += 1;
+        if (state.totalKeys > CHAIN_INSPECT_LIMITS.maxKeys) {
+          errors.push({
+            field: fieldPath ? `${fieldPath}.${key}` : key,
+            code: "MAX_KEYS_EXCEEDED",
+            expected: `no máximo ${CHAIN_INSPECT_LIMITS.maxKeys} chaves no payload`,
+            message: `Limite máximo de chaves (${CHAIN_INSPECT_LIMITS.maxKeys}) excedido no payload.`,
+          });
+          return;
+        }
+        const childPath = fieldPath === "$" ? key : `${fieldPath}.${key}`;
+        walk(node[key], depth + 1, childPath);
+      }
+    } finally {
+      activePath.delete(node);
+    }
+  }
+
+  walk(rootPayload, 0, "$");
+  return errors;
+}
+
+function validateSchemaField(fieldName, value, rule) {
+  switch (rule.type) {
+    case "nonEmptyString": {
+      if (typeof value !== "string") {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "string não vazia",
+          message: `Campo '${fieldName}' deve ser uma string não vazia.`,
+        };
+      }
+      const trimmed = value.trim();
+      if (trimmed.length === 0) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_VALUE",
+          expected: "string não vazia",
+          message: `Campo '${fieldName}' não pode ser vazio.`,
+        };
+      }
+      if (rule.maxLength && trimmed.length > rule.maxLength) {
+        return {
+          field: fieldName,
+          code: "MAX_STRING_LENGTH_EXCEEDED",
+          expected: `string <= ${rule.maxLength} caracteres`,
+          message: `Campo '${fieldName}' excede o limite de ${rule.maxLength} caracteres.`,
+        };
+      }
+      return null;
+    }
+
+    case "isoTimestamp": {
+      if (typeof value !== "string") {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "timestamp ISO 8601 (string)",
+          message: `Campo '${fieldName}' deve ser uma string de timestamp ISO 8601.`,
+        };
+      }
+      const trimmed = value.trim();
+      if (!ISO_TIMESTAMP_RE.test(trimmed) || !Number.isFinite(Date.parse(trimmed))) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_FORMAT",
+          expected: "timestamp ISO 8601 válido (ex.: 2026-12-28T00:00:00.000Z)",
+          message: `Campo '${fieldName}' deve seguir o formato ISO 8601 válido.`,
+        };
+      }
+      return null;
+    }
+
+    case "hexDigest64": {
+      if (typeof value !== "string") {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "digest hexadecimal SHA-256 (64 caracteres hex minúsculos)",
+          message: `Campo '${fieldName}' deve ser uma string hexadecimal de 64 caracteres.`,
+        };
+      }
+      if (!HEX_DIGEST_64_RE.test(value.trim())) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_FORMAT",
+          expected: "64 caracteres hexadecimais minúsculos (prefixo opcional 'sha256:')",
+          message: `Campo '${fieldName}' deve conter um digest hexadecimal válido de 64 caracteres.`,
+        };
+      }
+      return null;
+    }
+
+    case "nonNegativeInteger": {
+      if (typeof value !== "number" || !Number.isInteger(value)) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "inteiro >= 0",
+          message: `Campo '${fieldName}' deve ser um número inteiro não negativo.`,
+        };
+      }
+      if (value < 0) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_VALUE",
+          expected: "inteiro >= 0",
+          message: `Campo '${fieldName}' deve ser maior ou igual a 0.`,
+        };
+      }
+      return null;
+    }
+
+    case "positiveInteger": {
+      if (typeof value !== "number" || !Number.isInteger(value)) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "inteiro >= 1",
+          message: `Campo '${fieldName}' deve ser um número inteiro positivo.`,
+        };
+      }
+      if (value < 1) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_VALUE",
+          expected: "inteiro >= 1",
+          message: `Campo '${fieldName}' deve ser maior ou igual a 1.`,
+        };
+      }
+      return null;
+    }
+
+    case "nonEmptyObjectArray": {
+      if (!Array.isArray(value)) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "array não vazio de objetos",
+          message: `Campo '${fieldName}' deve ser um array não vazio de objetos.`,
+        };
+      }
+      if (value.length === 0) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_VALUE",
+          expected: "array com pelo menos 1 objeto",
+          message: `Campo '${fieldName}' deve conter ao menos um item.`,
+        };
+      }
+      const hasInvalidItem = value.some(
+        (item) => !item || typeof item !== "object" || Array.isArray(item),
+      );
+      if (hasInvalidItem) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: "array contendo exclusivamente objetos JSON não nulos",
+          message: `Todos os elementos de '${fieldName}' devem ser objetos JSON não nulos.`,
+        };
+      }
+      return null;
+    }
+
+    case "enum": {
+      if (typeof value !== "string") {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_TYPE",
+          expected: `um de: ${rule.allowed.join(", ")}`,
+          message: `Campo '${fieldName}' deve ser uma string (${rule.allowed.join(", ")}).`,
+        };
+      }
+      if (!rule.allowed.includes(value)) {
+        return {
+          field: fieldName,
+          code: "INVALID_FIELD_VALUE",
+          expected: `um de: ${rule.allowed.join(", ")}`,
+          message: `Valor inválido para '${fieldName}'. Valores aceitos: ${rule.allowed.join(", ")}.`,
+        };
+      }
+      return null;
+    }
+
+    default:
+      return {
+        field: fieldName,
+        code: "INVALID_FIELD_VALUE",
+        expected: "regra de schema conhecida",
+        message: `Regra de validação desconhecida para '${fieldName}'.`,
+      };
+  }
+}
 export function inspectChainArtifact(body) {
   const kind = typeof body?.kind === "string" ? body.kind.trim().toLowerCase() : "";
   if (!INSPECTABLE_KINDS.includes(kind)) {
@@ -658,62 +913,89 @@ export function inspectChainArtifact(body) {
     };
   }
 
-  const schema = INSPECTABLE_ARTIFACT_SCHEMAS[kind];
-  const missingFields = schema.required.filter(
-    (field) => !Object.hasOwn(payload, field) || payload[field] === undefined,
-  );
-  if (missingFields.length > 0) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INCOMPLETE_ARTIFACT_PAYLOAD",
-      message: `Payload incompleto para artefato '${kind}'. Campos obrigatórios ausentes: ${missingFields.join(", ")}.`,
-    };
-  }
+  const schema = CHAIN_ARTIFACT_SCHEMAS[kind];
+  const errors = [];
+  const requiredKeysPresent = [];
+  const missingRequiredKeys = [];
 
-  for (const field of schema.required) {
-    const rule = schema.validators[field];
-    if (!rule.check(payload[field])) {
-      return {
-        ok: false,
-        status: 400,
-        code: "INVALID_ARTIFACT_PAYLOAD",
-        message: `Campo obrigatório '${field}' inválido para artefato '${kind}': ${rule.description}.`,
-      };
+  for (const reqKey of schema.requiredKeys) {
+    const hasKey = Object.prototype.hasOwnProperty.call(payload, reqKey) && payload[reqKey] !== undefined;
+    if (!hasKey) {
+      missingRequiredKeys.push(reqKey);
+      errors.push({
+        field: reqKey,
+        code: "MISSING_REQUIRED_FIELD",
+        expected: schema.fields[reqKey].type,
+        message: `Campo obrigatório ausente para '${kind}': '${reqKey}'.`,
+      });
+    } else {
+      requiredKeysPresent.push(reqKey);
+      const fieldError = validateSchemaField(reqKey, payload[reqKey], schema.fields[reqKey]);
+      if (fieldError) {
+        errors.push(fieldError);
+      }
     }
   }
 
-  const keys = Object.keys(payload).sort(compareUtf16CodeUnits);
-  let canonicalPayload;
-  try {
-    canonicalPayload = canonicalizeRfc8785Jcs(payload);
-  } catch (err) {
-    return {
-      ok: false,
-      status: 400,
-      code: "INVALID_ARTIFACT_PAYLOAD",
-      message:
-        err instanceof Error
-          ? err.message
-          : "Payload não pôde ser canonizado conforme RFC 8785 JCS.",
-    };
+  const limitErrors = validatePayloadLimits(payload);
+  errors.push(...limitErrors);
+
+  let digestSha256 = null;
+  if (!limitErrors.some((err) => err.code === "CANONICALIZATION_ERROR" || err.code === "MAX_DEPTH_EXCEEDED")) {
+    try {
+      const canonicalPayload = canonicalizeRfc8785Jcs(payload);
+      if (Buffer.byteLength(canonicalPayload, "utf8") > CHAIN_INSPECT_LIMITS.maxBytes) {
+        errors.push({
+          field: "$",
+          code: "PAYLOAD_TOO_LARGE",
+          expected: `payload canônico <= ${CHAIN_INSPECT_LIMITS.maxBytes} bytes`,
+          message: `Payload excede o limite máximo de ${CHAIN_INSPECT_LIMITS.maxBytes} bytes.`,
+        });
+      } else {
+        digestSha256 = sha256Hex(`${kind}:${canonicalPayload}`);
+      }
+    } catch (err) {
+      errors.push({
+        field: "$",
+        code: "CANONICALIZATION_ERROR",
+        expected: "JSON serializável segundo RFC 8785 JCS",
+        message: err instanceof Error ? err.message : "Falha na canonicalização RFC 8785 JCS.",
+      });
+    }
   }
-  const digestSha256 = sha256Hex(`${kind}:${canonicalPayload}`);
+
+  const valid =
+    errors.length === 0 && missingRequiredKeys.length === 0 && digestSha256 !== null;
+  const verdict = valid ? "VALID" : "INVALID";
+  const operationId = `chain-inspect-${crypto.randomUUID()}`;
+  const checkedAt = new Date().toISOString();
 
   return {
     ok: true,
+    status: valid ? 200 : 422,
     data: {
       schema: "arkhe.chain-inspect.v2",
-      valid: true,
+      valid,
+      verdict,
       kind,
-      checkedAt: new Date().toISOString(),
-      errors: [],
-      requiredKeysMissing: [],
-      summary: {
-        fieldCount: keys.length,
+      operationId,
+      checkedAt,
+      errors,
+      requiredKeysMissing: missingRequiredKeys,
+      evidence: {
+        canonicalization: "RFC8785-JCS",
+        digestAlgorithm: "SHA-256",
         digestSha256,
-        requiredKeysPresent: [...schema.required],
-        requiredKeysMissing: [],
+        schemaId: schema.schemaId,
+        checkedFields: schema.requiredKeys.length,
+        errorCount: errors.length,
+      },
+      summary: {
+        fieldCount: Object.keys(payload).length,
+        digestSha256,
+        requiredKeysPresent,
+        missingRequiredKeys,
+        requiredKeysMissing: missingRequiredKeys,
       },
     },
   };
@@ -1836,6 +2118,8 @@ export function buildLabCatalog() {
     },
   };
 }
+
+const isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
 
 export function auditLabArtifact(body) {
   const kind = typeof body?.kind === "string" ? body.kind.trim().toLowerCase() : "";

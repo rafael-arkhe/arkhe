@@ -506,28 +506,49 @@ export interface ArkheChainInspectRequest {
   payload: Record<string, unknown>;
 }
 
+export type ArkheChainInspectErrorCode =
+  | "MISSING_REQUIRED_FIELD"
+  | "INVALID_FIELD_TYPE"
+  | "INVALID_FIELD_FORMAT"
+  | "INVALID_FIELD_VALUE"
+  | "MAX_DEPTH_EXCEEDED"
+  | "MAX_KEYS_EXCEEDED"
+  | "MAX_ARRAY_LENGTH_EXCEEDED"
+  | "MAX_STRING_LENGTH_EXCEEDED"
+  | "PAYLOAD_TOO_LARGE"
+  | "FORBIDDEN_JSON_KEY"
+  | "CANONICALIZATION_ERROR";
+
 export interface ArkheChainInspectValidationError {
   field: string;
-  code:
-    | "MISSING_REQUIRED_FIELD"
-    | "INVALID_TYPE"
-    | "INVALID_FORMAT"
-    | "EMPTY_COLLECTION"
-    | "INVALID_ENUM_VALUE";
+  code: ArkheChainInspectErrorCode;
+  expected: string;
   message: string;
 }
 
+export interface ArkheChainInspectEvidence {
+  canonicalization: "RFC8785-JCS";
+  digestAlgorithm: "SHA-256";
+  digestSha256: string | null;
+  schemaId: string;
+  checkedFields: number;
+  errorCount: number;
+}
 export interface ArkheChainInspectResponse {
   schema: "arkhe.chain-inspect.v2";
   valid: boolean;
+  verdict: "VALID" | "INVALID";
   kind: ArkheChainInspectKind;
+  operationId: string;
   checkedAt: string;
-  errors?: ArkheChainInspectValidationError[];
+  errors: ArkheChainInspectValidationError[];
   requiredKeysMissing?: string[];
+  evidence: ArkheChainInspectEvidence;
   summary: {
     fieldCount: number;
-    digestSha256: string;
+    digestSha256: string | null;
     requiredKeysPresent: string[];
+    missingRequiredKeys: string[];
     requiredKeysMissing?: string[];
   };
 }

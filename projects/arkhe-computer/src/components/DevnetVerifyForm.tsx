@@ -216,6 +216,14 @@ export function DevnetVerifyForm() {
       setInspectRawOutput(JSON.stringify(data, null, 2));
 
       if (!res.ok) {
+        if (res.status === 422 && isChainInspectResponse(data)) {
+          setInspectResult(data);
+          setInspectAlert(null);
+          setInspectStatus(
+            `HTTP 422: artefato '${inspectKind}' rejeitado fail-closed (${data.errors.length} erro(s) estruturais).`,
+          );
+          return;
+        }
         const errCheck = validateApiErrorResponse(data, "/api/chain-inspect");
         const errMsg = errCheck.ok
           ? `${errCheck.data.error.code}: ${errCheck.data.error.message}`
@@ -229,9 +237,10 @@ export function DevnetVerifyForm() {
       if (isChainInspectResponse(data)) {
         setInspectResult(data);
         if (data.valid) {
-          setInspectStatus(
-            `Artefato '${data.kind}' válido (digest ${data.summary.digestSha256.slice(0, 18)}...).`,
-          );
+          const digestPreview = data.summary.digestSha256
+            ? `${data.summary.digestSha256.slice(0, 18)}...`
+            : "indisponível";
+          setInspectStatus(`Artefato '${data.kind}' válido (digest ${digestPreview}).`);
         } else {
           setInspectStatus(
             `Artefato '${data.kind}' inválido: ${(data.errors ?? []).length} erro(s) estrutural(is) encontrado(s).`,

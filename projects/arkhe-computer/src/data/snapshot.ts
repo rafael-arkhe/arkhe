@@ -50,38 +50,51 @@ export const CHAIN_INSPECT_SAMPLES: Readonly<
   Record<ArkheChainInspectKind, Record<string, unknown>>
 > = {
   genesis: {
-    id: "sample-genesis",
-    chainId: "arkhe-devnet-1",
-    epoch: 0,
-  },
-  anchor: {
-    id: "anchor-2026-12-28",
-    epoch: 48,
-    network: "devnet",
-  },
-  bundle: {
-    id: "bundle-usf-p7-001",
-    items: [
+    chainId: "arkhe-chain-devnet-1",
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    initialHeight: 0,
+    validators: [
       {
-        id: "art-01",
-        digestSha256: "c".repeat(64),
+        id: "val-arkhe-01",
+        power: 100,
+        pubkey: "ed25519:3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
       },
     ],
   },
-  status: {
-    id: "status-arkhe-chain",
-    state: "ok",
+  anchor: {
+    id: "anchor-2026-12-28-01",
     epoch: 48,
+    network: "devnet",
+    rootHash: "a3f5c8e21b9d4076a3f5c8e21b9d4076a3f5c8e21b9d4076a3f5c8e21b9d4076",
+  },
+  bundle: {
+    bundleId: "bundle-arkhe-2026-12-28",
+    version: "2.0.0",
+    artifacts: [
+      {
+        name: "receipt-anchor.json",
+        kind: "anchor",
+        sizeBytes: 512,
+      },
+    ],
+    digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  },
+  status: {
+    nodeId: "arkhe-node-sp-01",
+    height: 124800,
+    state: "healthy",
+    checkedAt: "2026-12-28T12:00:00.000Z",
   },
   packet: {
-    id: "pkt-001",
-    sequence: 1,
-    source: "arkhe-os",
-    destination: "arkhe-chain",
+    sequence: 42,
+    sourceChannel: "channel-arkhe-0",
+    destinationChannel: "channel-juno-1",
+    payloadHash: "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
   },
   lease: {
-    id: "lease-001",
-    holder: "USF-FND-003",
+    leaseId: "lease-containment-2026-12-28",
+    holder: "arkhe-validator-01",
+    epoch: 48,
     expiresAt: "2026-12-29T00:00:00.000Z",
   },
 };
@@ -366,6 +379,6 @@ export function isChainInspectResponse(value: unknown): value is ArkheChainInspe
     value.schema === "arkhe.chain-inspect.v2" &&
     typeof value.valid === "boolean" &&
     isRecord(value.summary) &&
-    typeof value.summary.digestSha256 === "string"
+    (typeof value.summary.digestSha256 === "string" || value.summary.digestSha256 === null)
   );
 }

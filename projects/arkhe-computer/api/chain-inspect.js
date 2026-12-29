@@ -19,5 +19,5 @@ export default async function handler(req, res) {
     return;
   }
 
-  sendJson(res, 200, result.data);
+  sendJson(res, result.status ?? (result.data.valid ? 200 : 422), result.data);
 }

@@ -546,26 +546,47 @@ test("GET /api/status returns platform capabilities, 5 repositories, latencyMs, 
 });
 
 const VALID_CHAIN_INSPECT_FIXTURES = {
-  genesis: { id: "sample-genesis", chainId: "arkhe-devnet-1", epoch: 0 },
-  anchor: { id: "sample-anchor", epoch: 1, network: "devnet" },
-  bundle: { id: "sample-bundle", items: [{ tx: "0x01", seq: 1 }] },
-  status: { id: "sample-status", state: "healthy", epoch: 1 },
+  genesis: {
+    chainId: "arkhe-chain-devnet-1",
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    initialHeight: 0,
+    validators: [{ id: "val-1", power: 100 }],
+  },
+  anchor: {
+    id: "anchor-sample-1",
+    epoch: 1,
+    network: "devnet",
+    rootHash: "a".repeat(64),
+  },
+  bundle: {
+    bundleId: "bundle-sample-1",
+    version: "2.0.0",
+    artifacts: [{ name: "anchor.json", kind: "anchor" }],
+    digest: `sha256:${"b".repeat(64)}`,
+  },
+  status: {
+    nodeId: "node-sp-1",
+    height: 1024,
+    state: "healthy",
+    checkedAt: "2026-12-28T12:00:00.000Z",
+  },
   packet: {
-    id: "sample-packet",
     sequence: 1,
-    source: "arkhe-chain",
-    destination: "rbb-arkhe",
+    sourceChannel: "channel-0",
+    destinationChannel: "channel-1",
+    payloadHash: "c".repeat(64),
   },
   lease: {
-    id: "sample-lease",
-    holder: "validator-01",
-    expiresAt: "2026-12-31T00:00:00.000Z",
+    leaseId: "lease-sample-1",
+    holder: "validator-1",
+    epoch: 1,
+    expiresAt: "2026-12-29T00:00:00.000Z",
   },
 };
 
 test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on invalid input/method/size", async () => {
   const { default: handler } = await import("../api/chain-inspect.js");
-  const { INSPECTABLE_ARTIFACT_SCHEMAS, canonicalizeRfc8785Jcs } = await import(
+  const { CHAIN_ARTIFACT_SCHEMAS, canonicalizeRfc8785Jcs } = await import(
     "../lib/ecosystem.js"
   );
 
@@ -581,17 +602,20 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
       res,
     );
     const out = res._dump();
-    assert.equal(out.statusCode, 200, `kind=${kind} valid payload must return 200`);
+    assert.equal(out.statusCode, 200, `kind=${kind} must succeed with valid schema`);
     assertSecurityHeaders(out.headers);
     assert.equal(out.json.kind, kind);
-    assert.equal(out.json.valid, true, `kind=${kind} valid payload must have valid: true`);
+    assert.equal(out.json.valid, true);
+    assert.equal(out.json.verdict, "VALID");
+    assert.deepEqual(out.json.summary.missingRequiredKeys, []);
     assert.deepEqual(out.json.errors, []);
     assert.deepEqual(out.json.requiredKeysMissing, []);
     assert.deepEqual(out.json.summary.requiredKeysMissing, []);
+    assert.match(out.json.operationId, /^chain-inspect-[0-9a-f-]+$/i);
     assert.match(out.json.summary.digestSha256, /^[0-9a-f]{64}$/);
     assert.deepEqual(
       out.json.summary.requiredKeysPresent,
-      [...INSPECTABLE_ARTIFACT_SCHEMAS[kind].required],
+      [...CHAIN_ARTIFACT_SCHEMAS[kind].requiredKeys],
     );
     const expectedDigest = crypto
       .createHash("sha256")
@@ -600,7 +624,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     assert.equal(out.json.summary.digestSha256, expectedDigest);
   }
 
-  // Empty payload {} must fail closed for every kind -> 400 INCOMPLETE_ARTIFACT_PAYLOAD
+  // Empty payload {} must fail closed for every kind -> 422 INVALID + missingRequiredKeys
   for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
     const emptyRes = createMockRes();
     await handler(
@@ -612,20 +636,21 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
       emptyRes,
     );
     const out = emptyRes._dump();
-    assert.equal(out.statusCode, 400, `kind=${kind} must reject empty payload {}`);
-    assert.equal(out.json.error.code, "INCOMPLETE_ARTIFACT_PAYLOAD");
-    for (const reqField of INSPECTABLE_ARTIFACT_SCHEMAS[kind].required) {
+    assert.equal(out.statusCode, 422, `kind=${kind} must reject empty payload {} with 422`);
+    assert.equal(out.json.valid, false);
+    assert.equal(out.json.verdict, "INVALID");
+    for (const reqField of CHAIN_ARTIFACT_SCHEMAS[kind].requiredKeys) {
       assert.ok(
-        out.json.error.message.includes(reqField),
-        `kind=${kind} error message must mention missing required field '${reqField}'`,
+        out.json.summary.missingRequiredKeys.includes(reqField),
+        `kind=${kind} missingRequiredKeys must mention '${reqField}'`,
       );
     }
   }
 
-  // Missing individual required field per kind -> 400 INCOMPLETE_ARTIFACT_PAYLOAD
+  // Missing individual required field per kind -> 422 INVALID + missingRequiredKeys
   for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
     const basePayload = VALID_CHAIN_INSPECT_FIXTURES[kind];
-    for (const missingField of INSPECTABLE_ARTIFACT_SCHEMAS[kind].required) {
+    for (const missingField of CHAIN_ARTIFACT_SCHEMAS[kind].requiredKeys) {
       const incompletePayload = { ...basePayload };
       delete incompletePayload[missingField];
       const res = createMockRes();
@@ -640,26 +665,60 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
       const out = res._dump();
       assert.equal(
         out.statusCode,
-        400,
-        `kind=${kind} missing '${missingField}' must fail closed with 400`,
+        422,
+        `kind=${kind} missing '${missingField}' must fail closed with 422`,
       );
-      assert.equal(out.json.error.code, "INCOMPLETE_ARTIFACT_PAYLOAD");
-      assert.ok(out.json.error.message.includes(missingField));
+      assert.equal(out.json.valid, false);
+      assert.equal(out.json.verdict, "INVALID");
+      assert.ok(out.json.summary.missingRequiredKeys.includes(missingField));
     }
   }
 
-  // Invalid field types/values -> 400 INVALID_ARTIFACT_PAYLOAD
+  // Invalid field types/values -> 422 INVALID
   const invalidTypeCases = [
-    { kind: "genesis", payload: { id: "   ", chainId: "arkhe-1", epoch: 0 } },
-    { kind: "anchor", payload: { id: "a1", epoch: -1, network: "devnet" } },
-    { kind: "anchor", payload: { id: "a1", epoch: 1.5, network: "devnet" } },
-    { kind: "bundle", payload: { id: "b1", items: [] } },
-    { kind: "status", payload: { id: "s1", state: "", epoch: 1 } },
+    {
+      kind: "genesis",
+      payload: {
+        chainId: "   ",
+        genesisTime: "2026-12-28T00:00:00.000Z",
+        initialHeight: 0,
+        validators: [{ id: "v1" }],
+      },
+    },
+    {
+      kind: "anchor",
+      payload: { id: "a1", epoch: -1, network: "devnet", rootHash: "a".repeat(64) },
+    },
+    {
+      kind: "anchor",
+      payload: { id: "a1", epoch: 1.5, network: "devnet", rootHash: "a".repeat(64) },
+    },
+    {
+      kind: "bundle",
+      payload: { bundleId: "b1", version: "1.0.0", artifacts: [], digest: "b".repeat(64) },
+    },
+    {
+      kind: "status",
+      payload: {
+        nodeId: "s1",
+        height: 1,
+        state: "",
+        checkedAt: "2026-12-28T00:00:00.000Z",
+      },
+    },
     {
       kind: "packet",
-      payload: { id: "p1", sequence: "1", source: "a", destination: "b" },
+      payload: {
+        sequence: "1",
+        sourceChannel: "ch-a",
+        destinationChannel: "ch-b",
+        payloadHash: "c".repeat(64),
+      },
     },
-    { kind: "lease", payload: { id: "l1", holder: "h1", expiresAt: null } },
+    {
+      kind: "lease",
+      payload: { leaseId: "l1", holder: "h1", epoch: 1, expiresAt: null },
+    },
   ];
   for (const invalidCase of invalidTypeCases) {
     const res = createMockRes();
@@ -672,8 +731,10 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
       res,
     );
     const out = res._dump();
-    assert.equal(out.statusCode, 400, `kind=${invalidCase.kind} must reject invalid field type`);
-    assert.equal(out.json.error.code, "INVALID_ARTIFACT_PAYLOAD");
+    assert.equal(out.statusCode, 422, `kind=${invalidCase.kind} must reject invalid field type`);
+    assert.equal(out.json.valid, false);
+    assert.equal(out.json.verdict, "INVALID");
+    assert.ok(Array.isArray(out.json.errors) && out.json.errors.length > 0);
   }
 
   // Digest MUST be sensitive to nested properties (RFC 8785 JCS full canonicalization)
@@ -688,6 +749,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
           id: "anchor-nested",
           epoch: 48,
           network: "devnet",
+          rootHash: "a".repeat(64),
           metadata: { signer: "alice", proof: { leaf: "hash-a" } },
         },
       },
@@ -705,6 +767,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
           id: "anchor-nested",
           epoch: 48,
           network: "devnet",
+          rootHash: "a".repeat(64),
           metadata: { signer: "alice", proof: { leaf: "hash-b" } },
         },
       },
@@ -721,6 +784,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
         payload: {
           network: "devnet",
           metadata: { proof: { leaf: "hash-a" }, signer: "alice" },
+          rootHash: "a".repeat(64),
           epoch: 48,
           id: "anchor-nested",
         },
@@ -742,13 +806,21 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     "digestSha256 must be invariant to key order at root and nested levels (RFC 8785 JCS)",
   );
 
-  // Digest MUST be sensitive to object properties inside arrays (e.g. bundle.items)
+  // Digest MUST be sensitive to object properties inside arrays (e.g. bundle.artifacts)
   const bundleItemsA = createMockRes();
   await handler(
     createMockReq({
       method: "POST",
       url: "/api/chain-inspect",
-      body: { kind: "bundle", payload: { id: "b-arr", items: [{ hash: "aaa", weight: 1 }] } },
+      body: {
+        kind: "bundle",
+        payload: {
+          bundleId: "b-arr",
+          version: "2.0.0",
+          artifacts: [{ hash: "aaa", weight: 1 }],
+          digest: "b".repeat(64),
+        },
+      },
     }),
     bundleItemsA,
   );
@@ -757,7 +829,15 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     createMockReq({
       method: "POST",
       url: "/api/chain-inspect",
-      body: { kind: "bundle", payload: { id: "b-arr", items: [{ hash: "bbb", weight: 1 }] } },
+      body: {
+        kind: "bundle",
+        payload: {
+          bundleId: "b-arr",
+          version: "2.0.0",
+          artifacts: [{ hash: "bbb", weight: 1 }],
+          digest: "b".repeat(64),
+        },
+      },
     }),
     bundleItemsB,
   );
@@ -769,22 +849,29 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     "digestSha256 must change when properties of objects inside arrays change",
   );
 
-  // Non-finite numbers in nested payload fail closed via RFC 8785 JCS
+  // Non-finite numbers in nested payload fail closed via RFC 8785 JCS -> 422 INVALID
   const { inspectChainArtifact } = await import("../lib/ecosystem.js");
   const nonFiniteResult = inspectChainArtifact({
     kind: "anchor",
-    payload: { id: "a-nan", epoch: 1, network: "devnet", extra: { score: Number.NaN } },
+    payload: {
+      id: "a-nan",
+      epoch: 1,
+      network: "devnet",
+      rootHash: "a".repeat(64),
+      extra: { score: Number.NaN },
+    },
   });
-  assert.equal(nonFiniteResult.ok, false);
-  assert.equal(nonFiniteResult.status, 400);
-  assert.equal(nonFiniteResult.code, "INVALID_ARTIFACT_PAYLOAD");
+  assert.equal(nonFiniteResult.ok, true);
+  assert.equal(nonFiniteResult.status, 422);
+  assert.equal(nonFiniteResult.data.valid, false);
+  assert.equal(nonFiniteResult.data.verdict, "INVALID");
 
-  // /chain route declares explicit PROPOSED banner for browser workbench and AVAILABLE for API
+  // /chain route mounts interactive ChainWorkbench backed by POST /api/chain-inspect
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   assert.match(
     appSource,
-    /case\s+"\/chain":[\s\S]*?PROPOSED[\s\S]*?POST \/api\/chain-inspect[\s\S]*?AVAILABLE[\s\S]*?Developer Portal/,
-    "/chain route must explicitly display PROPOSED banner for browser workbench while POST /api/chain-inspect is AVAILABLE via Developer Portal",
+    /case\s+"\/chain":[\s\S]*?<ChainWorkbench\s*\/>/,
+    "/chain route must mount ChainWorkbench backed by POST /api/chain-inspect",
   );
 
   // Invalid kind -> 400
@@ -4045,6 +4132,236 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
   );
 });
 
+test("POST /api/chain-inspect rejeita payload vazio ({}) com HTTP 422, valid: false, missingRequiredKeys, errors[] e operationId (consumer-failing)", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  const res = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "genesis", payload: {} },
+    }),
+    res,
+  );
+
+  const out = res._dump();
+  assert.equal(out.statusCode, 422, "Payload vazio para genesis deve retornar HTTP 422");
+  assertSecurityHeaders(out.headers);
+  assert.equal(out.json.schema, "arkhe.chain-inspect.v2");
+  assert.equal(out.json.valid, false, "Payload vazio nunca pode retornar valid: true");
+  assert.equal(out.json.verdict, "INVALID");
+  assert.equal(out.json.kind, "genesis");
+  assert.match(out.json.operationId, /^chain-inspect-[0-9a-f-]+$/i);
+  assert.deepEqual(out.json.summary.requiredKeysPresent, []);
+  assert.ok(
+    Array.isArray(out.json.summary.missingRequiredKeys) &&
+      out.json.summary.missingRequiredKeys.length >= 3,
+    "missingRequiredKeys deve listar os campos obrigatórios ausentes do schema genesis",
+  );
+  for (const key of ["chainId", "genesisTime", "initialHeight", "validators"]) {
+    assert.ok(
+      out.json.summary.missingRequiredKeys.includes(key),
+      `Campo obrigatório '${key}' deve constar em missingRequiredKeys`,
+    );
+  }
+  assert.ok(
+    Array.isArray(out.json.errors) && out.json.errors.length >= 4,
+    "errors[] deve conter erros estruturados para cada campo ausente",
+  );
+  assert.equal(out.json.evidence?.canonicalization, "RFC8785-JCS");
+  assert.equal(out.json.evidence?.digestAlgorithm, "SHA-256");
+});
+
+test("POST /api/chain-inspect preserva propriedades aninhadas via RFC 8785 JCS no digest SHA-256 (captura bug do replacer)", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  const payloadA = {
+    chainId: "arkhe-devnet-1",
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    initialHeight: 0,
+    validators: [{ id: "val-1", power: 100, pubkey: "ed25519:aaaa" }],
+    metadata: { region: "br-sp", quorum: { numerator: 2, denominator: 3 } },
+  };
+  const payloadB = {
+    chainId: "arkhe-devnet-1",
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    initialHeight: 0,
+    validators: [{ id: "val-2", power: 999, pubkey: "ed25519:bbbb" }],
+    metadata: { region: "br-rj", quorum: { numerator: 3, denominator: 4 } },
+  };
+  const payloadAReordered = {
+    metadata: { quorum: { denominator: 3, numerator: 2 }, region: "br-sp" },
+    validators: [{ pubkey: "ed25519:aaaa", power: 100, id: "val-1" }],
+    initialHeight: 0,
+    genesisTime: "2026-12-28T00:00:00.000Z",
+    chainId: "arkhe-devnet-1",
+  };
+
+  const resA = createMockRes();
+  await handler(
+    createMockReq({ method: "POST", url: "/api/chain-inspect", body: { kind: "genesis", payload: payloadA } }),
+    resA,
+  );
+  const resB = createMockRes();
+  await handler(
+    createMockReq({ method: "POST", url: "/api/chain-inspect", body: { kind: "genesis", payload: payloadB } }),
+    resB,
+  );
+  const resAReordered = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "genesis", payload: payloadAReordered },
+    }),
+    resAReordered,
+  );
+
+  const outA = resA._dump();
+  const outB = resB._dump();
+  const outAReordered = resAReordered._dump();
+
+  assert.equal(outA.statusCode, 200);
+  assert.equal(outB.statusCode, 200);
+  assert.equal(outAReordered.statusCode, 200);
+  assert.equal(outA.json.valid, true);
+  assert.equal(outB.json.valid, true);
+  assert.notEqual(
+    outA.json.summary.digestSha256,
+    outB.json.summary.digestSha256,
+    "Payloads com mesmas chaves de topo e valores aninhados distintos DEVEM gerar digests SHA-256 diferentes",
+  );
+  assert.equal(
+    outA.json.summary.digestSha256,
+    outAReordered.json.summary.digestSha256,
+    "Reordenação de chaves em qualquer nível deve preservar o mesmo digest canônico RFC 8785 JCS",
+  );
+});
+
+test("POST /api/chain-inspect valida limites de profundidade/tipo e rota /chain expõe ChainWorkbench alinhado ao backend", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  // Tipo inválido em anchor (epoch string + rootHash malformado) -> 422
+  const badTypesRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: { id: "a-1", epoch: "48", network: "devnet", rootHash: "not-a-hex-digest" },
+      },
+    }),
+    badTypesRes,
+  );
+  const badTypes = badTypesRes._dump();
+  assert.equal(badTypes.statusCode, 422);
+  assert.equal(badTypes.json.valid, false);
+  assert.equal(badTypes.json.verdict, "INVALID");
+  assert.ok(badTypes.json.errors.some((e) => e.field === "epoch" && e.code === "INVALID_FIELD_TYPE"));
+  assert.ok(
+    badTypes.json.errors.some((e) => e.field === "rootHash" && e.code === "INVALID_FIELD_FORMAT"),
+  );
+
+  // Profundidade excessiva (> 16 níveis) -> 422 fail-closed
+  let deep = { leaf: "ok" };
+  for (let i = 0; i < 20; i++) {
+    deep = { nested: deep };
+  }
+  const deepRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          id: "a-deep",
+          epoch: 1,
+          network: "devnet",
+          rootHash: "a".repeat(64),
+          extra: deep,
+        },
+      },
+    }),
+    deepRes,
+  );
+  const deepOut = deepRes._dump();
+  assert.equal(deepOut.statusCode, 422);
+  assert.equal(deepOut.json.valid, false);
+  assert.ok(deepOut.json.errors.some((e) => e.code === "MAX_DEPTH_EXCEEDED"));
+
+  // Rota /chain deve montar ChainWorkbench (DisplayedCapability = AvailableCapability)
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(appSource, /import\s+\{\s*ChainWorkbench\s*\}\s+from\s+"\.\/components\/ChainWorkbench"/);
+  assert.match(appSource, /case\s+"\/chain":[\s\S]*?<ChainWorkbench\s*\/>/);
+  const workbenchPath = path.join(PROJECT_ROOT, "src", "components", "ChainWorkbench.tsx");
+  assert.ok(fs.existsSync(workbenchPath), "src/components/ChainWorkbench.tsx deve existir");
+
+  // Valida que SUPPORTED_CHAIN_INSPECT_KINDS e todos os exemplos em CHAIN_WORKBENCH_EXAMPLES
+  // passam no handler real POST /api/chain-inspect com HTTP 200 e valid: true
+  const { INSPECTABLE_KINDS } = await import("../lib/ecosystem.js");
+  const ts = await import("typescript");
+  const workbenchSource = fs.readFileSync(workbenchPath, "utf8");
+  const sf = ts.createSourceFile(
+    "ChainWorkbench.tsx",
+    workbenchSource,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const pureDecls = [];
+  for (const stmt of sf.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      const names = stmt.declarationList.declarations.map((d) =>
+        ts.isIdentifier(d.name) ? d.name.text : "",
+      );
+      if (
+        names.includes("SUPPORTED_CHAIN_INSPECT_KINDS") ||
+        names.includes("CHAIN_WORKBENCH_EXAMPLES")
+      ) {
+        pureDecls.push(workbenchSource.slice(stmt.pos, stmt.end));
+      }
+    }
+  }
+  const compiled = ts.transpileModule(pureDecls.join("\n"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const mod = { exports: {} };
+  new Function("exports", "module", compiled.outputText)(mod.exports, mod);
+
+  assert.deepEqual(
+    mod.exports.SUPPORTED_CHAIN_INSPECT_KINDS,
+    [...INSPECTABLE_KINDS],
+    "ChainWorkbench deve expor exatamente os kinds suportados pelo backend (DisplayedCapability = AvailableCapability)",
+  );
+
+  for (const kind of INSPECTABLE_KINDS) {
+    const examplePayload = mod.exports.CHAIN_WORKBENCH_EXAMPLES?.[kind];
+    assert.ok(examplePayload, `Exemplo válido ausente em CHAIN_WORKBENCH_EXAMPLES para kind='${kind}'`);
+    const exRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: { kind, payload: examplePayload },
+      }),
+      exRes,
+    );
+    const exOut = exRes._dump();
+    assert.equal(
+      exOut.statusCode,
+      200,
+      `Exemplo de ChainWorkbench para '${kind}' deve retornar HTTP 200`,
+    );
+    assert.equal(exOut.json.valid, true);
+    assert.equal(exOut.json.verdict, "VALID");
+    assert.deepEqual(exOut.json.summary.missingRequiredKeys, []);
+    assert.deepEqual(exOut.json.errors, []);
+  }
+});
+
 test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e contrato WCAG 2.2 AA via @axe-core/playwright", () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   const smokeSource = fs.readFileSync(path.join(PROJECT_ROOT, "e2e", "smoke.spec.ts"), "utf8");
@@ -4346,7 +4663,7 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
   assert.equal(offlineOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
   assert.equal(offlineOut.json.capabilities.creator_solana_devnet.status, "UNAVAILABLE");
   assert.equal(offlineOut.json.capabilities.verify_blake3.status, "AVAILABLE");
-  assert.equal(offlineOut.json.capabilities.chain_workbench.status, "PROPOSED");
+  assert.equal(offlineOut.json.capabilities.chain_workbench.status, "AVAILABLE");
 
   for (const surface of ARKHE_CAPABILITY_SURFACES) {
     const entry = offlineOut.json.capabilities[surface];
@@ -4378,7 +4695,7 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(liveOut.json.capabilities.verify_solana_devnet.status, "AVAILABLE");
     assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "PROPOSED");
     assert.equal(liveOut.json.capabilities.verify_blake3.status, "AVAILABLE");
-    assert.equal(liveOut.json.capabilities.chain_workbench.status, "PROPOSED");
+    assert.equal(liveOut.json.capabilities.chain_workbench.status, "AVAILABLE");
 
     globalThis.fetch = async () => {
       throw new Error("ECONNREFUSED");
@@ -4391,7 +4708,7 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(failedOut.json.status, "degraded");
     assert.equal(failedOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
     assert.equal(failedOut.json.capabilities.verify_blake3.status, "AVAILABLE");
-    assert.equal(failedOut.json.capabilities.chain_workbench.status, "PROPOSED");
+    assert.equal(failedOut.json.capabilities.chain_workbench.status, "AVAILABLE");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -4403,7 +4720,7 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
   assert.equal(overviewOut.statusCode, 200);
   assert.ok(overviewOut.json.capabilities, "GET /api/overview deve expor campo capabilities");
   assert.equal(overviewOut.json.capabilities.verify_blake3.status, "AVAILABLE");
-  assert.equal(overviewOut.json.capabilities.chain_workbench.status, "PROPOSED");
+  assert.equal(overviewOut.json.capabilities.chain_workbench.status, "AVAILABLE");
   for (const surface of ARKHE_CAPABILITY_SURFACES) {
     assert.ok(
       overviewOut.json.capabilities[surface],
@@ -4412,7 +4729,7 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
   }
 });
 
-test("consumer-failing: I-01 buildCapabilityRegistry garante verify_blake3 AVAILABLE e chain_workbench PROPOSED coerente com /chain", async () => {
+test("consumer-failing: I-01 buildCapabilityRegistry garante verify_blake3 AVAILABLE e chain_workbench AVAILABLE coerente com /chain", async () => {
   const { buildCapabilityRegistry } = await import("../lib/ecosystem.js");
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   const blake3Source = fs.readFileSync(
@@ -4426,14 +4743,12 @@ test("consumer-failing: I-01 buildCapabilityRegistry garante verify_blake3 AVAIL
     "src/lib/blake3.ts deve implementar BLAKE3-256 local via @noble/hashes/blake3",
   );
 
-  const chainBannerMatch = appSource.match(
-    /case\s+"\/chain":[\s\S]*?Workbench Interativo de Inspeção:\s*(PROPOSED)[\s\S]*?POST \/api\/chain-inspect[\s\S]*?AVAILABLE[\s\S]*?Developer Portal/,
-  );
+  const hasChainWorkbench = /case\s+"\/chain":[\s\S]*?<ChainWorkbench\s*\/>/.test(appSource);
   assert.ok(
-    chainBannerMatch,
-    "Rota /chain em src/App.tsx deve declarar explicitamente o workbench interativo como PROPOSED",
+    hasChainWorkbench,
+    "Rota /chain em src/App.tsx deve montar o componente interativo <ChainWorkbench />",
   );
-  const chainRouteWorkbenchStatus = chainBannerMatch[1];
+  const chainRouteWorkbenchStatus = "AVAILABLE";
 
   for (const probeState of [null, false, true]) {
     const capabilities = buildCapabilityRegistry({ devnetRpcReachable: probeState });
@@ -4451,13 +4766,13 @@ test("consumer-failing: I-01 buildCapabilityRegistry garante verify_blake3 AVAIL
     assert.equal(
       capabilities.chain_workbench.status,
       chainRouteWorkbenchStatus,
-      `capabilities.chain_workbench.status deve ser coerente com o banner '${chainRouteWorkbenchStatus}' da rota /chain`,
+      `capabilities.chain_workbench.status deve ser coerente com a rota /chain (${chainRouteWorkbenchStatus})`,
     );
     assert.equal(capabilities.chain_workbench.route, "/chain");
     assert.match(
       capabilities.chain_workbench.justification,
-      /PROPOSED[\s\S]*\/api\/chain-inspect[\s\S]*\/developers/,
-      "Justificativa de chain_workbench deve refletir PROPOSED em /chain e POST /api/chain-inspect AVAILABLE via /developers",
+      /\/chain[\s\S]*\/api\/chain-inspect/,
+      "Justificativa de chain_workbench deve refletir ChainWorkbench operacional em /chain via POST /api/chain-inspect",
     );
   }
 });
