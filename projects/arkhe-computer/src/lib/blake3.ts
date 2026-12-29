@@ -1,9 +1,10 @@
-import { blake3 } from "@noble/hashes/blake3.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { blake3 as nobleBlake3 } from "@noble/hashes/blake3.js";
+import { bytesToHex as nobleBytesToHex } from "@noble/hashes/utils.js";
 
 export const MAX_VERIFY_FILE_BYTES = 50 * 1024 * 1024; // 50 MiB
 export const HASH_CHUNK_BYTES = 1024 * 1024; // 1 MiB
 export const BLAKE3_HEX_RE = /^[0-9a-f]{64}$/;
+const BLAKE3_HEX_CASE_INSENSITIVE_RE = /^[0-9a-fA-F]{64}$/;
 
 export interface VerifyFileLike {
   readonly name: string;
@@ -28,6 +29,12 @@ export type NormalizedDigestResult =
 
 export type DigestComparisonVerdict = "MATCH" | "MISMATCH" | "NOT_PROVIDED";
 
+export type Blake3ComparisonResult =
+  | "MATCH"
+  | "MISMATCH"
+  | "NOT_PROVIDED"
+  | "INVALID_EXPECTED";
+
 export type DigestComparisonResult =
   | {
       readonly ok: true;
@@ -51,6 +58,24 @@ export interface ChunkedHashOptions {
   readonly maxBytes?: number;
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: HashProgress) => void;
+}
+
+export function blake3(input: Uint8Array): Uint8Array {
+  return nobleBlake3(input);
+}
+
+export function bytesToHex(bytes: Uint8Array): string {
+  return nobleBytesToHex(bytes);
+}
+
+export function blake3Hex(input: Uint8Array | string): string {
+  const bytes =
+    typeof input === "string" ? new TextEncoder().encode(input) : input;
+  return bytesToHex(blake3(bytes));
+}
+
+export function isValidBlake3Hex(value: string): boolean {
+  return BLAKE3_HEX_CASE_INSENSITIVE_RE.test(value.trim());
 }
 
 export function formatBytes(bytes: number): string {
@@ -114,6 +139,25 @@ function constantTimeHexEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+export function compareBlake3Digest(
+  computedHex: string,
+  expectedHex: string,
+): Blake3ComparisonResult {
+  const trimmedExpected = expectedHex.trim();
+  if (!trimmedExpected) {
+    return "NOT_PROVIDED";
+  }
+  if (!isValidBlake3Hex(trimmedExpected) || !isValidBlake3Hex(computedHex)) {
+    return "INVALID_EXPECTED";
+  }
+  return constantTimeHexEqual(
+    computedHex.trim().toLowerCase(),
+    trimmedExpected.toLowerCase(),
+  )
+    ? "MATCH"
+    : "MISMATCH";
+}
+
 export function compareBlake3Digests(
   computedHex: string,
   expectedRaw: string,
@@ -142,9 +186,7 @@ export function compareBlake3Digests(
 }
 
 export function hashBytesBlake3(input: Uint8Array | string): string {
-  const bytes =
-    typeof input === "string" ? new TextEncoder().encode(input) : input;
-  return bytesToHex(blake3(bytes));
+  return blake3Hex(input);
 }
 
 function createAbortError(): Error {
@@ -174,7 +216,7 @@ export async function hashFileInChunksBlake3(
     throw createAbortError();
   }
 
-  const hasher = blake3.create();
+  const hasher = nobleBlake3.create();
   if (file.size === 0) {
     options.onProgress?.({ loadedBytes: 0, totalBytes: 0, percent: 100 });
     return bytesToHex(hasher.digest());
