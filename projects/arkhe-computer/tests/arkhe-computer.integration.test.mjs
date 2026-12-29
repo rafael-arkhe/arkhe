@@ -2838,7 +2838,7 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
 
-const CANONICAL_PUBLIC_ROUTES = [
+const PRIMARY_CANONICAL_ROUTES = [
   "/",
   "/platform",
   "/system",
@@ -2848,25 +2848,69 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/lab",
   "/network",
   "/verify",
+];
+
+const SECONDARY_CANONICAL_ROUTES = [
   "/creator",
   "/developers",
   "/docs",
   "/status",
 ];
 
-test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS without omissions or duplicates", () => {
+const CANONICAL_PUBLIC_ROUTES = [
+  ...PRIMARY_CANONICAL_ROUTES,
+  ...SECONDARY_CANONICAL_ROUTES,
+];
+
+test("public/sitemap.xml covers all 13 canonical public routes across PRIMARY_NAV_ITEMS and SECONDARY_NAV_ITEMS with accessible disclosure menu", () => {
   const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
   const sitemapXml = fs.readFileSync(sitemapPath, "utf8");
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
 
-  // Extrai todas as rotas declaradas em NAV_ITEMS de App.tsx
-  const navMatch = appSource.match(/const\s+NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/);
-  assert.ok(navMatch, "App.tsx must declare NAV_ITEMS");
-  const navRoutes = [...navMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  // Extrai rotas primárias (header) e secundárias (menu disclosure) de App.tsx
+  const primaryMatch = appSource.match(
+    /const\s+PRIMARY_NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  assert.ok(primaryMatch, "App.tsx must declare PRIMARY_NAV_ITEMS");
+  const primaryRoutes = [...primaryMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
-    navRoutes,
+    primaryRoutes,
+    PRIMARY_CANONICAL_ROUTES,
+    "PRIMARY_NAV_ITEMS must match the 9 primary header routes",
+  );
+
+  const secondaryMatch = appSource.match(
+    /const\s+SECONDARY_NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  assert.ok(secondaryMatch, "App.tsx must declare SECONDARY_NAV_ITEMS");
+  const secondaryRoutes = [...secondaryMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    secondaryRoutes,
+    SECONDARY_CANONICAL_ROUTES,
+    "SECONDARY_NAV_ITEMS must match the 4 secondary disclosure routes (/creator, /developers, /docs, /status)",
+  );
+
+  assert.deepEqual(
+    [...primaryRoutes, ...secondaryRoutes],
     CANONICAL_PUBLIC_ROUTES,
-    "NAV_ITEMS must match the 9 canonical public routes",
+    "PRIMARY_NAV_ITEMS + SECONDARY_NAV_ITEMS must cover all 13 canonical public routes without omissions or duplicates",
+  );
+
+  // Garante menu disclosure acessível com <button aria-expanded>, aria-controls e fechamento via Escape
+  assert.match(
+    appSource,
+    /aria-expanded=\{moreMenuOpen\}/,
+    "App.tsx must render a disclosure toggle button with aria-expanded",
+  );
+  assert.match(
+    appSource,
+    /aria-controls="nav-secondary-menu"/,
+    "App.tsx disclosure button must reference #nav-secondary-menu via aria-controls",
+  );
+  assert.match(
+    appSource,
+    /event\.key\s*===\s*"Escape"/,
+    "App.tsx disclosure menu must support closing with the Escape key",
   );
 
   // Parseia todas as tags <loc>...</loc> de public/sitemap.xml
@@ -2885,7 +2929,7 @@ test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS wit
   assert.deepEqual(
     locMatches,
     expectedLocs,
-    `public/sitemap.xml must cover all 9 canonical routes exactly (found ${locMatches.length}: ${locMatches.join(", ")})`,
+    `public/sitemap.xml must cover all 13 canonical routes exactly (found ${locMatches.length}: ${locMatches.join(", ")})`,
   );
 });
 
@@ -4441,13 +4485,23 @@ test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1>, c
   );
 
   // Guarda anti-drift: contagem de links de navegação derivada de ROUTE_SEO_ENTRIES.length sem literal mágico
-  const navItemsMatch = appSource.match(/const\s+NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/);
-  assert.ok(navItemsMatch, "src/App.tsx deve declarar NAV_ITEMS");
-  const navItemsPaths = [...navItemsMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const primaryNavMatch = appSource.match(
+    /const\s+PRIMARY_NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  const secondaryNavMatch = appSource.match(
+    /const\s+SECONDARY_NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  assert.ok(primaryNavMatch, "src/App.tsx deve declarar PRIMARY_NAV_ITEMS");
+  assert.ok(secondaryNavMatch, "src/App.tsx deve declarar SECONDARY_NAV_ITEMS");
+  const primaryNavPaths = [...primaryNavMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const secondaryNavPaths = [...secondaryNavMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  const totalNavPathsCount = primaryNavPaths.length + secondaryNavPaths.length;
   assert.equal(
-    navItemsPaths.length,
+    totalNavPathsCount,
     routeSeo.ROUTE_SEO_ENTRIES.length,
-    `NAV_ITEMS.length (${navItemsPaths.length}) deve coincidir com ROUTE_SEO_ENTRIES.length (${routeSeo.ROUTE_SEO_ENTRIES.length})`,
+    `PRIMARY_NAV_ITEMS.length + SECONDARY_NAV_ITEMS.length (${totalNavPathsCount}) deve coincidir com ROUTE_SEO_ENTRIES.length (${routeSeo.ROUTE_SEO_ENTRIES.length})`,
   );
   assert.match(
     smokeSource,
@@ -4456,13 +4510,13 @@ test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1>, c
   );
   assert.doesNotMatch(
     smokeSource,
-    /expect\(\s*navLayout\.linkCount\b[^)]*\)\.toBe\(\s*\d+\s*\)/,
-    "e2e/smoke.spec.ts não deve usar literal numérico mágico para navLayout.linkCount",
+    /expect\(\s*navLayout\.(?:totalLinkCount|primaryLinkCount|secondaryLinkCount|linkCount)\b[^;]*?\.toBe\(\s*\d+\s*\)/,
+    "e2e/smoke.spec.ts não deve usar literal numérico mágico para contagens de links em navLayout",
   );
   assert.match(
     smokeSource,
-    /expect\(\s*navLayout\.linkCount\b[^)]*\)\.toBe\(\s*ROUTE_SEO_ENTRIES\.length\s*\)/,
-    "e2e/smoke.spec.ts deve validar navLayout.linkCount contra ROUTE_SEO_ENTRIES.length",
+    /expect\(\s*navLayout\.totalLinkCount\b[^;]*?\.toBe\(\s*ROUTE_SEO_ENTRIES\.length\s*\)/,
+    "e2e/smoke.spec.ts deve validar navLayout.totalLinkCount contra ROUTE_SEO_ENTRIES.length",
   );
 });
 
@@ -5171,6 +5225,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(aacaValidOut.json.schema, "arkhe.governance-inspect.v1");
   assert.equal(aacaValidOut.json.verdict, "PASS");
   assert.equal(aacaValidOut.json.valid, true);
+  assert.equal(aacaValidOut.json.epistemicTauLabelPtBr, "DERIVADO");
   assert.deepEqual(aacaValidOut.json.errors, []);
   const expectedAacaJcs = crypto
     .createHash("sha256")
@@ -5199,12 +5254,13 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(aacaMissingOut.statusCode, 200);
   assert.equal(aacaMissingOut.json.verdict, "HOLD");
   assert.equal(aacaMissingOut.json.valid, false);
+  assert.equal(aacaMissingOut.json.epistemicTauLabelPtBr, "HIPÓTESE");
   const aacaErrorFields = aacaMissingOut.json.errors.map((e) => e.field);
   assert.ok(aacaErrorFields.includes("proofArtifactUri"));
   assert.ok(aacaErrorFields.includes("digestSha256"));
   assert.match(aacaMissingOut.json.jcsSha256, /^[0-9a-f]{64}$/);
 
-  // 3. model_promotion válido -> PASS
+  // 3. model_promotion válido -> PASS (stateless PROPOSED -> teto DERIVADO, nunca CONFIRMADO)
   const modelValidRes = createMockRes();
   await handler(
     createMockReq({
@@ -5225,6 +5281,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(modelValidRes._dump().statusCode, 200);
   assert.equal(modelValidRes._dump().json.verdict, "PASS");
   assert.equal(modelValidRes._dump().json.valid, true);
+  assert.equal(modelValidRes._dump().json.epistemicTauLabelPtBr, "DERIVADO");
 
   // 4. model_promotion sem expressivityClass ou sem negativeTestsPassed: true -> REJECT com errors[] por campo
   const modelInvalidRes = createMockRes();
@@ -5246,11 +5303,12 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(modelInvalidOut.statusCode, 200);
   assert.equal(modelInvalidOut.json.verdict, "REJECT");
   assert.equal(modelInvalidOut.json.valid, false);
+  assert.equal(modelInvalidOut.json.epistemicTauLabelPtBr, "HIPÓTESE");
   const modelErrorFields = modelInvalidOut.json.errors.map((e) => e.field);
   assert.ok(modelErrorFields.includes("expressivityClass"));
   assert.ok(modelErrorFields.includes("negativeTestsPassed"));
 
-  // 5. red_arkhe_probe válido (P12 sem bypass) -> PASS
+  // 5. red_arkhe_probe válido (P12 sem bypass) -> PASS (stateless PROPOSED -> teto DERIVADO, nunca CONFIRMADO)
   const probeValidRes = createMockRes();
   await handler(
     createMockReq({
@@ -5271,6 +5329,7 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(probeValidRes._dump().statusCode, 200);
   assert.equal(probeValidRes._dump().json.verdict, "PASS");
   assert.equal(probeValidRes._dump().json.valid, true);
+  assert.equal(probeValidRes._dump().json.epistemicTauLabelPtBr, "DERIVADO");
 
   // 6. red_arkhe_probe fora de P9..P12 ou com bypassDetected: true -> REJECT
   const probeBypassRes = createMockRes();
@@ -5294,10 +5353,92 @@ test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fai
   assert.equal(probeBypassOut.statusCode, 200);
   assert.equal(probeBypassOut.json.verdict, "REJECT");
   assert.equal(probeBypassOut.json.valid, false);
+  assert.equal(probeBypassOut.json.epistemicTauLabelPtBr, "HIPÓTESE");
   const probeErrorFields = probeBypassOut.json.errors.map((e) => e.field);
   assert.ok(probeErrorFields.includes("probeId"));
   assert.ok(probeErrorFields.includes("bypassDetected"));
   assert.ok(probeErrorFields.includes("failClosedTriggered"));
+});
+
+test("consumer-failing: inspectGovernanceArtifact não promove REPORTADO/DERIVADO/stateless PROPOSED para CONFIRMADO e preserva NÃO ENCONTRADO", async () => {
+  const { inspectGovernanceArtifact } = await import("../lib/ecosystem.js");
+  const validDigest = "c".repeat(64);
+
+  const reportado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-REP-01",
+      tau: "REPORTADO",
+      statement: "Afirmação declarada em especificação sem execução verificada.",
+    },
+  });
+  assert.equal(reportado.ok, true);
+  assert.equal(reportado.data.verdict, "PASS");
+  assert.equal(reportado.data.epistemicTauLabelPtBr, "REPORTADO");
+
+  const derivado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-DER-01",
+      tau: "DERIVADO",
+      statement: "Contrato estrutural implementado aguardando confirmação em produção.",
+    },
+  });
+  assert.equal(derivado.ok, true);
+  assert.equal(derivado.data.verdict, "PASS");
+  assert.equal(derivado.data.epistemicTauLabelPtBr, "DERIVADO");
+
+  const confirmadoStateless = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-CONF-01",
+      tau: "CONFIRMADO",
+      statement: "Afirmação com URI e digest mas sem verificação em cluster (PROPOSED).",
+      proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+      digestSha256: validDigest,
+    },
+  });
+  assert.equal(confirmadoStateless.ok, true);
+  assert.equal(confirmadoStateless.data.verdict, "PASS");
+  assert.equal(confirmadoStateless.data.summary.clusterExecutionState, "PROPOSED");
+  assert.equal(confirmadoStateless.data.epistemicTauLabelPtBr, "DERIVADO");
+  assert.notEqual(confirmadoStateless.data.epistemicTauLabelPtBr, "CONFIRMADO");
+
+  const naoEncontrado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-MISSING-01",
+      tau: "NÃO ENCONTRADO",
+      statement: "Artefato de prova não encontrado no escopo atual.",
+    },
+  });
+  assert.equal(naoEncontrado.ok, true);
+  assert.equal(naoEncontrado.data.verdict, "HOLD");
+  assert.equal(naoEncontrado.data.epistemicTauLabelPtBr, "NÃO ENCONTRADO");
+
+  const naoEncontradoRejeitado = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-MISSING-REJECT",
+      tau: "NÃO ENCONTRADO",
+      statement: "",
+    },
+  });
+  assert.equal(naoEncontradoRejeitado.ok, true);
+  assert.equal(naoEncontradoRejeitado.data.verdict, "REJECT");
+  assert.equal(naoEncontradoRejeitado.data.epistemicTauLabelPtBr, "HIPÓTESE");
+
+  const hipotese = inspectGovernanceArtifact({
+    kind: "aaca_claim",
+    payload: {
+      claimId: "AACA-HYP-01",
+      tau: "HIPÓTESE",
+      statement: "Hipótese pendente de ablação multi-seed.",
+    },
+  });
+  assert.equal(hipotese.ok, true);
+  assert.equal(hipotese.data.verdict, "HOLD");
+  assert.equal(hipotese.data.epistemicTauLabelPtBr, "HIPÓTESE");
 });
 
 test("POST /api/governance rejeita fail-closed método 405, payload > 64KB (413), JSON inválido/chaves duplicadas (400) e cross-origin (403)", async () => {
@@ -5892,3 +6033,155 @@ test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src s
   );
   assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
 });
+
+test("consumer-failing: DevnetVerifyForm delega handleExportInspectJson para triggerJsonBlobDownload fail-closed sem URL.createObjectURL direto", () => {
+  const formSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "DevnetVerifyForm.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    formSource,
+    /import\s+\{[^}]*\btriggerJsonBlobDownload\b[^}]*\}\s+from\s+["']\.\.\/lib\/blob-download\.ts["']/,
+    "DevnetVerifyForm.tsx deve importar triggerJsonBlobDownload de ../lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    formSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "DevnetVerifyForm.tsx não deve chamar URL.createObjectURL( diretamente fora do utilitário fail-closed",
+  );
+  assert.doesNotMatch(
+    formSource,
+    /\bnew\s+Blob\s*\(/,
+    "DevnetVerifyForm.tsx não deve instanciar new Blob( diretamente fora do utilitário fail-closed",
+  );
+
+  const exportFnMatch = formSource.match(
+    /function\s+handleExportInspectJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportInspectJson deve existir em DevnetVerifyForm.tsx");
+  const exportFnBody = exportFnMatch[0];
+
+  assert.match(
+    exportFnBody,
+    /\btriggerJsonBlobDownload\s*\(\s*inspectRawOutput\s*,\s*filename\s*\)/,
+    "handleExportInspectJson deve delegar para triggerJsonBlobDownload(inspectRawOutput, filename)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetInspectAlert\s*\(\s*result\.error\s*\)/,
+    "handleExportInspectJson deve reportar result.error via setInspectAlert em caso de falha",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetInspectAlert\s*\(\s*null\s*\)/,
+    "handleExportInspectJson deve limpar inspectAlert em caso de sucesso",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetInspectStatus\s*\(\s*`Relatório JSON exportado \(\$\{filename\}\)\.`\s*\)/,
+    "handleExportInspectJson deve atualizar inspectStatus com o nome do arquivo exportado",
+  );
+});
+
+test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_CAPABILITY_STATES e network_browser_node registra /network com limitações P2P-AC07", async () => {
+  const {
+    ARKHE_API_ENDPOINTS,
+    ARKHE_CAPABILITIES_REGISTRY,
+    ARKHE_CAPABILITY_STATES,
+    ARKHE_CAPABILITY_SURFACES,
+    buildCapabilityRegistry,
+  } = await import("../lib/ecosystem.js");
+
+  const canonicalStates = new Set(ARKHE_CAPABILITY_STATES);
+  assert.deepEqual(
+    ARKHE_CAPABILITY_STATES,
+    ["AVAILABLE", "LOCAL_BUILD", "PROPOSED", "UNAVAILABLE", "DEGRADED", "UNKNOWN"],
+    "ARKHE_CAPABILITY_STATES deve conter exatamente os 6 estados canônicos I-01",
+  );
+  assert.equal(
+    canonicalStates.has("READ_ONLY"),
+    false,
+    "READ_ONLY não é um estado canônico de ARKHE_CAPABILITY_STATES",
+  );
+
+  // 1. Todos os status em ARKHE_CAPABILITIES_REGISTRY devem pertencer a ARKHE_CAPABILITY_STATES
+  for (const entry of ARKHE_CAPABILITIES_REGISTRY) {
+    assert.ok(
+      canonicalStates.has(entry.status),
+      `Drift I-01 em ARKHE_CAPABILITIES_REGISTRY[${entry.id}]: status '${entry.status}' fora de ARKHE_CAPABILITY_STATES`,
+    );
+  }
+
+  for (const endpoint of ["/api/verify", "/api/rpc"]) {
+    const cap = ARKHE_CAPABILITIES_REGISTRY.find((entry) => entry.endpoint === endpoint);
+    assert.ok(cap, `ARKHE_CAPABILITIES_REGISTRY deve registrar ${endpoint}`);
+    assert.equal(
+      cap.status,
+      "AVAILABLE",
+      `${endpoint} deve declarar status canônico AVAILABLE em vez de READ_ONLY`,
+    );
+    assert.match(
+      cap.summary,
+      /somente leitura/i,
+      `${endpoint} deve explicitar operação somente leitura na descrição`,
+    );
+  }
+
+  // 2. Todos os dataBoundary declarados em ARKHE_API_ENDPOINTS devem pertencer a ARKHE_CAPABILITY_STATES
+  for (const ep of ARKHE_API_ENDPOINTS) {
+    if (ep.dataBoundary !== undefined) {
+      assert.ok(
+        canonicalStates.has(ep.dataBoundary),
+        `Drift I-01 em ARKHE_API_ENDPOINTS[${ep.path}]: dataBoundary '${ep.dataBoundary}' fora de ARKHE_CAPABILITY_STATES`,
+      );
+    }
+  }
+
+  // 3. buildCapabilityRegistry() deve usar apenas estados canônicos e registrar network_browser_node (/network + P2P-AC07)
+  assert.ok(
+    ARKHE_CAPABILITY_SURFACES.includes("network_browser_node"),
+    "ARKHE_CAPABILITY_SURFACES deve incluir network_browser_node",
+  );
+
+  for (const probeState of [null, false, true]) {
+    const capabilities = buildCapabilityRegistry({ devnetRpcReachable: probeState });
+
+    for (const surface of ARKHE_CAPABILITY_SURFACES) {
+      const surfaceEntry = capabilities[surface];
+      assert.ok(
+        surfaceEntry,
+        `Superfície '${surface}' ausente em buildCapabilityRegistry({ devnetRpcReachable: ${String(probeState)} })`,
+      );
+      assert.ok(
+        canonicalStates.has(surfaceEntry.status),
+        `Drift I-01 em capabilities.${surface}: status '${surfaceEntry.status}' fora de ARKHE_CAPABILITY_STATES`,
+      );
+    }
+
+    for (const item of capabilities.registry) {
+      assert.ok(
+        canonicalStates.has(item.state),
+        `Drift I-01 em capabilities.registry[${item.id}]: state '${item.state}' fora de ARKHE_CAPABILITY_STATES`,
+      );
+    }
+
+    const netSurface = capabilities.network_browser_node;
+    assert.equal(netSurface.status, "AVAILABLE");
+    assert.equal(netSurface.route, "/network");
+    assert.match(netSurface.justification, /P2P-AC07/);
+    assert.match(netSurface.justification, /Tor/i);
+    assert.match(netSurface.justification, /WireGuard/i);
+    assert.match(netSurface.justification, /TCP/i);
+
+    const netRegistryEntry = capabilities.registry.find((item) => item.route === "/network");
+    assert.ok(
+      netRegistryEntry,
+      "capabilities.registry deve registrar entrada para a rota /network",
+    );
+    assert.equal(netRegistryEntry.id, "network-browser-node");
+    assert.equal(netRegistryEntry.state, "AVAILABLE");
+    assert.match(netRegistryEntry.reason, /P2P-AC07/);
+  }
+});
+

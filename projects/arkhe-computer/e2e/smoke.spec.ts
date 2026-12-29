@@ -624,12 +624,20 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     // Executa preset válido em AACA & Claims
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("PASS");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "DERIVADO",
+    );
     await expect(page.getByRole("button", { name: /Copiar jcsSha256/i })).toBeVisible();
 
     // Executa preset adversarial em AACA & Claims -> HOLD com erros por campo
     await page.getByRole("button", { name: "Carregar preset adversarial" }).click();
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("HOLD");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "HIPÓTESE",
+    );
     await expect(page.locator("[data-governance-errors]")).toContainText("proofArtifactUri");
 
     // Alterna para RED-ARKHE P9-P12 e valida preset adversarial -> REJECT
@@ -637,45 +645,119 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await page.getByRole("button", { name: "Carregar preset adversarial" }).click();
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("REJECT");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "HIPÓTESE",
+    );
     await expect(page.locator("[data-governance-errors]")).toContainText("bypassDetected");
 
-    // Alterna para Model Registry L2 e valida preset válido -> PASS
+    // Alterna para Model Registry L2 e valida preset válido -> PASS (teto DERIVADO em stateless PROPOSED)
     await page.getByRole("tab", { name: "Model Registry L2" }).click();
     await page.getByRole("button", { name: "Carregar preset válido" }).click();
     await page.getByRole("button", { name: "Executar inspeção fail-closed" }).click();
     await expect(page.locator("[data-governance-verdict]")).toHaveText("PASS");
+    await expect(page.locator("[data-governance-tau]")).toHaveAttribute(
+      "data-governance-tau",
+      "DERIVADO",
+    );
 
     await runWcag22AaAudit(page, "/governance");
 
-    // Verifica barra de navegação desktop em linha única com /governance e /lab juntos
+    const SECONDARY_NAV_LABELS = ["Creator", "Desenvolvedores", "Documentação", "Status"] as const;
+    const expectedPrimaryLinkCount = ROUTE_SEO_ENTRIES.length - SECONDARY_NAV_LABELS.length;
+
+    // Verifica barra de navegação desktop em linha única (links primários + menu disclosure para rotas secundárias)
     await page.setViewportSize({ width: 1280, height: 800 });
     const navLayout = await page.evaluate(() => {
       const brandRect = document.querySelector(".brand")?.getBoundingClientRect();
-      const linkRects = Array.from(document.querySelectorAll(".nav-link")).map((el) => ({
+      const primaryLinkRects = Array.from(document.querySelectorAll(".nav-link")).map((el) => ({
         text: el.textContent?.trim() ?? "",
         top: Math.round(el.getBoundingClientRect().top),
         bottom: Math.round(el.getBoundingClientRect().bottom),
       }));
-      const uniqueTops = [...new Set(linkRects.map((item) => item.top))];
+      const secondaryLinkCount = document.querySelectorAll(".nav-disclosure-link").length;
+      const disclosureToggle = document.querySelector(".nav-disclosure-toggle");
+      const toggleRect = disclosureToggle?.getBoundingClientRect();
+      const allHeaderItems = [
+        ...primaryLinkRects,
+        ...(toggleRect
+          ? [
+              {
+                text: disclosureToggle?.textContent?.trim() ?? "",
+                top: Math.round(toggleRect.top),
+                bottom: Math.round(toggleRect.bottom),
+              },
+            ]
+          : []),
+      ];
+      const uniqueTops = [...new Set(allHeaderItems.map((item) => item.top))];
       return {
         brandBottom: brandRect ? Math.round(brandRect.bottom) : 0,
         uniqueTops,
-        firstLinkTop: linkRects[0]?.top ?? 0,
-        linkCount: linkRects.length,
+        firstLinkTop: allHeaderItems[0]?.top ?? 0,
+        primaryLinkCount: primaryLinkRects.length,
+        secondaryLinkCount,
+        totalLinkCount: primaryLinkRects.length + secondaryLinkCount,
+        hasDisclosureToggle: Boolean(disclosureToggle),
+        overflowPx: document.documentElement.scrollWidth - window.innerWidth,
       };
     });
     expect(
-      navLayout.linkCount,
-      `Barra de navegação deve conter os ${ROUTE_SEO_ENTRIES.length} links públicos`,
+      navLayout.totalLinkCount,
+      `Barra de navegação (primária + menu disclosure) deve conter os ${ROUTE_SEO_ENTRIES.length} links públicos`,
     ).toBe(ROUTE_SEO_ENTRIES.length);
     expect(
+      navLayout.primaryLinkCount,
+      `Barra de navegação deve exibir exatamente os ${expectedPrimaryLinkCount} links primários no header`,
+    ).toBe(expectedPrimaryLinkCount);
+    expect(
+      navLayout.secondaryLinkCount,
+      `Menu disclosure deve conter exatamente as ${SECONDARY_NAV_LABELS.length} rotas secundárias`,
+    ).toBe(SECONDARY_NAV_LABELS.length);
+    expect(
+      navLayout.hasDisclosureToggle,
+      "Barra de navegação deve expor botão disclosure para rotas secundárias",
+    ).toBe(true);
+    expect(
       navLayout.uniqueTops.length,
-      `Links da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,
+      `Itens da barra de navegação não devem quebrar linha no desktop 1280px (linhas: ${navLayout.uniqueTops.join(",")})`,
     ).toBe(1);
     expect(
       navLayout.firstLinkTop,
       `Navegação desktop não deve quebrar abaixo da marca (.brand bottom=${navLayout.brandBottom}, nav top=${navLayout.firstLinkTop})`,
     ).toBeLessThan(navLayout.brandBottom);
+    expect(
+      navLayout.overflowPx,
+      `Overflow horizontal detectado em /governance no desktop 1280px (${navLayout.overflowPx}px)`,
+    ).toBeLessThanOrEqual(0);
+
+    // Verifica menu disclosure acessível (aria-expanded, rotas secundárias, WCAG 2.2 AA aberto e Escape)
+    const primaryNav = page.getByRole("navigation", { name: "Navegação principal" });
+    const moreToggle = primaryNav.getByRole("button", { name: "Mais" });
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(moreToggle).toHaveAttribute("aria-controls", "nav-secondary-menu");
+    const secondaryMenu = primaryNav.locator("#nav-secondary-menu");
+    await expect(secondaryMenu).toBeHidden();
+
+    await moreToggle.click();
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(secondaryMenu).toBeVisible();
+    for (const label of SECONDARY_NAV_LABELS) {
+      await expect(secondaryMenu.getByRole("link", { name: label })).toBeVisible();
+    }
+    await runWcag22AaAudit(page, "/governance (menu disclosure aberto)");
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({
+        path: "/tmp/e2e-arkhe-computer-governance-menu-open.png",
+        fullPage: false,
+      });
+    }
+
+    await page.keyboard.press("Escape");
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(secondaryMenu).toBeHidden();
+    await expect(moreToggle).toBeFocused();
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-governance.png", fullPage: true });
@@ -687,16 +769,28 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     );
     expect(cls, `CLS em /governance excedeu 0.1 (valor medido: ${cls})`).toBeLessThanOrEqual(0.1);
 
-    // Verifica zero overflow horizontal em viewports mobile (360px e 390px)
+    // Verifica zero overflow horizontal em viewports mobile (360px e 390px), fechado e com menu aberto
     for (const width of [360, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      const overflow = await page.evaluate(
+      const overflowClosed = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
       expect(
-        overflow,
-        `Overflow horizontal detectado em /governance na largura ${width}px (${overflow}px)`,
+        overflowClosed,
+        `Overflow horizontal detectado em /governance na largura ${width}px (${overflowClosed}px)`,
       ).toBeLessThanOrEqual(0);
+
+      await moreToggle.click();
+      await expect(secondaryMenu).toBeVisible();
+      const overflowOpen = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(
+        overflowOpen,
+        `Overflow horizontal detectado em /governance com menu disclosure aberto na largura ${width}px (${overflowOpen}px)`,
+      ).toBeLessThanOrEqual(0);
+      await page.keyboard.press("Escape");
+      await expect(secondaryMenu).toBeHidden();
     }
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
