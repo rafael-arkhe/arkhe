@@ -8,7 +8,7 @@
   <url>
     <loc>https://arkhe.computer/platform</loc>
     <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.9</priority>
   </url>
   <url>
     <loc>https://arkhe.computer/system</loc>
@@ -18,7 +18,7 @@
   <url>
     <loc>https://arkhe.computer/chain</loc>
     <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.9</priority>
   </url>
   <url>
     <loc>https://arkhe.computer/usf</loc>
@@ -33,12 +33,12 @@
   <url>
     <loc>https://arkhe.computer/developers</loc>
     <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://arkhe.computer/docs</loc>
     <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://arkhe.computer/status</loc>

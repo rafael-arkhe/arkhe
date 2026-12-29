@@ -203,6 +203,9 @@ export function UsfPanel() {
 
     setIsRetrying(true);
     try {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("navegador offline");
+      }
       const response = await fetch("/api/usf", {
         method: "GET",
         signal: controller.signal,
@@ -269,6 +272,7 @@ export function UsfPanel() {
     function handleOffline() {
       abortControllerRef.current?.abort();
       requestSeqRef.current += 1;
+      if (!activeRef.current) return;
       const offlineState = resolveUsfConnectivityState(payloadRef.current, false);
       payloadRef.current = offlineState.payload;
       setPayload(offlineState.payload);
@@ -278,6 +282,7 @@ export function UsfPanel() {
     }
 
     function handleOnline() {
+      if (!activeRef.current) return;
       const onlineState = resolveUsfConnectivityState(payloadRef.current, true);
       payloadRef.current = onlineState.payload;
       setPayload(onlineState.payload);

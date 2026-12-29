@@ -12,6 +12,7 @@ import {
   SNAPSHOT_UPDATED_AT,
   TRUST_BOUNDARIES,
 } from "./data/snapshot";
+import { applyRouteSeoToDocument, normalizeRoutePath } from "./route-seo";
 
 const NAV_ITEMS = [
   { path: "/", label: "Início" },
@@ -119,8 +120,9 @@ export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
 }
 
 function normalizePath(pathname: string): string {
-  if (!pathname || pathname === "/" || pathname === "/index.html") return "/";
-  return pathname.replace(/\/+$/, "") || "/";
+  if (!pathname || pathname === "/") return "/";
+  const withoutIndexHtml = pathname.trim().replace(/\/index\.html$/i, "") || "/";
+  return withoutIndexHtml.replace(/\/+$/, "") || "/";
 }
 
 function upsertMetaTag(
@@ -169,22 +171,22 @@ function syncDocumentHead(meta: RouteSeoMetadata): void {
   upsertMetaTag('meta[name="twitter:title"]', "name", "twitter:title", meta.title);
   upsertMetaTag('meta[name="twitter:description"]', "name", "twitter:description", meta.description);
 }
-
 export function App() {
-  const [route, setRoute] = useState<string>(() => normalizePath(window.location.pathname));
+  const [route, setRoute] = useState<string>(() => normalizeRoutePath(window.location.pathname));
 
   useEffect(() => {
-    const onPopState = () => setRoute(normalizePath(window.location.pathname));
+    const onPopState = () => setRoute(normalizeRoutePath(window.location.pathname));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
   useEffect(() => {
+    applyRouteSeoToDocument(route);
     syncDocumentHead(resolveRouteSeoMetadata(route));
   }, [route]);
 
   function navigate(targetPath: string) {
-    const next = normalizePath(targetPath);
+    const next = normalizeRoutePath(targetPath);
     if (next !== route) {
       window.history.pushState({}, "", next);
       setRoute(next);

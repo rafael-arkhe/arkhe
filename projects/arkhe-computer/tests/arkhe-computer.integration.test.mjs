@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -2204,11 +2204,16 @@ test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and 
     assert.equal(meta.robots, "index, follow", `Route ${route} must be indexable`);
   }
 
-  // /index.html (servidores estáticos / LHCI staticDistDir) deve canonicalizar para a rota raiz "/"
+  // /index.html e /<rota>/index.html (servidores estáticos / LHCI staticDistDir) devem canonicalizar para a rota real
   assert.deepEqual(
     resolveRouteSeoMetadata("/index.html"),
     ROUTE_SEO_METADATA["/"],
     "/index.html must resolve to root route SEO metadata instead of 404 noindex",
+  );
+  assert.deepEqual(
+    resolveRouteSeoMetadata("/chain/index.html"),
+    ROUTE_SEO_METADATA["/chain"],
+    "/chain/index.html must resolve to /chain SEO metadata instead of 404 noindex",
   );
 
   // Rota desconhecida (404) deve aplicar noindex, nofollow e não emitir canonical enganoso
@@ -2248,6 +2253,141 @@ test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and 
   );
 });
 
+test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra App.tsx e public/sitemap.xml", async () => {
+  const routeSeo = await import("../src/route-seo.ts");
+  const expectedPaths = [
+    "/",
+    "/platform",
+    "/system",
+    "/chain",
+    "/usf",
+    "/verify",
+    "/developers",
+    "/docs",
+    "/status",
+  ];
+
+  assert.equal(routeSeo.SITE_ORIGIN, "https://arkhe.computer");
+  assert.deepEqual(
+    routeSeo.ROUTE_SEO_ENTRIES.map((entry) => entry.path),
+    expectedPaths,
+    "ROUTE_SEO_ENTRIES deve cobrir exatamente as 9 rotas canônicas do portal",
+  );
+
+  const seenCanonicals = new Set();
+  const seenTitles = new Set();
+  for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
+    assert.ok(
+      entry.title.length > 0 && entry.title.length <= 60,
+      `Título fora do limite SEO (<=60) em ${entry.path}: "${entry.title}" (${entry.title.length})`,
+    );
+    assert.ok(
+      entry.description.length >= 30 && entry.description.length <= 160,
+      `Description fora do limite SEO (30..160) em ${entry.path}: (${entry.description.length})`,
+    );
+    const expectedCanonical =
+      entry.path === "/" ? "https://arkhe.computer/" : `https://arkhe.computer${entry.path}`;
+    assert.equal(entry.canonical, expectedCanonical);
+    assert.ok(!seenCanonicals.has(entry.canonical), `Canonical duplicado: ${entry.canonical}`);
+    assert.ok(!seenTitles.has(entry.title), `Título duplicado: ${entry.title}`);
+    seenCanonicals.add(entry.canonical);
+    seenTitles.add(entry.title);
+    assert.deepEqual(routeSeo.getRouteSeo(`${entry.path}/`), entry);
+  }
+
+  assert.equal(routeSeo.getRouteSeo("/index.html").path, "/");
+  assert.equal(routeSeo.getRouteSeo("/chain/index.html").path, "/chain");
+  assert.equal(routeSeo.getRouteSeo("/rota-inexistente").path, "/404");
+
+  // Sitemap deve listar exatamente todas as 9 rotas canônicas do mapa src/route-seo.ts
+  const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
+  const sitemap = fs.readFileSync(sitemapPath, "utf8");
+  const sitemapLocs = [...sitemap.matchAll(/<loc>(https:\/\/[^<]+)<\/loc>/g)].map((m) => m[1]);
+  assert.deepEqual(
+    sitemapLocs,
+    routeSeo.ROUTE_SEO_ENTRIES.map((entry) => entry.canonical),
+    "public/sitemap.xml deve espelhar exatamente todas as rotas canônicas de src/route-seo.ts",
+  );
+
+  // App.tsx deve consumir src/route-seo.ts para sincronizar título, description e canonical no SPA
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(
+    appSource,
+    /from\s+"\.\/route-seo"/,
+    "src/App.tsx deve importar o mapa único de SEO em ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /applyRouteSeoToDocument\s*\(\s*route\s*\)/,
+    "src/App.tsx deve chamar applyRouteSeoToDocument(route) ao mudar de rota",
+  );
+});
+
+test("vite.config.ts materializa HTML estático por rota com <title>, description e canonical nativos", async () => {
+  const routeSeo = await import("../src/route-seo.ts");
+  const viteBin = path.join(PROJECT_ROOT, "node_modules", "vite", "bin", "vite.js");
+  const tmpOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-computer-static-routes-"));
+
+  try {
+    execFileSync(process.execPath, [viteBin, "build", "--outDir", tmpOutDir, "--emptyOutDir"], {
+      cwd: PROJECT_ROOT,
+      stdio: "pipe",
+    });
+
+    const robotsPath = path.join(PROJECT_ROOT, "public", "robots.txt");
+    const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
+    const manifestPath = path.join(PROJECT_ROOT, "public", "manifest.webmanifest");
+
+    for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
+      const htmlPath =
+        entry.path === "/"
+          ? path.join(tmpOutDir, "index.html")
+          : path.join(tmpOutDir, entry.path.slice(1), "index.html");
+
+      assert.ok(
+        fs.existsSync(htmlPath),
+        `Build deve materializar arquivo HTML estático para a rota ${entry.path} (${htmlPath})`,
+      );
+
+      const html = fs.readFileSync(htmlPath, "utf8");
+      assert.ok(
+        html.includes(`<title>${entry.title}</title>`),
+        `${entry.path}: HTML estático deve conter <title>${entry.title}</title>`,
+      );
+      assert.ok(
+        html.includes(`name="description" content="${entry.description}"`),
+        `${entry.path}: HTML estático deve conter meta description nativa da rota`,
+      );
+      assert.ok(
+        html.includes(`<link rel="canonical" href="${entry.canonical}" />`),
+        `${entry.path}: HTML estático deve conter <link rel="canonical" href="${entry.canonical}" />`,
+      );
+      assert.ok(
+        html.includes(`property="og:url" content="${entry.canonical}"`),
+        `${entry.path}: HTML estático deve conter og:url canônico da rota`,
+      );
+
+      const seoReport = checkHtmlApp({
+        name: `arkhe-computer:${entry.path}`,
+        indexHtmlPath: htmlPath,
+        robotsPath,
+        sitemapPath,
+        manifestPath,
+        rootDir: PROJECT_ROOT,
+      });
+      assert.equal(
+        seoReport.ok,
+        true,
+        `Violações SEO no HTML estático de ${entry.path}: ${seoReport.violations
+          .map((v) => `[${v.code}] ${v.message}`)
+          .join("; ")}`,
+      );
+    }
+  } finally {
+    fs.rmSync(tmpOutDir, { recursive: true, force: true });
+  }
+});
+
 test("UsfPanel exports resolveUsfConnectivityState and wires online/offline listeners with fail-closed HOLD degradation", async () => {
   const ts = (await import("typescript")).default;
   const usfSource = fs.readFileSync(
@@ -2268,28 +2408,28 @@ test("UsfPanel exports resolveUsfConnectivityState and wires online/offline list
   );
   assert.match(
     usfSource,
-    /navigator\.onLine/,
-    "UsfPanel.tsx must check navigator.onLine for initial/retry offline state",
+    /navigator\.onLine\s*===\s*false/,
+    "UsfPanel.tsx deve falhar fechado quando navigator.onLine === false",
   );
   assert.match(
     usfSource,
     /window\.addEventListener\(\s*"offline"/,
-    "UsfPanel.tsx must register window.addEventListener('offline', ...)",
+    "UsfPanel.tsx deve registrar listener window 'offline' para degradar fail-closed para HOLD",
   );
   assert.match(
     usfSource,
     /window\.addEventListener\(\s*"online"/,
-    "UsfPanel.tsx must register window.addEventListener('online', ...)",
+    "UsfPanel.tsx deve registrar listener window 'online' para revalidar /api/usf ao reconectar",
   );
   assert.match(
     usfSource,
     /window\.removeEventListener\(\s*"offline"/,
-    "UsfPanel.tsx must clean up window.removeEventListener('offline', ...)",
+    "UsfPanel.tsx deve remover listener window 'offline' no cleanup do efeito",
   );
   assert.match(
     usfSource,
     /window\.removeEventListener\(\s*"online"/,
-    "UsfPanel.tsx must clean up window.removeEventListener('online', ...)",
+    "UsfPanel.tsx deve remover listener window 'online' no cleanup do efeito",
   );
 
   // Executa a função pura real resolveUsfConnectivityState sobre snapshot VERIFIED, EXPIRED e INVALID
@@ -2431,7 +2571,11 @@ function loadArkheTokensCss() {
 
 function parseRootCssTokens(cssText, baseTokens = {}) {
   const tokens = { ...baseTokens };
-  for (const match of cssText.matchAll(/(?::root|\[data-theme="dark"\])\s*\{([\s\S]*?)\}/g)) {
+  const withoutLightMedia = cssText.replace(
+    /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{[\s\S]*?\}\s*\}/g,
+    "",
+  );
+  for (const match of withoutLightMedia.matchAll(/(?::root|\[data-theme="dark"\])\s*\{([\s\S]*?)\}/g)) {
     for (const decl of match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
       tokens[decl[1]] = decl[2].trim();
     }
@@ -2706,6 +2850,25 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
   assert.match(emDashRegression.stdout, /"em_dashes":1/);
 });
 
+test("styles.css aplica font-variant-numeric: tabular-nums em KPIs, tabelas, metadados e digests", () => {
+  const stylesPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const stylesCss = fs.readFileSync(stylesPath, "utf8");
+
+  for (const [label, selectorPattern] of [
+    [".kpi-value", "\\.kpi-value"],
+    ["table", "\\btable"],
+    [".meta-row", "\\.meta-row"],
+    [".digest-copy-value", "\\.digest-copy-value"],
+  ]) {
+    const ruleBody = extractCssRuleBody(stylesCss, selectorPattern);
+    assert.match(
+      ruleBody,
+      /font-variant-numeric\s*:\s*tabular-nums\s*;/,
+      `${label} deve declarar font-variant-numeric: tabular-nums`,
+    );
+  }
+});
+
 test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {
   const { default: handler } = await import("../api/csp-report.js");
   const { classifyCspViolation } = await import("../lib/backend.js");
@@ -2976,4 +3139,212 @@ test("POST /api/csp-report validates report-uri and Reporting API payloads, reda
   );
   assert.equal(crossOriginRes._dump().statusCode, 403);
   assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+});
+
+function extractCssCustomProperties(cssBlock) {
+  const props = {};
+  for (const match of cssBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+)\s*;/gi)) {
+    props[match[1]] = match[2].trim();
+  }
+  return props;
+}
+
+function loadArkheTokensBase() {
+  const tokensCssPath = path.join(
+    PROJECT_ROOT,
+    "node_modules",
+    "@arkhe",
+    "tokens",
+    "dist",
+    "tokens.css",
+  );
+  const tokensCss = fs.readFileSync(tokensCssPath, "utf8");
+  const baseProps = {};
+  for (const rootMatch of tokensCss.matchAll(/(?:^|\n):root\s*\{([\s\S]*?)\n\}/g)) {
+    Object.assign(baseProps, extractCssCustomProperties(rootMatch[1]));
+  }
+  return baseProps;
+}
+
+function resolveColorToken(tokenName, tokenMap, depth = 0) {
+  assert.ok(depth < 16, `Ciclo detectado ao resolver token CSS ${tokenName}`);
+  const raw = tokenMap[tokenName];
+  if (!raw) return null;
+  if (/^#[0-9a-f]{6}$/i.test(raw)) {
+    return raw.toLowerCase();
+  }
+  const varMatch = /^var\(\s*(--[a-z0-9-]+)\s*\)$/i.exec(raw);
+  if (varMatch) {
+    return resolveColorToken(varMatch[1], tokenMap, depth + 1);
+  }
+  return raw;
+}
+
+function collectFilesRecursive(dirPath, extensions) {
+  const collected = [];
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      collected.push(...collectFilesRecursive(fullPath, extensions));
+    } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
+      collected.push(fullPath);
+    }
+  }
+  return collected;
+}
+
+test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero inline styles in src/, and LHCI accessibility >= 0.95", () => {
+  const cssPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const css = fs.readFileSync(cssPath, "utf8");
+
+  // 1. Declaração dual color-scheme: light dark no bloco :root padrão
+  const darkRootMatch = /@layer\s+tokens\s*\{[\s\S]*?:root\s*\{([\s\S]*?)\}/.exec(css);
+  assert.ok(darkRootMatch, "styles.css deve definir bloco :root dentro de @layer tokens");
+  const darkRootBlock = darkRootMatch[1];
+  assert.match(
+    darkRootBlock,
+    /color-scheme\s*:\s*light\s+dark\s*;/,
+    ":root deve declarar color-scheme: light dark;",
+  );
+
+  // 2. Bloco @media (prefers-color-scheme: light) com :root dedicado
+  const lightMediaMatch =
+    /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{([\s\S]*?)\}\s*\}/.exec(
+      css,
+    );
+  assert.ok(
+    lightMediaMatch,
+    "styles.css deve definir @media (prefers-color-scheme: light) { :root { ... } }",
+  );
+
+  const arkheBaseTokens = loadArkheTokensBase();
+  const darkTokens = {
+    ...arkheBaseTokens,
+    ...extractCssCustomProperties(darkRootBlock),
+  };
+  const lightTokens = {
+    ...darkTokens,
+    ...extractCssCustomProperties(lightMediaMatch[1]),
+  };
+
+  // Garantir que o tema claro sobrescreve a superfície e o texto primário
+  assert.notEqual(
+    resolveColorToken("--bg-canvas", lightTokens),
+    resolveColorToken("--bg-canvas", darkTokens),
+    "Tema claro deve sobrescrever --bg-canvas",
+  );
+  assert.notEqual(
+    resolveColorToken("--text-primary", lightTokens),
+    resolveColorToken("--text-primary", darkTokens),
+    "Tema claro deve sobrescrever --text-primary",
+  );
+
+  const textContrastPairs = [
+    ["--text-primary", "--bg-canvas"],
+    ["--text-primary", "--bg-surface"],
+    ["--text-primary", "--bg-elevated"],
+    ["--text-primary", "--bg-input"],
+    ["--text-primary", "--status-warn-bg"],
+    ["--text-secondary", "--bg-canvas"],
+    ["--text-secondary", "--bg-surface"],
+    ["--text-secondary", "--bg-elevated"],
+    ["--text-secondary", "--status-warn-bg"],
+    ["--text-muted", "--bg-canvas"],
+    ["--text-muted", "--bg-surface"],
+    ["--text-muted", "--bg-elevated"],
+    ["--text-code", "--bg-code"],
+    ["--accent", "--bg-canvas"],
+    ["--accent", "--bg-surface"],
+    ["--accent", "--bg-elevated"],
+    ["--accent-hover", "--bg-canvas"],
+    ["--accent-hover", "--bg-surface"],
+    ["--accent-contrast", "--accent"],
+    ["--accent-contrast", "--accent-hover"],
+    ["--status-ok-text", "--status-ok-bg"],
+    ["--status-ok-text", "--bg-surface"],
+    ["--status-warn-text", "--status-warn-bg"],
+    ["--status-warn-text", "--bg-surface"],
+    ["--status-info-text", "--status-info-bg"],
+    ["--status-error-text", "--status-error-bg"],
+  ];
+
+  const nonTextContrastPairs = [
+    ["--border-subtle", "--bg-canvas"],
+    ["--border-subtle", "--bg-surface"],
+    ["--border-subtle", "--bg-elevated"],
+    ["--border-strong", "--bg-canvas"],
+    ["--border-strong", "--bg-surface"],
+    ["--border-strong", "--bg-elevated"],
+    ["--border-strong", "--bg-input"],
+    ["--status-ok-border", "--bg-canvas"],
+    ["--status-ok-border", "--bg-surface"],
+    ["--status-ok-border", "--status-ok-bg"],
+    ["--status-warn-border", "--bg-canvas"],
+    ["--status-warn-border", "--bg-surface"],
+    ["--status-warn-border", "--status-warn-bg"],
+    ["--status-info-border", "--bg-canvas"],
+    ["--status-info-border", "--bg-surface"],
+    ["--status-info-border", "--status-info-bg"],
+    ["--status-error-border", "--bg-canvas"],
+    ["--status-error-border", "--bg-surface"],
+    ["--status-error-border", "--status-error-bg"],
+    ["--focus-ring", "--bg-canvas"],
+    ["--focus-ring", "--bg-surface"],
+    ["--focus-ring", "--bg-elevated"],
+  ];
+
+  for (const [themeName, tokens] of [
+    ["dark", darkTokens],
+    ["light", lightTokens],
+  ]) {
+    for (const [fgToken, bgToken] of textContrastPairs) {
+      const fgHex = resolveColorToken(fgToken, tokens);
+      const bgHex = resolveColorToken(bgToken, tokens);
+      assert.ok(fgHex, `[${themeName}] Token obrigatório ausente: ${fgToken}`);
+      assert.ok(bgHex, `[${themeName}] Token obrigatório ausente: ${bgToken}`);
+      const ratio = wcagContrastRatio(fgHex, bgHex);
+      assert.ok(
+        ratio >= 4.5,
+        `[${themeName}] WCAG SC 1.4.3 violado: ${fgToken} (${fgHex}) sobre ${bgToken} (${bgHex}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+
+    for (const [uiToken, bgToken] of nonTextContrastPairs) {
+      const uiHex = resolveColorToken(uiToken, tokens);
+      const bgHex = resolveColorToken(bgToken, tokens);
+      assert.ok(uiHex, `[${themeName}] Token obrigatório ausente: ${uiToken}`);
+      assert.ok(bgHex, `[${themeName}] Token obrigatório ausente: ${bgToken}`);
+      const ratio = wcagContrastRatio(uiHex, bgHex);
+      assert.ok(
+        ratio >= 3.0,
+        `[${themeName}] WCAG SC 1.4.11 violado: ${uiToken} (${uiHex}) sobre ${bgToken} (${bgHex}) = ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+      );
+    }
+  }
+
+  // 3. Zero style={{ em todos os arquivos TS/TSX sob src/
+  const srcFiles = collectFilesRecursive(path.join(PROJECT_ROOT, "src"), [".ts", ".tsx"]);
+  assert.ok(srcFiles.length > 0, "src/ deve conter arquivos TypeScript/TSX");
+  for (const filePath of srcFiles) {
+    const content = fs.readFileSync(filePath, "utf8");
+    const relPath = path.relative(PROJECT_ROOT, filePath);
+    assert.doesNotMatch(
+      content,
+      /style=\{\{/,
+      `${relPath} não deve conter estilos inline style={{`,
+    );
+  }
+
+  // 4. Lighthouse CI exige categories:accessibility >= 0.95 em modo fail-closed ("error")
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  const lhciConfig = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  const a11yAssertion = lhciConfig.ci?.assert?.assertions?.["categories:accessibility"];
+  assert.ok(
+    Array.isArray(a11yAssertion) && a11yAssertion[0] === "error",
+    "lighthouserc.json deve configurar categories:accessibility como fail-closed ('error')",
+  );
+  assert.ok(
+    typeof a11yAssertion[1]?.minScore === "number" && a11yAssertion[1].minScore >= 0.95,
+    "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
+  );
 });
