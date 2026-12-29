@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiExplorer } from "./components/ApiExplorer";
+import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel } from "./components/EcosystemPanel";
 import { UsfPanel } from "./components/UsfPanel";
@@ -318,8 +319,9 @@ export function App() {
             {renderHero(
               "arkhe.computer · verificação fail-closed",
               "Inspeção de Artefatos e Verificação Solana Devnet",
-              "Validação determinística via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
+              "Hashing local BLAKE3 com recibos persistentes, separação explícita de camadas criptográficas e verificação somente leitura na Solana Devnet via /api/verify e /api/rpc.",
             )}
+            <ArkheVerifyWorkbench />
             <DevnetVerifyForm />
             <ApiExplorer initialPath="/api/verify" />
           </>
