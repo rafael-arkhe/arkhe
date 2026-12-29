@@ -498,7 +498,7 @@ export function CreatorPanel({
             {statusMessage}
           </p>
 
-          <pre className="code-panel" aria-label="Payload canônico pré-assinatura">
+          <pre className="code-panel" tabIndex={0} aria-label="Payload canônico pré-assinatura">
             <code>{JSON.stringify(canonicalPreSignPayload, null, 2)}</code>
           </pre>
 

@@ -596,7 +596,7 @@ export function ArkheVerifyWorkbench() {
 
           <details className="details-box">
             <summary>Inspecionar JSON canônico do recibo</summary>
-            <pre className="code-panel">
+            <pre className="code-panel" tabIndex={0}>
               <code>{serializeReceiptJson(activeReceipt)}</code>
             </pre>
           </details>
@@ -604,7 +604,7 @@ export function ArkheVerifyWorkbench() {
       )}
 
       {history.length > 0 && (
-        <div className="card" aria-labelledby="receipt-history-heading">
+        <div className="card" role="region" aria-labelledby="receipt-history-heading">
           <div className="card-title-row">
             <h3 id="receipt-history-heading">
               Histórico Local de Recibos ({history.length})
