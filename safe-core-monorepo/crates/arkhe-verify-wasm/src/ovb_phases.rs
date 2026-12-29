@@ -12,6 +12,9 @@ use arkhe_verify_primitives::signature::Fips204Context;
 #[cfg(not(target_arch = "wasm32"))]
 use zip::ZipArchive;
 
+#[cfg(target_arch = "wasm32")]
+use crate::ovb_zip::{MiniZipArchive, MiniZipError};
+
 use crate::cbor::{decode_canonical, CborValue, MAX_CBOR_PAYLOAD_BYTES};
 use crate::encoding::{encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
 use crate::hash::{blake3_bytes, blake3_hex, ct_eq_digest, BLAKE3_LEN};
@@ -26,8 +29,6 @@ use crate::ovb::{
 };
 #[cfg(feature = "legacy-fips204-context-audit")]
 use crate::ovb::{LEGACY_AUDIT_REMOVAL_TICKET, LEGACY_AUDIT_SUNSET_DATE, OVB_LEGACY_CONTEXT_USED};
-#[cfg(target_arch = "wasm32")]
-use crate::ovb_zip::MinimalZipArchive;
 #[cfg(feature = "legacy-fips204-context-audit")]
 use crate::pqc::ML_DSA_CONTEXT;
 use crate::pqc::{
@@ -80,7 +81,7 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
     let archive_size_ok = !bundle_bytes.is_empty() && bundle_bytes.len() <= MAX_OVB_ARCHIVE_BYTES;
     #[cfg(target_arch = "wasm32")]
     let archive_opt = if archive_size_ok {
-        match MinimalZipArchive::new(bundle_bytes) {
+        match MiniZipArchive::new(bundle_bytes) {
             Ok(arch) => {
                 p1.push_ok("1.1", "ZIP structure and archive size");
                 Some(arch)
@@ -91,7 +92,7 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
                     "ZIP structure and archive size",
                     OvbDiag::with_params(
                         "OVB_INVALID_ZIP",
-                        [("reason", err.clone())],
+                        [("reason", err.to_string())],
                         format!("Invalid ZIP archive: {err}"),
                     ),
                 );
@@ -178,21 +179,40 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
             let mut total_uncompressed = 0usize;
             let mut limit_err: Option<OvbDiag> = None;
             for i in 0..count {
-                let entry = match archive.entry(i) {
+                let entry = match archive.read_entry(i, MAX_OVB_ENTRY_BYTES) {
                     Ok(e) => e,
+                    Err(MiniZipError::EntryTooLarge { name }) => {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ENTRY_TOO_LARGE",
+                            [
+                                ("path", name.clone()),
+                                ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
+                            ],
+                            format!("Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"),
+                        ));
+                        break;
+                    }
+                    Err(MiniZipError::Decompress { name, reason }) => {
+                        limit_err = Some(OvbDiag::with_params(
+                            "OVB_ENTRY_DECOMPRESS_FAILED",
+                            [("path", name.clone()), ("reason", reason.clone())],
+                            format!("Failed to decompress '{name}': {reason}"),
+                        ));
+                        break;
+                    }
                     Err(err) => {
                         limit_err = Some(OvbDiag::with_params(
                             "OVB_ZIP_ENTRY_READ_FAILED",
-                            [("index", i.to_string()), ("reason", err.clone())],
+                            [("index", i.to_string()), ("reason", err.to_string())],
                             format!("Failed to read ZIP entry #{i}: {err}"),
                         ));
                         break;
                     }
                 };
-                if entry.is_dir() {
+                if entry.is_dir {
                     continue;
                 }
-                let name = entry.name.clone();
+                let name = entry.name;
                 if !is_safe_archive_path(&name) {
                     limit_err = Some(OvbDiag::with_params(
                         "OVB_UNSAFE_ARCHIVE_PATH",
@@ -209,29 +229,7 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
                     ));
                     break;
                 }
-                let buf = match archive.read_entry_bounded(i, MAX_OVB_ENTRY_BYTES) {
-                    Ok(b) => b,
-                    Err(err) => {
-                        limit_err = Some(OvbDiag::with_params(
-                            "OVB_ENTRY_DECOMPRESS_FAILED",
-                            [("path", name.clone()), ("reason", err.clone())],
-                            format!("Failed to decompress '{name}': {err}"),
-                        ));
-                        break;
-                    }
-                };
-                if buf.len() > MAX_OVB_ENTRY_BYTES {
-                    limit_err = Some(OvbDiag::with_params(
-                        "OVB_ENTRY_TOO_LARGE",
-                        [
-                            ("path", name.clone()),
-                            ("max_bytes", MAX_OVB_ENTRY_BYTES.to_string()),
-                        ],
-                        format!("Entry '{name}' exceeds the {MAX_OVB_ENTRY_BYTES} byte limit"),
-                    ));
-                    break;
-                }
-                total_uncompressed = total_uncompressed.saturating_add(buf.len());
+                total_uncompressed = total_uncompressed.saturating_add(entry.bytes.len());
                 if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
                     limit_err = Some(OvbDiag::with_params(
                         "OVB_TOTAL_UNCOMPRESSED_TOO_LARGE",
@@ -242,7 +240,7 @@ pub(crate) fn phase1_zip_parse(bundle_bytes: &[u8], metadata: &mut OvbMetadata) 
                     ));
                     break;
                 }
-                entries.insert(name, buf);
+                entries.insert(name, entry.bytes);
             }
             let ok = limit_err.is_none();
             p1.push_result("1.2", "Entry limits and path safety", ok, limit_err);

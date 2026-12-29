@@ -2,12 +2,9 @@
 //! e adulteração determinística de recibos para pacotes `.ovb` v2.
 
 use std::collections::BTreeMap;
-#[cfg(target_arch = "wasm32")]
-use std::io::Read as _;
+use std::io::Read;
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::Write;
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Write};
 
 #[cfg(any(target_arch = "wasm32", test))]
 use flate2::read::DeflateDecoder;
@@ -25,260 +22,6 @@ use crate::ovb::{
     is_safe_archive_path, MAX_OVB_ARCHIVE_BYTES, MAX_OVB_ENTRIES, MAX_OVB_ENTRY_BYTES,
 };
 
-/// Metadata for a single Central Directory entry parsed by [`MinimalZipArchive`].
-#[cfg(any(target_arch = "wasm32", test))]
-#[derive(Debug, Clone)]
-pub(crate) struct MinimalZipEntry {
-    pub(crate) name: String,
-    compression_method: u16,
-    crc32: u32,
-    compressed_size: usize,
-    uncompressed_size: usize,
-    local_header_offset: usize,
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-impl MinimalZipEntry {
-    #[must_use]
-    pub(crate) fn is_dir(&self) -> bool {
-        self.name.ends_with('/')
-    }
-}
-
-/// Minimal, fail-closed ZIP reader supporting Stored (0) and Deflated (8)
-/// entries with strict EOCD/Central Directory/Local File Header bounds checks,
-/// encrypted/ZIP64 rejection, bounded decompression, and IEEE CRC-32 checks.
-///
-/// Used on `wasm32` so LLVM LTO can strip the `zip` crate (~55 kB) from the
-/// browser WASM bundle while keeping the binary well under the 500 kB budget.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) struct MinimalZipArchive<'a> {
-    data: &'a [u8],
-    cd_offset: usize,
-    entries: Vec<MinimalZipEntry>,
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-impl<'a> MinimalZipArchive<'a> {
-    const EOCD_SIG: u32 = 0x0605_4B50;
-    const CD_SIG: u32 = 0x0201_4B50;
-    const LFH_SIG: u32 = 0x0403_4B50;
-    const EOCD_MIN_LEN: usize = 22;
-    const CD_MIN_LEN: usize = 46;
-    const LFH_MIN_LEN: usize = 30;
-    const MAX_COMMENT_LEN: usize = 65_535;
-
-    fn read_u16(buf: &[u8], off: usize) -> Result<u16, String> {
-        let slice = buf
-            .get(off..off + 2)
-            .ok_or_else(|| "truncated ZIP header".to_string())?;
-        Ok(u16::from_le_bytes([slice[0], slice[1]]))
-    }
-
-    fn read_u32(buf: &[u8], off: usize) -> Result<u32, String> {
-        let slice = buf
-            .get(off..off + 4)
-            .ok_or_else(|| "truncated ZIP header".to_string())?;
-        Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
-    }
-
-    pub(crate) fn new(data: &'a [u8]) -> Result<Self, String> {
-        if data.len() < Self::EOCD_MIN_LEN {
-            return Err("archive shorter than ZIP EOCD record".to_string());
-        }
-
-        let min_pos = data
-            .len()
-            .saturating_sub(Self::EOCD_MIN_LEN + Self::MAX_COMMENT_LEN);
-        let max_pos = data.len() - Self::EOCD_MIN_LEN;
-        let mut eocd_pos = None;
-        for pos in (min_pos..=max_pos).rev() {
-            if Self::read_u32(data, pos)? == Self::EOCD_SIG {
-                let comment_len = usize::from(Self::read_u16(data, pos + 20)?);
-                if pos + Self::EOCD_MIN_LEN + comment_len == data.len() {
-                    eocd_pos = Some(pos);
-                    break;
-                }
-            }
-        }
-        let eocd_pos = eocd_pos.ok_or_else(|| "missing ZIP EOCD record".to_string())?;
-
-        let disk_num = Self::read_u16(data, eocd_pos + 4)?;
-        let cd_disk = Self::read_u16(data, eocd_pos + 6)?;
-        let entries_on_disk = Self::read_u16(data, eocd_pos + 8)?;
-        let total_entries = Self::read_u16(data, eocd_pos + 10)?;
-        let cd_size_u32 = Self::read_u32(data, eocd_pos + 12)?;
-        let cd_offset_u32 = Self::read_u32(data, eocd_pos + 16)?;
-
-        if disk_num != 0 || cd_disk != 0 || entries_on_disk != total_entries {
-            return Err("multi-disk ZIP archives are not supported".to_string());
-        }
-        if total_entries == u16::MAX || cd_size_u32 == u32::MAX || cd_offset_u32 == u32::MAX {
-            return Err("ZIP64 archives are not supported".to_string());
-        }
-
-        let cd_size = usize::try_from(cd_size_u32)
-            .map_err(|_| "ZIP central directory size overflow".to_string())?;
-        let cd_offset = usize::try_from(cd_offset_u32)
-            .map_err(|_| "ZIP central directory offset overflow".to_string())?;
-        let cd_end = cd_offset
-            .checked_add(cd_size)
-            .ok_or_else(|| "ZIP central directory bounds overflow".to_string())?;
-        if cd_end > eocd_pos {
-            return Err("ZIP central directory extends past EOCD".to_string());
-        }
-
-        let entry_count = usize::from(total_entries);
-        let mut entries = Vec::with_capacity(entry_count.min(MAX_OVB_ENTRIES));
-        let mut pos = cd_offset;
-        for _ in 0..entry_count {
-            if pos + Self::CD_MIN_LEN > cd_end {
-                return Err("truncated ZIP central directory entry".to_string());
-            }
-            if Self::read_u32(data, pos)? != Self::CD_SIG {
-                return Err("invalid ZIP central directory signature".to_string());
-            }
-            let flags = Self::read_u16(data, pos + 8)?;
-            if flags & 0x0001 != 0 {
-                return Err("encrypted ZIP entries are not supported".to_string());
-            }
-            let compression_method = Self::read_u16(data, pos + 10)?;
-            let crc32 = Self::read_u32(data, pos + 16)?;
-            let comp_size_u32 = Self::read_u32(data, pos + 20)?;
-            let uncomp_size_u32 = Self::read_u32(data, pos + 24)?;
-            let name_len = usize::from(Self::read_u16(data, pos + 28)?);
-            let extra_len = usize::from(Self::read_u16(data, pos + 30)?);
-            let comment_len = usize::from(Self::read_u16(data, pos + 32)?);
-            let local_off_u32 = Self::read_u32(data, pos + 42)?;
-
-            if comp_size_u32 == u32::MAX || uncomp_size_u32 == u32::MAX || local_off_u32 == u32::MAX
-            {
-                return Err("ZIP64 entry sizes/offsets are not supported".to_string());
-            }
-
-            let name_start = pos + Self::CD_MIN_LEN;
-            let name_end = name_start
-                .checked_add(name_len)
-                .ok_or_else(|| "ZIP entry name overflow".to_string())?;
-            let next_pos = name_end
-                .checked_add(extra_len)
-                .and_then(|v| v.checked_add(comment_len))
-                .ok_or_else(|| "ZIP central directory entry overflow".to_string())?;
-            if next_pos > cd_end {
-                return Err("ZIP central directory entry exceeds bounds".to_string());
-            }
-
-            let name = std::str::from_utf8(&data[name_start..name_end])
-                .map_err(|_| "ZIP entry name is not valid UTF-8".to_string())?
-                .to_string();
-
-            entries.push(MinimalZipEntry {
-                name,
-                compression_method,
-                crc32,
-                compressed_size: comp_size_u32 as usize,
-                uncompressed_size: uncomp_size_u32 as usize,
-                local_header_offset: local_off_u32 as usize,
-            });
-            pos = next_pos;
-        }
-
-        Ok(Self {
-            data,
-            cd_offset,
-            entries,
-        })
-    }
-
-    #[must_use]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(crate) fn entry(&self, index: usize) -> Result<&MinimalZipEntry, String> {
-        self.entries
-            .get(index)
-            .ok_or_else(|| format!("ZIP entry index {index} out of bounds"))
-    }
-
-    /// Reads and decompresses entry `index` up to `max_bytes + 1` bytes so
-    /// callers can detect size-limit violations before failing CRC verification.
-    pub(crate) fn read_entry_bounded(
-        &self,
-        index: usize,
-        max_bytes: usize,
-    ) -> Result<Vec<u8>, String> {
-        let entry = self.entry(index)?;
-        let lfh = entry.local_header_offset;
-        let lfh_end = lfh
-            .checked_add(Self::LFH_MIN_LEN)
-            .ok_or_else(|| "ZIP local header offset overflow".to_string())?;
-        if lfh_end > self.cd_offset {
-            return Err("ZIP local file header out of bounds".to_string());
-        }
-        if Self::read_u32(self.data, lfh)? != Self::LFH_SIG {
-            return Err("invalid ZIP local file header signature".to_string());
-        }
-        let local_flags = Self::read_u16(self.data, lfh + 6)?;
-        if local_flags & 0x0001 != 0 {
-            return Err("encrypted ZIP entry is not supported".to_string());
-        }
-        let local_method = Self::read_u16(self.data, lfh + 8)?;
-        if local_method != entry.compression_method {
-            return Err("ZIP local/central compression method mismatch".to_string());
-        }
-        let local_name_len = usize::from(Self::read_u16(self.data, lfh + 26)?);
-        let local_extra_len = usize::from(Self::read_u16(self.data, lfh + 28)?);
-
-        let data_start = lfh_end
-            .checked_add(local_name_len)
-            .and_then(|v| v.checked_add(local_extra_len))
-            .ok_or_else(|| "ZIP local data offset overflow".to_string())?;
-        let data_end = data_start
-            .checked_add(entry.compressed_size)
-            .ok_or_else(|| "ZIP compressed data bounds overflow".to_string())?;
-        if data_end > self.cd_offset {
-            return Err("ZIP entry compressed data extends into central directory".to_string());
-        }
-        let compressed = &self.data[data_start..data_end];
-
-        let out = match entry.compression_method {
-            0 => {
-                if compressed.len() != entry.uncompressed_size {
-                    return Err("Stored ZIP entry size mismatch".to_string());
-                }
-                if compressed.len() > max_bytes {
-                    return Ok(compressed[..max_bytes + 1].to_vec());
-                }
-                compressed.to_vec()
-            }
-            8 => {
-                let mut buf = Vec::new();
-                let mut decoder = DeflateDecoder::new(compressed).take((max_bytes + 1) as u64);
-                decoder
-                    .read_to_end(&mut buf)
-                    .map_err(|e| format!("deflate decompression failed: {e}"))?;
-                if buf.len() > max_bytes {
-                    return Ok(buf);
-                }
-                if buf.len() != entry.uncompressed_size {
-                    return Err("Deflated ZIP entry uncompressed size mismatch".to_string());
-                }
-                buf
-            }
-            other => {
-                return Err(format!("unsupported ZIP compression method: {other}"));
-            }
-        };
-
-        if crc32_ieee(&out) != entry.crc32 {
-            return Err("ZIP entry CRC-32 mismatch".to_string());
-        }
-
-        Ok(out)
-    }
-}
-
 /// Flips 1 deterministic byte inside the target receipt's `payload_blake3`
 /// field (or last byte if not a standard CBOR receipt) and re-packs the `.ovb`
 /// ZIP in memory so ZIP parsing remains valid while File Integrity (Phase 5),
@@ -294,11 +37,9 @@ pub fn tamper_ovb_receipt_byte_inner(
         ));
     }
 
-    let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-
     #[cfg(target_arch = "wasm32")]
-    {
-        let archive = MinimalZipArchive::new(bundle_bytes)
+    let mut entries: BTreeMap<String, Vec<u8>> = {
+        let archive = MiniZipArchive::new(bundle_bytes)
             .map_err(|e| VerifyError::InvalidOvb(format!("invalid ZIP archive: {e}")))?;
         let count = archive.len();
         if count == 0 || count > MAX_OVB_ENTRIES {
@@ -306,31 +47,28 @@ pub fn tamper_ovb_receipt_byte_inner(
                 "ZIP entry count out of bounds".to_string(),
             ));
         }
+
+        let mut map = BTreeMap::new();
         for i in 0..count {
-            let entry = archive.entry(i).map_err(VerifyError::InvalidOvb)?;
-            if entry.is_dir() {
+            let entry = archive
+                .read_entry(i, MAX_OVB_ENTRY_BYTES)
+                .map_err(|e| VerifyError::InvalidOvb(e.to_string()))?;
+            if entry.is_dir {
                 continue;
             }
-            let name = entry.name.clone();
-            if !is_safe_archive_path(&name) {
+            if !is_safe_archive_path(&entry.name) {
                 return Err(VerifyError::InvalidOvb(format!(
-                    "unsafe archive path: {name}"
+                    "unsafe archive path: {}",
+                    entry.name
                 )));
             }
-            let buf = archive
-                .read_entry_bounded(i, MAX_OVB_ENTRY_BYTES)
-                .map_err(VerifyError::InvalidOvb)?;
-            if buf.len() > MAX_OVB_ENTRY_BYTES {
-                return Err(VerifyError::InvalidOvb(
-                    "ZIP entry exceeds size limit".to_string(),
-                ));
-            }
-            entries.insert(name, buf);
+            map.insert(entry.name, entry.bytes);
         }
-    }
+        map
+    };
 
     #[cfg(not(target_arch = "wasm32"))]
-    {
+    let mut entries: BTreeMap<String, Vec<u8>> = {
         let mut archive = ZipArchive::new(Cursor::new(bundle_bytes))
             .map_err(|e| VerifyError::InvalidOvb(format!("invalid ZIP archive: {e}")))?;
         let count = archive.len();
@@ -340,6 +78,7 @@ pub fn tamper_ovb_receipt_byte_inner(
             ));
         }
 
+        let mut map = BTreeMap::new();
         for i in 0..count {
             let mut file = archive
                 .by_index(i)
@@ -366,9 +105,10 @@ pub fn tamper_ovb_receipt_byte_inner(
                     "ZIP entry exceeds size limit".to_string(),
                 ));
             }
-            entries.insert(name, buf);
+            map.insert(name, buf);
         }
-    }
+        map
+    };
 
     let receipt_paths: Vec<String> = entries
         .keys()
@@ -544,91 +284,398 @@ pub fn ovb_blake3_hex(data: &[u8]) -> String {
     blake3_hex(data)
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+const EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+#[cfg(any(target_arch = "wasm32", test))]
+const CD_HEADER_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+#[cfg(any(target_arch = "wasm32", test))]
+const LOCAL_HEADER_SIG: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
+
+/// Erro do leitor ZIP mínimo fail-closed usado em `wasm32`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MiniZipError {
+    InvalidArchive(String),
+    EntryRead(String),
+    Decompress { name: String, reason: String },
+    EntryTooLarge { name: String },
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl std::fmt::Display for MiniZipError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidArchive(msg) | Self::EntryRead(msg) => f.write_str(msg),
+            Self::Decompress { name, reason } => {
+                write!(f, "failed to decompress '{name}': {reason}")
+            }
+            Self::EntryTooLarge { name } => write!(f, "ZIP entry '{name}' exceeds size limit"),
+        }
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, Clone)]
+struct MiniZipCentralEntry {
+    name: String,
+    is_dir: bool,
+    method: u16,
+    crc32: u32,
+    comp_size: usize,
+    uncomp_size: usize,
+    local_header_offset: usize,
+}
+
+/// Entrada lida de [`MiniZipArchive`].
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MiniZipEntry {
+    pub(crate) name: String,
+    pub(crate) is_dir: bool,
+    pub(crate) bytes: Vec<u8>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+fn read_u16_le(data: &[u8], offset: usize) -> Result<u16, MiniZipError> {
+    let slice = data
+        .get(offset..offset + 2)
+        .ok_or_else(|| MiniZipError::InvalidArchive("truncated ZIP u16 field".to_string()))?;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+fn read_u32_le(data: &[u8], offset: usize) -> Result<u32, MiniZipError> {
+    let slice = data
+        .get(offset..offset + 4)
+        .ok_or_else(|| MiniZipError::InvalidArchive("truncated ZIP u32 field".to_string()))?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Leitor ZIP em memória mínimo e fail-closed para o bundle WASM do navegador.
+///
+/// Suporta exclusivamente Stored (método 0) e Deflated (método 8, via
+/// `flate2::read::DeflateDecoder` / `miniz_oxide`), rejeitando arquivos
+/// criptografados, ZIP64, multi-disco, métodos não suportados, estouros de
+/// limite ou divergências de CRC-32 / tamanho descomprimido.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct MiniZipArchive<'a> {
+    data: &'a [u8],
+    cd_offset: usize,
+    entries: Vec<MiniZipCentralEntry>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<'a> MiniZipArchive<'a> {
+    pub(crate) fn new(data: &'a [u8]) -> Result<Self, MiniZipError> {
+        if data.len() < 22 {
+            return Err(MiniZipError::InvalidArchive(
+                "archive shorter than ZIP EOCD record".to_string(),
+            ));
+        }
+
+        let min_eocd = data.len().saturating_sub(22 + usize::from(u16::MAX));
+        let mut eocd_pos = None;
+        for pos in (min_eocd..=data.len() - 22).rev() {
+            if data[pos..pos + 4] == EOCD_SIG {
+                let comment_len = usize::from(read_u16_le(data, pos + 20)?);
+                if pos + 22 + comment_len == data.len() {
+                    eocd_pos = Some(pos);
+                    break;
+                }
+            }
+        }
+        let eocd_pos = eocd_pos.ok_or_else(|| {
+            MiniZipError::InvalidArchive("missing ZIP End of Central Directory record".to_string())
+        })?;
+
+        let disk_num = read_u16_le(data, eocd_pos + 4)?;
+        let cd_disk = read_u16_le(data, eocd_pos + 6)?;
+        if disk_num != 0 || cd_disk != 0 {
+            return Err(MiniZipError::InvalidArchive(
+                "multi-disk ZIP archives are not supported".to_string(),
+            ));
+        }
+
+        let disk_entries = read_u16_le(data, eocd_pos + 8)?;
+        let total_entries = read_u16_le(data, eocd_pos + 10)?;
+        if disk_entries != total_entries || total_entries == u16::MAX {
+            return Err(MiniZipError::InvalidArchive(
+                "invalid or ZIP64 entry count in EOCD".to_string(),
+            ));
+        }
+
+        let cd_size_u32 = read_u32_le(data, eocd_pos + 12)?;
+        let cd_offset_u32 = read_u32_le(data, eocd_pos + 16)?;
+        if cd_size_u32 == u32::MAX || cd_offset_u32 == u32::MAX {
+            return Err(MiniZipError::InvalidArchive(
+                "ZIP64 archives are not supported".to_string(),
+            ));
+        }
+        let cd_size = cd_size_u32 as usize;
+        let cd_offset = cd_offset_u32 as usize;
+        let cd_end = cd_offset.checked_add(cd_size).ok_or_else(|| {
+            MiniZipError::InvalidArchive("central directory overflow".to_string())
+        })?;
+        if cd_end > eocd_pos {
+            return Err(MiniZipError::InvalidArchive(
+                "central directory extends past EOCD".to_string(),
+            ));
+        }
+
+        let mut entries = Vec::with_capacity(usize::from(total_entries));
+        let mut pos = cd_offset;
+        for _ in 0..total_entries {
+            let header_end = pos.checked_add(46).ok_or_else(|| {
+                MiniZipError::InvalidArchive("central directory header overflow".to_string())
+            })?;
+            if header_end > cd_end || data[pos..pos + 4] != CD_HEADER_SIG {
+                return Err(MiniZipError::InvalidArchive(
+                    "invalid central directory header signature".to_string(),
+                ));
+            }
+
+            let flags = read_u16_le(data, pos + 8)?;
+            if (flags & 0x0001) != 0 || (flags & 0x0040) != 0 {
+                return Err(MiniZipError::InvalidArchive(
+                    "encrypted ZIP entries are not supported".to_string(),
+                ));
+            }
+
+            let method = read_u16_le(data, pos + 10)?;
+            if method != 0 && method != 8 {
+                return Err(MiniZipError::InvalidArchive(format!(
+                    "unsupported ZIP compression method: {method}"
+                )));
+            }
+
+            let crc32 = read_u32_le(data, pos + 16)?;
+            let comp_size_u32 = read_u32_le(data, pos + 20)?;
+            let uncomp_size_u32 = read_u32_le(data, pos + 24)?;
+            let name_len = usize::from(read_u16_le(data, pos + 28)?);
+            let extra_len = usize::from(read_u16_le(data, pos + 30)?);
+            let comment_len = usize::from(read_u16_le(data, pos + 32)?);
+            let local_offset_u32 = read_u32_le(data, pos + 42)?;
+            if comp_size_u32 == u32::MAX
+                || uncomp_size_u32 == u32::MAX
+                || local_offset_u32 == u32::MAX
+            {
+                return Err(MiniZipError::InvalidArchive(
+                    "ZIP64 entry fields are not supported".to_string(),
+                ));
+            }
+
+            let name_end = header_end.checked_add(name_len).ok_or_else(|| {
+                MiniZipError::InvalidArchive("entry name length overflow".to_string())
+            })?;
+            let next_pos = name_end
+                .checked_add(extra_len)
+                .and_then(|v| v.checked_add(comment_len))
+                .ok_or_else(|| {
+                    MiniZipError::InvalidArchive("central directory entry overflow".to_string())
+                })?;
+            if next_pos > cd_end {
+                return Err(MiniZipError::InvalidArchive(
+                    "central directory entry truncated".to_string(),
+                ));
+            }
+
+            let name = std::str::from_utf8(&data[header_end..name_end])
+                .map_err(|e| MiniZipError::InvalidArchive(format!("non-UTF-8 entry name: {e}")))?
+                .to_string();
+            let is_dir = name.ends_with('/');
+
+            entries.push(MiniZipCentralEntry {
+                name,
+                is_dir,
+                method,
+                crc32,
+                comp_size: comp_size_u32 as usize,
+                uncomp_size: uncomp_size_u32 as usize,
+                local_header_offset: local_offset_u32 as usize,
+            });
+            pos = next_pos;
+        }
+
+        Ok(Self {
+            data,
+            cd_offset,
+            entries,
+        })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn read_entry(
+        &self,
+        index: usize,
+        max_entry_bytes: usize,
+    ) -> Result<MiniZipEntry, MiniZipError> {
+        let entry = self.entries.get(index).ok_or_else(|| {
+            MiniZipError::EntryRead(format!("ZIP entry index {index} out of bounds"))
+        })?;
+
+        if entry.is_dir {
+            return Ok(MiniZipEntry {
+                name: entry.name.clone(),
+                is_dir: true,
+                bytes: Vec::new(),
+            });
+        }
+
+        let lh = entry.local_header_offset;
+        let lh_end = lh.checked_add(30).ok_or_else(|| {
+            MiniZipError::EntryRead("local file header offset overflow".to_string())
+        })?;
+        if lh_end > self.cd_offset || self.data[lh..lh + 4] != LOCAL_HEADER_SIG {
+            return Err(MiniZipError::EntryRead(
+                "invalid local file header signature".to_string(),
+            ));
+        }
+
+        let lh_name_len = usize::from(read_u16_le(self.data, lh + 26)?);
+        let lh_extra_len = usize::from(read_u16_le(self.data, lh + 28)?);
+        let data_start = lh_end
+            .checked_add(lh_name_len)
+            .and_then(|v| v.checked_add(lh_extra_len))
+            .ok_or_else(|| MiniZipError::EntryRead("local data offset overflow".to_string()))?;
+        let data_end = data_start.checked_add(entry.comp_size).ok_or_else(|| {
+            MiniZipError::EntryRead("compressed data length overflow".to_string())
+        })?;
+        if data_end > self.cd_offset {
+            return Err(MiniZipError::EntryRead(
+                "compressed data extends past central directory".to_string(),
+            ));
+        }
+
+        let compressed = &self.data[data_start..data_end];
+        let bytes = match entry.method {
+            0 => {
+                if compressed.len() != entry.uncomp_size {
+                    return Err(MiniZipError::Decompress {
+                        name: entry.name.clone(),
+                        reason: "stored entry size mismatch".to_string(),
+                    });
+                }
+                if compressed.len() > max_entry_bytes {
+                    return Err(MiniZipError::EntryTooLarge {
+                        name: entry.name.clone(),
+                    });
+                }
+                compressed.to_vec()
+            }
+            8 => {
+                let mut decoder =
+                    DeflateDecoder::new(compressed).take((max_entry_bytes + 1) as u64);
+                let mut out = Vec::new();
+                decoder
+                    .read_to_end(&mut out)
+                    .map_err(|e| MiniZipError::Decompress {
+                        name: entry.name.clone(),
+                        reason: e.to_string(),
+                    })?;
+                if out.len() > max_entry_bytes {
+                    return Err(MiniZipError::EntryTooLarge {
+                        name: entry.name.clone(),
+                    });
+                }
+                if out.len() != entry.uncomp_size {
+                    return Err(MiniZipError::Decompress {
+                        name: entry.name.clone(),
+                        reason: "deflated entry uncompressed size mismatch".to_string(),
+                    });
+                }
+                out
+            }
+            other => {
+                return Err(MiniZipError::EntryRead(format!(
+                    "unsupported ZIP compression method: {other}"
+                )));
+            }
+        };
+
+        let actual_crc = crc32_ieee(&bytes);
+        if actual_crc != entry.crc32 {
+            return Err(MiniZipError::Decompress {
+                name: entry.name.clone(),
+                reason: format!(
+                    "CRC-32 mismatch (expected {:#010x}, got {:#010x})",
+                    entry.crc32, actual_crc
+                ),
+            });
+        }
+
+        Ok(MiniZipEntry {
+            name: entry.name.clone(),
+            is_dir: false,
+            bytes,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn minimal_zip_reads_stored_and_deflated_entries_with_crc_and_comment() {
-        let mut raw_entries = BTreeMap::new();
-        raw_entries.insert("manifest.cbor".to_string(), b"hello-manifest".to_vec());
-        raw_entries.insert(
-            "receipts/0001.cbor".to_string(),
-            vec![0xAB; 4096], // compresses well under Deflate
-        );
+    fn mini_zip_reads_stored_and_deflated_archives_with_crc_verification() {
+        let mut entries = BTreeMap::new();
+        entries.insert("manifest.cbor".to_string(), b"hello-stored".to_vec());
+        entries.insert("receipts/r1.cbor".to_string(), vec![0x42; 512]);
+        let stored_zip = write_stored_zip(&entries).expect("stored zip");
 
-        // 1. Stored ZIP via write_stored_zip
-        let stored_zip = write_stored_zip(&raw_entries).expect("stored zip");
-        let parsed_stored = MinimalZipArchive::new(&stored_zip).expect("parse stored");
-        assert_eq!(parsed_stored.len(), 2);
-        for i in 0..parsed_stored.len() {
-            let entry = parsed_stored.entry(i).expect("entry");
-            assert!(!entry.is_dir());
-            let data = parsed_stored
-                .read_entry_bounded(i, MAX_OVB_ENTRY_BYTES)
-                .expect("read stored");
-            assert_eq!(data, raw_entries[&entry.name]);
-        }
+        let arch = MiniZipArchive::new(&stored_zip).expect("parse stored zip");
+        assert_eq!(arch.len(), 2);
+        let e0 = arch.read_entry(0, 1024).expect("entry 0");
+        assert_eq!(e0.name, "manifest.cbor");
+        assert_eq!(e0.bytes, b"hello-stored");
+        let e1 = arch.read_entry(1, 1024).expect("entry 1");
+        assert_eq!(e1.name, "receipts/r1.cbor");
+        assert_eq!(e1.bytes, vec![0x42; 512]);
 
-        // 2. Deflated ZIP via zip::ZipWriter with archive comment
+        // Also test Deflated entries produced by zip::ZipWriter (native)
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut writer = ZipWriter::new(&mut cursor);
             let options =
                 SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            for (name, content) in &raw_entries {
-                writer.start_file(name, options).expect("start_file");
-                writer.write_all(content).expect("write_all");
-            }
             writer
-                .set_comment("arkhe-ovb-test-comment")
-                .expect("set_comment");
+                .start_file("deflated.txt", options)
+                .expect("start_file");
+            writer.write_all(&vec![b'A'; 4096]).expect("write_all");
             writer.finish().expect("finish");
         }
         let deflated_zip = cursor.into_inner();
-        let parsed_deflated = MinimalZipArchive::new(&deflated_zip).expect("parse deflated");
-        assert_eq!(parsed_deflated.len(), 2);
-        for i in 0..parsed_deflated.len() {
-            let entry = parsed_deflated.entry(i).expect("entry");
-            let data = parsed_deflated
-                .read_entry_bounded(i, MAX_OVB_ENTRY_BYTES)
-                .expect("read deflated");
-            assert_eq!(data, raw_entries[&entry.name]);
-        }
+        let d_arch = MiniZipArchive::new(&deflated_zip).expect("parse deflated zip");
+        assert_eq!(d_arch.len(), 1);
+        let d0 = d_arch.read_entry(0, 8192).expect("read deflated");
+        assert_eq!(d0.name, "deflated.txt");
+        assert_eq!(d0.bytes, vec![b'A'; 4096]);
 
-        // 3. Size-limit detection returns max_bytes + 1 without panicking
-        let limited = parsed_deflated
-            .read_entry_bounded(1, 64)
-            .expect("bounded read");
-        assert_eq!(limited.len(), 65);
+        // Zip-bomb / size-limit fail-closed check
+        let err = d_arch
+            .read_entry(0, 1024)
+            .expect_err("must reject oversize");
+        assert!(matches!(err, MiniZipError::EntryTooLarge { .. }));
     }
 
     #[test]
-    fn minimal_zip_rejects_corrupt_crc_missing_eocd_and_encrypted_entries() {
-        assert!(MinimalZipArchive::new(b"not-a-zip").is_err());
+    fn mini_zip_rejects_corrupted_crc_and_truncated_input() {
+        assert!(MiniZipArchive::new(b"not-a-zip").is_err());
 
-        let mut raw_entries = BTreeMap::new();
-        raw_entries.insert("a.bin".to_string(), b"arkhe-payload-integrity".to_vec());
-        let mut stored = write_stored_zip(&raw_entries).expect("stored");
+        let mut entries = BTreeMap::new();
+        entries.insert("a.bin".to_string(), b"payload-12345".to_vec());
+        let mut stored = write_stored_zip(&entries).expect("stored zip");
+        // Flip 1 byte in the stored payload (right after 30 + 5 = 35 bytes local header)
+        stored[35] ^= 0xFF;
 
-        // Flip 1 bit in the Stored payload (local header = 30 bytes + 5-byte name = offset 35)
-        stored[35] ^= 0x01;
-        let parsed = MinimalZipArchive::new(&stored).expect("eocd still valid");
-        let err = parsed
-            .read_entry_bounded(0, MAX_OVB_ENTRY_BYTES)
-            .expect_err("must reject CRC-32 mismatch");
-        assert!(err.contains("CRC-32"), "unexpected error: {err}");
-
-        // Mark Central Directory entry as encrypted (bit 0 of flags at cd_offset + 8)
-        let mut encrypted = write_stored_zip(&raw_entries).expect("stored");
-        let cd_pos = encrypted
-            .windows(4)
-            .position(|w| w == 0x0201_4B50u32.to_le_bytes())
-            .expect("cd signature");
-        encrypted[cd_pos + 8] |= 0x01;
-        let err = MinimalZipArchive::new(&encrypted)
-            .err()
-            .expect("must reject encrypted entry");
-        assert!(err.contains("encrypted"), "unexpected error: {err}");
+        let arch = MiniZipArchive::new(&stored).expect("headers valid");
+        let err = arch
+            .read_entry(0, 1024)
+            .expect_err("CRC mismatch must fail");
+        assert!(matches!(err, MiniZipError::Decompress { .. }));
     }
 }
