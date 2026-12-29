@@ -123,14 +123,64 @@ impl Overlay {
     }
 }
 
-/// Encode an echo for the wire (bincode).
-pub fn encode_echo(echo: &EchoSignal) -> Vec<u8> {
-    bincode::serialize(echo).expect("an EchoSignal must be serialisable")
+/// Prefixo mágico do formato versionado de wire para [`EchoSignal`].
+pub const ECHO_WIRE_MAGIC: [u8; 4] = *b"AKEC";
+
+/// Versão atual do formato de wire para [`EchoSignal`].
+pub const ECHO_WIRE_VERSION: u8 = 1;
+
+const ECHO_WIRE_HEADER_LEN: usize = ECHO_WIRE_MAGIC.len() + 1;
+
+/// Erros de codificação/decodificação de [`EchoSignal`] no transporte de rede.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EchoCodecError {
+    /// Cabeçalho mágico ausente, truncado ou inválido.
+    InvalidHeader,
+    /// Versão do envelope de wire incompatível com o leitor atual.
+    UnsupportedVersion { expected: u8, found: u8 },
+    /// Falha ao desserializar o payload do eco (ou bytes excedentes).
+    Decode(String),
 }
 
-/// Decode a wire echo.
-pub fn decode_echo(bytes: &[u8]) -> Result<EchoSignal, bincode::Error> {
-    bincode::deserialize(bytes)
+impl std::fmt::Display for EchoCodecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidHeader => write!(f, "cabeçalho de wire inválido para EchoSignal"),
+            Self::UnsupportedVersion { expected, found } => write!(
+                f,
+                "versão de wire incompatível para EchoSignal: esperado v{expected}, recebido v{found}"
+            ),
+            Self::Decode(msg) => write!(f, "falha ao decodificar EchoSignal: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for EchoCodecError {}
+
+/// Encode an echo for the wire with a versioned header (`ECHO_WIRE_MAGIC` + `ECHO_WIRE_VERSION`).
+pub fn encode_echo(echo: &EchoSignal) -> Vec<u8> {
+    let payload = bincode::serialize(echo).expect("an EchoSignal must be serialisable");
+    let mut out = Vec::with_capacity(ECHO_WIRE_HEADER_LEN + payload.len());
+    out.extend_from_slice(&ECHO_WIRE_MAGIC);
+    out.push(ECHO_WIRE_VERSION);
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// Decode a versioned wire echo, failing closed on invalid header or version mismatch.
+pub fn decode_echo(bytes: &[u8]) -> Result<EchoSignal, EchoCodecError> {
+    if bytes.len() < ECHO_WIRE_HEADER_LEN || bytes[..4] != ECHO_WIRE_MAGIC {
+        return Err(EchoCodecError::InvalidHeader);
+    }
+    let version = bytes[4];
+    if version != ECHO_WIRE_VERSION {
+        return Err(EchoCodecError::UnsupportedVersion {
+            expected: ECHO_WIRE_VERSION,
+            found: version,
+        });
+    }
+    bincode::deserialize(&bytes[ECHO_WIRE_HEADER_LEN..])
+        .map_err(|e| EchoCodecError::Decode(e.to_string()))
 }
 
 /// Send a single encoded echo to a peer over UDP (best-effort).
@@ -148,7 +198,7 @@ pub async fn udp_recv_echo(
 ) -> std::io::Result<(EchoSignal, std::net::SocketAddr)> {
     let mut buf = [0u8; 4096];
     let (n, from) = socket.recv_from(&mut buf).await?;
-    bincode::deserialize(&buf[..n])
+    decode_echo(&buf[..n])
         .map(|e| (e, from))
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
@@ -191,5 +241,52 @@ mod tests {
         }
         let coherent = overlay.coherent_peers();
         assert_eq!(coherent.len(), 4);
+    }
+
+    #[test]
+    fn echo_wire_roundtrip_and_version_validation() {
+        let echo = EchoSignal::new(
+            42,
+            10,
+            9,
+            1.25,
+            6.5,
+            0.75,
+            -0.125,
+            0.9,
+            vec![0.9, 0.45, 0.225],
+        );
+        let encoded = encode_echo(&echo);
+        assert_eq!(&encoded[..4], &ECHO_WIRE_MAGIC);
+        assert_eq!(encoded[4], ECHO_WIRE_VERSION);
+
+        let decoded = decode_echo(&encoded).expect("round-trip de EchoSignal deve ter sucesso");
+        assert_eq!(decoded.node_id, echo.node_id);
+        assert_eq!(decoded.height, echo.height);
+        assert_eq!(decoded.origin_height, echo.origin_height);
+        assert_eq!(decoded.emitted_at.to_bits(), echo.emitted_at.to_bits());
+        assert_eq!(decoded.wavenumber.to_bits(), echo.wavenumber.to_bits());
+        assert_eq!(decoded.phase.to_bits(), echo.phase.to_bits());
+        assert_eq!(
+            decoded.predicted_delta_h.to_bits(),
+            echo.predicted_delta_h.to_bits()
+        );
+        assert_eq!(decoded.strength.to_bits(), echo.strength.to_bits());
+        assert_eq!(decoded.pattern, echo.pattern);
+
+        // Cabeçalho inválido ou truncado falha de forma fechada.
+        assert_eq!(decode_echo(b"BAD"), Err(EchoCodecError::InvalidHeader));
+        assert_eq!(decode_echo(b"XXXX\x01"), Err(EchoCodecError::InvalidHeader));
+
+        // Versão incompatível falha de forma fechada.
+        let mut wrong_version = encoded.clone();
+        wrong_version[4] = ECHO_WIRE_VERSION + 1;
+        assert_eq!(
+            decode_echo(&wrong_version),
+            Err(EchoCodecError::UnsupportedVersion {
+                expected: ECHO_WIRE_VERSION,
+                found: ECHO_WIRE_VERSION + 1,
+            })
+        );
     }
 }
