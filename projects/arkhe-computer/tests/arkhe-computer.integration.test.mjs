@@ -4362,9 +4362,10 @@ test("POST /api/chain-inspect valida limites de profundidade/tipo e rota /chain 
   }
 });
 
-test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e contrato WCAG 2.2 AA via @axe-core/playwright", () => {
+test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1>, contagem canônica de links de navegação e contrato WCAG 2.2 AA via @axe-core/playwright", async () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   const smokeSource = fs.readFileSync(path.join(PROJECT_ROOT, "e2e", "smoke.spec.ts"), "utf8");
+  const routeSeo = await import("../src/route-seo.ts");
 
   // Extrai todos os títulos H1 passados a renderHero(eyebrow, title, description) ou declarados em <h1 ...> em App.tsx
   const appH1Matches = [
@@ -4437,6 +4438,31 @@ test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e 
     smokeSource,
     /expect\(\s*axeResults\.violations\b[\s\S]*?\)\.toEqual\(\s*\[\s*\]\s*\)/,
     "e2e/smoke.spec.ts deve exigir expect(axeResults.violations).toEqual([])",
+  );
+
+  // Guarda anti-drift: contagem de links de navegação derivada de ROUTE_SEO_ENTRIES.length sem literal mágico
+  const navItemsMatch = appSource.match(/const\s+NAV_ITEMS\s*=\s*\[([\s\S]*?)\]\s*as\s+const/);
+  assert.ok(navItemsMatch, "src/App.tsx deve declarar NAV_ITEMS");
+  const navItemsPaths = [...navItemsMatch[1].matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(
+    navItemsPaths.length,
+    routeSeo.ROUTE_SEO_ENTRIES.length,
+    `NAV_ITEMS.length (${navItemsPaths.length}) deve coincidir com ROUTE_SEO_ENTRIES.length (${routeSeo.ROUTE_SEO_ENTRIES.length})`,
+  );
+  assert.match(
+    smokeSource,
+    /import\s*\{[^}]*\bROUTE_SEO_ENTRIES\b[^}]*\}\s*from\s*"\.\.\/src\/route-seo(?:\.ts)?"/,
+    'e2e/smoke.spec.ts deve importar ROUTE_SEO_ENTRIES de "../src/route-seo"',
+  );
+  assert.doesNotMatch(
+    smokeSource,
+    /expect\(\s*navLayout\.linkCount\b[^)]*\)\.toBe\(\s*\d+\s*\)/,
+    "e2e/smoke.spec.ts não deve usar literal numérico mágico para navLayout.linkCount",
+  );
+  assert.match(
+    smokeSource,
+    /expect\(\s*navLayout\.linkCount\b[^)]*\)\.toBe\(\s*ROUTE_SEO_ENTRIES\.length\s*\)/,
+    "e2e/smoke.spec.ts deve validar navLayout.linkCount contra ROUTE_SEO_ENTRIES.length",
   );
 });
 
