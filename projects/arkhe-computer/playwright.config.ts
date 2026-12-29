@@ -71,7 +71,8 @@ const STATIC_SPA_SERVER_SCRIPT = [
  * definidos em `vercel.json` (exceto `upgrade-insecure-requests` em loopback HTTP).
  */
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: ".",
+  testMatch: ["e2e/**/*.spec.ts", "tests/**/*.spec.ts"],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

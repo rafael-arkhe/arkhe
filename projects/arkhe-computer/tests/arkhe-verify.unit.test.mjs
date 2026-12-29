@@ -6,12 +6,16 @@ import { fileURLToPath } from "node:url";
 
 import {
   MAX_VERIFY_FILE_BYTES,
+  blake3,
+  blake3Hex,
+  compareBlake3Digest,
   compareBlake3Digests,
   hashBytesBlake3,
   hashFileInChunksBlake3,
   normalizeExpectedBlake3,
   validateVerifyFile,
 } from "../src/lib/blake3.ts";
+import { sha256Hex } from "../lib/backend.js";
 import {
   safeParseJsonResponse,
   validateApiErrorResponse,
@@ -697,4 +701,294 @@ test("RUST-TEST-INVENTORY.json e RUST-TS-SEMANTIC-PARITY-MATRIX.md cobrem 100% d
     assert.equal(row.fileLine, `${entry.file}:${entry.line}`, `Arquivo:linha divergente em ${id}`);
     assert.equal(row.disposition, entry.disposition, `Disposição divergente na matriz para ${id}`);
   }
+});
+
+const REPO_ROOT = path.resolve(PROJECT_ROOT, "..", "..");
+const RUST_HASH_RS_PATH = path.join(
+  REPO_ROOT,
+  "safe-core-monorepo",
+  "crates",
+  "arkhe-verify-wasm",
+  "src",
+  "hash.rs",
+);
+const RUST_WASM_CRATE_DIR = path.join(
+  REPO_ROOT,
+  "safe-core-monorepo",
+  "crates",
+  "arkhe-verify-wasm",
+);
+const RUST_TAURI_DIR = path.join(REPO_ROOT, "arkhe-ui", "src-tauri");
+const DOCS_DIR = path.join(PROJECT_ROOT, "docs");
+const INVENTORY_JSON_PATH = path.join(DOCS_DIR, "RUST-TEST-INVENTORY.json");
+const PARITY_MATRIX_MD_PATH = path.join(DOCS_DIR, "RUST-TS-SEMANTIC-PARITY-MATRIX.md");
+const REFACTOR_CONTRACT_MD_PATH = path.join(
+  DOCS_DIR,
+  "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md",
+);
+
+const ALLOWED_RUST_DISPOSITIONS = new Set([
+  "PORTED_WITH_EQUIVALENT_ASSERTIONS",
+  "COVERED_BY_SHARED_CONFORMANCE_TEST",
+  "RUST_SPECIFIC_TEST_RETAINED",
+  "NOT_PORTED_WITH_JUSTIFICATION",
+]);
+
+function collectRustFiles(dirPath) {
+  const results = [];
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "target" || entry.name === "node_modules") continue;
+      results.push(...collectRustFiles(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith(".rs")) {
+      results.push(fullPath);
+    }
+  }
+  return results.sort();
+}
+
+function extractRustTestsFromSource(source, relFile) {
+  const lines = source.split(/\r?\n/);
+  const found = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^\s*#\[(?:tokio::)?test(?:\(.*\))?\]/.test(lines[i])) {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const match = lines[j].match(/^\s*(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(/);
+        if (match) {
+          found.push({
+            file: relFile,
+            testName: match[1],
+            line: j + 1,
+          });
+          break;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function scanRustTestsUnder(rootDir) {
+  const tests = [];
+  for (const rsFile of collectRustFiles(rootDir)) {
+    const relFile = path.relative(REPO_ROOT, rsFile).split(path.sep).join("/");
+    const content = fs.readFileSync(rsFile, "utf8");
+    tests.push(...extractRustTestsFromSource(content, relFile));
+  }
+  return tests;
+}
+
+test("consumer-failing: paridade diferencial hash.rs (Rust) <-> src/lib/blake3.ts (TS) valida todos os vetores e falha se surgir novo #[test] sem cobertura", async () => {
+  const hashRsSource = fs.readFileSync(RUST_HASH_RS_PATH, "utf8");
+  const inventory = JSON.parse(fs.readFileSync(INVENTORY_JSON_PATH, "utf8"));
+  const parityMatrixMd = fs.readFileSync(PARITY_MATRIX_MD_PATH, "utf8");
+
+  // 1. Extrai dinamicamente todos os #[test] de hash.rs e garante 100% de cobertura no inventário e na matriz
+  const hashRsTests = extractRustTestsFromSource(
+    hashRsSource,
+    "safe-core-monorepo/crates/arkhe-verify-wasm/src/hash.rs",
+  );
+  assert.ok(
+    hashRsTests.length >= 11,
+    `Esperados ao menos 11 testes em hash.rs, encontrados ${hashRsTests.length}`,
+  );
+
+  const inventoryHashTests = new Map(
+    inventory.tests
+      .filter((entry) => entry.file === "safe-core-monorepo/crates/arkhe-verify-wasm/src/hash.rs")
+      .map((entry) => [entry.testName, entry]),
+  );
+
+  for (const rustTest of hashRsTests) {
+    const invEntry = inventoryHashTests.get(rustTest.testName);
+    assert.ok(
+      invEntry,
+      `Novo #[test] '${rustTest.testName}' em hash.rs sem entrada em RUST-TEST-INVENTORY.json`,
+    );
+    assert.ok(
+      invEntry.disposition === "PORTED_WITH_EQUIVALENT_ASSERTIONS" ||
+        invEntry.disposition === "COVERED_BY_SHARED_CONFORMANCE_TEST",
+      `Teste '${rustTest.testName}' em hash.rs deve estar coberto por asserções equivalentes ou teste de conformidade compartilhado`,
+    );
+    assert.ok(
+      parityMatrixMd.includes(`\`${rustTest.testName}\``),
+      `Teste '${rustTest.testName}' de hash.rs ausente em RUST-TS-SEMANTIC-PARITY-MATRIX.md`,
+    );
+  }
+  assert.equal(
+    inventoryHashTests.size,
+    hashRsTests.length,
+    "RUST-TEST-INVENTORY.json possui entradas obsoletas ou faltantes para hash.rs",
+  );
+
+  // 2. Extrai o vetor literal BLAKE3 de blake3_empty_known_answer diretamente de hash.rs
+  const blake3EmptyMatch = hashRsSource.match(
+    /fn\s+blake3_empty_known_answer[\s\S]*?blake3_hex\(b""\)\s*,\s*"([0-9a-f]{64})"/,
+  );
+  assert.ok(blake3EmptyMatch, "Vetor blake3_empty_known_answer não encontrado em hash.rs");
+  const rustBlake3Empty = blake3EmptyMatch[1];
+  assert.equal(blake3Hex(""), rustBlake3Empty);
+  assert.equal(hashBytesBlake3(new Uint8Array(0)), rustBlake3Empty);
+  assert.equal(await hashFileInChunksBlake3(new Blob([])), rustBlake3Empty);
+
+  // 3. Extrai os payloads de blake3_verify_accepts_matching_and_rejects_mismatch diretamente de hash.rs
+  const blake3VerifyMatch = hashRsSource.match(
+    /fn\s+blake3_verify_accepts_matching_and_rejects_mismatch[\s\S]*?blake3_hex\(b"([^"]+)"\)[\s\S]*?verify_blake3_inner\(b"([^"]+)"[\s\S]*?verify_blake3_inner\(b"([^"]+)"/,
+  );
+  assert.ok(
+    blake3VerifyMatch,
+    "Vetores de blake3_verify_accepts_matching_and_rejects_mismatch não encontrados em hash.rs",
+  );
+  const [, v2Input, v2VerifyInput, v3Input] = blake3VerifyMatch;
+  assert.equal(v2Input, "arkhe-ovb-v2");
+  assert.equal(v2VerifyInput, "arkhe-ovb-v2");
+  assert.equal(v3Input, "arkhe-ovb-v3");
+
+  const expectedV2Digest =
+    "f49e4d1ae1853abd471e35b638b305bfd96f36ee00f12c0e7c54dc6fcf722226";
+  const digestV2 = blake3Hex(v2Input);
+  assert.equal(digestV2, expectedV2Digest);
+  assert.equal(compareBlake3Digest(digestV2, digestV2), "MATCH");
+  const matchCheck = compareBlake3Digests(digestV2, digestV2);
+  assert.equal(matchCheck.ok, true);
+  if (matchCheck.ok) assert.equal(matchCheck.verdict, "MATCH");
+
+  const digestV3 = blake3Hex(v3Input);
+  assert.notEqual(digestV3, digestV2);
+  assert.equal(compareBlake3Digest(digestV3, digestV2), "MISMATCH");
+  const mismatchCheck = compareBlake3Digests(digestV3, digestV2);
+  assert.equal(mismatchCheck.ok, true);
+  if (mismatchCheck.ok) assert.equal(mismatchCheck.verdict, "MISMATCH");
+
+  // 4. Propriedades de contrato de hash.rs validadas em src/lib/blake3.ts
+  // 4a. Efeito avalanche com alteração de 1 bit em "arkhe"
+  const payload = new TextEncoder().encode("arkhe");
+  const goodBlake3 = blake3Hex(payload);
+  assert.equal(compareBlake3Digest(goodBlake3, goodBlake3), "MATCH");
+  const mutated = new Uint8Array(payload);
+  mutated[0] ^= 0x01;
+  assert.equal(compareBlake3Digest(blake3Hex(mutated), goodBlake3), "MISMATCH");
+
+  // 4b. Digest tem 32 bytes independentemente do tamanho do payload (0 e 1024 bytes)
+  assert.equal(blake3(new Uint8Array(0)).byteLength, 32);
+  assert.equal(blake3(new Uint8Array(1024)).byteLength, 32);
+
+  // 4c. Hex maiúsculo aceito; prefixo 0x e formatos malformados rejeitados fail-closed em TS
+  assert.equal(compareBlake3Digest(digestV2, digestV2.toUpperCase()), "MATCH");
+  assert.equal(normalizeExpectedBlake3(`0x${digestV2}`).ok, false);
+  assert.equal(normalizeExpectedBlake3("não é hex").ok, false);
+  assert.equal(normalizeExpectedBlake3("abcd").ok, false);
+
+  // 4d. Streaming / chunked sobre payload determinístico de 10.000 bytes (i % 251) coincide com one-shot
+  const streamPayload = new Uint8Array(10_000);
+  for (let i = 0; i < streamPayload.length; i += 1) {
+    streamPayload[i] = i % 251;
+  }
+  const oneShotDigest = blake3Hex(streamPayload);
+  for (const chunkBytes of [1024, 4096]) {
+    const streamedDigest = await hashFileInChunksBlake3(new Blob([streamPayload]), {
+      chunkBytes,
+    });
+    assert.equal(
+      streamedDigest,
+      oneShotDigest,
+      `Divergência streaming vs one-shot BLAKE3 para chunkBytes=${chunkBytes}`,
+    );
+  }
+  assert.equal(
+    await hashFileInChunksBlake3(new Blob(["a", "b", "c"])),
+    BLAKE3_ABC_VECTOR,
+  );
+
+  // 5. Vetores NIST SHA-256 extraídos diretamente de hash.rs validados contra lib/backend.js#sha256Hex
+  const sha256AbcMatch = hashRsSource.match(/const\s+SHA256_ABC:\s*&str\s*=\s*"([0-9a-f]{64})"/);
+  const sha256EmptyMatch = hashRsSource.match(
+    /const\s+SHA256_EMPTY:\s*&str\s*=\s*"([0-9a-f]{64})"/,
+  );
+  assert.ok(sha256AbcMatch && sha256EmptyMatch, "Constantes SHA-256 ausentes em hash.rs");
+  assert.equal(sha256Hex("abc"), sha256AbcMatch[1]);
+  assert.equal(sha256Hex(""), sha256EmptyMatch[1]);
+});
+
+test("consumer-failing: RUST-TEST-INVENTORY.json contabiliza 100% dos 175 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
+  const inventory = JSON.parse(fs.readFileSync(INVENTORY_JSON_PATH, "utf8"));
+  const contractMd = fs.readFileSync(REFACTOR_CONTRACT_MD_PATH, "utf8");
+  const matrixMd = fs.readFileSync(PARITY_MATRIX_MD_PATH, "utf8");
+
+  const actualWasmTests = scanRustTestsUnder(RUST_WASM_CRATE_DIR);
+  const actualTauriTests = scanRustTestsUnder(RUST_TAURI_DIR);
+  const actualAll = [...actualWasmTests, ...actualTauriTests];
+
+  assert.equal(
+    actualWasmTests.length,
+    147,
+    `Esperados 147 testes em arkhe-verify-wasm, encontrados ${actualWasmTests.length}`,
+  );
+  assert.equal(
+    actualTauriTests.length,
+    28,
+    `Esperados 28 testes em arkhe-ui/src-tauri, encontrados ${actualTauriTests.length}`,
+  );
+  assert.equal(actualAll.length, 175);
+
+  // Valida métricas declaradas no inventário
+  assert.equal(inventory.schema, "arkhe.rust-test-inventory.v1");
+  assert.equal(inventory.metrics.arkheVerifyWasmCount, actualWasmTests.length);
+  assert.equal(inventory.metrics.arkheUiTauriCount, actualTauriTests.length);
+  assert.equal(inventory.metrics.totalRustTests, actualAll.length);
+  assert.equal(inventory.metrics.accountedCount, actualAll.length);
+  assert.equal(inventory.metrics["arkhe-webapp-rust-ts-parity-pct"], 100);
+  assert.equal(inventory.tests.length, actualAll.length);
+
+  // Garante correspondência biunívoca (100% dos #[test] reais sem faltantes, duplicatas ou fantasmas)
+  const actualKeys = new Set(actualAll.map((t) => `${t.file}::${t.testName}`));
+  const inventoryKeys = new Set();
+
+  for (const entry of inventory.tests) {
+    const key = `${entry.file}::${entry.testName}`;
+    assert.equal(
+      inventoryKeys.has(key),
+      false,
+      `Entrada duplicada em RUST-TEST-INVENTORY.json: ${key}`,
+    );
+    inventoryKeys.add(key);
+
+    assert.ok(
+      ALLOWED_RUST_DISPOSITIONS.has(entry.disposition),
+      `Disposição inválida '${entry.disposition}' para ${key}`,
+    );
+    assert.ok(
+      typeof entry.justification === "string" && entry.justification.trim().length > 0,
+      `Justificativa vazia para ${key}`,
+    );
+    assert.ok(
+      ["AVAILABLE", "UNAVAILABLE", "LOCAL_BUILD"].includes(entry.portalCapabilityState),
+      `Estado de capacidade inválido '${entry.portalCapabilityState}' para ${key}`,
+    );
+  }
+
+  for (const key of actualKeys) {
+    assert.ok(
+      inventoryKeys.has(key),
+      `Teste Rust real ausente em RUST-TEST-INVENTORY.json: ${key}`,
+    );
+  }
+  for (const key of inventoryKeys) {
+    assert.ok(
+      actualKeys.has(key),
+      `Entrada fantasma em RUST-TEST-INVENTORY.json sem teste Rust correspondente: ${key}`,
+    );
+  }
+
+  // Valida artefatos normativos de fechamento G0-G2
+  assert.match(contractMd, /ARKHE-WEBAPP-FUNCTIONALITY-INVENTORY/);
+  assert.match(contractMd, /ARKHE-WEBAPP-DEPENDENCY-MAP/);
+  assert.match(contractMd, /NOT_APPLICABLE_IN_REPO/);
+  assert.match(contractMd, /Next\.js/);
+  assert.match(contractMd, /Prisma/);
+  assert.match(contractMd, /\/api\/v12\/\*/);
+  assert.match(contractMd, /arkhe-webapp-rust-ts-parity-pct = 100%/);
+  assert.match(matrixMd, /arkhe-webapp-rust-ts-parity-pct/);
+  assert.match(matrixMd, /175\/175/);
 });

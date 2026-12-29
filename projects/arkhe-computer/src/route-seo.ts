@@ -68,6 +68,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.9",
   },
   {
+    path: "/governance",
+    navLabel: "Governança",
+    title: "Governança e Garantia (Workbench) | Arkhe Computer",
+    description:
+      "Validação determinística fail-closed para AACA, RED-ARKHE P9–P12 e Model Registry L2 com disciplina tau e digest RFC 8785 JCS.",
+    canonical: `${SITE_ORIGIN}/governance`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.9",
+  },
+  {
     path: "/lab",
     navLabel: "Lab",
     title: "Experiment Lab e Cognitive Runtime | Arkhe Computer",
@@ -77,6 +88,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
+  },
+  {
+    path: "/network",
+    navLabel: "Rede",
+    title: "Rede e Conectividade (Browser Node P6) | Arkhe Computer",
+    description:
+      "Painel verificável do Browser Node P6 com identidade DID:key Ed25519 não-extraível em IndexedDB, relays P2 autenticados e métricas reais sem mocks.",
+    canonical: `${SITE_ORIGIN}/network`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.8",
   },
   {
     path: "/verify",
@@ -267,7 +289,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
   );
-
   const ogUrlPattern = /[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>\r?\n?/i;
   if (safeCanonical !== null) {
     output = replaceRequiredTag(
@@ -279,7 +300,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
   } else {
     output = output.replace(ogUrlPattern, "");
   }
-
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bname=["']twitter:title["'][^>]*\/?>/i,

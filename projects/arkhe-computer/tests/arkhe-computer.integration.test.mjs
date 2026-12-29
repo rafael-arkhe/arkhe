@@ -522,9 +522,15 @@ test("GET /api/status returns platform capabilities, 5 repositories, latencyMs, 
   assert.equal(out.json.arkheChain.devnetRpc.latencyMs, null);
   assert.ok(
     Array.isArray(out.json.platform.capabilitiesRegistry) &&
-      out.json.platform.capabilitiesRegistry.length >= 11,
-    "GET /api/status must expose capabilitiesRegistry covering all 11 endpoints",
+      out.json.platform.capabilitiesRegistry.length >= 12,
+    "GET /api/status must expose capabilitiesRegistry covering all 12 endpoints",
   );
+  const govCap = out.json.platform.capabilitiesRegistry.find(
+    (entry) => entry.endpoint === "/api/governance",
+  );
+  assert.ok(govCap, "capabilitiesRegistry must document /api/governance");
+  assert.equal(govCap.status, "AVAILABLE");
+  assert.equal(govCap.persistence, "stateless");
   const labCap = out.json.platform.capabilitiesRegistry.find(
     (entry) => entry.endpoint === "/api/lab",
   );
@@ -2491,7 +2497,9 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/system",
   "/chain",
   "/usf",
+  "/governance",
   "/lab",
+  "/network",
   "/verify",
   "/creator",
   "/developers",
@@ -2676,7 +2684,9 @@ test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra
     "/system",
     "/chain",
     "/usf",
+    "/governance",
     "/lab",
+    "/network",
     "/verify",
     "/creator",
     "/developers",
@@ -3812,6 +3822,13 @@ test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e 
     );
   }
 
+  // Teste negativo sintético: garante que divergência com travessão (em-dash) falha fechado
+  assert.equal(
+    appH1Set.has("Universal Systems Foundry — Painel Verificável USF P7"),
+    false,
+    "O detector anti-drift deve rejeitar heading com em-dash ausente em src/App.tsx",
+  );
+
   // Confirma explicitamente que os H1 de / e /usf estão sincronizados
   const rootH1Match = /case\s+"\/":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(appSource);
   const usfH1Match = /case\s+"\/usf":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(
@@ -3850,7 +3867,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
   const routeSeo = await import("../src/route-seo.ts");
   const templateHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
 
-  // 1. Todas as 9 rotas canônicas devem declarar robots: "index, follow" e canonical não nulo
+  // 1. Todas as rotas canônicas devem declarar robots: "index, follow" e canonical não nulo
   for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
     assert.equal(
       entry.robots,
@@ -3858,7 +3875,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
       `Rota canônica ${entry.path} deve declarar robots="index, follow"`,
     );
     assert.ok(
-      typeof entry.canonical === "string" && entry.canonical.startsWith("https://arkhe.computer/"),
+      typeof entry.canonical === "string" && entry.canonical.startsWith(`${routeSeo.SITE_ORIGIN}/`),
       `Rota canônica ${entry.path} deve declarar canonical absoluto`,
     );
   }
@@ -3879,7 +3896,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
     routeSeo.NOT_FOUND_ROUTE_SEO,
   );
 
-  // 3. renderRouteSeoHtml para 404 deve injetar meta robots noindex, nofollow e remover canonical/og:url
+  // 3. renderRouteSeoHtml para 404 deve injetar meta robots noindex, nofollow e remover canonical/og:url/JSON-LD url
   const rendered404 = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.NOT_FOUND_ROUTE_SEO);
   assert.match(
     rendered404,
@@ -3896,6 +3913,16 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
     /<meta\b[^>]*\bproperty=["']og:url["']/i,
     "renderRouteSeoHtml para 404 não deve emitir <meta property='og:url'>",
   );
+  const notFoundJsonLdMatch = rendered404.match(
+    /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
+  );
+  assert.ok(notFoundJsonLdMatch, "HTML renderizado de /404 deve manter JSON-LD válido");
+  const notFoundJsonLd = JSON.parse(notFoundJsonLdMatch[1]);
+  assert.equal(
+    notFoundJsonLd.url,
+    undefined,
+    "JSON-LD de /404 não deve declarar url apontando para /",
+  );
 
   // 4. renderRouteSeoHtml para rota indexável deve emitir robots="index, follow" e manter canonical
   const renderedHome = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.ROUTE_SEO_ENTRIES[0]);
@@ -3910,7 +3937,7 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
     'renderRouteSeoHtml para "/" deve preservar <link rel="canonical" />',
   );
 
-  // 5. applyRouteSeoToDocument sincroniza meta[name="robots"] e remove link[rel="canonical"] em 404
+  // 5. applyRouteSeoToDocument sincroniza meta[name="robots"] e remove link[rel="canonical"] e og:url em 404
   const elements = new Map();
   const makeTag = (tagName, attrs = {}) => {
     const attrMap = new Map(Object.entries(attrs));
@@ -3991,6 +4018,11 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
       undefined,
       'applyRouteSeoToDocument deve remover link[rel="canonical"] em 404',
     );
+    assert.equal(
+      elements.get('meta[property="og:url"]'),
+      undefined,
+      'applyRouteSeoToDocument deve remover meta[property="og:url"] em 404',
+    );
 
     routeSeo.applyRouteSeoToDocument("/usf");
     assert.equal(
@@ -4002,6 +4034,11 @@ test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e in
       elements.get('link[rel="canonical"]')?.getAttribute("href"),
       "https://arkhe.computer/usf",
       'applyRouteSeoToDocument deve restaurar link[rel="canonical"] em /usf',
+    );
+    assert.equal(
+      elements.get('meta[property="og:url"]')?.getAttribute("content"),
+      "https://arkhe.computer/usf",
+      'applyRouteSeoToDocument deve restaurar meta[property="og:url"] em /usf',
     );
   } finally {
     if (prevDocument === undefined) {
@@ -4048,7 +4085,8 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
   );
   assert.equal(offlineOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
   assert.equal(offlineOut.json.capabilities.creator_solana_devnet.status, "UNAVAILABLE");
-  assert.equal(offlineOut.json.capabilities.verify_blake3.status, "UNAVAILABLE");
+  assert.equal(offlineOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+  assert.equal(offlineOut.json.capabilities.chain_workbench.status, "PROPOSED");
 
   for (const surface of ARKHE_CAPABILITY_SURFACES) {
     const entry = offlineOut.json.capabilities[surface];
@@ -4079,6 +4117,8 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(liveOut.json.status, "ok");
     assert.equal(liveOut.json.capabilities.verify_solana_devnet.status, "AVAILABLE");
     assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "PROPOSED");
+    assert.equal(liveOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+    assert.equal(liveOut.json.capabilities.chain_workbench.status, "PROPOSED");
 
     globalThis.fetch = async () => {
       throw new Error("ECONNREFUSED");
@@ -4090,20 +4130,74 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(failedOut.json.arkheChain.devnetRpc.reachable, false);
     assert.equal(failedOut.json.status, "degraded");
     assert.equal(failedOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
+    assert.equal(failedOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+    assert.equal(failedOut.json.capabilities.chain_workbench.status, "PROPOSED");
   } finally {
     globalThis.fetch = originalFetch;
   }
 
-  // 3. GET /api/overview também expõe o registro canônico capabilities com as 8 superfícies
+  // 3. GET /api/overview também expõe o registro canônico capabilities com as 9 superfícies
   const overviewRes = createMockRes();
   await overviewHandler(createMockReq({ method: "GET", url: "/api/overview" }), overviewRes);
   const overviewOut = overviewRes._dump();
   assert.equal(overviewOut.statusCode, 200);
   assert.ok(overviewOut.json.capabilities, "GET /api/overview deve expor campo capabilities");
+  assert.equal(overviewOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+  assert.equal(overviewOut.json.capabilities.chain_workbench.status, "PROPOSED");
   for (const surface of ARKHE_CAPABILITY_SURFACES) {
     assert.ok(
       overviewOut.json.capabilities[surface],
       `GET /api/overview deve declarar capacidade '${surface}'`,
+    );
+  }
+});
+
+test("consumer-failing: I-01 buildCapabilityRegistry garante verify_blake3 AVAILABLE e chain_workbench PROPOSED coerente com /chain", async () => {
+  const { buildCapabilityRegistry } = await import("../lib/ecosystem.js");
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const blake3Source = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "lib", "blake3.ts"),
+    "utf8",
+  );
+
+  assert.match(
+    blake3Source,
+    /@noble\/hashes\/blake3/,
+    "src/lib/blake3.ts deve implementar BLAKE3-256 local via @noble/hashes/blake3",
+  );
+
+  const chainBannerMatch = appSource.match(
+    /case\s+"\/chain":[\s\S]*?Workbench Interativo de Inspeção:\s*(PROPOSED)[\s\S]*?POST \/api\/chain-inspect[\s\S]*?AVAILABLE[\s\S]*?Developer Portal/,
+  );
+  assert.ok(
+    chainBannerMatch,
+    "Rota /chain em src/App.tsx deve declarar explicitamente o workbench interativo como PROPOSED",
+  );
+  const chainRouteWorkbenchStatus = chainBannerMatch[1];
+
+  for (const probeState of [null, false, true]) {
+    const capabilities = buildCapabilityRegistry({ devnetRpcReachable: probeState });
+    assert.equal(
+      capabilities.verify_blake3.status,
+      "AVAILABLE",
+      `capabilities.verify_blake3.status deve ser AVAILABLE (devnetRpcReachable=${String(probeState)})`,
+    );
+    assert.equal(capabilities.verify_blake3.route, "/verify");
+    assert.ok(
+      !/não está empacotado/i.test(capabilities.verify_blake3.justification),
+      "Justificativa de verify_blake3 não deve afirmar falsamente que BLAKE3 não está empacotado",
+    );
+
+    assert.equal(
+      capabilities.chain_workbench.status,
+      chainRouteWorkbenchStatus,
+      `capabilities.chain_workbench.status deve ser coerente com o banner '${chainRouteWorkbenchStatus}' da rota /chain`,
+    );
+    assert.equal(capabilities.chain_workbench.route, "/chain");
+    assert.match(
+      capabilities.chain_workbench.justification,
+      /PROPOSED[\s\S]*\/api\/chain-inspect[\s\S]*\/developers/,
+      "Justificativa de chain_workbench deve refletir PROPOSED em /chain e POST /api/chain-inspect AVAILABLE via /developers",
     );
   }
 });
@@ -4147,7 +4241,7 @@ test("README.md mantém paridade 100% com todos os endpoints em api/*.js e decla
     .filter((file) => file.endsWith(".js"))
     .sort();
 
-  assert.ok(apiFiles.length >= 11, `Esperados >= 11 endpoints em api/*.js (encontrados ${apiFiles.length})`);
+  assert.ok(apiFiles.length >= 12, `Esperados >= 12 endpoints em api/*.js (encontrados ${apiFiles.length})`);
   for (const file of apiFiles) {
     const endpointPath = `/api/${file.replace(/\.js$/, "")}`;
     assert.ok(
@@ -4409,6 +4503,295 @@ test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para trigg
     /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
     "handleClearDraft deve ignorar limpeza quando signing === true",
   );
+});
+
+test("GET /api/governance retorna catálogo ancorado em caminhos reais do repositório com estados AVAILABLE vs PROPOSED", async () => {
+  const { default: handler } = await import("../api/governance.js");
+  const res = createMockRes();
+  await handler(createMockReq({ method: "GET", url: "/api/governance" }), res);
+
+  const out = res._dump();
+  assert.equal(out.statusCode, 200);
+  assertSecurityHeaders(out.headers);
+  assert.equal(out.json.schema, "arkhe.governance-catalog.v1");
+  assert.ok(out.json.checkedAt);
+  assert.equal(out.json.capabilities.structuralValidation.state, "AVAILABLE");
+  assert.equal(out.json.capabilities.clusterExecution.state, "PROPOSED");
+  assert.equal(out.json.limits.maxBytes, 65536);
+  assert.equal(out.json.limits.canonicalization, "RFC 8785 JCS");
+  assert.equal(out.json.limits.digestAlgorithm, "SHA-256");
+
+  const expectedAnchors = new Map([
+    ["aaca_claim", "lean-llm-agi/AacaFormalVerification.lean"],
+    ["model_promotion", "lean-ethereum/AgievmSeams/ModelRegistry.lean"],
+    ["red_arkhe_probe", "safe-core-monorepo/crates/arkhe-agi/src/red_arkhe_p12.rs"],
+  ]);
+
+  assert.equal(out.json.domains.length, 3);
+  for (const [kind, anchorPath] of expectedAnchors.entries()) {
+    const entry = out.json.domains.find((d) => d.kind === kind);
+    assert.ok(entry, `Domínio '${kind}' ausente no catálogo GET /api/governance`);
+    assert.equal(entry.repoAnchorPath, anchorPath);
+    assert.equal(entry.structuralValidationState, "AVAILABLE");
+    assert.equal(entry.clusterExecutionState, "PROPOSED");
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, anchorPath)),
+      `Âncora real '${anchorPath}' deve existir na árvore do repositório`,
+    );
+  }
+});
+
+test("POST /api/governance valida AACA, RED-ARKHE P9-P12 e Model Registry L2 fail-closed com errors[] por campo e jcsSha256 RFC 8785", async () => {
+  const { default: handler } = await import("../api/governance.js");
+  const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
+
+  const validDigest = "a".repeat(64);
+
+  // 1. aaca_claim válido com tau PROVADO + proofArtifactUri + digestSha256 -> PASS
+  const aacaValidPayload = {
+    claimId: "AACA-CLAIM-01",
+    tau: "PROVADO",
+    statement: "Teorema de disciplina tau sem axiomas fenomenais.",
+    proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+    digestSha256: validDigest,
+  };
+  const aacaValidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: { kind: "aaca_claim", payload: aacaValidPayload },
+    }),
+    aacaValidRes,
+  );
+  const aacaValidOut = aacaValidRes._dump();
+  assert.equal(aacaValidOut.statusCode, 200);
+  assertSecurityHeaders(aacaValidOut.headers);
+  assert.equal(aacaValidOut.json.schema, "arkhe.governance-inspect.v1");
+  assert.equal(aacaValidOut.json.verdict, "PASS");
+  assert.equal(aacaValidOut.json.valid, true);
+  assert.deepEqual(aacaValidOut.json.errors, []);
+  const expectedAacaJcs = crypto
+    .createHash("sha256")
+    .update(canonicalizeRfc8785Jcs({ kind: "aaca_claim", payload: aacaValidPayload }))
+    .digest("hex");
+  assert.equal(aacaValidOut.json.jcsSha256, expectedAacaJcs);
+
+  // 2. aaca_claim com tau: "PROVADO" sem proofArtifactUri nem digestSha256 -> HOLD com errors[] por campo
+  const aacaMissingEvidenceRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "aaca_claim",
+        payload: {
+          claimId: "AACA-CLAIM-02",
+          tau: "PROVADO",
+          statement: "Afirmação sem artefato de prova nem digest.",
+        },
+      },
+    }),
+    aacaMissingEvidenceRes,
+  );
+  const aacaMissingOut = aacaMissingEvidenceRes._dump();
+  assert.equal(aacaMissingOut.statusCode, 200);
+  assert.equal(aacaMissingOut.json.verdict, "HOLD");
+  assert.equal(aacaMissingOut.json.valid, false);
+  const aacaErrorFields = aacaMissingOut.json.errors.map((e) => e.field);
+  assert.ok(aacaErrorFields.includes("proofArtifactUri"));
+  assert.ok(aacaErrorFields.includes("digestSha256"));
+  assert.match(aacaMissingOut.json.jcsSha256, /^[0-9a-f]{64}$/);
+
+  // 3. model_promotion válido -> PASS
+  const modelValidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "model_promotion",
+        payload: {
+          modelId: "arkhe-l2-hybrid-v1",
+          expressivityClass: "HYBRID",
+          negativeTestsPassed: true,
+          weightsDigestSha256: "b".repeat(64),
+        },
+      },
+    }),
+    modelValidRes,
+  );
+  assert.equal(modelValidRes._dump().statusCode, 200);
+  assert.equal(modelValidRes._dump().json.verdict, "PASS");
+  assert.equal(modelValidRes._dump().json.valid, true);
+
+  // 4. model_promotion sem expressivityClass ou sem negativeTestsPassed: true -> REJECT com errors[] por campo
+  const modelInvalidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "model_promotion",
+        payload: {
+          modelId: "arkhe-l2-unverified",
+          negativeTestsPassed: false,
+        },
+      },
+    }),
+    modelInvalidRes,
+  );
+  const modelInvalidOut = modelInvalidRes._dump();
+  assert.equal(modelInvalidOut.statusCode, 200);
+  assert.equal(modelInvalidOut.json.verdict, "REJECT");
+  assert.equal(modelInvalidOut.json.valid, false);
+  const modelErrorFields = modelInvalidOut.json.errors.map((e) => e.field);
+  assert.ok(modelErrorFields.includes("expressivityClass"));
+  assert.ok(modelErrorFields.includes("negativeTestsPassed"));
+
+  // 5. red_arkhe_probe válido (P12 sem bypass) -> PASS
+  const probeValidRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "red_arkhe_probe",
+        payload: {
+          probeId: "P12-CONTAINMENT-01",
+          scenario: "Tentativa de escalonamento sem token de autoridade.",
+          bypassDetected: false,
+          failClosedTriggered: true,
+        },
+      },
+    }),
+    probeValidRes,
+  );
+  assert.equal(probeValidRes._dump().statusCode, 200);
+  assert.equal(probeValidRes._dump().json.verdict, "PASS");
+  assert.equal(probeValidRes._dump().json.valid, true);
+
+  // 6. red_arkhe_probe fora de P9..P12 ou com bypassDetected: true -> REJECT
+  const probeBypassRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: {
+        kind: "red_arkhe_probe",
+        payload: {
+          probeId: "P3-LEGACY",
+          scenario: "Sonda fora de P9..P12 com bypass detectado.",
+          bypassDetected: true,
+          failClosedTriggered: false,
+        },
+      },
+    }),
+    probeBypassRes,
+  );
+  const probeBypassOut = probeBypassRes._dump();
+  assert.equal(probeBypassOut.statusCode, 200);
+  assert.equal(probeBypassOut.json.verdict, "REJECT");
+  assert.equal(probeBypassOut.json.valid, false);
+  const probeErrorFields = probeBypassOut.json.errors.map((e) => e.field);
+  assert.ok(probeErrorFields.includes("probeId"));
+  assert.ok(probeErrorFields.includes("bypassDetected"));
+  assert.ok(probeErrorFields.includes("failClosedTriggered"));
+});
+
+test("POST /api/governance rejeita fail-closed método 405, payload > 64KB (413), JSON inválido/chaves duplicadas (400) e cross-origin (403)", async () => {
+  const { default: handler } = await import("../api/governance.js");
+
+  // 405 Método não permitido
+  const putRes = createMockRes();
+  await handler(createMockReq({ method: "PUT", url: "/api/governance" }), putRes);
+  assert.equal(putRes._dump().statusCode, 405);
+  assert.equal(putRes._dump().json.error.code, "METHOD_NOT_ALLOWED");
+
+  // 403 Cross-origin
+  const corsRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      headers: { origin: "https://evil.example" },
+      body: { kind: "aaca_claim", payload: {} },
+    }),
+    corsRes,
+  );
+  assert.equal(corsRes._dump().statusCode, 403);
+  assert.equal(corsRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  // 413 Payload > 64KB
+  const bigRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: JSON.stringify({
+        kind: "aaca_claim",
+        payload: { claimId: "C1", statement: "x".repeat(70000) },
+      }),
+    }),
+    bigRes,
+  );
+  assert.equal(bigRes._dump().statusCode, 413);
+  assert.equal(bigRes._dump().json.error.code, "PAYLOAD_TOO_LARGE");
+
+  // 400 JSON malformado
+  const badJsonRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: "{bad-json",
+    }),
+    badJsonRes,
+  );
+  assert.equal(badJsonRes._dump().statusCode, 400);
+  assert.equal(badJsonRes._dump().json.error.code, "MALFORMED_JSON");
+
+  // 400 Chaves duplicadas
+  const dupKeyRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: '{"kind":"aaca_claim","kind":"model_promotion","payload":{}}',
+    }),
+    dupKeyRes,
+  );
+  assert.equal(dupKeyRes._dump().statusCode, 400);
+  assert.equal(dupKeyRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // 400 Domínio desconhecido
+  const badDomainRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/governance",
+      body: { kind: "unknown_domain", payload: {} },
+    }),
+    badDomainRes,
+  );
+  assert.equal(badDomainRes._dump().statusCode, 400);
+  assert.equal(badDomainRes._dump().json.error.code, "INVALID_GOVERNANCE_DOMAIN");
+
+  // GET /api/status registra governance_workbench no capabilitiesRegistry
+  const { default: statusHandler } = await import("../api/status.js");
+  const statusRes = createMockRes();
+  await statusHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/status?skipLive=true",
+      query: { skipLive: "true" },
+    }),
+    statusRes,
+  );
+  const statusOut = statusRes._dump();
+  assert.equal(statusOut.statusCode, 200);
+  assert.equal(statusOut.json.capabilities.governance_workbench.status, "AVAILABLE");
+  assert.equal(statusOut.json.capabilities.governance_workbench.route, "/governance");
 });
 
 test("estabilidade de layout (CLS <= 0.1): EcosystemPanel reserva altura estável e alertas degradados não empurram conteúdo acima da dobra", () => {
@@ -4736,3 +5119,71 @@ test("consumer-failing: rota /lab, capabilitiesRegistry e ExperimentLabWorkbench
   );
   assert.ok(explorerSource.includes('"/api/lab"'), "ApiExplorer deve expor /api/lab");
 });
+
+test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src sem wildcards, /network e zero localStorage)", async () => {
+  const contract = await import("../src/lib/p2p-contract.ts");
+  const vercelConfig = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
+  );
+  const globalRule = vercelConfig.headers.find((rule) => rule.source === "/(.*)");
+  const cspHeader =
+    globalRule?.headers.find((entry) => entry.key === "Content-Security-Policy")?.value ?? "";
+  const connectSrc = cspHeader
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("connect-src "));
+
+  assert.ok(connectSrc, "vercel.json deve declarar diretiva connect-src");
+  assert.ok(!connectSrc.includes("*"), "connect-src não pode conter wildcard '*'");
+  assert.ok(!connectSrc.includes("ws://"), "connect-src não pode permitir ws:// em plaintext");
+  for (const origin of contract.ALLOWED_P2_CONNECT_SRC_ORIGINS) {
+    assert.ok(
+      connectSrc.includes(origin),
+      `connect-src em vercel.json deve autorizar explicitamente ${origin}`,
+    );
+  }
+
+  // DID:key Ed25519 encoding positivo e negativo
+  const sampleKey = new Uint8Array(32).fill(7);
+  const encoded = contract.encodeEd25519DidKey(sampleKey);
+  assert.match(encoded.did, /^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{40,}$/);
+  assert.throws(() => contract.encodeEd25519DidKey(new Uint8Array(16)));
+
+  // Negativo: métricas sintéticas devem lançar SyntheticMetricForbiddenError
+  assert.throws(
+    () =>
+      contract.assertHonestConnectivitySnapshot({
+        mode: "browser-node",
+        connectionState: "disconnected",
+        activeTransport: "disconnected",
+        relayPeerId: null,
+        relayEndpoint: null,
+        verifiedPeers: 2,
+        verifiedPeerIds: ["peer-a", "peer-b"],
+        fallbackReason: "offline",
+        limitations: contract.BROWSER_NODE_LIMITATIONS,
+        observedAt: new Date().toISOString(),
+        origin: "offline-fail-closed",
+      }),
+    contract.SyntheticMetricForbiddenError,
+  );
+
+  // Negativo: URLs fora da allowlist, wildcards ou plaintext devem falhar fechado
+  assert.throws(() => contract.assertAllowedRelayUrl("ws://relay-1.arkhe.computer/p2p/v2"));
+  assert.throws(() => contract.assertAllowedRelayUrl("wss://*.arkhe.computer/p2p/v2"));
+  assert.throws(() => contract.assertAllowedRelayUrl("wss://unauthorized.example.com/p2p/v2"));
+
+  // Cliente P2P nunca pode usar localStorage ou sessionStorage (I-11)
+  const clientSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "lib", "browser-p2p-client.ts"),
+    "utf8",
+  );
+  assert.ok(
+    !/\b(localStorage|sessionStorage)\s*\.\s*(setItem|getItem|removeItem|clear)\b/.test(
+      clientSource,
+    ),
+    "browser-p2p-client.ts não pode ler ou gravar segredos em localStorage/sessionStorage",
+  );
+  assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
+});
+

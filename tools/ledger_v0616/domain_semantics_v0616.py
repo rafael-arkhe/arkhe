@@ -25,6 +25,7 @@ from .crypto_and_locks_v0616 import (
     is_nonneg_int,
     sha256_bytes,
     sha256_json,
+    strict_json_loads_v0616,
     validate_identifier,
 )
 
@@ -513,7 +514,6 @@ def replay_v0616(path: str, trust_store: AuthorityTrustStore) -> tuple[Projectio
       - Validates full hash chain, Ed25519 actor signatures, and domain semantics.
     Returns (projection, exact_file_bytes).
     """
-    import json
     import os
 
     proj = ProjectionV0616()
@@ -528,12 +528,15 @@ def replay_v0616(path: str, trust_store: AuthorityTrustStore) -> tuple[Projectio
     for lineno, raw_line in enumerate(lines, start=1):
         if not raw_line.endswith(b"\n"):
             raise IntegrityError(f"MISSING_TRAILING_NEWLINE line={lineno}")
-        s = raw_line.decode("utf-8").strip()
+        try:
+            s = raw_line.decode("utf-8", errors="strict").strip()
+        except UnicodeDecodeError as exc:
+            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}") from exc
         if not s:
             raise IntegrityError(f"EMPTY_LINE_FORBIDDEN line={lineno}")
         try:
-            ev = json.loads(s)
-        except json.JSONDecodeError as exc:
-            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}") from exc
+            ev = strict_json_loads_v0616(s)
+        except IntegrityError as exc:
+            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}: {exc}") from exc
         expected_prev = apply_event_semantic(proj, ev, expected_prev, trust_store)
     return proj, raw_bytes
