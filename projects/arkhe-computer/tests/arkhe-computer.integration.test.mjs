@@ -4077,7 +4077,8 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
   );
   assert.equal(offlineOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
   assert.equal(offlineOut.json.capabilities.creator_solana_devnet.status, "UNAVAILABLE");
-  assert.equal(offlineOut.json.capabilities.verify_blake3.status, "UNAVAILABLE");
+  assert.equal(offlineOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+  assert.equal(offlineOut.json.capabilities.chain_workbench.status, "PROPOSED");
 
   for (const surface of ARKHE_CAPABILITY_SURFACES) {
     const entry = offlineOut.json.capabilities[surface];
@@ -4108,6 +4109,8 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(liveOut.json.status, "ok");
     assert.equal(liveOut.json.capabilities.verify_solana_devnet.status, "AVAILABLE");
     assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "PROPOSED");
+    assert.equal(liveOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+    assert.equal(liveOut.json.capabilities.chain_workbench.status, "PROPOSED");
 
     globalThis.fetch = async () => {
       throw new Error("ECONNREFUSED");
@@ -4119,20 +4122,74 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(failedOut.json.arkheChain.devnetRpc.reachable, false);
     assert.equal(failedOut.json.status, "degraded");
     assert.equal(failedOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
+    assert.equal(failedOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+    assert.equal(failedOut.json.capabilities.chain_workbench.status, "PROPOSED");
   } finally {
     globalThis.fetch = originalFetch;
   }
 
-  // 3. GET /api/overview também expõe o registro canônico capabilities com as 8 superfícies
+  // 3. GET /api/overview também expõe o registro canônico capabilities com as 9 superfícies
   const overviewRes = createMockRes();
   await overviewHandler(createMockReq({ method: "GET", url: "/api/overview" }), overviewRes);
   const overviewOut = overviewRes._dump();
   assert.equal(overviewOut.statusCode, 200);
   assert.ok(overviewOut.json.capabilities, "GET /api/overview deve expor campo capabilities");
+  assert.equal(overviewOut.json.capabilities.verify_blake3.status, "AVAILABLE");
+  assert.equal(overviewOut.json.capabilities.chain_workbench.status, "PROPOSED");
   for (const surface of ARKHE_CAPABILITY_SURFACES) {
     assert.ok(
       overviewOut.json.capabilities[surface],
       `GET /api/overview deve declarar capacidade '${surface}'`,
+    );
+  }
+});
+
+test("consumer-failing: I-01 buildCapabilityRegistry garante verify_blake3 AVAILABLE e chain_workbench PROPOSED coerente com /chain", async () => {
+  const { buildCapabilityRegistry } = await import("../lib/ecosystem.js");
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const blake3Source = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "lib", "blake3.ts"),
+    "utf8",
+  );
+
+  assert.match(
+    blake3Source,
+    /@noble\/hashes\/blake3/,
+    "src/lib/blake3.ts deve implementar BLAKE3-256 local via @noble/hashes/blake3",
+  );
+
+  const chainBannerMatch = appSource.match(
+    /case\s+"\/chain":[\s\S]*?Workbench Interativo de Inspeção:\s*(PROPOSED)[\s\S]*?POST \/api\/chain-inspect[\s\S]*?AVAILABLE[\s\S]*?Developer Portal/,
+  );
+  assert.ok(
+    chainBannerMatch,
+    "Rota /chain em src/App.tsx deve declarar explicitamente o workbench interativo como PROPOSED",
+  );
+  const chainRouteWorkbenchStatus = chainBannerMatch[1];
+
+  for (const probeState of [null, false, true]) {
+    const capabilities = buildCapabilityRegistry({ devnetRpcReachable: probeState });
+    assert.equal(
+      capabilities.verify_blake3.status,
+      "AVAILABLE",
+      `capabilities.verify_blake3.status deve ser AVAILABLE (devnetRpcReachable=${String(probeState)})`,
+    );
+    assert.equal(capabilities.verify_blake3.route, "/verify");
+    assert.ok(
+      !/não está empacotado/i.test(capabilities.verify_blake3.justification),
+      "Justificativa de verify_blake3 não deve afirmar falsamente que BLAKE3 não está empacotado",
+    );
+
+    assert.equal(
+      capabilities.chain_workbench.status,
+      chainRouteWorkbenchStatus,
+      `capabilities.chain_workbench.status deve ser coerente com o banner '${chainRouteWorkbenchStatus}' da rota /chain`,
+    );
+    assert.equal(capabilities.chain_workbench.route, "/chain");
+    assert.match(
+      capabilities.chain_workbench.justification,
+      /PROPOSED[\s\S]*\/api\/chain-inspect[\s\S]*\/developers/,
+      "Justificativa de chain_workbench deve refletir PROPOSED em /chain e POST /api/chain-inspect AVAILABLE via /developers",
     );
   }
 });
