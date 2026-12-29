@@ -2,20 +2,16 @@
 name = "arkhe-vss"
 version = "0.1.0"
 edition = "2021"
-description = "Feldman Verifiable Secret Sharing (ARKHE-CRYPTO-CODE-TESTABLE-2026-09-12) — share verification g^{s_i} = prod C_k^{i^k}, complaint collection e desqualificacao de dealer malicioso (> t complaints). Base Ristretto (curve25519-dalek 4.1.3, features ristretto+rand_core) e rand 0.8, ambos ja no lock do workspace — zero dependencias externas novas (Simplicity-2). Zero unsafe."
+description = "Feldman Verifiable Secret Sharing (ARKHE-CRYPTO-CODE-TESTABLE-2026-09-12) — share verification g^{s_i} = prod C_k^{i^k}, complaint collection e desqualificacao de dealer malicioso (> t complaints). Base Ristretto (curve25519-dalek 5.1.0, feature rand_core) e getrandom 0.4 (feature sys_rng, rand_core 0.10). Zero unsafe."
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-# Grupos Ristretto255 (curve25519-dalek 4.1.3). O modulo `ristretto` e' sempre
-# disponivel em 4.x (nao ha feature `ristretto`; nos 4.1.3 as features sao
-# alloc/default/digest/ff/group/legacy_compatibility/precomputed-tables/
-# rand_core/serde/zeroize). `rand_core` habilita Scalar::random. Todas sao
-# optional-features do crate — NAO alteram o conjunto de pacotes no Cargo.lock
-# (features nao entram no lock): resolucao offline, zero deps novas.
-curve25519-dalek = { version = "4.1.4", features = ["rand_core"] }
-# Entropia dos coeficientes (Gap-2). Versao ja usada por arkhe-bitcoin,
-# arkhe-hypergraph, arkhe-timechain, etc.
-rand = "0.8"
+# Grupos Ristretto255 (curve25519-dalek 5.1.0). `rand_core` habilita
+# `Scalar::random` sobre `rand_core 0.10` (`CryptoRng`).
+curve25519-dalek = { version = "5.1.0", features = ["rand_core"] }
+# Entropia criptografica do SO para os coeficientes (Gap-2) via `SysRng` +
+# `UnwrapErr`, compativel com `curve25519_dalek::rand_core::CryptoRng` (0.10).
+getrandom = { version = "0.4", features = ["sys_rng"] }
 
 [dev-dependencies]
 

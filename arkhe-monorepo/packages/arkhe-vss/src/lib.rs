@@ -23,9 +23,10 @@
 //!
 //! * **Ghost-1** (integridade): o polinómio comprometido confere com as shares;
 //!   divergência gera complaint.
-//! * **Gap-2** (entropia): coeficientes via `OsRng`.
-//! * **Simplicity-2** (superfície mínima): `curve25519-dalek 4.1.3` e `rand 0.8`,
-//!   ambos já no `Cargo.lock` do workspace — **zero dependências externas novas**.
+//! * **Gap-2** (entropia): coeficientes via `SysRng` (`getrandom 0.4`, `UnwrapErr`).
+//! * **Simplicity-2** (superfície mínima): `curve25519-dalek 5.1.0` e `getrandom 0.4`
+//!   (`rand_core 0.10`), já presentes no `Cargo.lock` do workspace — **zero
+//!   dependências externas novas**.
 //!
 //! Zero `unsafe` (lint `unsafe_code = deny`).
 //!
@@ -39,7 +40,7 @@ use curve25519_dalek::{
     constants::RISTRETTO_BASEPOINT_POINT, ristretto::RistrettoPoint, scalar::Scalar,
     traits::Identity,
 };
-use rand::{rngs::OsRng, RngCore};
+use getrandom::{rand_core::UnwrapErr, SysRng};
 use std::collections::HashMap;
 
 /// Polinómio `f(x) = a_0 + a_1·x + … + a_{t-1}·x^{t-1}` e compromissos públicos
@@ -60,12 +61,10 @@ impl FeldmanDealer {
     /// polinómio define-se apenas pelo `threshold`.
     pub fn new(secret: Scalar, threshold: usize, total: usize) -> Self {
         let _ = total;
-        let mut rng = OsRng;
+        let mut rng = UnwrapErr(SysRng);
         let mut coefficients = vec![secret];
         for _ in 1..threshold {
-            let mut scalar_bytes = [0u8; 64];
-            rng.fill_bytes(&mut scalar_bytes);
-            coefficients.push(Scalar::from_bytes_mod_order_wide(&scalar_bytes));
+            coefficients.push(Scalar::random(&mut rng));
         }
         let commitments: Vec<_> = coefficients
             .iter()
