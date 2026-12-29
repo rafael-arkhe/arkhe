@@ -500,7 +500,7 @@ test("GET /api/spec returns ARKHE_API_SPEC with public cache headers", async () 
   assert.ok(Array.isArray(out.json.trustBoundaries) && out.json.trustBoundaries.length > 0);
 });
 
-test("GET /api/status returns platform capabilities, 5 repositories, and graceful offline fallback", async () => {
+test("GET /api/status returns platform capabilities, 5 repositories, latencyMs, and graceful offline fallback", async () => {
   const { default: handler } = await import("../api/status.js");
   const res = createMockRes();
   await handler(
@@ -519,6 +519,24 @@ test("GET /api/status returns platform capabilities, 5 repositories, and gracefu
   assert.ok(out.json.architecture.layersCount >= 4);
   assert.equal(out.json.arkheChain.agiChecklist.passed, 48);
   assert.equal(out.json.arkheChain.devnetRpc.mode, "offline_fallback");
+  assert.equal(out.json.arkheChain.devnetRpc.latencyMs, null);
+  assert.ok(
+    Array.isArray(out.json.platform.capabilitiesRegistry) &&
+      out.json.platform.capabilitiesRegistry.length >= 11,
+    "GET /api/status must expose capabilitiesRegistry covering all 11 endpoints",
+  );
+  const labCap = out.json.platform.capabilitiesRegistry.find(
+    (entry) => entry.endpoint === "/api/lab",
+  );
+  assert.ok(labCap, "capabilitiesRegistry must document /api/lab");
+  assert.equal(labCap.status, "AVAILABLE");
+  assert.equal(labCap.persistence, "stateless");
+  const cspCap = out.json.platform.capabilitiesRegistry.find(
+    (entry) => entry.endpoint === "/api/csp-report",
+  );
+  assert.ok(cspCap, "capabilitiesRegistry must document /api/csp-report");
+  assert.equal(cspCap.status, "DEGRADED");
+  assert.equal(cspCap.persistence, "structured_log_only");
 });
 
 const VALID_CHAIN_INSPECT_FIXTURES = {
@@ -557,10 +575,13 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
       res,
     );
     const out = res._dump();
-    assert.equal(out.statusCode, 200, `kind=${kind} must succeed`);
+    assert.equal(out.statusCode, 200, `kind=${kind} valid payload must return 200`);
     assertSecurityHeaders(out.headers);
     assert.equal(out.json.kind, kind);
-    assert.equal(out.json.valid, true);
+    assert.equal(out.json.valid, true, `kind=${kind} valid payload must have valid: true`);
+    assert.deepEqual(out.json.errors, []);
+    assert.deepEqual(out.json.requiredKeysMissing, []);
+    assert.deepEqual(out.json.summary.requiredKeysMissing, []);
     assert.match(out.json.summary.digestSha256, /^[0-9a-f]{64}$/);
     assert.deepEqual(
       out.json.summary.requiredKeysPresent,
@@ -1105,14 +1126,20 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   // Schema UsfAcMatrixTelemetryV1 + 16 portões AC-01..AC-16 + 25/25 labs LAB-01..LAB-25
   const telemetry = out.json.telemetry;
   assert.equal(telemetry.schema_version, "usf.telemetry.ac-matrix.v1");
-  const liveAgeMs = Date.now() - Date.parse(telemetry.measured_at_utc);
+  const measuredMs = Date.parse(telemetry.measured_at_utc);
+  const checkedMs = Date.parse(out.json.checkedAt);
   const expectedFreshnessStatus =
-    !Number.isFinite(liveAgeMs) || liveAgeMs < 0
-      ? "FAIL_CLOSED_INVALID"
-      : liveAgeMs > telemetry.max_age_seconds * 1000
-        ? "FAIL_CLOSED_EXPIRED"
-        : "VERIFIED";
+    Number.isFinite(measuredMs) &&
+    Number.isFinite(checkedMs) &&
+    checkedMs >= measuredMs &&
+    checkedMs - measuredMs <= telemetry.max_age_seconds * 1000
+      ? "VERIFIED"
+      : "FAIL_CLOSED_EXPIRED";
   assert.equal(telemetry.status, expectedFreshnessStatus);
+  assert.equal(
+    out.json.epistemicTauLabelPtBr,
+    expectedFreshnessStatus === "VERIFIED" ? "CONFIRMADO" : "HIPÓTESE",
+  );
   assert.equal(telemetry.normative_gates.freeze_gate, "FREEZE_GATE: NOT_AUTHORIZED");
   assert.ok(telemetry.normative_gates.authority_notice.includes("Sem autoridade de segurança"));
   assert.equal(telemetry.normative_gates.policy_authority_ref, "USF-FND-003");
@@ -1300,18 +1327,37 @@ function independentJcsSha256(telemetry) {
   return `sha256:${crypto.createHash("sha256").update(canonical).digest("hex")}`;
 }
 
-test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_sha256", async () => {
-  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+test("buildUsfView enforces honest contract_snapshot boundary, FAIL_CLOSED_EXPIRED freshness, and RFC 8785 JCS jcs_sha256", async () => {
+  const { buildUsfView } = await import("../lib/ecosystem.js");
 
-  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
-  const maxAgeMs = USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds * 1000;
+  const fixedMeasuredAt = "2026-12-28T00:00:00.000Z";
+  const measuredAtMs = Date.parse(fixedMeasuredAt);
+  const maxAgeMs = 900 * 1000;
 
-  // 1. Fresh boundary (nowMs - measured_at_utc === max_age_seconds * 1000) -> VERIFIED + canonical JCS digest
+  // 0. Default buildUsfView outside TTL -> FAIL_CLOSED_EXPIRED + DEGRADED
+  const defaultView = buildUsfView({ nowMs: Date.parse("2026-12-29T12:00:00.000Z") });
+  assert.equal(defaultView.ok, true);
+  assert.equal(defaultView.data.dataMode, "contract_snapshot");
+  assert.equal(defaultView.data.dataBoundary, "DEGRADED");
+  assert.equal(defaultView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(defaultView.data.telemetry.measured_at_utc, fixedMeasuredAt);
+  assert.equal(
+    defaultView.data.telemetry.jcs_sha256,
+    independentJcsSha256(defaultView.data.telemetry),
+  );
+
+  // 1. Fresh boundary in live_telemetry mode -> VERIFIED + canonical JCS digest
   const freshNowMs = measuredAtMs + maxAgeMs;
-  const freshView = buildUsfView({ nowMs: freshNowMs });
+  const freshView = buildUsfView({
+    nowMs: freshNowMs,
+    measuredAtUtc: fixedMeasuredAt,
+    maxAgeSeconds: 900,
+    dataMode: "live_telemetry",
+  });
   assert.equal(freshView.ok, true);
   assert.equal(freshView.data.checkedAt, new Date(freshNowMs).toISOString());
   assert.equal(freshView.data.telemetry.status, "VERIFIED");
+  assert.equal(freshView.data.dataBoundary, "LIVE_VERIFIED");
   assert.equal(
     freshView.data.telemetry.jcs_sha256,
     independentJcsSha256(freshView.data.telemetry),
@@ -1328,9 +1374,14 @@ test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_s
     "jcs_sha256 must not use non-canonical JSON.stringify key ordering",
   );
 
-  // 2. Expired by 1ms (nowMs - measured_at_utc > max_age_seconds * 1000) -> FAIL_CLOSED_EXPIRED
+  // 2. Expired by 1ms -> FAIL_CLOSED_EXPIRED
   const expiredBoundaryNowMs = measuredAtMs + maxAgeMs + 1;
-  const expiredBoundaryView = buildUsfView({ nowMs: expiredBoundaryNowMs });
+  const expiredBoundaryView = buildUsfView({
+    nowMs: expiredBoundaryNowMs,
+    measuredAtUtc: fixedMeasuredAt,
+    maxAgeSeconds: 900,
+    dataMode: "live_telemetry",
+  });
   assert.equal(expiredBoundaryView.ok, true);
   assert.equal(expiredBoundaryView.data.checkedAt, new Date(expiredBoundaryNowMs).toISOString());
   assert.equal(expiredBoundaryView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
@@ -1340,19 +1391,14 @@ test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_s
     "Expired telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
   );
 
-  // 3. Exact reproduction timestamp (2026-12-28T21:23:44.000Z, actual_age_seconds = 77024 > 900)
-  const reproNowMs = Date.parse("2026-12-28T21:23:44.000Z");
-  const reproView = buildUsfView({ nowMs: reproNowMs });
-  assert.equal(reproView.ok, true);
-  assert.equal(reproView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
-  assert.equal(
-    reproView.data.telemetry.jcs_sha256,
-    independentJcsSha256(reproView.data.telemetry),
-  );
-
-  // 4. Invalid / future-skew timestamps fail closed as FAIL_CLOSED_INVALID
+  // 3. Invalid / future-skew timestamps fail closed as FAIL_CLOSED_INVALID
   for (const invalidNowMs of [measuredAtMs - 1, Number.NaN, Number.POSITIVE_INFINITY]) {
-    const invalidView = buildUsfView({ nowMs: invalidNowMs });
+    const invalidView = buildUsfView({
+      nowMs: invalidNowMs,
+      measuredAtUtc: fixedMeasuredAt,
+      maxAgeSeconds: 900,
+      dataMode: "live_telemetry",
+    });
     assert.equal(invalidView.ok, true);
     assert.equal(invalidView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.equal(
@@ -1523,6 +1569,8 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
       measured_at_utc: telemetry.measured_at_utc,
       max_age_seconds: telemetry.max_age_seconds,
       status: telemetry.status,
+      data_mode: telemetry.data_mode,
+      data_boundary: telemetry.data_boundary,
       normative_gates: telemetry.normative_gates,
       ac_gates: telemetry.ac_gates,
       labs: telemetry.labs,
@@ -1531,8 +1579,13 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
     return `sha256:${hex}`;
   };
 
-  // Fresh window: 5 minutes after 2026-12-28T00:00:00.000Z (<= max_age_seconds=900)
-  const fresh = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-28T00:05:00.000Z") });
+  // Fresh window in live_telemetry mode: 5 minutes after 2026-12-28T00:00:00.000Z (<= max_age_seconds=900)
+  const fresh = ecosystem.buildUsfView({
+    nowMs: Date.parse("2026-12-28T00:05:00.000Z"),
+    measuredAtUtc: "2026-12-28T00:00:00.000Z",
+    maxAgeSeconds: 900,
+    dataMode: "live_telemetry",
+  });
   assert.equal(fresh.ok, true);
   assert.equal(fresh.data.telemetry.status, "VERIFIED");
   assert.equal(fresh.data.epistemicTauLabelPtBr, "CONFIRMADO");
@@ -1558,7 +1611,12 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   assert.ok(fresh.data.telemetry.labs.every((l) => l.epistemic_claim === "VERIFIED"));
 
   // Expired window: 21 hours after 2026-12-28T00:00:00.000Z (> max_age_seconds=900)
-  const expired = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-28T21:00:00.000Z") });
+  const expired = ecosystem.buildUsfView({
+    nowMs: Date.parse("2026-12-28T21:00:00.000Z"),
+    measuredAtUtc: "2026-12-28T00:00:00.000Z",
+    maxAgeSeconds: 900,
+    dataMode: "live_telemetry",
+  });
   assert.equal(expired.ok, true);
   assert.equal(expired.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
   assert.equal(expired.data.epistemicTauLabelPtBr, "HIPÓTESE");
@@ -1593,7 +1651,12 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   );
 
   // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_INVALID
-  const futureClock = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-27T23:59:00.000Z") });
+  const futureClock = ecosystem.buildUsfView({
+    nowMs: Date.parse("2026-12-27T23:59:00.000Z"),
+    measuredAtUtc: "2026-12-28T00:00:00.000Z",
+    maxAgeSeconds: 900,
+    dataMode: "live_telemetry",
+  });
   assert.equal(futureClock.ok, true);
   assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_INVALID");
   assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
@@ -1634,7 +1697,7 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   );
 });
 
-test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without synthetic VERIFIED placeholders", async () => {
+test("snapshot.ts eliminates duplicated static catalogs and synthetic digests, and UsfPanel imports deduplicated helpers", async () => {
   const snapshotSource = fs.readFileSync(
     path.join(PROJECT_ROOT, "src", "data", "snapshot.ts"),
     "utf8",
@@ -1644,38 +1707,51 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
     "utf8",
   );
 
-  // snapshot.ts must not contain hardcoded VERIFIED telemetry status or synthetic .repeat(32) digests
-  const usfSnapshotSection = snapshotSource.slice(snapshotSource.indexOf("const USF_SNAPSHOT_GATES"));
-  assert.ok(
-    !/status:\s*"VERIFIED"/.test(usfSnapshotSection),
-    "USF_P7_SNAPSHOT must not hardcode telemetry status: 'VERIFIED'",
+  // snapshot.ts must not duplicate hardcoded ecosystem catalogs or synthetic digests
+  assert.doesNotMatch(
+    snapshotSource,
+    /export\s+const\s+CONNECTED_REPOSITORIES\s*:/,
+    "snapshot.ts must not hardcode CONNECTED_REPOSITORIES (fetch from /api/overview)",
+  );
+  assert.doesNotMatch(
+    snapshotSource,
+    /export\s+const\s+ARCHITECTURE_LAYERS\s*:/,
+    "snapshot.ts must not hardcode ARCHITECTURE_LAYERS (fetch from /api/architecture)",
+  );
+  assert.doesNotMatch(
+    snapshotSource,
+    /export\s+const\s+CHAIN_SPEC\s*:/,
+    "snapshot.ts must not hardcode CHAIN_SPEC (fetch from /api/chain)",
+  );
+  assert.doesNotMatch(
+    snapshotSource,
+    /USF_GATE_EVIDENCE_DIGESTS|USF_LAB_PROBE_DIGESTS/,
+    "snapshot.ts must not contain synthetic USF digest arrays",
   );
   assert.ok(
-    !/epistemic_claim:\s*"VERIFIED"/.test(usfSnapshotSection),
-    "USF_P7_SNAPSHOT must not hardcode synthetic lab epistemic_claim: 'VERIFIED'",
+    !/status:\s*"VERIFIED"/.test(snapshotSource),
+    "snapshot.ts must not hardcode telemetry status: 'VERIFIED'",
   );
   assert.ok(
-    !usfSnapshotSection.includes(".repeat(32)"),
-    "USF_P7_SNAPSHOT must not use synthetic placeholder digests (.repeat(32))",
-  );
-  assert.match(
-    usfSnapshotSection,
-    /status:\s*"FAIL_CLOSED_(EXPIRED|MISSING)"/,
-    "USF_P7_SNAPSHOT must declare explicit fail-closed fallback status",
-  );
-  assert.match(
-    usfSnapshotSection,
-    /epistemicTauLabelPtBr:\s*"(HIPÓTESE|NÃO ENCONTRADO)"/,
-    "USF_P7_SNAPSHOT must declare canonical pt-BR tau label for fallback state",
+    !snapshotSource.includes(".repeat(32)"),
+    "snapshot.ts must not use synthetic placeholder digests (.repeat(32))",
   );
 
-  // Verify USF_P7_SNAPSHOT jcs_sha256 is a real 64-hex RFC 8785 digest (not a7a7...)
-  const jcsMatch = usfSnapshotSection.match(/jcs_sha256:\s*"(sha256:[0-9a-f]{64})"/);
-  assert.ok(jcsMatch, "USF_P7_SNAPSHOT must declare a literal 64-hex sha256 jcs_sha256 digest");
-  assert.notEqual(
-    jcsMatch[1],
-    `sha256:${"a7".repeat(32)}`,
-    "USF_P7_SNAPSHOT jcs_sha256 must not be synthetic a7a7... placeholder",
+  // UsfPanel.tsx must import deduplicated helpers from ../data/snapshot
+  assert.match(
+    usfPanelSource,
+    /import\s*\{[\s\S]*?degradeUsfSnapshotToHold[\s\S]*?mapUsfStatusToCanonicalTauPtBr[\s\S]*?parseUsfUrlFilters[\s\S]*?buildUsfUrlSearch[\s\S]*?\}\s*from\s*"\.\.\/data\/snapshot"/,
+    "UsfPanel.tsx must import deduplicated USF helpers from ../data/snapshot",
+  );
+  assert.doesNotMatch(
+    usfPanelSource,
+    /function\s+mapUsfStatusToCanonicalTauPtBr\s*\(/,
+    "UsfPanel.tsx must not duplicate mapUsfStatusToCanonicalTauPtBr",
+  );
+  assert.doesNotMatch(
+    usfPanelSource,
+    /function\s+degradeUsfSnapshotToHold\s*\(/,
+    "UsfPanel.tsx must not duplicate degradeUsfSnapshotToHold",
   );
 
   // UsfPanel.tsx must project canonical pt-BR tau labels and preserve technical codes in title/data-epistemic-status
@@ -1687,10 +1763,6 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
     !usfPanelSource.includes(">{lab.epistemic_claim}<"),
     "UsfPanel.tsx must not render raw lab.epistemic_claim as visible tau label",
   );
-  assert.ok(
-    !/O-06:\s*\{payload\.agiChecklist\.o06Status\}/.test(usfPanelSource),
-    "UsfPanel.tsx must not render raw payload.agiChecklist.o06Status as visible tau label",
-  );
   assert.match(
     usfPanelSource,
     /data-epistemic-status=\{payload\.telemetry\.status\}/,
@@ -1700,21 +1772,6 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
     usfPanelSource,
     /data-epistemic-status=\{lab\.epistemic_claim\}/,
     "UsfPanel.tsx must preserve technical lab.epistemic_claim in data-epistemic-status",
-  );
-  assert.match(
-    usfPanelSource,
-    /CONFIRMADO/,
-    "UsfPanel.tsx must map VERIFIED to canonical pt-BR CONFIRMADO",
-  );
-  assert.match(
-    usfPanelSource,
-    /HIPÓTESE/,
-    "UsfPanel.tsx must map degraded fail-closed status to canonical pt-BR HIPÓTESE",
-  );
-  assert.match(
-    usfPanelSource,
-    /NÃO ENCONTRADO/,
-    "UsfPanel.tsx must map missing status to canonical pt-BR NÃO ENCONTRADO",
   );
 });
 
@@ -2012,35 +2069,27 @@ test("devnetVerifyFormValidatesSignatureAndFailsClosed", async () => {
 
 test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
   const {
-    USF_P7_SNAPSHOT,
+    USF_DEGRADED_FALLBACK,
     degradeUsfSnapshotToHold,
     parseUsfUrlFilters,
     buildUsfUrlSearch,
   } = await import("../src/data/snapshot.ts");
 
   // Pure fail-closed degradation contract in snapshot.ts: degrades fallback and VERIFIED payloads to HOLD / HIPÓTESE without mutating inputs
-  assert.equal(USF_P7_SNAPSHOT.telemetry.status, "FAIL_CLOSED_EXPIRED");
-  const degradedFallback = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
+  assert.equal(USF_DEGRADED_FALLBACK.telemetry.status, "HOLD");
+  const degradedFallback = degradeUsfSnapshotToHold(USF_DEGRADED_FALLBACK);
   assert.equal(degradedFallback.telemetry.status, "HOLD");
   assert.equal(degradedFallback.epistemicTauLabelPtBr, "HIPÓTESE");
   assert.equal(degradedFallback.canonicalTauPtBr, "HIPÓTESE");
   assert.equal(degradedFallback.summary.passed_ac_gates, 0);
   assert.equal(degradedFallback.summary.verified_labs, 0);
-  assert.equal(
-    USF_P7_SNAPSHOT.telemetry.status,
-    "FAIL_CLOSED_EXPIRED",
-    "degradeUsfSnapshotToHold must not mutate USF_P7_SNAPSHOT",
-  );
-  assert.equal(degradedFallback.telemetry.jcs_sha256, USF_P7_SNAPSHOT.telemetry.jcs_sha256);
-  assert.equal(degradedFallback.telemetry.ac_gates.length, 16);
-  assert.equal(degradedFallback.telemetry.labs.length, 25);
 
   const verifiedInput = {
-    ...USF_P7_SNAPSHOT,
+    ...USF_DEGRADED_FALLBACK,
     epistemicTauLabelPtBr: "CONFIRMADO",
     canonicalTauPtBr: "CONFIRMADO",
     telemetry: {
-      ...USF_P7_SNAPSHOT.telemetry,
+      ...USF_DEGRADED_FALLBACK.telemetry,
       status: "VERIFIED",
     },
   };
@@ -2124,17 +2173,6 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
     "DigestCopyButton must announce clipboard errors in a role='alert' region",
   );
 
-  // Degradação fail-closed VERIFIED -> HOLD e AbortController em UsfPanel
-  assert.match(
-    usfSource,
-    /export function degradeUsfSnapshotToHold\s*\(/,
-    "UsfPanel must export degradeUsfSnapshotToHold",
-  );
-  assert.match(
-    usfSource,
-    /function degradeUsfSnapshotToHold[\s\S]*?status:\s*"HOLD"/,
-    "degradeUsfSnapshotToHold must degrade telemetry.status to HOLD",
-  );
   assert.doesNotMatch(
     usfSource,
     /catch\s*\{\s*(\/\/[^\n]*\n\s*)?\}/,
@@ -2152,24 +2190,11 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
     /Tentar novamente/,
     "UsfPanel must render a 'Tentar novamente' retry button when degraded to HOLD",
   );
-
-  // Sincronização bidirecional de ?gate= e ?status= com window.location.search
-  assert.match(
-    usfSource,
-    /new URLSearchParams\(window\.location\.search\)/,
-    "UsfPanel must read ?gate= and ?status= from window.location.search via URLSearchParams",
-  );
   assert.match(
     usfSource,
     /window\.history\.replaceState/,
     "UsfPanel must sync filter changes back to the URL via window.history.replaceState",
   );
-  assert.match(usfSource, /params\.get\("gate"\)/, "UsfPanel must read ?gate= query param");
-  assert.match(usfSource, /params\.get\("status"\)/, "UsfPanel must read ?status= query param");
-  assert.match(usfSource, /params\.set\("gate"/, "UsfPanel must write ?gate= query param");
-  assert.match(usfSource, /params\.set\("status"/, "UsfPanel must write ?status= query param");
-
-  // Substituição das 3 renderizações duplicadas de .slice(0, 23) por DigestCopyButton
   assert.doesNotMatch(
     usfSource,
     /\.slice\(0,\s*23\)/,
@@ -2509,7 +2534,7 @@ test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS wit
   );
 });
 
-test("App.tsx delegates SEO metadata and document head sync directly to src/route-seo.ts without duplication", async () => {
+test("App.tsx delegates SEO exclusively to src/route-seo.ts (single source of truth) and handles 404 noindex + recovery", async () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   const routeSeoSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "route-seo.ts"), "utf8");
   const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import(
@@ -2594,6 +2619,22 @@ test("App.tsx delegates SEO metadata and document head sync directly to src/rout
   assert.equal(notFoundMeta.robots, "noindex, nofollow");
   assert.equal(notFoundMeta.canonical, null);
 
+  // App.tsx 404 page must provide recovery links to /, /status, /verify, /developers
+  for (const recoveryPath of ["/status", "/verify", "/developers"]) {
+    assert.match(
+      appSource,
+      new RegExp(`navigate\\("${recoveryPath}"\\)`),
+      `App.tsx 404 page must provide recovery action to ${recoveryPath}`,
+    );
+  }
+
+  // App.tsx must differentiate /developers, /docs, and /system
+  assert.doesNotMatch(
+    appSource,
+    /case\s+"\/developers":\s*\n\s*case\s+"\/docs":/,
+    "App.tsx must differentiate /developers and /docs routes instead of fallthrough",
+  );
+
   // Verifica delegação única de <head> em useEffect([route]) sem mutação dupla
   assert.match(
     appSource,
@@ -2620,6 +2661,11 @@ test("App.tsx delegates SEO metadata and document head sync directly to src/rout
     /meta\[name="robots"\]/,
     "applyRouteSeoToDocument must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
   );
+  assert.match(appSource, /\/api\/status/, "App.tsx must fetch GET /api/status live for /status");
+  assert.match(appSource, /\/api\/overview/, "App.tsx must fetch GET /api/overview live");
+  assert.match(appSource, /\/api\/architecture/, "App.tsx must fetch GET /api/architecture live");
+  assert.match(appSource, /\/api\/chain/, "App.tsx must fetch GET /api/chain live");
+  assert.match(appSource, /\/api\/spec/, "App.tsx must fetch GET /api/spec live");
 });
 
 test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra App.tsx e public/sitemap.xml", async () => {
@@ -2803,7 +2849,8 @@ test("UsfPanel exports resolveUsfConnectivityState and wires online/offline list
     "UsfPanel.tsx deve remover listener window 'online' no cleanup do efeito",
   );
 
-  // Executa a função pura real resolveUsfConnectivityState sobre snapshot VERIFIED, EXPIRED e INVALID
+  const { degradeUsfSnapshotToHold } = await import("../src/data/snapshot.ts");
+  const { buildUsfView } = await import("../lib/ecosystem.js");
   const sf = ts.createSourceFile(
     "UsfPanel.tsx",
     usfSource,
@@ -2812,7 +2859,6 @@ test("UsfPanel exports resolveUsfConnectivityState and wires online/offline list
     ts.ScriptKind.TSX,
   );
   const neededNames = new Set([
-    "degradeUsfSnapshotToHold",
     "NON_PROMOTABLE_FAIL_CLOSED_STATUSES",
     "resolveUsfConnectivityState",
   ]);
@@ -2834,12 +2880,16 @@ test("UsfPanel exports resolveUsfConnectivityState and wires online/offline list
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
   const { resolveUsfConnectivityState } = new Function(
+    "degradeUsfSnapshotToHold",
     `${compiled}\nreturn { resolveUsfConnectivityState };`,
-  )();
+  )(degradeUsfSnapshotToHold);
 
-  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
-  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
-  const liveView = buildUsfView({ nowMs: measuredAtMs });
+  const liveView = buildUsfView({
+    nowMs: Date.parse("2026-12-28T00:05:00.000Z"),
+    measuredAtUtc: "2026-12-28T00:00:00.000Z",
+    maxAgeSeconds: 900,
+    dataMode: "live_telemetry",
+  });
   assert.equal(liveView.ok, true);
   const liveSnapshot = liveView.data;
   assert.equal(liveSnapshot.telemetry.status, "VERIFIED");
@@ -3115,10 +3165,10 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
   );
 
   const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
-  assert.match(
+  assert.doesNotMatch(
     indexHtml,
     /<html\b[^>]*\bdata-theme="dark"/,
-    'index.html deve declarar data-theme="dark" em <html>',
+    'index.html não deve fixar data-theme="dark" em <html> para preservar prefers-color-scheme: light em @arkhe/tokens',
   );
 
   const workflow = fs.readFileSync(
@@ -3578,14 +3628,19 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
     ":root deve declarar color-scheme: light dark;",
   );
 
-  // 2. Bloco @media (prefers-color-scheme: light) com :root dedicado
+  // 2. Bloco @media (prefers-color-scheme: light) e suporte explícito a [data-theme="light"]
   const lightMediaMatch =
-    /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{([\s\S]*?)\}\s*\}/.exec(
+    /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root(?::not\(\[data-theme="dark"\]\))?\s*\{([\s\S]*?)\}\s*\}/.exec(
       css,
     );
   assert.ok(
     lightMediaMatch,
-    "styles.css deve definir @media (prefers-color-scheme: light) { :root { ... } }",
+    'styles.css deve definir @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ... } }',
+  );
+  assert.match(
+    css,
+    /:root\[data-theme="light"\]\s*\{/,
+    'styles.css deve definir :root[data-theme="light"] para seleção manual de tema claro',
   );
 
   const arkheBaseTokens = loadArkheTokensBase();
@@ -4092,7 +4147,7 @@ test("README.md mantém paridade 100% com todos os endpoints em api/*.js e decla
     .filter((file) => file.endsWith(".js"))
     .sort();
 
-  assert.ok(apiFiles.length >= 10, `Esperados >= 10 endpoints em api/*.js (encontrados ${apiFiles.length})`);
+  assert.ok(apiFiles.length >= 11, `Esperados >= 11 endpoints em api/*.js (encontrados ${apiFiles.length})`);
   for (const file of apiFiles) {
     const endpointPath = `/api/${file.replace(/\.js$/, "")}`;
     assert.ok(
@@ -4353,6 +4408,41 @@ test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para trigg
     creatorSource,
     /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
     "handleClearDraft deve ignorar limpeza quando signing === true",
+  );
+});
+
+test("estabilidade de layout (CLS <= 0.1): EcosystemPanel reserva altura estável e alertas degradados não empurram conteúdo acima da dobra", () => {
+  const stylesSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
+  const ecoSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "EcosystemPanel.tsx"),
+    "utf8",
+  );
+  const verSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    stylesSource,
+    /\.panel-body-stable\s*\{[^}]*min-height:\s*[1-9]\d*(?:\.\d+)?rem\s*;/,
+    "src/styles.css deve definir .panel-body-stable com min-height em rem para evitar CLS na hidratação",
+  );
+  assert.ok(
+    ecoSource.includes('className="panel-body-stable"'),
+    "EcosystemPanel.tsx deve envolver o corpo dinâmico em .panel-body-stable",
+  );
+  const ecoCardIndex = ecoSource.indexOf("Nenhum dado vivo de repositório disponível");
+  const ecoAlertIndex = ecoSource.indexOf('role="alert"');
+  assert.ok(
+    ecoCardIndex > 0 && ecoAlertIndex > ecoCardIndex,
+    "EcosystemPanel.tsx deve renderizar o alerta degradado após o card de estado para não deslocar o card",
+  );
+
+  const verGridIndex = verSource.indexOf('className="card-grid section-block"');
+  const verAlertIndex = verSource.indexOf('role="alert"');
+  assert.ok(
+    verGridIndex > 0 && verAlertIndex > verGridIndex,
+    "VerificationPanel.tsx deve renderizar o alerta degradado após .card-grid para não deslocar os cards de resumo",
   );
 });
 

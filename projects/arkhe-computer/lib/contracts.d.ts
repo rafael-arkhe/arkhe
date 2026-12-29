@@ -21,6 +21,7 @@ export type ArkheCapabilityStatus =
   | "PROPOSED"
   | "UNAVAILABLE"
   | "DEGRADED"
+  | "READ_ONLY"
   | "UNKNOWN";
 
 export type ArkheCapabilityState = ArkheCapabilityStatus;
@@ -133,6 +134,14 @@ export interface ArkheChainSpec {
   gates: ArkheChainGate[];
 }
 
+export interface ArkheEndpointCapabilityEntry {
+  id: string;
+  endpoint: string;
+  status: ArkheCapabilityStatus;
+  summary: string;
+  persistence: "none" | "stateless" | "structured_log_only" | "external_rpc";
+}
+
 export interface ArkheEndpointSpec {
   path: string;
   method: "GET" | "POST";
@@ -140,6 +149,8 @@ export interface ArkheEndpointSpec {
   queryParams?: string[];
   maxBytes?: number;
   failClosed: boolean;
+  dataBoundary?: ArkheCapabilityStatus;
+  persistenceNote?: string;
 }
 
 export interface ArkheApiSpec {
@@ -264,11 +275,18 @@ export type EpistemicTauLabelPtBr =
   | "HIPÓTESE"
   | "NÃO ENCONTRADO";
 
+export type UsfDataMode = "contract_snapshot" | "live_telemetry";
+
+export type UsfDataBoundary = "DEGRADED" | "LOCAL_BUILD" | "LIVE_VERIFIED";
+
 export interface UsfBuildViewOptions {
   gate?: string | null;
   status?: string | null;
   lab?: string | null;
   nowMs?: number;
+  measuredAtUtc?: string | null;
+  maxAgeSeconds?: number;
+  dataMode?: UsfDataMode;
 }
 
 export interface UsfNormativeGatesSnapshot {
@@ -318,6 +336,8 @@ export interface UsfAcMatrixTelemetryV1 {
   measured_at_utc: string;
   max_age_seconds: number;
   status: UsfTelemetryFreshnessStatus;
+  data_mode?: UsfDataMode;
+  data_boundary?: UsfDataBoundary;
   normative_gates: UsfNormativeGatesSnapshot;
   ac_gates: UsfAcGateTelemetryEntry[];
   labs: UsfLabTelemetryEntry[];
@@ -338,6 +358,9 @@ export interface ArkheUsfViewOptions {
   status?: string | null;
   lab?: string | null;
   nowMs?: number;
+  measuredAtUtc?: string | null;
+  maxAgeSeconds?: number;
+  dataMode?: UsfDataMode;
 }
 
 export interface ArkheUsfResponse {
@@ -346,6 +369,8 @@ export interface ArkheUsfResponse {
   specId: "USF-P7-UNIFIED-STUDIO";
   phases: "F0-F12";
   checkedAt: string;
+  dataMode?: UsfDataMode;
+  dataBoundary?: UsfDataBoundary;
   epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
   canonicalTauPtBr: EpistemicTauLabelPtBr;
   live_verification: UsfLiveVerificationState;
@@ -410,6 +435,7 @@ export interface ArkheStatusResponse {
     service: string;
     version: string;
     capabilities: string[];
+    capabilitiesRegistry: ArkheEndpointCapabilityEntry[];
   };
   architecture: {
     layersCount: number;
@@ -422,6 +448,7 @@ export interface ArkheStatusResponse {
       network: "devnet";
       reachable: boolean;
       mode: "live" | "offline_fallback";
+      latencyMs: number | null;
     };
   };
 }
@@ -431,15 +458,29 @@ export interface ArkheChainInspectRequest {
   payload: Record<string, unknown>;
 }
 
+export interface ArkheChainInspectValidationError {
+  field: string;
+  code:
+    | "MISSING_REQUIRED_FIELD"
+    | "INVALID_TYPE"
+    | "INVALID_FORMAT"
+    | "EMPTY_COLLECTION"
+    | "INVALID_ENUM_VALUE";
+  message: string;
+}
+
 export interface ArkheChainInspectResponse {
   schema: "arkhe.chain-inspect.v2";
   valid: boolean;
   kind: ArkheChainInspectKind;
   checkedAt: string;
+  errors?: ArkheChainInspectValidationError[];
+  requiredKeysMissing?: string[];
   summary: {
     fieldCount: number;
     digestSha256: string;
     requiredKeysPresent: string[];
+    requiredKeysMissing?: string[];
   };
 }
 
