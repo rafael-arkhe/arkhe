@@ -49,10 +49,11 @@ impl<P: AsRef<Path>> PersistentStore<P> {
         self.dir.as_ref().join(format!("snapshot_{height}.bin"))
     }
 
-    /// Persist a snapshot with a versioned header, overwriting an existing height.
+    /// Persist a snapshot with a versioned header and `postcard` payload,
+    /// overwriting an existing height.
     pub fn save<T: Serialize>(&self, snapshot: &Snapshot<T>) -> Result<(), StorageError> {
         let payload =
-            bincode::serialize(snapshot).map_err(|e| StorageError::Encode(e.to_string()))?;
+            postcard::to_allocvec(snapshot).map_err(|e| StorageError::Encode(e.to_string()))?;
         let mut bytes = Vec::with_capacity(SNAPSHOT_HEADER_LEN + payload.len());
         bytes.extend_from_slice(&SNAPSHOT_FORMAT_MAGIC);
         bytes.push(SNAPSHOT_FORMAT_VERSION);
@@ -63,7 +64,8 @@ impl<P: AsRef<Path>> PersistentStore<P> {
         })
     }
 
-    /// Load a snapshot by height, failing closed on invalid header or version mismatch.
+    /// Load a snapshot by height, failing closed on invalid header, version mismatch,
+    /// malformed payload, or trailing bytes.
     pub fn load<T: DeserializeOwned>(&self, height: u64) -> Result<Snapshot<T>, StorageError> {
         let path = self.path_for(height);
         let bytes = fs::read(&path).map_err(|e| StorageError::Read {
@@ -80,8 +82,16 @@ impl<P: AsRef<Path>> PersistentStore<P> {
                 found: version,
             });
         }
-        bincode::deserialize(&bytes[SNAPSHOT_HEADER_LEN..])
-            .map_err(|e| StorageError::Decode(e.to_string()))
+        let (snapshot, rest) =
+            postcard::take_from_bytes::<Snapshot<T>>(&bytes[SNAPSHOT_HEADER_LEN..])
+                .map_err(|e| StorageError::Decode(e.to_string()))?;
+        if !rest.is_empty() {
+            return Err(StorageError::Decode(format!(
+                "trailing bytes after snapshot payload: {} byte(s)",
+                rest.len()
+            )));
+        }
+        Ok(snapshot)
     }
 
     /// List all heights currently stored, ascending.
@@ -190,6 +200,15 @@ mod tests {
                 expected: SNAPSHOT_FORMAT_VERSION,
                 found,
             }) if found == SNAPSHOT_FORMAT_VERSION + 1
+        ));
+
+        // Bytes excedentes após o payload falham de forma fechada.
+        let mut trailing = raw;
+        trailing.push(0xFF);
+        fs::write(dir.join("snapshot_10.bin"), &trailing).unwrap();
+        assert!(matches!(
+            store.load::<Vec<u128>>(10),
+            Err(StorageError::Decode(_))
         ));
 
         let _ = fs::remove_dir_all(&dir);

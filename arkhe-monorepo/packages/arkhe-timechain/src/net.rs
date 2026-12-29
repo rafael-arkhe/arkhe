@@ -2,7 +2,7 @@
 //!
 //! Each node runs its **own** EvoField and shares an echo with its peers. The
 //! [`Overlay`] models the peer graph; the UDP helpers exchange real
-//! `bincode`-encoded echoes over the wire.
+//! `postcard`-encoded versioned echoes over the wire.
 
 use arkhe_mhd::{helicity, EvoField, PlasmaConfig};
 use serde::{Deserialize, Serialize};
@@ -157,9 +157,10 @@ impl std::fmt::Display for EchoCodecError {
 
 impl std::error::Error for EchoCodecError {}
 
-/// Encode an echo for the wire with a versioned header (`ECHO_WIRE_MAGIC` + `ECHO_WIRE_VERSION`).
+/// Encode an echo for the wire with a versioned header (`ECHO_WIRE_MAGIC` + `ECHO_WIRE_VERSION`)
+/// followed by `postcard`-encoded payload bytes.
 pub fn encode_echo(echo: &EchoSignal) -> Vec<u8> {
-    let payload = bincode::serialize(echo).expect("an EchoSignal must be serialisable");
+    let payload = postcard::to_allocvec(echo).expect("an EchoSignal must be serialisable");
     let mut out = Vec::with_capacity(ECHO_WIRE_HEADER_LEN + payload.len());
     out.extend_from_slice(&ECHO_WIRE_MAGIC);
     out.push(ECHO_WIRE_VERSION);
@@ -167,7 +168,8 @@ pub fn encode_echo(echo: &EchoSignal) -> Vec<u8> {
     out
 }
 
-/// Decode a versioned wire echo, failing closed on invalid header or version mismatch.
+/// Decode a versioned wire echo, failing closed on invalid header, version mismatch,
+/// malformed payload, or trailing bytes.
 pub fn decode_echo(bytes: &[u8]) -> Result<EchoSignal, EchoCodecError> {
     if bytes.len() < ECHO_WIRE_HEADER_LEN || bytes[..4] != ECHO_WIRE_MAGIC {
         return Err(EchoCodecError::InvalidHeader);
@@ -179,8 +181,15 @@ pub fn decode_echo(bytes: &[u8]) -> Result<EchoSignal, EchoCodecError> {
             found: version,
         });
     }
-    bincode::deserialize(&bytes[ECHO_WIRE_HEADER_LEN..])
-        .map_err(|e| EchoCodecError::Decode(e.to_string()))
+    let (echo, rest) = postcard::take_from_bytes::<EchoSignal>(&bytes[ECHO_WIRE_HEADER_LEN..])
+        .map_err(|e| EchoCodecError::Decode(e.to_string()))?;
+    if !rest.is_empty() {
+        return Err(EchoCodecError::Decode(format!(
+            "trailing bytes after EchoSignal payload: {} byte(s)",
+            rest.len()
+        )));
+    }
+    Ok(echo)
 }
 
 /// Send a single encoded echo to a peer over UDP (best-effort).
@@ -275,18 +284,32 @@ mod tests {
         assert_eq!(decoded.pattern, echo.pattern);
 
         // Cabeçalho inválido ou truncado falha de forma fechada.
-        assert_eq!(decode_echo(b"BAD"), Err(EchoCodecError::InvalidHeader));
-        assert_eq!(decode_echo(b"XXXX\x01"), Err(EchoCodecError::InvalidHeader));
+        assert_eq!(
+            decode_echo(b"BAD").unwrap_err(),
+            EchoCodecError::InvalidHeader
+        );
+        assert_eq!(
+            decode_echo(b"XXXX\x01").unwrap_err(),
+            EchoCodecError::InvalidHeader
+        );
 
         // Versão incompatível falha de forma fechada.
         let mut wrong_version = encoded.clone();
         wrong_version[4] = ECHO_WIRE_VERSION + 1;
         assert_eq!(
-            decode_echo(&wrong_version),
-            Err(EchoCodecError::UnsupportedVersion {
+            decode_echo(&wrong_version).unwrap_err(),
+            EchoCodecError::UnsupportedVersion {
                 expected: ECHO_WIRE_VERSION,
                 found: ECHO_WIRE_VERSION + 1,
-            })
+            }
         );
+
+        // Bytes excedentes após o payload falham de forma fechada.
+        let mut trailing = encoded;
+        trailing.push(0xAA);
+        assert!(matches!(
+            decode_echo(&trailing),
+            Err(EchoCodecError::Decode(_))
+        ));
     }
 }
