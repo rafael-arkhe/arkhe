@@ -17,12 +17,15 @@ Provides:
 
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
 import time
+import unicodedata
 import uuid
 from collections.abc import Iterable
+from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -31,7 +34,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+HEX128_RE = re.compile(r"^[0-9a-f]{128}\Z")
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
 ANCHOR_DEPLOYMENT_SCOPE = "LOCAL_SIGNED_ANCHOR_FILE_NOT_REMOTE_IMMUTABLE_SERVICE"
@@ -99,6 +103,88 @@ def canonical_json(obj) -> str:
 
 def canonical_bytes(obj) -> bytes:
     return canonical_json(obj).encode("utf-8")
+
+
+def _parse_finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise IntegrityError(f"NON_FINITE_JSON_FLOAT ({token!r})")
+    return value
+
+
+def _validate_strict_json_utf8_str(value: str) -> str:
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise IntegrityError(f"INVALID_JSON_UTF8_SURROGATE: {exc}") from exc
+    return value
+
+
+def _validate_strict_json_tree(value: Any) -> Any:
+    stack: list[Any] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            _validate_strict_json_utf8_str(current)
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                if isinstance(key, str):
+                    _validate_strict_json_utf8_str(key)
+                stack.append(item)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return value
+
+
+def strict_json_loads_v0616(raw: str | bytes | bytearray) -> Any:
+    """Strict F0.1 fail-closed JSON deserialization (rejects duplicate/NFC keys, NaN/Infinity, surrogates)."""
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            text = bytes(raw).decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise IntegrityError(f"INVALID_JSON_UTF8: {exc}") from exc
+    elif isinstance(raw, str):
+        text = _validate_strict_json_utf8_str(raw)
+    else:
+        raise IntegrityError(f"INVALID_JSON_INPUT_TYPE ({type(raw).__name__})")
+
+    def _reject_non_finite_constant(token: str) -> Any:
+        raise IntegrityError(f"NON_FINITE_JSON_CONSTANT ({token!r})")
+
+    def _strict_object_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        seen_nfc: dict[str, str] = {}
+        for key, value in pairs:
+            if key in result:
+                raise IntegrityError(f"DUPLICATE_JSON_KEY ({key!r})")
+            nfc_key = unicodedata.normalize("NFC", key)
+            if nfc_key in seen_nfc:
+                raise IntegrityError(
+                    f"NFC_DUPLICATE_JSON_KEY ({seen_nfc[nfc_key]!r} vs {key!r})"
+                )
+            seen_nfc[nfc_key] = key
+            result[key] = value
+        return result
+
+    try:
+        parsed = json.loads(
+            text,
+            object_pairs_hook=_strict_object_pairs_hook,
+            parse_constant=_reject_non_finite_constant,
+            parse_float=_parse_finite_json_float,
+        )
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise IntegrityError(f"INVALID_JSON: {exc}") from exc
+    return _validate_strict_json_tree(parsed)
+
+
+def strict_json_load_v0616(fp) -> Any:
+    """Strict F0.1 fail-closed JSON deserialization from a file-like object."""
+    try:
+        raw = fp.read()
+    except UnicodeDecodeError as exc:
+        raise IntegrityError(f"INVALID_JSON_UTF8: {exc}") from exc
+    return strict_json_loads_v0616(raw)
 
 
 def sha256_bytes(b: bytes) -> str:
