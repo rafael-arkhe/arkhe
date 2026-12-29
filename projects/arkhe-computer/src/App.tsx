@@ -12,6 +12,7 @@ import {
   SNAPSHOT_UPDATED_AT,
   TRUST_BOUNDARIES,
 } from "./data/snapshot";
+import { applyRouteSeoToDocument, normalizeRoutePath } from "./route-seo";
 
 const NAV_ITEMS = [
   { path: "/", label: "Início" },
@@ -25,22 +26,21 @@ const NAV_ITEMS = [
   { path: "/status", label: "Status" },
 ] as const;
 
-function normalizePath(pathname: string): string {
-  if (!pathname || pathname === "/") return "/";
-  return pathname.replace(/\/+$/, "") || "/";
-}
-
 export function App() {
-  const [route, setRoute] = useState<string>(() => normalizePath(window.location.pathname));
+  const [route, setRoute] = useState<string>(() => normalizeRoutePath(window.location.pathname));
 
   useEffect(() => {
-    const onPopState = () => setRoute(normalizePath(window.location.pathname));
+    const onPopState = () => setRoute(normalizeRoutePath(window.location.pathname));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  useEffect(() => {
+    applyRouteSeoToDocument(route);
+  }, [route]);
+
   function navigate(targetPath: string) {
-    const next = normalizePath(targetPath);
+    const next = normalizeRoutePath(targetPath);
     if (next !== route) {
       window.history.pushState({}, "", next);
       setRoute(next);
