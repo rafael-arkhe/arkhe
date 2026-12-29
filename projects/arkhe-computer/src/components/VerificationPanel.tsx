@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ArkheGateStatus } from "../../lib/contracts";
+import type { ArkheChainGate, ArkheGateStatus } from "../../lib/contracts";
 import { CHAIN_SPEC, GATE_LABELS, RECENT_MILESTONES } from "../data/snapshot";
 
 const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> = [
@@ -11,13 +11,13 @@ const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> =
   { value: "scaffold", label: "Scaffold" },
 ];
 
-export function VerificationPanel() {
+export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheChainGate[] } = {}) {
   const [gateFilter, setGateFilter] = useState<"all" | ArkheGateStatus>("all");
 
   const visibleGates =
     gateFilter === "all"
-      ? CHAIN_SPEC.gates
-      : CHAIN_SPEC.gates.filter((gate) => gate.status === gateFilter);
+      ? gates
+      : gates.filter((gate) => gate.status === gateFilter);
 
   return (
     <section className="section" aria-labelledby="verification-heading">
@@ -87,7 +87,7 @@ export function VerificationPanel() {
       </div>
 
       <p role="status" aria-live="polite" className="section-subtitle status-count">
-        Exibindo {visibleGates.length} de {CHAIN_SPEC.gates.length} gates de release.
+        Exibindo {visibleGates.length} de {gates.length} gates de release.
       </p>
 
       <div className="table-wrap section-block">
@@ -102,7 +102,7 @@ export function VerificationPanel() {
           </thead>
           <tbody>
             {visibleGates.length === 0 ? (
-              <tr>
+              <tr role="status">
                 <td colSpan={4}>
                   Nenhum gate corresponde ao filtro selecionado.{" "}
                   <button

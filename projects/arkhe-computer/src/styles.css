@@ -542,6 +542,25 @@
     resize: vertical;
   }
 
+  .field-input-full {
+    inline-size: 100%;
+  }
+
+  .explorer-status {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+  }
+
+  .explorer-alert {
+    font-size: 0.86rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius-sm);
+    background-color: var(--status-error-bg);
+    border: 1px solid var(--status-error-border);
+    color: var(--status-error-text);
+    font-weight: 500;
+  }
+
   .table-wrap {
     overflow-x: auto;
     border: 1px solid var(--border-subtle);
