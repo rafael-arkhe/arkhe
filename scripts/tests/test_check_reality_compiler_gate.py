@@ -33,9 +33,7 @@ def _build_complete_verified_evidence() -> dict[str, Any]:
         "invariants": {
             inv.invariant_id: {
                 "status": rc_gate.MaturityStatus.VERIFIED_IN_SCOPE.value,
-                "positive_evidence": [
-                    f"{inv.test_id}:positive:conformidade verificada em escopo"
-                ],
+                "positive_evidence": [f"{inv.test_id}:positive:conformidade verificada em escopo"],
                 "negative_evidence": [
                     f"{inv.test_id}:negative:ataque adversarial rejeitado fail-closed"
                 ],
@@ -43,8 +41,7 @@ def _build_complete_verified_evidence() -> dict[str, Any]:
             for inv in rc_gate.INVARIANT_MANIFEST
         },
         "tests": {
-            t.test_id: rc_gate.MaturityStatus.VERIFIED_IN_SCOPE.value
-            for t in rc_gate.TEST_MANIFEST
+            t.test_id: rc_gate.MaturityStatus.VERIFIED_IN_SCOPE.value for t in rc_gate.TEST_MANIFEST
         },
         "acceptance_criteria": {
             ac.criterion_id: rc_gate.MaturityStatus.VERIFIED_IN_SCOPE.value
@@ -136,14 +133,20 @@ def test_freeze_remains_not_authorized_on_missing_invariant_or_external_review()
     missing_neg["invariants"]["RC-I10"]["negative_evidence"] = []
     rep_missing_neg = rc_gate.evaluate_reality_compiler_gate(missing_neg)
     assert rep_missing_neg["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
-    assert any("RC-I10" in reason and "negativa" in reason for reason in rep_missing_neg["blocking_reasons"])
+    assert any(
+        "RC-I10" in reason and "negativa" in reason
+        for reason in rep_missing_neg["blocking_reasons"]
+    )
 
     # 3. Invariante sem evidência positiva bloqueia freeze.
     missing_pos = copy.deepcopy(complete)
     missing_pos["invariants"]["RC-I01"]["positive_evidence"] = []
     rep_missing_pos = rc_gate.evaluate_reality_compiler_gate(missing_pos)
     assert rep_missing_pos["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
-    assert any("RC-I01" in reason and "positiva" in reason for reason in rep_missing_pos["blocking_reasons"])
+    assert any(
+        "RC-I01" in reason and "positiva" in reason
+        for reason in rep_missing_pos["blocking_reasons"]
+    )
 
     # 4. Critério apenas em TESTED ou IMPLEMENTED (não VERIFIED_IN_SCOPE) bloqueia freeze.
     only_tested = copy.deepcopy(complete)
@@ -157,13 +160,15 @@ def test_freeze_remains_not_authorized_on_missing_invariant_or_external_review()
     del missing_review["external_independent_review"]
     rep_missing_review = rc_gate.evaluate_reality_compiler_gate(missing_review)
     assert rep_missing_review["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
-    assert any("revisão externa" in reason.lower() for reason in rep_missing_review["blocking_reasons"])
+    assert any(
+        "revisão externa" in reason.lower() for reason in rep_missing_review["blocking_reasons"]
+    )
 
     # 6. Revisão circular (reviewer_id == generator_id) viola RC-I09 e bloqueia freeze.
     circular_review = copy.deepcopy(complete)
-    circular_review["external_independent_review"]["reviewer_id"] = (
-        circular_review["external_independent_review"]["generator_id"]
-    )
+    circular_review["external_independent_review"]["reviewer_id"] = circular_review[
+        "external_independent_review"
+    ]["generator_id"]
     rep_circular = rc_gate.evaluate_reality_compiler_gate(circular_review)
     assert rep_circular["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
     assert any("circular" in reason.lower() for reason in rep_circular["blocking_reasons"])

@@ -810,9 +810,7 @@ _ACAL_PROVENANCE_CASES: tuple[tuple[str, str, str | None], ...] = (
     ),
 )
 
-_VALID_SAMPLE_DIGEST = (
-    "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
-)
+_VALID_SAMPLE_DIGEST = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 
 
 def build_rc_ac21_parity_vectors(
@@ -950,8 +948,10 @@ def _parse_maturity_status(raw: Any, context: str) -> MaturityStatus:
 
 
 def _has_non_empty_evidence_list(value: Any) -> bool:
-    return isinstance(value, list) and len(value) > 0 and all(
-        isinstance(item, str) and bool(item.strip()) for item in value
+    return (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(item, str) and bool(item.strip()) for item in value)
     )
 
 
@@ -986,15 +986,15 @@ def evaluate_reality_compiler_gate(
     known_subsystems = {s.subsystem_id for s in SUBSYSTEM_MANIFEST}
     unknown_subsystems = sorted(set(raw_subsystems.keys()) - known_subsystems)
     if unknown_subsystems:
-        raise ValueError(
-            "FAIL_CLOSED: subsistemas desconhecidos: " + ", ".join(unknown_subsystems)
-        )
+        raise ValueError("FAIL_CLOSED: subsistemas desconhecidos: " + ", ".join(unknown_subsystems))
 
     evaluated_subsystems: list[dict[str, Any]] = []
     verified_subsystems = 0
     for spec in SUBSYSTEM_MANIFEST:
         status = (
-            _parse_maturity_status(raw_subsystems[spec.subsystem_id], f"subsystems.{spec.subsystem_id}")
+            _parse_maturity_status(
+                raw_subsystems[spec.subsystem_id], f"subsystems.{spec.subsystem_id}"
+            )
             if spec.subsystem_id in raw_subsystems
             else spec.default_status
         )
@@ -1019,9 +1019,7 @@ def evaluate_reality_compiler_gate(
     known_invariants = {inv.invariant_id for inv in INVARIANT_MANIFEST}
     unknown_invariants = sorted(set(raw_invariants.keys()) - known_invariants)
     if unknown_invariants:
-        raise ValueError(
-            "FAIL_CLOSED: invariantes desconhecidos: " + ", ".join(unknown_invariants)
-        )
+        raise ValueError("FAIL_CLOSED: invariantes desconhecidos: " + ", ".join(unknown_invariants))
 
     evaluated_invariants: list[dict[str, Any]] = []
     verified_invariants = 0
@@ -1162,9 +1160,7 @@ def evaluate_reality_compiler_gate(
         )
     else:
         if not isinstance(raw_review, dict):
-            raise ValueError(
-                "FAIL_CLOSED: `external_independent_review` deve ser objeto JSON"
-            )
+            raise ValueError("FAIL_CLOSED: `external_independent_review` deve ser objeto JSON")
         validate_allowed_keys(
             raw_review, ALLOWED_EXTERNAL_REVIEW_KEYS, "external_independent_review"
         )
@@ -1184,9 +1180,7 @@ def evaluate_reality_compiler_gate(
                 f"(exige {MaturityStatus.VERIFIED_IN_SCOPE.value})."
             )
         if not reviewer_id:
-            blocking_reasons.append(
-                "Revisão externa independente sem `reviewer_id` identificado."
-            )
+            blocking_reasons.append("Revisão externa independente sem `reviewer_id` identificado.")
         elif not is_non_circular:
             blocking_reasons.append(
                 "Revisão externa circular rejeitada (RC-I09): `reviewer_id` não pode coincidir "
