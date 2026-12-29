@@ -97,7 +97,7 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
     }
 
     // 2. Verifica título e identidade DID:key Ed25519 gerada via WebCrypto + IndexedDB
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Network & Connectivity");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rede e Conectividade");
     const didLocator = page.getByTestId("browser-node-did");
     await didLocator.waitFor({ state: "visible" });
     const initialDid = (await didLocator.textContent())?.trim() ?? "";
