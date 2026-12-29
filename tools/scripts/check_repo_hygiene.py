@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import ast
 import configparser
+import json
 import re
 import subprocess
 import sys
@@ -390,6 +391,144 @@ def find_unhardened_dockerfiles(
     return violations
 
 
+def _is_active_dashboard_python_path(rel: str) -> bool:
+    """Return True for active Python dashboard files (excluding test suites)."""
+    if not rel.endswith(".py"):
+        return False
+    parts = Path(rel).parts
+    name = parts[-1]
+    if name.startswith("test_") or name.endswith("_test.py") or "tests" in parts:
+        return False
+    return "dashboard" in name.lower() or "dashboard" in {p.lower() for p in parts[:-1]}
+
+
+def _is_grafana_dashboard_json_path(rel: str) -> bool:
+    """Return True for Grafana provisioning dashboard JSON files."""
+    if not rel.endswith(".json"):
+        return False
+    normalized = f"/{rel.replace(chr(92), '/')}"
+    return "/grafana/dashboards/" in normalized
+
+
+def _call_is_random_random(node: ast.Call) -> bool:
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "random"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "random"
+    )
+
+
+def _call_is_hash_of_str(node: ast.Call) -> bool:
+    func = node.func
+    if not (isinstance(func, ast.Name) and func.id == "hash" and len(node.args) == 1):
+        return False
+    arg = node.args[0]
+    return isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "str"
+
+
+def _iter_grafana_panels(panels: list[object]) -> list[dict[str, object]]:
+    """Flatten top-level Grafana panels including nested row panels."""
+    flattened: list[dict[str, object]] = []
+    for item in panels:
+        if not isinstance(item, dict):
+            continue
+        nested = item.get("panels")
+        if isinstance(nested, list) and nested:
+            flattened.extend(_iter_grafana_panels(nested))
+        else:
+            flattened.append(item)
+    return flattened
+
+
+def _count_grafana_queries(panels: list[dict[str, object]]) -> int:
+    """Count non-empty query targets across Grafana panels."""
+    query_keys = ("expr", "query", "rawSql", "sql", "promql")
+    total = 0
+    for panel in panels:
+        targets = panel.get("targets")
+        if not isinstance(targets, list):
+            continue
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            for key in query_keys:
+                val = target.get(key)
+                if isinstance(val, str) and val.strip():
+                    total += 1
+                    break
+    return total
+
+
+def find_bi_dashboard_hygiene_violations(
+    root: Path,
+    files: list[str],
+) -> list[tuple[str, int, str]]:
+    """Detect synthetic data generators in dashboard*.py and empty Grafana dashboard JSONs.
+
+    Fails closed when:
+    - Any active Python dashboard file invokes ``random.random()`` or ``hash(str(...))``.
+    - Any ``grafana/dashboards/*.json`` file is invalid JSON, has 0 top-level ``panels``,
+      or defines 0 non-empty query targets.
+    """
+    violations: list[tuple[str, int, str]] = []
+    for rel in files:
+        full = root / rel
+        if full.is_symlink() or not full.is_file():
+            continue
+
+        if _is_active_dashboard_python_path(rel):
+            try:
+                source = full.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                violations.append((rel, 1, "unable to read dashboard Python file as UTF-8"))
+                continue
+            try:
+                tree = ast.parse(source, filename=rel)
+            except SyntaxError as exc:
+                violations.append((rel, exc.lineno or 1, f"invalid Python syntax: {exc.msg}"))
+                continue
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                if _call_is_random_random(node):
+                    violations.append(
+                        (rel, getattr(node, "lineno", 1), "synthetic random.random() in dashboard")
+                    )
+                elif _call_is_hash_of_str(node):
+                    violations.append(
+                        (rel, getattr(node, "lineno", 1), "synthetic hash(str(...)) in dashboard")
+                    )
+        elif _is_grafana_dashboard_json_path(rel):
+            try:
+                payload = json.loads(full.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                violations.append((rel, 1, f"invalid Grafana dashboard JSON: {exc}"))
+                continue
+            if not isinstance(payload, dict):
+                violations.append((rel, 1, "Grafana dashboard JSON root must be an object"))
+                continue
+            top_panels = payload.get("panels")
+            if not isinstance(top_panels, list) or len(top_panels) == 0:
+                violations.append(
+                    (
+                        rel,
+                        1,
+                        "Grafana dashboard JSON has 0 top-level panels (empty or wrapped payload)",
+                    )
+                )
+                continue
+            leaf_panels = _iter_grafana_panels(top_panels)
+            if not leaf_panels:
+                violations.append((rel, 1, "Grafana dashboard JSON has 0 valid panels"))
+                continue
+            if _count_grafana_queries(leaf_panels) == 0:
+                violations.append((rel, 1, "Grafana dashboard JSON has 0 non-empty queries"))
+
+    return violations
+
+
 def check_repo(
     root: Path,
     allowlist_file: Path | None = None,
@@ -399,6 +538,7 @@ def check_repo(
     list[tuple[str, str]],
     list[tuple[str, int, str]],
     list[tuple[str, str]],
+    list[tuple[str, int, str]],
     int,
     int,
 ]:
@@ -410,12 +550,14 @@ def check_repo(
     invalid_submodules = find_invalid_gitmodules(root)
     unsafe_pickle_calls = find_unsafe_pickle_calls(root, files, unsafe_pickle_allow)
     unhardened_dockerfiles = find_unhardened_dockerfiles(root, files, dockerfile_allow)
+    bi_dashboard_violations = find_bi_dashboard_hygiene_violations(root, files)
     return (
         zero_offending,
         dir_offending,
         invalid_submodules,
         unsafe_pickle_calls,
         unhardened_dockerfiles,
+        bi_dashboard_violations,
         len(files),
         len(zero_allowlisted),
     )
@@ -451,6 +593,7 @@ def main(argv: list[str] | None = None) -> int:
         invalid_submodules,
         unsafe_pickle_calls,
         unhardened_dockerfiles,
+        bi_dashboard_violations,
         total_files,
         total_allowlisted,
     ) = check_repo(root, allowlist_path)
@@ -461,6 +604,7 @@ def main(argv: list[str] | None = None) -> int:
         and not invalid_submodules
         and not unsafe_pickle_calls
         and not unhardened_dockerfiles
+        and not bi_dashboard_violations
     ):
         print(
             f"ok: repo hygiene guard passed ({total_files} tracked file(s) scanned; "
@@ -519,6 +663,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {rel}: {reason}")
         if len(unhardened_dockerfiles) > 20:
             print(f"  ... and {len(unhardened_dockerfiles) - 20} more.")
+
+    if bi_dashboard_violations:
+        print(
+            f"repo hygiene FAILED: found {len(bi_dashboard_violations)} BI/dashboard "
+            "hygiene violation(s):"
+        )
+        for rel, lineno, reason in bi_dashboard_violations[:20]:
+            print(f"::error file={rel},line={lineno}::FAIL_CLOSED: {reason}")
+            print(f"  - {rel}:{lineno}: {reason}")
+        if len(bi_dashboard_violations) > 20:
+            print(f"  ... and {len(bi_dashboard_violations) - 20} more.")
 
     return 1
 

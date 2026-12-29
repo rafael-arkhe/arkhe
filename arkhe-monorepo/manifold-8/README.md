@@ -35,9 +35,7 @@ manifold-8/
 ├── verbal_events_processor.py
 ├── event-processor/          # serviço FastAPI + Dockerfile
 ├── simulators/               # roquo-sim, glass5d-sim, sqc-sim
-├── dashboard/                # Streamlit + Dockerfile
 ├── prometheus.yml
-├── grafana/dashboards/
 ├── tests/                    # testes de integração
 ├── scripts/first_engram.py   # engrama genesis
 └── docker-compose.integrated.yml
@@ -69,7 +67,10 @@ docker compose -f docker-compose.integrated.yml up --build
 | ROQUO sim       | `127.0.0.1:8081`    |
 | Glass5D sim     | `127.0.0.1:8082`    |
 | SQC sim         | `127.0.0.1:8083`    |
-| Dashboard       | `127.0.0.1:8501`    |
+
+## Descontinuação de protótipos de visualização
+
+Os artefatos exploratórios `dashboard/app.py` (com métricas estáticas/simuladas, `dashboard/Dockerfile.streamlit`, `dashboard/requirements.txt`) e `grafana/dashboards/arkhe-manifold.json` (JSON sem painéis no nível raiz de provisionamento e sem serviço Grafana ativo no Compose) foram descontinuados e removidos após auditoria via `git grep` confirmar ausência de consumidores ativos em CI/Docker/Compose e ausência de testes. A camada de visualização com fonte real e testes permanece concentrada nas superfícies canônicas de `rafael-arkhe/arkhe-chain` (`catedral-os/dash_app.py` e `arkhe-rf/dashboard.py`).
 
 ## Testes de integração
 

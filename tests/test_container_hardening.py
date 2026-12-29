@@ -47,6 +47,7 @@ MANIFOLD8_OBSOLETE_SERVICES = frozenset(
         "zookeeper",
         "prometheus",
         "grafana",
+        "verbal-dashboard",
     }
 )
 
