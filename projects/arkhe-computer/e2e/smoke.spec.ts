@@ -241,7 +241,12 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(creatorResponse, "Resposta HTTP ausente para /creator").not.toBeNull();
     expect(creatorResponse?.status(), "Rota /creator deve retornar HTTP 200 sem 404").toBe(200);
 
-    await expect(page.getByRole("heading", { level: 1, name: "Arkhe Creator" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
+      }),
+    ).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "PROPOSED" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Página não encontrada" })).toHaveCount(0);
 
