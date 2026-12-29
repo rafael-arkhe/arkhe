@@ -131,7 +131,7 @@ export function DevnetVerifyForm() {
       if (!res.ok) {
         const reason = `HTTP ${res.status} ao verificar assinatura em /api/verify; fail-closed como não verificado.`;
         setErrorAlert(reason);
-        setStatusNote(`HTTP ${res.status} — verificação rejeitada.`);
+        setStatusNote(`HTTP ${res.status}: verificação rejeitada.`);
         setResponseText(
           JSON.stringify(
             {
@@ -146,7 +146,7 @@ export function DevnetVerifyForm() {
       }
 
       setResponseText(JSON.stringify(data, null, 2));
-      setStatusNote(`HTTP ${res.status} — resposta de POST /api/verify (devnet).`);
+      setStatusNote(`HTTP ${res.status}: resposta de POST /api/verify (devnet).`);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         return;
@@ -221,7 +221,7 @@ export function DevnetVerifyForm() {
       if (!res.ok) {
         const reason = `HTTP ${res.status} retornado por POST /api/rpc (${rpcMethod}); fail-closed como não verificado.`;
         setErrorAlert(reason);
-        setStatusNote(`HTTP ${res.status} — consulta RPC rejeitada.`);
+        setStatusNote(`HTTP ${res.status}: consulta RPC rejeitada.`);
         setResponseText(
           JSON.stringify(
             {
@@ -236,7 +236,7 @@ export function DevnetVerifyForm() {
       }
 
       setResponseText(JSON.stringify(data, null, 2));
-      setStatusNote(`HTTP ${res.status} — resposta somente leitura de POST /api/rpc (${rpcMethod}).`);
+      setStatusNote(`HTTP ${res.status}: resposta somente leitura de POST /api/rpc (${rpcMethod}).`);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         return;
@@ -303,7 +303,7 @@ export function DevnetVerifyForm() {
             </div>
           </div>
 
-          <div className="form-row" style={{ marginTop: "0.85rem" }}>
+          <div className="form-row form-row-spaced">
             <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? "Verificando..." : "Verificar recibo (POST /api/verify)"}
             </button>
@@ -340,7 +340,7 @@ export function DevnetVerifyForm() {
           </p>
         )}
 
-        <p role="status" aria-live="polite" style={{ fontSize: "0.84rem" }}>
+        <p role="status" aria-live="polite" className="status-note">
           {statusNote}
         </p>
 

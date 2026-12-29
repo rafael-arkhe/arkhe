@@ -34,6 +34,7 @@ try:
     from mcp_strict_jsonrpc import (
         DEFAULT_MAX_FRAME_BYTES,
         JSONRPC_INTERNAL_ERROR,
+        JSONRPC_INVALID_PARAMS,
         JSONRPC_METHOD_NOT_FOUND,
         JsonRpcId,
         StrictJsonRpcError,
@@ -46,6 +47,7 @@ except ImportError:
     from lib.mcp_strict_jsonrpc import (
         DEFAULT_MAX_FRAME_BYTES,
         JSONRPC_INTERNAL_ERROR,
+        JSONRPC_INVALID_PARAMS,
         JSONRPC_METHOD_NOT_FOUND,
         JsonRpcId,
         StrictJsonRpcError,
@@ -124,6 +126,8 @@ DKES_MAX_ELEMENTS = 1_000_000
 # Portão fail-closed de detecção de prompt injection e limite de tamanho na fronteira MCP
 MAX_MCP_INPUT_CHARS = 32_000
 MAX_MCP_NESTING_DEPTH = 32
+MAX_STDIO_FRAME_BYTES = DEFAULT_MAX_FRAME_BYTES
+
 
 _WHITESPACE_CONTROLS = frozenset({"\t", "\n", "\r", "\x0b", "\x0c"})
 _EXTRA_INVISIBLE_CODEPOINTS = frozenset(
@@ -1460,7 +1464,7 @@ class GooseMCPCathedralServer:
         input_stream: TextIO | BinaryIO | None = None,
         output_stream: TextIO | None = None,
         error_stream: TextIO | None = None,
-        max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+        max_frame_bytes: int = MAX_STDIO_FRAME_BYTES,
     ) -> None:
         """Executa servidor MCP via stdio (protocolo JSON-RPC 2.0 estrito F0.1)."""
         in_stream = sys.stdin if input_stream is None else input_stream
@@ -1475,6 +1479,7 @@ class GooseMCPCathedralServer:
         )
 
         while True:
+            is_notification = False
             req_id: JsonRpcId | None = None
             try:
                 line = read_bounded_line(in_stream, max_bytes=max_frame_bytes)
@@ -1484,6 +1489,7 @@ class GooseMCPCathedralServer:
                     continue
 
                 request = parse_strict_jsonrpc_request(line)
+                is_notification = request.is_notification
                 req_id = request.req_id
                 method = request.method
                 params = request.params
@@ -1493,9 +1499,20 @@ class GooseMCPCathedralServer:
                 elif method == "tools/list":
                     response = self.handle_tools_list()
                 elif method == "tools/call":
-                    response = self.handle_tools_call(
-                        params.get("name"), params.get("arguments", {})
-                    )
+                    arguments = params.get("arguments", {})
+                    if not isinstance(arguments, dict):
+                        if not is_notification:
+                            out_stream.write(
+                                format_jsonrpc_error(
+                                    JSONRPC_INVALID_PARAMS,
+                                    "Invalid params",
+                                    req_id=req_id,
+                                )
+                                + "\n"
+                            )
+                            out_stream.flush()
+                        continue
+                    response = self.handle_tools_call(params.get("name"), arguments)
                 elif method == "resources/list":
                     response = self.handle_resources_list()
                 elif method == "resources/read":
@@ -1503,8 +1520,21 @@ class GooseMCPCathedralServer:
                 elif method == "prompts/list":
                     response = self.handle_prompts_list()
                 elif method == "prompts/get":
-                    response = self.handle_prompts_get(params.get("name"), params.get("arguments"))
-                elif request.is_notification:
+                    arguments = params.get("arguments")
+                    if arguments is not None and not isinstance(arguments, dict):
+                        if not is_notification:
+                            out_stream.write(
+                                format_jsonrpc_error(
+                                    JSONRPC_INVALID_PARAMS,
+                                    "Invalid params",
+                                    req_id=req_id,
+                                )
+                                + "\n"
+                            )
+                            out_stream.flush()
+                        continue
+                    response = self.handle_prompts_get(params.get("name"), arguments)
+                elif is_notification:
                     continue
                 else:
                     out_stream.write(
@@ -1518,7 +1548,7 @@ class GooseMCPCathedralServer:
                     out_stream.flush()
                     continue
 
-                if request.is_notification or req_id is None:
+                if is_notification or req_id is None:
                     continue
 
                 out_stream.write(format_jsonrpc_result(req_id, response) + "\n")
@@ -1529,16 +1559,22 @@ class GooseMCPCathedralServer:
                     format_jsonrpc_error(exc.code, exc.message, req_id=exc.req_id) + "\n"
                 )
                 out_stream.flush()
-            except Exception:
-                out_stream.write(
-                    format_jsonrpc_error(
-                        JSONRPC_INTERNAL_ERROR,
-                        "Erro interno ao processar requisição MCP",
-                        req_id=req_id,
-                    )
-                    + "\n"
+            except Exception as exc:
+                print(
+                    f"Cathedral MCP Server internal error: {type(exc).__name__}: {exc}",
+                    file=err_stream,
+                    flush=True,
                 )
-                out_stream.flush()
+                if not is_notification:
+                    out_stream.write(
+                        format_jsonrpc_error(
+                            JSONRPC_INTERNAL_ERROR,
+                            "Internal error",
+                            req_id=req_id,
+                        )
+                        + "\n"
+                    )
+                    out_stream.flush()
 
 
 # ══════════════════════════════════════════════════════════════════════════════

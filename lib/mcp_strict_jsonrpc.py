@@ -53,7 +53,7 @@ class FrameTooLargeError(StrictJsonRpcError):
 
     def __init__(
         self,
-        message: str = "Frame JSON-RPC excede o limite máximo permitido",
+        message: str = "Invalid Request: frame size limit exceeded",
     ) -> None:
         super().__init__(JSONRPC_INVALID_REQUEST, message, req_id=None)
 

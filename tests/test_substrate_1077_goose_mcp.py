@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sys
@@ -7,6 +8,7 @@ import pytest
 # Adiciona o diretório raiz ao path se necessário
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+import cathedral_mcp_server
 from cathedral_mcp_server import (
     ALLOWED_DOMAINS,
     ETA_PLASTICITY,
@@ -748,8 +750,6 @@ def test_adversarial_unicode_tags_homoglyphs_and_acal_blocked():
 
 
 def test_strict_jsonrpc_codec_contract_unit():
-    import io
-
     from mcp_strict_jsonrpc import (
         JSONRPC_INVALID_PARAMS,
         JSONRPC_INVALID_REQUEST,
@@ -839,8 +839,6 @@ def test_strict_jsonrpc_codec_contract_unit():
 
 
 def test_run_stdio_server_rejects_adversarial_payloads_and_silences_notifications(mcp_server):
-    import io
-
     from mcp_strict_jsonrpc import (
         JSONRPC_INTERNAL_ERROR,
         JSONRPC_INVALID_PARAMS,
@@ -924,3 +922,139 @@ def test_run_stdio_server_rejects_adversarial_payloads_and_silences_notification
     assert err_resp["id"] == 9
     assert err_resp["error"]["code"] == JSONRPC_INTERNAL_ERROR
     assert "TOKEN_SECRETO_INTERNO_DO_BACKEND" not in err_resp["error"]["message"]
+
+
+def _run_stdio_session(monkeypatch, capsys, server, lines: list[str]) -> tuple[list[dict], str]:
+    """Executa run_stdio_server com stdin simulado e retorna respostas JSON e stderr."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
+    server.run_stdio_server()
+    captured = capsys.readouterr()
+    responses = [json.loads(line) for line in captured.out.splitlines() if line.strip()]
+    return responses, captured.err
+
+
+def test_stdio_rejects_duplicate_json_keys_without_invoking_tool(monkeypatch, capsys, mcp_server):
+    tool_calls: list[tuple] = []
+    original_call = mcp_server.handle_tools_call
+
+    def spy_tools_call(name, arguments):
+        tool_calls.append((name, arguments))
+        return original_call(name, arguments)
+
+    monkeypatch.setattr(mcp_server, "handle_tools_call", spy_tools_call)
+
+    duplicate_name_payload = (
+        '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", '
+        '"params": {"name": "theosis_probe", "name": "substrate_query", '
+        '"arguments": {"substrate_id": "1046.7"}}}'
+    )
+    nested_duplicate_payload = (
+        '{"jsonrpc": "2.0", "id": 2, "method": "tools/call", '
+        '"params": {"name": "substrate_query", '
+        '"arguments": {"substrate_id": "1046.7", "substrate_id": "1049"}}}'
+    )
+
+    responses, _ = _run_stdio_session(
+        monkeypatch, capsys, mcp_server, [duplicate_name_payload, nested_duplicate_payload]
+    )
+
+    assert tool_calls == []
+    assert len(responses) == 2
+    for resp in responses:
+        assert "error" in resp
+        assert resp["error"]["code"] in (-32700, -32600)
+
+
+@pytest.mark.parametrize("bad_constant", ["NaN", "Infinity", "-Infinity"])
+def test_stdio_rejects_non_rfc_json_constants(monkeypatch, capsys, mcp_server, bad_constant):
+    tool_calls: list[tuple] = []
+    monkeypatch.setattr(
+        mcp_server, "handle_tools_call", lambda name, args: tool_calls.append((name, args))
+    )
+
+    payload = (
+        '{"jsonrpc": "2.0", "id": 10, "method": "tools/call", '
+        f'"params": {{"name": "dkes_gram_compute", "arguments": {{"input_vector": [{bad_constant}]}}}}'
+        "}"
+    )
+    responses, _ = _run_stdio_session(monkeypatch, capsys, mcp_server, [payload])
+
+    assert tool_calls == []
+    assert len(responses) == 1
+    assert "error" in responses[0]
+    assert responses[0]["error"]["code"] == -32700
+
+
+def test_stdio_rejects_non_dict_root_and_invalid_params_without_attribute_error(
+    monkeypatch, capsys, mcp_server
+):
+    payloads = [
+        "[1, 2, 3]",
+        '{"params": null}',
+        '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": null}',
+        '{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": [1, 2]}',
+        '{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": "scalar"}',
+    ]
+    responses, _ = _run_stdio_session(monkeypatch, capsys, mcp_server, payloads)
+
+    assert len(responses) == 5
+    assert responses[0]["error"]["code"] == -32600
+    assert "AttributeError" not in responses[0]["error"]["message"]
+    assert responses[1]["error"]["code"] == -32600
+    assert "AttributeError" not in responses[1]["error"]["message"]
+    for idx in range(2, 5):
+        assert responses[idx]["error"]["code"] == -32602
+        assert "AttributeError" not in responses[idx]["error"]["message"]
+
+
+def test_stdio_rejects_oversized_frame_and_recovers_next_frame(monkeypatch, capsys, mcp_server):
+    assert hasattr(cathedral_mcp_server, "MAX_STDIO_FRAME_BYTES")
+    max_bytes = cathedral_mcp_server.MAX_STDIO_FRAME_BYTES
+    assert max_bytes == 1_048_576
+
+    oversized_line = (
+        '{"jsonrpc": "2.0", "id": 7, "method": "tools/list", "pad": "'
+        + ("A" * (max_bytes + 128))
+        + '"}'
+    )
+    valid_followup = '{"jsonrpc": "2.0", "id": 8, "method": "initialize"}'
+
+    responses, _ = _run_stdio_session(
+        monkeypatch, capsys, mcp_server, [oversized_line, valid_followup]
+    )
+
+    assert len(responses) == 2
+    assert responses[0]["error"]["code"] == -32600
+    assert "frame size limit exceeded" in responses[0]["error"]["message"]
+    assert responses[1]["id"] == 8
+    assert responses[1]["result"]["protocolVersion"] == "2024-11-05"
+
+
+def test_stdio_notification_without_id_emits_no_stdout_response(monkeypatch, capsys, mcp_server):
+    notification = '{"jsonrpc": "2.0", "method": "notifications/initialized"}'
+    valid_request = '{"jsonrpc": "2.0", "id": 9, "method": "initialize"}'
+
+    responses, _ = _run_stdio_session(
+        monkeypatch, capsys, mcp_server, [notification, valid_request]
+    )
+
+    assert len(responses) == 1
+    assert responses[0]["id"] == 9
+    assert responses[0]["result"]["protocolVersion"] == "2024-11-05"
+
+
+def test_stdio_sanitizes_internal_errors_and_logs_to_stderr(monkeypatch, capsys, mcp_server):
+    def exploding_initialize():
+        raise RuntimeError("secret-internal-token-xyz")
+
+    monkeypatch.setattr(mcp_server, "handle_initialize", exploding_initialize)
+
+    payload = '{"jsonrpc": "2.0", "id": 11, "method": "initialize"}'
+    responses, err_output = _run_stdio_session(monkeypatch, capsys, mcp_server, [payload])
+
+    assert len(responses) == 1
+    assert responses[0]["id"] == 11
+    assert responses[0]["error"]["code"] == -32603
+    assert responses[0]["error"]["message"] == "Internal error"
+    assert "secret-internal-token-xyz" not in responses[0]["error"]["message"]
+    assert "secret-internal-token-xyz" in err_output

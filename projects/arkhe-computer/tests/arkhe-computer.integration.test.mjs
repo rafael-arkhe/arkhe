@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -163,19 +165,35 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
   assert.ok(
-    !csp.includes("require-trusted-types-for"),
-    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
+    !csp.includes("allow-duplicates"),
+    "Content-Security-Policy não deve declarar allow-duplicates",
   );
-
-  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
+  const trustedTypesDirective = csp
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("trusted-types "));
   assert.ok(
-    cspReportOnly.includes("require-trusted-types-for 'script'"),
-    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+    trustedTypesDirective && !/\bdefault\b/i.test(trustedTypesDirective),
+    "Content-Security-Policy não deve declarar política Trusted Types 'default'",
+  );
+  assert.equal(
+    headerMap["Content-Security-Policy-Report-Only"],
+    undefined,
+    "Content-Security-Policy-Report-Only deve ser removido após promoção de Trusted Types para Enforce",
+  );
+  assert.equal(
+    headerMap["Reporting-Endpoints"],
+    'csp-endpoint="/api/csp-report"',
+    'vercel.json deve declarar Reporting-Endpoints apontando para "/api/csp-report"',
   );
 
   assert.equal(headerMap["X-Content-Type-Options"], "nosniff");
@@ -2064,4 +2082,405 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   );
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+});
+
+test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e acoplamento no CI bloqueiam regressões", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.equal(
+    pkg.dependencies?.["@arkhe/tokens"],
+    "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    "package.json deve consumir o tarball canônico @arkhe/tokens",
+  );
+  assert.match(
+    String(pkg.scripts?.["slop:gate"] ?? ""),
+    /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
+    "package.json deve declarar script slop:gate com --slop-gate --strict --target .",
+  );
+
+  const mainTsx = fs.readFileSync(path.join(PROJECT_ROOT, "src", "main.tsx"), "utf8");
+  const tokensImportIdx = mainTsx.indexOf("@arkhe/tokens/tokens.css");
+  const localStylesImportIdx = mainTsx.indexOf("./styles.css");
+  assert.ok(tokensImportIdx !== -1, "src/main.tsx deve importar @arkhe/tokens/tokens.css");
+  assert.ok(
+    tokensImportIdx < localStylesImportIdx,
+    "src/main.tsx deve importar @arkhe/tokens/tokens.css antes de ./styles.css",
+  );
+
+  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+  assert.match(
+    indexHtml,
+    /<html\b[^>]*\bdata-theme="dark"/,
+    'index.html deve declarar data-theme="dark" em <html>',
+  );
+
+  const workflow = fs.readFileSync(
+    path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml"),
+    "utf8",
+  );
+  const testStepIdx = workflow.indexOf("npm test");
+  const slopGateStepIdx = workflow.indexOf("npm run slop:gate");
+  assert.ok(
+    slopGateStepIdx !== -1,
+    ".github/workflows/arkhe-computer-ci.yml deve invocar npm run slop:gate",
+  );
+  assert.ok(
+    slopGateStepIdx > testStepIdx,
+    ".github/workflows/arkhe-computer-ci.yml deve executar npm run slop:gate após npm test",
+  );
+
+  const gateScript = path.join(REPO_ROOT, "arkhe-ui", "scripts", "check-css-tokens.mjs");
+  const passRun = spawnSync(
+    process.execPath,
+    [gateScript, "--slop-gate", "--strict", "--target", "."],
+    { cwd: PROJECT_ROOT, encoding: "utf8" },
+  );
+  assert.equal(
+    passRun.status,
+    0,
+    `slop:gate --strict deve passar em projects/arkhe-computer: ${passRun.stderr || passRun.stdout}`,
+  );
+  assert.match(passRun.stdout, /status=PASS/);
+  assert.match(passRun.stdout, /tell_score=0\b/);
+  assert.match(passRun.stdout, /"distinct_uncontracted_hex":0/);
+  assert.match(passRun.stdout, /"micro_text":0/);
+  assert.match(passRun.stdout, /"off_scale_spacing":0/);
+  assert.match(passRun.stdout, /"em_dashes":0/);
+
+  // Regressões sintéticas devem falhar fechado (exit code != 0)
+  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const baseStyles = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
+
+  const runSyntheticCase = (stylesCss, tsxContent) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-computer-slop-neg-"));
+    try {
+      fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({
+          name: "synthetic-arkhe-computer",
+          dependencies: {
+            "@arkhe/tokens": `file:${vendorTarball}`,
+          },
+        }),
+        "utf8",
+      );
+      fs.writeFileSync(path.join(tmpDir, "src", "styles.css"), stylesCss, "utf8");
+      fs.writeFileSync(path.join(tmpDir, "src", "App.tsx"), tsxContent, "utf8");
+      return spawnSync(
+        process.execPath,
+        [gateScript, "--slop-gate", "--strict", "--target", tmpDir],
+        { cwd: PROJECT_ROOT, encoding: "utf8" },
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  const hexRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { color: #123456; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(hexRegression.status, 0, "Hex não contratado deve falhar fechado no slop:gate");
+  assert.match(hexRegression.stdout, /"distinct_uncontracted_hex":1/);
+
+  const microTextRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { font-size: 0.75rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    microTextRegression.status,
+    0,
+    "Micro-texto < 13px (0.75rem) deve falhar fechado no slop:gate",
+  );
+  assert.match(microTextRegression.stdout, /"micro_text":1/);
+
+  const spacingRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { padding: 0.35rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    spacingRegression.status,
+    0,
+    "Espaçamento fora da grade de 4px deve falhar fechado no slop:gate",
+  );
+  assert.match(spacingRegression.stdout, /"off_scale_spacing":1/);
+
+  const emDashRegression = runSyntheticCase(
+    baseStyles,
+    'export function App() { return <main><h1>Título — subtítulo</h1></main>; }\n',
+  );
+  assert.notEqual(emDashRegression.status, 0, "Em-dash em copy de UI deve falhar fechado");
+  assert.match(emDashRegression.stdout, /"em_dashes":1/);
+});
+
+test("POST /api/csp-report validates report-uri and Reporting API payloads, redacts query strings, classifies noise vs legitimate, and fails closed on oversize/method", async () => {
+  const { default: handler } = await import("../api/csp-report.js");
+  const { classifyCspViolation } = await import("../lib/backend.js");
+
+  // Classificação determinística unitária
+  assert.equal(
+    classifyCspViolation({
+      documentUri: "https://arkhe.computer/usf",
+      blockedUri: "trusted-types-sink",
+      sourceFile: "https://arkhe.computer/assets/index.js",
+    }),
+    "first_party_legitimate",
+  );
+  assert.equal(
+    classifyCspViolation({
+      documentUri: "http://localhost:4173/usf",
+      blockedUri: "trusted-types-sink",
+      sourceFile: "",
+    }),
+    "first_party_legitimate",
+  );
+  for (const extScheme of ["chrome-extension:", "moz-extension:", "safari-extension:"]) {
+    assert.equal(
+      classifyCspViolation({
+        documentUri: "https://arkhe.computer/",
+        blockedUri: "trusted-types-sink",
+        sourceFile: `${extScheme}//ext-id-123/content.js`,
+      }),
+      "extension_noise",
+    );
+  }
+
+  // Captura de logs estruturados JSON
+  const loggedLines = [];
+  const originalInfo = console.info;
+  console.info = (...args) => {
+    loggedLines.push(args.map(String).join(" "));
+  };
+
+  try {
+    // 1. Legado application/csp-report (first-party legítimo + redação LGPD)
+    const legacyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/csp-report; charset=utf-8",
+          origin: "https://arkhe.computer",
+        },
+        body: {
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/usf?session=secret-123&email=a@b.com#frag",
+            "violated-directive": "require-trusted-types-for",
+            "effective-directive": "require-trusted-types-for",
+            "blocked-uri": "trusted-types-sink",
+            "source-file": "https://arkhe.computer/assets/app.js?token=abc999#line1",
+            "script-sample":
+              "Element innerHTML|<script>alert('0123456789abcdefghijklmnopqrstuvwxyz')</script>",
+            disposition: "report",
+            "line-number": 42,
+            "column-number": 7,
+          },
+        },
+      }),
+      legacyRes,
+    );
+    const legacyOut = legacyRes._dump();
+    assert.equal(legacyOut.statusCode, 204);
+    assert.equal(legacyOut.bodyText, "");
+    assert.equal(legacyOut.headers["cache-control"], "no-store");
+    assertSecurityHeaders(legacyOut.headers);
+
+    assert.equal(loggedLines.length, 1);
+    const legacyRecord = JSON.parse(loggedLines[0]);
+    assert.equal(legacyRecord.schema, "arkhe.csp-report.v1");
+    assert.equal(legacyRecord.format, "csp-report-legacy");
+    assert.equal(legacyRecord.classification, "first_party_legitimate");
+    assert.equal(legacyRecord.isNoise, false);
+    assert.equal(legacyRecord.documentUri, "https://arkhe.computer/usf");
+    assert.equal(legacyRecord.sourceFile, "https://arkhe.computer/assets/app.js");
+    assert.ok(!legacyRecord.documentUri.includes("secret-123"));
+    assert.ok(!legacyRecord.documentUri.includes("#frag"));
+    assert.ok(!legacyRecord.sourceFile.includes("token=abc999"));
+    assert.ok(legacyRecord.scriptSample.length <= 40);
+
+    // 2. Reporting API v1 array (application/reports+json) com ruído de extensão + first-party
+    const reportingRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/reports+json",
+          origin: "https://arkhe.computer",
+        },
+        body: [
+          {
+            type: "csp-violation",
+            age: 10,
+            url: "https://arkhe.computer/?utm_source=test#top",
+            body: {
+              documentURL: "https://arkhe.computer/chain?api_key=leakme#hash",
+              effectiveDirective: "trusted-types",
+              violatedDirective: "trusted-types",
+              blockedURL: "trusted-types-policy",
+              sourceFile: "chrome-extension://abcdef123456/inject.js?secret=xyz#s",
+              sample: "default|policy-name-exceeding-forty-characters-total-length-12345",
+              disposition: "report",
+              lineNumber: 9,
+              columnNumber: 2,
+            },
+          },
+          {
+            type: "csp-violation",
+            age: 12,
+            url: "https://arkhe.computer/verify",
+            body: {
+              documentURL: "https://arkhe.computer/verify?token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.sig12345678",
+              effectiveDirective: "require-trusted-types-for",
+              violatedDirective: "require-trusted-types-for",
+              blockedURL: "trusted-types-sink",
+              sourceFile: "moz-extension://99887766/hook.js?k=v",
+              sample: "eval",
+              disposition: "report",
+            },
+          },
+        ],
+      }),
+      reportingRes,
+    );
+    const reportingOut = reportingRes._dump();
+    assert.equal(reportingOut.statusCode, 204);
+    assert.equal(reportingOut.headers["cache-control"], "no-store");
+    assertSecurityHeaders(reportingOut.headers);
+
+    assert.equal(loggedLines.length, 3);
+    const extRecord1 = JSON.parse(loggedLines[1]);
+    assert.equal(extRecord1.format, "reporting-api-v1");
+    assert.equal(extRecord1.classification, "extension_noise");
+    assert.equal(extRecord1.isNoise, true);
+    assert.equal(extRecord1.documentUri, "https://arkhe.computer/chain");
+    assert.equal(extRecord1.sourceFile, "chrome-extension://abcdef123456/inject.js");
+    assert.ok(!extRecord1.sourceFile.includes("secret=xyz"));
+    assert.ok(extRecord1.scriptSample.length <= 40);
+
+    const extRecord2 = JSON.parse(loggedLines[2]);
+    assert.equal(extRecord2.classification, "extension_noise");
+    assert.equal(extRecord2.documentUri, "https://arkhe.computer/verify");
+    assert.ok(!extRecord2.documentUri.includes("eyJhbGci"));
+    assert.equal(extRecord2.sourceFile, "moz-extension://99887766/hook.js");
+
+    // 3. application/json também aceito
+    const appJsonRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: {
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/token=inlineSecret/path",
+            "effective-directive": "trusted-types",
+            "blocked-uri": "trusted-types-policy",
+            "source-file": "safari-extension://com.example.ext/script.js?q=1",
+          },
+        },
+      }),
+      appJsonRes,
+    );
+    assert.equal(appJsonRes._dump().statusCode, 204);
+    const appJsonRecord = JSON.parse(loggedLines[3]);
+    assert.equal(appJsonRecord.classification, "extension_noise");
+    assert.ok(!appJsonRecord.documentUri.includes("inlineSecret"));
+  } finally {
+    console.info = originalInfo;
+  }
+
+  // 4. Método não permitido -> 405
+  const getRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+    }),
+    getRes,
+  );
+  assert.equal(getRes._dump().statusCode, 405);
+  assert.equal(getRes._dump().headers.allow, "POST");
+  assertSecurityHeaders(getRes._dump().headers);
+
+  // 5. Content-Type inválido ou ausente -> 415
+  for (const badContentType of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+    const badCtRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: badContentType ? { "content-type": badContentType } : {},
+        body: { "csp-report": { "document-uri": "https://arkhe.computer/" } },
+      }),
+      badCtRes,
+    );
+    assert.equal(
+      badCtRes._dump().statusCode,
+      415,
+      `Content-Type "${badContentType}" deve retornar 415`,
+    );
+    assertSecurityHeaders(badCtRes._dump().headers);
+  }
+
+  // 6. Payload > 16384 bytes -> 413
+  const oversizeRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+      body: JSON.stringify({
+        "csp-report": {
+          "document-uri": "https://arkhe.computer/",
+          "script-sample": "x".repeat(17000),
+        },
+      }),
+    }),
+    oversizeRes,
+  );
+  assert.equal(oversizeRes._dump().statusCode, 413);
+  assertSecurityHeaders(oversizeRes._dump().headers);
+
+  // 7. JSON malformado / estrutura inválida / chave duplicada -> 400
+  for (const badBody of ["{bad-json", "[]", "{}", '{"csp-report":{"document-uri":"a","document-uri":"b"}}']) {
+    const badBodyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/csp-report",
+        headers: { "content-type": "application/csp-report" },
+        body: badBody,
+      }),
+      badBodyRes,
+    );
+    assert.equal(badBodyRes._dump().statusCode, 400);
+    assertSecurityHeaders(badBodyRes._dump().headers);
+  }
+
+  // 8. Origem cruzada -> 403
+  const crossOriginRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: {
+        "content-type": "application/csp-report",
+        origin: "https://evil.example",
+      },
+      body: {
+        "csp-report": {
+          "document-uri": "https://arkhe.computer/",
+          "effective-directive": "require-trusted-types-for",
+        },
+      },
+    }),
+    crossOriginRes,
+  );
+  assert.equal(crossOriginRes._dump().statusCode, 403);
+  assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
 });
