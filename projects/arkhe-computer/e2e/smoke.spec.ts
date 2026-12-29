@@ -295,6 +295,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       "validators",
     );
     await expect(workbenchSection.getByRole("alert")).toContainText("Campos obrigatórios ausentes");
+    await runWcag22AaAudit(page, "/chain (erros de validação)");
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain-invalid.png", fullPage: true });
@@ -445,11 +446,12 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-verify.png", fullPage: true });
     }
 
-    // Todas as rotas canônicas + diferenciação de /developers, /docs, /system e /status ao vivo
+    // Todas as rotas canônicas + diferenciação de /developers, /docs, /system, /network e /status ao vivo
     const routes: Array<[string, RegExp]> = [
       ["/platform", /Camadas Arquiteturais/i],
       ["/system", /Substrato Soberano/i],
       ["/chain", /AGIEVM, PQC/i],
+      ["/network", /Rede e Conectividade/i],
       ["/developers", /Catálogo de Endpoints/i],
       ["/docs", /Limites de Confiança/i],
       ["/status", /Saúde da Plataforma/i],
@@ -996,5 +998,36 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(cspViolations, "Nenhuma violação de CSP deve ocorrer em /lab").toEqual([]);
     expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /lab").toEqual([]);
     expect(consoleErrors, "Nenhum erro de console deve ocorrer em /lab").toEqual([]);
+  });
+
+  test("audita WCAG 2.2 AA com axe-core em todas as 13 rotas públicas de ROUTE_SEO_ENTRIES (incluindo /network)", async ({
+    page,
+    browserName,
+  }) => {
+    expect(
+      ROUTE_SEO_ENTRIES.length,
+      "ROUTE_SEO_ENTRIES deve enumerar as 13 rotas públicas do portal",
+    ).toBe(13);
+
+    const externalRequests = await enforceHermeticNetwork(page);
+
+    for (const entry of ROUTE_SEO_ENTRIES) {
+      const response = await page.goto(entry.path, { waitUntil: "domcontentloaded" });
+      expect(response, `Resposta HTTP ausente para ${entry.path}`).not.toBeNull();
+      expect(response?.status(), `Rota ${entry.path} deve retornar HTTP 200`).toBe(200);
+      await expect(page.locator("h1")).toBeVisible();
+      if (entry.path === "/network") {
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rede e Conectividade");
+        if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+          await page.screenshot({ path: "/tmp/e2e-arkhe-computer-network.png", fullPage: true });
+        }
+      }
+      await runWcag22AaAudit(page, entry.path);
+    }
+
+    expect(
+      externalRequests,
+      "Nenhuma requisição externa deve ser disparada durante a auditoria WCAG das 13 rotas",
+    ).toEqual([]);
   });
 });

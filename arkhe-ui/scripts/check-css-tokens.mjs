@@ -688,6 +688,99 @@ export function countEmDashes(source) {
   return matches ? matches.length : 0;
 }
 
+const PROHIBITED_ARIA_ROLES_RE =
+  /\brole\s*=\s*(?:["'](?:none|presentation|generic)["']|\{\s*["'](?:none|presentation|generic)["']\s*\})/i;
+
+/**
+ * Strips JS/TS block and line comments while preserving newlines so reported
+ * line numbers remain exact.
+ * @param {string} source
+ * @returns {string}
+ */
+function stripJsCommentsPreserveLines(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:])\/\/[^\n]*/g, (match, prefix) => `${prefix}${' '.repeat(match.length - prefix.length)}`);
+}
+
+/**
+ * Finds ARIA 1.2 `aria-prohibited-attr` violations in JSX/TSX source:
+ * generic `<div>` or `<span>` elements declaring `aria-label` or
+ * `aria-labelledby` without an explicit non-generic `role`.
+ * @param {string} source
+ * @returns {Array<{ tag: 'div' | 'span', line: number, attribute: string }>}
+ */
+export function findAriaProhibitedAttrViolations(source) {
+  const clean = stripJsCommentsPreserveLines(source);
+  const violations = [];
+  const tagStartRe = /<(div|span)(?=[\s/>])/g;
+
+  for (const match of clean.matchAll(tagStartRe)) {
+    const tag = /** @type {'div' | 'span'} */ (match[1]);
+    const startIdx = match.index ?? 0;
+    let cursor = startIdx + match[0].length;
+    let braceDepth = 0;
+    let quote = null;
+
+    while (cursor < clean.length) {
+      const ch = clean[cursor];
+      if (quote) {
+        if (ch === '\\') {
+          cursor += 2;
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+        }
+        cursor += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+        cursor += 1;
+        continue;
+      }
+      if (ch === '{') {
+        braceDepth += 1;
+        cursor += 1;
+        continue;
+      }
+      if (ch === '}') {
+        braceDepth = Math.max(0, braceDepth - 1);
+        cursor += 1;
+        continue;
+      }
+      if (ch === '>' && braceDepth === 0) {
+        break;
+      }
+      cursor += 1;
+    }
+
+    const attrs = clean.slice(startIdx + match[0].length, cursor);
+    const ariaAttrMatch = attrs.match(/\b(aria-label(?:ledby)?)\s*=/);
+    if (!ariaAttrMatch) {
+      continue;
+    }
+    const hasRole = /\brole\s*=/.test(attrs);
+    const hasProhibitedRole = hasRole && PROHIBITED_ARIA_ROLES_RE.test(attrs);
+    if (!hasRole || hasProhibitedRole) {
+      const line = clean.slice(0, startIdx).split('\n').length;
+      violations.push({ tag, line, attribute: ariaAttrMatch[1] });
+    }
+  }
+
+  return violations;
+}
+
+/**
+ * Counts ARIA 1.2 `aria-prohibited-attr` violations in JSX/TSX source.
+ * @param {string} source
+ * @returns {number}
+ */
+export function countAriaProhibitedAttr(source) {
+  return findAriaProhibitedAttrViolations(source).length;
+}
+
 /**
  * Loads canonical `@arkhe/tokens` CSS for a target package directory, preferring
  * `node_modules/@arkhe/tokens/dist/tokens.css` and falling back to its vendored tarball.
@@ -852,12 +945,17 @@ export function evaluateTargetSlopGate(craft, targetDir, options = {}) {
     0,
   );
   const emDashes = [...tsxFiles, ...tsFiles].reduce((acc, f) => acc + countEmDashes(f.content), 0);
+  const ariaProhibitedAttr = tsxFiles.reduce(
+    (acc, f) => acc + countAriaProhibitedAttr(f.content),
+    0,
+  );
 
   const currentCounters = {
     ...baseResult.currentCounters,
     micro_text: baseResult.currentCounters.micro_text + remMicroText,
     off_scale_spacing: baseResult.currentCounters.off_scale_spacing + cssOffScaleSpacing,
     em_dashes: emDashes,
+    aria_prohibited_attr: ariaProhibitedAttr,
   };
 
   const reasons = [];
@@ -879,6 +977,9 @@ export function evaluateTargetSlopGate(craft, targetDir, options = {}) {
     }
     if (currentCounters.em_dashes > 0) {
       reasons.push(`em_dashes=${currentCounters.em_dashes} > 0`);
+    }
+    if (currentCounters.aria_prohibited_attr > 0) {
+      reasons.push(`aria_prohibited_attr=${currentCounters.aria_prohibited_attr} > 0`);
     }
   }
 
@@ -990,11 +1091,35 @@ export function buildSlopGateInput(craft) {
 
 async function runSlopGateCli(strict, targetDir = null) {
   const craft = await import('../src/tokens/craft.ts');
-  const result = targetDir
-    ? evaluateTargetSlopGate(craft, targetDir, { strict })
-    : craft.evaluateSlopRatchetGate(buildSlopGateInput(craft), {
-        mode: strict ? 'strict' : 'ratchet',
-      });
+  let result;
+  if (targetDir) {
+    result = evaluateTargetSlopGate(craft, targetDir, { strict });
+  } else {
+    const input = buildSlopGateInput(craft);
+    const baseResult = craft.evaluateSlopRatchetGate(input, {
+      mode: strict ? 'strict' : 'ratchet',
+    });
+    const ariaProhibitedAttr = input.tsxFiles.reduce(
+      (acc, f) => acc + countAriaProhibitedAttr(f.content),
+      0,
+    );
+    const reasons = [];
+    if (!baseResult.passed && baseResult.reason) {
+      reasons.push(baseResult.reason);
+    }
+    if (strict && ariaProhibitedAttr > 0) {
+      reasons.push(`aria_prohibited_attr=${ariaProhibitedAttr} > 0`);
+    }
+    result = {
+      ...baseResult,
+      currentCounters: {
+        ...baseResult.currentCounters,
+        aria_prohibited_attr: ariaProhibitedAttr,
+      },
+      passed: reasons.length === 0,
+      reason: reasons.length > 0 ? reasons.join('; ') : null,
+    };
+  }
 
   console.log(
     `[slop:gate] modo=${result.mode} status=${result.passed ? 'PASS' : 'FAIL'} tell_score=${result.evaluation.report.tell_score} hard_gates_failed=[${result.hardGatesFailed.join(',')}] counters=${JSON.stringify(result.currentCounters)}`,
