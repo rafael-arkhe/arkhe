@@ -36,7 +36,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
 HEX128_RE = re.compile(r"\A[0-9a-f]{128}\Z", re.ASCII)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
@@ -88,7 +88,7 @@ def is_pos_int(v) -> bool:
 
 
 def is_hex64(v) -> bool:
-    return isinstance(v, str) and bool(HEX64_RE.match(v))
+    return isinstance(v, str) and HEX64_RE.fullmatch(v) is not None
 
 
 def validate_identifier(val: str, field_name: str = "id") -> str:
@@ -253,14 +253,18 @@ class PrincipalSigner:
         self._sk = private_key
 
     @classmethod
-    def generate(cls, principal_id: str, role: str) -> "PrincipalSigner":
+    def generate(cls, principal_id: str, role: str) -> PrincipalSigner:
         return cls(principal_id, role, Ed25519PrivateKey.generate())
 
     @classmethod
-    def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> "PrincipalSigner":
-        return cls(
-            principal_id, role, Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
-        )
+    def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> PrincipalSigner:
+        if not is_hex64(priv_hex):
+            raise IntegrityError("INVALID_ED25519_PRIVKEY_HEX")
+        try:
+            private_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
+        except Exception as exc:
+            raise IntegrityError(f"INVALID_ED25519_PRIVKEY_BYTES ({principal_id})") from exc
+        return cls(principal_id, role, private_key)
 
     def private_key_hex(self) -> str:
         return self._sk.private_bytes(
@@ -306,7 +310,7 @@ class AuthorityTrustStore:
         active: bool = True,
     ) -> None:
         validate_identifier(principal_id, "principal_id")
-        if not isinstance(public_key_hex, str) or not HEX64_RE.match(public_key_hex):
+        if not is_hex64(public_key_hex):
             raise IntegrityError(f"INVALID_ED25519_PUBKEY_HEX ({principal_id})")
         role_set = sorted(set(roles))
         if not role_set or any(r not in VALID_ROLES for r in role_set):
@@ -363,10 +367,9 @@ class AuthorityTrustStore:
             )
         if not isinstance(signature_hex, str) or len(signature_hex) != 128:
             raise AdjudicationError("MALFORMED_ED25519_SIGNATURE_HEX")
-        try:
-            sig_bytes = bytes.fromhex(signature_hex)
-        except ValueError as exc:
-            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE") from exc
+        if HEX128_RE.fullmatch(signature_hex) is None:
+            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE")
+        sig_bytes = bytes.fromhex(signature_hex)
         pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(rec["public_key_hex"]))
         msg = domain_tag.encode("utf-8") + b"\x00" + canonical_bytes(signed_payload)
         try:
@@ -589,7 +592,7 @@ class KernelFileLock:
         self._dev_ino: tuple[int, int] | None = None
         self.token: str | None = None
 
-    def __enter__(self) -> "KernelFileLock":
+    def __enter__(self) -> KernelFileLock:
         assert_safe_path_no_symlinks(os.path.abspath(self.lock_path), label="lock_path")
         parent = os.path.dirname(os.path.abspath(self.lock_path))
         os.makedirs(parent, exist_ok=True)
@@ -667,7 +670,7 @@ class MultiKernelFileLock:
         self.timeout_sec = float(timeout_sec)
         self._acquired: list = []
 
-    def __enter__(self) -> "MultiKernelFileLock":
+    def __enter__(self) -> MultiKernelFileLock:
         self._acquired = []
         try:
             for lp in self._ordered_paths:
