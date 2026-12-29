@@ -1,0 +1,61 @@
+name: arkhe-computer CI
+
+on:
+  pull_request:
+    paths:
+      - "projects/arkhe-computer/**"
+      - "arkhe-ui/scripts/check-seo-onpage.mjs"
+      - ".github/workflows/arkhe-computer-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "projects/arkhe-computer/**"
+      - "arkhe-ui/scripts/check-seo-onpage.mjs"
+      - ".github/workflows/arkhe-computer-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: testes · typecheck · build · Lighthouse CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: projects/arkhe-computer
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: projects/arkhe-computer/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Executar testes de integração e contrato de SEO/CI
+        run: npm test
+
+      - name: Verificar tipos TypeScript
+        run: npm run check:types
+
+      - name: Build de produção
+        run: npm run build
+
+      - name: Verificar Lighthouse CI (CWV e SEO)
+        run: npx --yes @lhci/cli@0.18.0 autorun --config=./lighthouserc.json

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkHtmlApp } from "../../../arkhe-ui/scripts/check-seo-onpage.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(PROJECT_ROOT, "..", "..");
 
 const EXPECTED_REPOSITORIES = [
   {
@@ -181,34 +184,140 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
   );
 });
 
-test("index.html and public PWA assets provide complete SEO/PWA metadata in pt-BR", () => {
-  const html = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
-  assert.match(html, /<html\s+lang="pt-BR"/);
-  assert.match(html, /<meta\s+name="viewport"/);
-  assert.match(html, /<meta\s+name="description"/);
-  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"/);
-  assert.match(html, /property="og:title"/);
-  assert.match(html, /property="og:description"/);
-  assert.match(html, /property="og:type"/);
-  assert.match(html, /property="og:url"/);
-  assert.match(html, /property="og:site_name"/);
-  assert.match(html, /name="twitter:card"/);
-  assert.match(html, /name="twitter:title"/);
-  assert.match(html, /name="twitter:description"/);
-  assert.match(html, /<link\s+rel="manifest"\s+href="\/manifest\.webmanifest"/);
-  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"/);
-  assert.match(html, /<meta\s+name="theme-color"/);
-
+test("index.html and public assets satisfy fail-closed SEO on-page and PWA contract in pt-BR", () => {
+  const indexHtmlPath = path.join(PROJECT_ROOT, "index.html");
+  const robotsPath = path.join(PROJECT_ROOT, "public", "robots.txt");
+  const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
   const manifestPath = path.join(PROJECT_ROOT, "public", "manifest.webmanifest");
   const faviconPath = path.join(PROJECT_ROOT, "public", "favicon.svg");
-  assert.ok(fs.existsSync(manifestPath), "public/manifest.webmanifest must exist");
+
+  const seoReport = checkHtmlApp({
+    name: "arkhe-computer",
+    indexHtmlPath,
+    robotsPath,
+    sitemapPath,
+    manifestPath,
+    rootDir: PROJECT_ROOT,
+  });
+
+  assert.equal(
+    seoReport.ok,
+    true,
+    `Falhas de SEO on-page em projects/arkhe-computer: ${seoReport.violations
+      .map((v) => `[${v.code}] ${v.file}: ${v.message}`)
+      .join("; ")}`,
+  );
+
+  const html = fs.readFileSync(indexHtmlPath, "utf8");
+  assert.match(html, /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"/);
+  assert.match(html, /property="og:url"\s+content="https:\/\/arkhe\.computer\/"/);
+  assert.match(html, /property="og:site_name"/);
+  assert.match(html, /name="twitter:title"/);
+  assert.match(html, /name="twitter:description"/);
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"/);
+  assert.match(html, /<meta\s+name="theme-color"/);
   assert.ok(fs.existsSync(faviconPath), "public/favicon.svg must exist");
+
+  const robots = fs.readFileSync(robotsPath, "utf8");
+  assert.match(robots, /^Sitemap:\s*https:\/\/arkhe\.computer\/sitemap\.xml\s*$/m);
+
+  const sitemap = fs.readFileSync(sitemapPath, "utf8");
+  assert.match(sitemap, /<loc>https:\/\/arkhe\.computer\/<\/loc>/);
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.lang, "pt-BR");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.display, "standalone");
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0);
+});
+
+test("lighthouserc.json enforces strict CWV and SEO budgets over ./dist", () => {
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  assert.ok(fs.existsSync(lhciPath), "projects/arkhe-computer/lighthouserc.json must exist");
+
+  const config = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  assert.equal(config.ci?.collect?.staticDistDir, "./dist");
+  assert.ok(
+    typeof config.ci?.collect?.settings?.chromeFlags === "string" &&
+      config.ci.collect.settings.chromeFlags.includes("--no-sandbox"),
+    "lighthouserc.json must configure headless Chrome flags with --no-sandbox for CI",
+  );
+
+  const assertions = config.ci?.assert?.assertions;
+  assert.ok(assertions && typeof assertions === "object", "lighthouserc.json must define assertions");
+
+  const lcp = assertions["largest-contentful-paint"];
+  assert.ok(Array.isArray(lcp) && lcp[0] === "error", "LCP assertion must be fail-closed ('error')");
+  assert.ok(
+    typeof lcp[1]?.maxNumericValue === "number" && lcp[1].maxNumericValue <= 2500,
+    "LCP budget must be <= 2500ms",
+  );
+
+  const cls = assertions["cumulative-layout-shift"];
+  assert.ok(Array.isArray(cls) && cls[0] === "error", "CLS assertion must be fail-closed ('error')");
+  assert.ok(
+    typeof cls[1]?.maxNumericValue === "number" && cls[1].maxNumericValue <= 0.1,
+    "CLS budget must be <= 0.1",
+  );
+
+  const fid = assertions["max-potential-fid"];
+  assert.ok(
+    Array.isArray(fid) && fid[0] === "error",
+    "max-potential-fid assertion must be fail-closed ('error')",
+  );
+  assert.ok(
+    typeof fid[1]?.maxNumericValue === "number" && fid[1].maxNumericValue <= 200,
+    "max-potential-fid budget must be <= 200ms",
+  );
+
+  const seo = assertions["categories:seo"];
+  assert.ok(
+    Array.isArray(seo) && seo[0] === "error",
+    "categories:seo assertion must be fail-closed ('error')",
+  );
+  assert.ok(
+    typeof seo[1]?.minScore === "number" && seo[1].minScore >= 0.9,
+    "categories:seo budget must be >= 0.9",
+  );
+});
+
+test(".github/workflows/arkhe-computer-ci.yml couples projects/arkhe-computer to CI with least privilege and SHA-pinned actions", () => {
+  const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
+  assert.ok(
+    fs.existsSync(workflowPath),
+    ".github/workflows/arkhe-computer-ci.yml must exist",
+  );
+
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(
+    workflow,
+    /['"]?projects\/arkhe-computer\/\*\*['"]?/,
+    "Workflow must filter paths on projects/arkhe-computer/**",
+  );
+  assert.match(
+    workflow,
+    /permissions:\s*\n\s+contents:\s*read/,
+    "Workflow must declare permissions: contents: read",
+  );
+  assert.match(workflow, /^concurrency:/m, "Workflow must declare top-level concurrency");
+  assert.match(workflow, /working-directory:\s*projects\/arkhe-computer/);
+  assert.match(workflow, /\bnpm ci\b/);
+  assert.match(workflow, /\bnpm test\b/);
+  assert.match(workflow, /\bnpm run check:types\b/);
+  assert.match(workflow, /\bnpm run build\b/);
+  assert.match(workflow, /lhci.*autorun/);
+
+  const usesMatches = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
+  assert.ok(usesMatches.length >= 2, "Workflow must use actions/checkout and actions/setup-node");
+  for (const [, target] of usesMatches) {
+    if (!target.startsWith("./")) {
+      assert.match(
+        target,
+        /@[0-9a-f]{40}$/,
+        `External action "${target}" must be pinned to a 40-char commit SHA`,
+      );
+    }
+  }
 });
 
 test("GET /api/overview returns arkhe.overview.v2 with exact 5 connected repos and updated chain gates", async () => {
@@ -587,16 +696,23 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
   // Schema UsfAcMatrixTelemetryV1 + 16 portões AC-01..AC-16 + 25/25 labs LAB-01..LAB-25
   const telemetry = out.json.telemetry;
   assert.equal(telemetry.schema_version, "usf.telemetry.ac-matrix.v1");
-  const liveAgeSeconds = (Date.now() - Date.parse(telemetry.measured_at_utc)) / 1000;
-  const expectedLiveStatus =
-    liveAgeSeconds > telemetry.max_age_seconds || liveAgeSeconds < 0
-      ? "FAIL_CLOSED_EXPIRED"
-      : "VERIFIED";
-  assert.equal(telemetry.status, expectedLiveStatus);
+  const liveAgeMs = Date.now() - Date.parse(telemetry.measured_at_utc);
+  const expectedFreshnessStatus =
+    !Number.isFinite(liveAgeMs) || liveAgeMs < 0
+      ? "FAIL_CLOSED_INVALID"
+      : liveAgeMs > telemetry.max_age_seconds * 1000
+        ? "FAIL_CLOSED_EXPIRED"
+        : "VERIFIED";
+  assert.equal(telemetry.status, expectedFreshnessStatus);
   assert.equal(telemetry.normative_gates.freeze_gate, "FREEZE_GATE: NOT_AUTHORIZED");
   assert.ok(telemetry.normative_gates.authority_notice.includes("Sem autoridade de segurança"));
   assert.equal(telemetry.normative_gates.policy_authority_ref, "USF-FND-003");
   assert.match(telemetry.jcs_sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(
+    telemetry.jcs_sha256,
+    independentJcsSha256(telemetry),
+    "GET /api/usf telemetry.jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
 
   assert.equal(telemetry.ac_gates.length, 16);
   assert.equal(telemetry.ac_gates[0].ac_id, "AC-01");
@@ -710,8 +826,111 @@ test("USF P7 route /usf and /api/usf are wired in frontend router, /api/spec, an
   assert.match(appSource, /case\s+"\/usf":/, "src/App.tsx router must handle /usf");
 });
 
+function independentRfc8785Jcs(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("RFC 8785 JCS forbids non-finite numbers");
+    }
+    return JSON.stringify(value);
+  }
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) =>
+        item === undefined || typeof item === "function" || typeof item === "symbol"
+          ? "null"
+          : independentRfc8785Jcs(item),
+      )
+      .join(",")}]`;
+  }
+  if (typeof value === "object") {
+    if (typeof value.toJSON === "function") {
+      return independentRfc8785Jcs(value.toJSON());
+    }
+    const keys = Object.keys(value)
+      .filter((key) => {
+        const entry = value[key];
+        return entry !== undefined && typeof entry !== "function" && typeof entry !== "symbol";
+      })
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${independentRfc8785Jcs(value[key])}`)
+      .join(",")}}`;
+  }
+  throw new TypeError(`Unsupported value type for RFC 8785 JCS: ${typeof value}`);
+}
+
+function independentJcsSha256(telemetry) {
+  const { jcs_sha256: _ignored, ...payloadWithoutDigest } = telemetry;
+  const canonical = independentRfc8785Jcs(payloadWithoutDigest);
+  return `sha256:${crypto.createHash("sha256").update(canonical).digest("hex")}`;
+}
+
+test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness and RFC 8785 JCS jcs_sha256", async () => {
+  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+
+  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
+  const maxAgeMs = USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds * 1000;
+
+  // 1. Fresh boundary (nowMs - measured_at_utc === max_age_seconds * 1000) -> VERIFIED + canonical JCS digest
+  const freshNowMs = measuredAtMs + maxAgeMs;
+  const freshView = buildUsfView({ nowMs: freshNowMs });
+  assert.equal(freshView.ok, true);
+  assert.equal(freshView.data.checkedAt, new Date(freshNowMs).toISOString());
+  assert.equal(freshView.data.telemetry.status, "VERIFIED");
+  assert.equal(
+    freshView.data.telemetry.jcs_sha256,
+    independentJcsSha256(freshView.data.telemetry),
+    "Fresh telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
+  assert.equal(
+    freshView.data.telemetry.jcs_sha256,
+    "sha256:8e417ead794811a3aba18ac61eac49fdee436da8542c618cff4badf35b2a0ddd",
+    "Fresh telemetry jcs_sha256 must match canonical RFC 8785 JCS golden vector",
+  );
+  assert.notEqual(
+    freshView.data.telemetry.jcs_sha256,
+    "sha256:16bb90adf3aa501d346dc7f8575bec031868cfbd2ff8473d3ef9540635862b3f",
+    "jcs_sha256 must not use non-canonical JSON.stringify key ordering",
+  );
+
+  // 2. Expired by 1ms (nowMs - measured_at_utc > max_age_seconds * 1000) -> FAIL_CLOSED_EXPIRED
+  const expiredBoundaryNowMs = measuredAtMs + maxAgeMs + 1;
+  const expiredBoundaryView = buildUsfView({ nowMs: expiredBoundaryNowMs });
+  assert.equal(expiredBoundaryView.ok, true);
+  assert.equal(expiredBoundaryView.data.checkedAt, new Date(expiredBoundaryNowMs).toISOString());
+  assert.equal(expiredBoundaryView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(
+    expiredBoundaryView.data.telemetry.jcs_sha256,
+    independentJcsSha256(expiredBoundaryView.data.telemetry),
+    "Expired telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
+  );
+
+  // 3. Exact reproduction timestamp (2026-12-28T21:23:44.000Z, actual_age_seconds = 77024 > 900)
+  const reproNowMs = Date.parse("2026-12-28T21:23:44.000Z");
+  const reproView = buildUsfView({ nowMs: reproNowMs });
+  assert.equal(reproView.ok, true);
+  assert.equal(reproView.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(
+    reproView.data.telemetry.jcs_sha256,
+    independentJcsSha256(reproView.data.telemetry),
+  );
+
+  // 4. Invalid / future-skew timestamps fail closed as FAIL_CLOSED_INVALID
+  for (const invalidNowMs of [measuredAtMs - 1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const invalidView = buildUsfView({ nowMs: invalidNowMs });
+    assert.equal(invalidView.ok, true);
+    assert.equal(invalidView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.equal(
+      invalidView.data.telemetry.jcs_sha256,
+      independentJcsSha256(invalidView.data.telemetry),
+    );
+  }
+});
+
 test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits RFC 8785 JCS digest", async () => {
-  const crypto = await import("node:crypto");
   const ecosystem = await import("../lib/ecosystem.js");
 
   assert.equal(
@@ -788,10 +1007,10 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
     "Degraded FAIL_CLOSED_EXPIRED digest must differ from VERIFIED digest",
   );
 
-  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_EXPIRED
+  // Negative age (clock skew / future measured_at_utc) -> fail-closed FAIL_CLOSED_INVALID
   const futureClock = ecosystem.buildUsfView({ nowMs: Date.parse("2026-12-27T23:59:00.000Z") });
   assert.equal(futureClock.ok, true);
-  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_INVALID");
   assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
   assert.equal(futureClock.data.telemetry.jcs_sha256, refJcsSha256(futureClock.data.telemetry));
 
@@ -1054,5 +1273,148 @@ test("devnetVerifyFormValidatesSignatureAndFailsClosed", async () => {
     appSource,
     /case\s+"\/verify":[\s\S]*?<DevnetVerifyForm\s*\/>/,
     "App.tsx must mount <DevnetVerifyForm /> directly in the /verify route",
+  );
+});
+
+test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
+  const contractsSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "contracts.d.ts"), "utf8");
+  const digestSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "DigestCopyButton.tsx"),
+    "utf8",
+  );
+  const usfSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  // Contrato HOLD em UsfTelemetryFreshnessStatus
+  assert.match(
+    contractsSource,
+    /UsfTelemetryFreshnessStatus[\s\S]*?"HOLD"/,
+    "UsfTelemetryFreshnessStatus must allow HOLD for fail-closed degradation",
+  );
+
+  // Contrato e implementação de DigestCopyButton
+  assert.match(digestSource, /export interface DigestCopyButtonProps/, "DigestCopyButtonProps must be exported");
+  assert.match(digestSource, /\bvalue\s*:\s*string/, "DigestCopyButtonProps must define value: string");
+  assert.match(digestSource, /\blabel\s*:\s*string/, "DigestCopyButtonProps must define label: string");
+  assert.match(
+    digestSource,
+    /\bpreviewLength\?\s*:\s*number/,
+    "DigestCopyButtonProps must define optional previewLength?: number",
+  );
+  assert.match(
+    digestSource,
+    /navigator\.clipboard[\s\S]*?writeText/,
+    "DigestCopyButton must copy full digest using navigator.clipboard.writeText",
+  );
+  assert.match(
+    digestSource,
+    /try\s*\{[\s\S]*?catch/,
+    "DigestCopyButton must handle clipboard errors with try/catch without silent failure",
+  );
+  assert.match(
+    digestSource,
+    /role="status"[\s\S]*?Copiado/,
+    "DigestCopyButton must announce 'Copiado' in a role='status' live region",
+  );
+  assert.match(
+    digestSource,
+    /role="alert"/,
+    "DigestCopyButton must announce clipboard errors in a role='alert' region",
+  );
+
+  // Degradação fail-closed VERIFIED -> HOLD em UsfPanel
+  assert.match(
+    usfSource,
+    /export function degradeUsfSnapshotToHold\s*\(/,
+    "UsfPanel must export degradeUsfSnapshotToHold",
+  );
+  assert.match(
+    usfSource,
+    /function degradeUsfSnapshotToHold[\s\S]*?status:\s*"HOLD"/,
+    "degradeUsfSnapshotToHold must degrade telemetry.status to HOLD",
+  );
+  assert.doesNotMatch(
+    usfSource,
+    /catch\s*\{\s*(\/\/[^\n]*\n\s*)?\}/,
+    "UsfPanel must not contain a silent empty catch {} block",
+  );
+  assert.match(
+    usfSource,
+    /role="alert"/,
+    "UsfPanel must render an assertive role='alert' banner when /api/usf fails",
+  );
+  assert.match(
+    usfSource,
+    /Tentar novamente/,
+    "UsfPanel must render a 'Tentar novamente' retry button when degraded to HOLD",
+  );
+
+  // Sincronização bidirecional de ?gate= e ?status= com window.location.search
+  assert.match(
+    usfSource,
+    /new URLSearchParams\(window\.location\.search\)/,
+    "UsfPanel must read ?gate= and ?status= from window.location.search via URLSearchParams",
+  );
+  assert.match(
+    usfSource,
+    /window\.history\.replaceState/,
+    "UsfPanel must sync filter changes back to the URL via window.history.replaceState",
+  );
+  assert.match(usfSource, /params\.get\("gate"\)/, "UsfPanel must read ?gate= query param");
+  assert.match(usfSource, /params\.get\("status"\)/, "UsfPanel must read ?status= query param");
+  assert.match(usfSource, /params\.set\("gate"/, "UsfPanel must write ?gate= query param");
+  assert.match(usfSource, /params\.set\("status"/, "UsfPanel must write ?status= query param");
+
+  // Substituição das 3 renderizações duplicadas de .slice(0, 23) por DigestCopyButton
+  assert.doesNotMatch(
+    usfSource,
+    /\.slice\(0,\s*23\)/,
+    "UsfPanel must remove duplicated .slice(0, 23) digest renderings",
+  );
+  const digestUsages = usfSource.match(/<DigestCopyButton\b/g) || [];
+  assert.equal(
+    digestUsages.length,
+    3,
+    "UsfPanel must use DigestCopyButton for jcs_sha256, evidence_digest, and probe_digest",
+  );
+});
+
+test("verificationPanelRendersEmptyStateAndStatusCount", () => {
+  const verificationSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    verificationSource,
+    /role="status"/,
+    "VerificationPanel must render a role='status' region announcing visible gate count",
+  );
+  assert.match(
+    verificationSource,
+    /visibleGates\.length/,
+    "VerificationPanel must render the count of visibleGates",
+  );
+  assert.match(
+    verificationSource,
+    /visibleGates\.length\s*===\s*0/,
+    "VerificationPanel must handle the empty state when visibleGates.length === 0",
+  );
+  assert.match(
+    verificationSource,
+    /colSpan=\{4\}/,
+    "VerificationPanel empty state row must span all 4 table columns",
+  );
+  assert.match(
+    verificationSource,
+    /Limpar filtro/,
+    "VerificationPanel empty state must provide a 'Limpar filtro' reset button",
+  );
+  assert.match(
+    verificationSource,
+    /setGateFilter\("all"\)/,
+    "VerificationPanel 'Limpar filtro' button must reset gateFilter to 'all'",
   );
 });

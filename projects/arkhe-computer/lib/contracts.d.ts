@@ -162,6 +162,7 @@ export type UsfAcGateId =
 
 export type UsfTelemetryFreshnessStatus =
   | "VERIFIED"
+  | "HOLD"
   | "FAIL_CLOSED_MISSING"
   | "FAIL_CLOSED_EXPIRED"
   | "FAIL_CLOSED_INVALID";
@@ -250,6 +251,13 @@ export interface UsfAcMatrixSummary {
   implemented_labs: number;
   verified_labs: number;
   declared_or_not_run_labs: number;
+}
+
+export interface ArkheUsfViewOptions {
+  gate?: string | null;
+  status?: string | null;
+  lab?: string | null;
+  nowMs?: number;
 }
 
 export interface ArkheUsfResponse {

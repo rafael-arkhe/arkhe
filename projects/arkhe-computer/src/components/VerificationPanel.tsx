@@ -86,6 +86,10 @@ export function VerificationPanel() {
         ))}
       </div>
 
+      <p role="status" aria-live="polite" className="section-subtitle status-count">
+        Exibindo {visibleGates.length} de {CHAIN_SPEC.gates.length} gates de release.
+      </p>
+
       <div className="table-wrap" style={{ marginBlockEnd: "1.5rem" }}>
         <table>
           <thead>
@@ -97,30 +101,45 @@ export function VerificationPanel() {
             </tr>
           </thead>
           <tbody>
-            {visibleGates.map((gate) => (
-              <tr key={gate.id}>
-                <td>
-                  <strong>{gate.name}</strong>
-                </td>
-                <td>
-                  <span
-                    className={`badge ${
-                      gate.status === "logged"
-                        ? "badge-ok"
-                        : gate.status === "pending"
-                          ? "badge-warn"
-                          : "badge-info"
-                    }`}
+            {visibleGates.length === 0 ? (
+              <tr>
+                <td colSpan={4}>
+                  Nenhum gate corresponde ao filtro selecionado.{" "}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setGateFilter("all")}
                   >
-                    {GATE_LABELS[gate.status]}
-                  </span>
-                </td>
-                <td>{gate.summary}</td>
-                <td>
-                  <code>{gate.evidenceRef}</code>
+                    Limpar filtro
+                  </button>
                 </td>
               </tr>
-            ))}
+            ) : (
+              visibleGates.map((gate) => (
+                <tr key={gate.id}>
+                  <td>
+                    <strong>{gate.name}</strong>
+                  </td>
+                  <td>
+                    <span
+                      className={`badge ${
+                        gate.status === "logged"
+                          ? "badge-ok"
+                          : gate.status === "pending"
+                            ? "badge-warn"
+                            : "badge-info"
+                      }`}
+                    >
+                      {GATE_LABELS[gate.status]}
+                    </span>
+                  </td>
+                  <td>{gate.summary}</td>
+                  <td>
+                    <code>{gate.evidenceRef}</code>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

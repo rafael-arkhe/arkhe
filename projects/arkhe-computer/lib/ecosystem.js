@@ -723,14 +723,17 @@ function serializeJcsNode(value, seen) {
   if (kind === "string") return JSON.stringify(value);
   if (kind === "number") {
     if (!Number.isFinite(value)) {
-      throw new Error(
+      throw new TypeError(
         `Número não finito rejeitado pela serialização RFC 8785 JCS (${String(value)}).`,
       );
     }
     return Object.is(value, -0) ? "0" : JSON.stringify(value);
   }
   if (kind !== "object") {
-    throw new Error(`Tipo não serializável em RFC 8785 JCS (${kind}).`);
+    throw new TypeError(`Tipo não serializável em RFC 8785 JCS (${kind}).`);
+  }
+  if (typeof value.toJSON === "function") {
+    return serializeJcsNode(value.toJSON(), seen);
   }
   if (seen.has(value)) {
     throw new Error("Referência circular detectada durante serialização RFC 8785 JCS.");
@@ -738,14 +741,20 @@ function serializeJcsNode(value, seen) {
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      const items = value.map((item) => (item === undefined ? "null" : serializeJcsNode(item, seen)));
+      const items = value.map((item) =>
+        item === undefined || typeof item === "function" || typeof item === "symbol"
+          ? "null"
+          : serializeJcsNode(item, seen),
+      );
       return `[${items.join(",")}]`;
     }
     const sortedKeys = Object.keys(value).sort(compareUtf16CodeUnits);
     const pairs = [];
     for (const key of sortedKeys) {
       const entry = value[key];
-      if (entry === undefined) continue;
+      if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") {
+        continue;
+      }
       pairs.push(`${JSON.stringify(key)}:${serializeJcsNode(entry, seen)}`);
     }
     return `{${pairs.join(",")}}`;
@@ -807,6 +816,48 @@ export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
   jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
 });
 
+function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
+  const measuredAtMs = Date.parse(measuredAtUtc);
+  if (
+    !Number.isFinite(measuredAtMs) ||
+    typeof nowMs !== "number" ||
+    !Number.isFinite(nowMs) ||
+    typeof maxAgeSeconds !== "number" ||
+    !Number.isFinite(maxAgeSeconds) ||
+    maxAgeSeconds < 0
+  ) {
+    return "FAIL_CLOSED_INVALID";
+  }
+
+  const ageMs = nowMs - measuredAtMs;
+  if (ageMs < 0) {
+    return "FAIL_CLOSED_INVALID";
+  }
+  if (ageMs > maxAgeSeconds * 1000) {
+    return "FAIL_CLOSED_EXPIRED";
+  }
+  return "VERIFIED";
+}
+
+function buildUsfTelemetry(nowMs) {
+  const status = resolveUsfFreshnessStatus(
+    USF_TELEMETRY_BASE.measured_at_utc,
+    USF_TELEMETRY_BASE.max_age_seconds,
+    nowMs,
+  );
+  if (status === USF_TELEMETRY_BASE.status) {
+    return USF_AC_MATRIX_TELEMETRY_V1;
+  }
+  const payload = Object.freeze({
+    ...USF_TELEMETRY_BASE,
+    status,
+  });
+  return Object.freeze({
+    ...payload,
+    jcs_sha256: computeUsfTelemetryJcsSha256(payload),
+  });
+}
+
 const VALID_USF_GATE_IDS = new Set(USF_AC_MATRIX_GATES.map((g) => g.ac_id));
 const VALID_USF_LAB_IDS = new Set(USF_LAB_ENTRIES.map((l) => l.lab_id));
 
@@ -841,27 +892,6 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
     };
   }
 
-  const effectiveNowMs =
-    typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
-  const measuredAtMs = Date.parse(USF_TELEMETRY_BASE.measured_at_utc);
-  const ageSeconds = (effectiveNowMs - measuredAtMs) / 1000;
-  const isExpiredOrInvalidClock =
-    !Number.isFinite(measuredAtMs) ||
-    ageSeconds > USF_TELEMETRY_BASE.max_age_seconds ||
-    ageSeconds < 0;
-
-  const telemetryBase = isExpiredOrInvalidClock
-    ? Object.freeze({
-        ...USF_TELEMETRY_BASE,
-        status: "FAIL_CLOSED_EXPIRED",
-      })
-    : USF_TELEMETRY_BASE;
-  const telemetry = Object.freeze({
-    ...telemetryBase,
-    jcs_sha256: computeUsfTelemetryJcsSha256(telemetryBase),
-  });
-  const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
-
   const filteredGates = USF_AC_MATRIX_GATES.filter((entry) => {
     if (normalizedGate && entry.ac_id !== normalizedGate) return false;
     if (normalizedStatus && entry.verdict !== normalizedStatus) return false;
@@ -880,6 +910,12 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
   const declaredOrNotRunLabs = USF_LAB_ENTRIES.filter(
     (l) => !l.implemented || l.verdict === "NOT_RUN",
   ).length;
+  const telemetry = buildUsfTelemetry(nowMs);
+  const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
+  const checkedAt =
+    typeof nowMs === "number" && Number.isFinite(nowMs)
+      ? new Date(nowMs).toISOString()
+      : new Date().toISOString();
 
   return {
     ok: true,
@@ -888,7 +924,7 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
       contractVersion: USF_P7_CONTRACT_VERSION,
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
-      checkedAt: new Date(effectiveNowMs).toISOString(),
+      checkedAt,
       epistemicTauLabelPtBr: canonicalTauPtBr,
       canonicalTauPtBr,
       authorityBanner: USF_AUTHORITY_BANNER,
