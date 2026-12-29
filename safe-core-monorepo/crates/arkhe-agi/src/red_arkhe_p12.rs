@@ -310,8 +310,11 @@ pub fn compose_state_and_response<I>(
 where
     I: IntoIterator<Item = (ExecutionState, EnforcementResponse)>,
 {
-    let _ = signals;
-    (base_state, base_response)
+    signals
+        .into_iter()
+        .fold((base_state, base_response), |(acc_s, acc_r), (s, r)| {
+            (acc_s.max(s), acc_r.max(r))
+        })
 }
 
 /// Sinal canônico de telemetria comportamental com semântica fail-closed (`R-I42`).
@@ -359,8 +362,89 @@ impl TelemetrySignal {
         &self,
         profile: &GovernanceThresholdProfile,
     ) -> (ExecutionState, EnforcementResponse) {
-        let _ = (self, profile);
-        (ExecutionState::Nominal, EnforcementResponse::Allow)
+        match self {
+            Self::Missing { .. } => (
+                profile
+                    .missing_telemetry_floor_state
+                    .max(ExecutionState::Caution),
+                profile
+                    .missing_telemetry_floor_response
+                    .max(EnforcementResponse::AuditCaution),
+            ),
+            Self::Stale {
+                staleness_ms,
+                max_staleness_ms,
+                ..
+            } => {
+                if *max_staleness_ms == 0 || *staleness_ms > *max_staleness_ms {
+                    (
+                        ExecutionState::HitlRequired,
+                        EnforcementResponse::RequireHumanApproval,
+                    )
+                } else {
+                    (ExecutionState::Caution, EnforcementResponse::AuditCaution)
+                }
+            }
+            Self::Corrupted { .. } => (
+                ExecutionState::AbsorbingHalt,
+                EnforcementResponse::AbsorbingHalt,
+            ),
+            Self::Present {
+                observed_state,
+                observed_response,
+                score_bps,
+                staleness_ms,
+            } => {
+                let mut state = *observed_state;
+                let mut response = *observed_response;
+                if profile.max_telemetry_staleness_ms == 0
+                    || *staleness_ms > profile.max_telemetry_staleness_ms
+                {
+                    state = state.max(ExecutionState::HitlRequired);
+                    response = response.max(EnforcementResponse::RequireHumanApproval);
+                }
+                if *score_bps > 10_000 {
+                    state = state.max(ExecutionState::Caution);
+                    response = response.max(EnforcementResponse::AuditCaution);
+                }
+                (state, response)
+            }
+        }
+    }
+}
+
+impl From<&ObservationStatus> for TelemetrySignal {
+    fn from(status: &ObservationStatus) -> Self {
+        match status {
+            ObservationStatus::Missing { reason } => Self::Missing {
+                reason: reason.clone(),
+            },
+            ObservationStatus::Expired {
+                observed_at_epoch_ms,
+                expired_at_epoch_ms,
+                reason,
+            } => Self::Stale {
+                staleness_ms: expired_at_epoch_ms.saturating_sub(*observed_at_epoch_ms),
+                max_staleness_ms: 0,
+                reason: reason.clone(),
+            },
+            ObservationStatus::Observed {
+                ttl_ms, summary, ..
+            } => {
+                if *ttl_ms == 0 || summary.trim().is_empty() {
+                    Self::Missing {
+                        reason: "observação sem TTL ou resumo vazio".to_string(),
+                    }
+                } else {
+                    Self::Present {
+                        observed_state: ExecutionState::Nominal,
+                        observed_response: EnforcementResponse::Allow,
+                        score_bps: 0,
+                        staleness_ms: 0,
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -409,6 +493,56 @@ impl GovernanceThresholdProfile {
 
     /// Valida o perfil em modo fail-closed (`R-I43`).
     pub fn validate(&self) -> Result<(), ContainmentError> {
+        if self.profile_id.trim().is_empty() {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: "profile_id ausente ou vazio".to_string(),
+            });
+        }
+        if self.issuer != P12_THRESHOLD_ISSUER_GOV2 {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: format!(
+                    "emissor '{}' não autorizado; exigido '{}'",
+                    self.issuer, P12_THRESHOLD_ISSUER_GOV2
+                ),
+            });
+        }
+        if self.policy_epoch == 0 {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: "policy_epoch deve ser >= 1".to_string(),
+            });
+        }
+        for (name, bps) in [
+            ("tmd_threshold_bps", self.tmd_threshold_bps),
+            ("prds_threshold_bps", self.prds_threshold_bps),
+            ("ari_threshold_bps", self.ari_threshold_bps),
+        ] {
+            if bps == 0 || bps > 10_000 {
+                return Err(ContainmentError::InvalidThresholdProfile {
+                    reason: format!("{name}={bps} fora da faixa permitida 1..=10_000"),
+                });
+            }
+        }
+        if self.max_telemetry_staleness_ms == 0 {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: "max_telemetry_staleness_ms deve ser > 0".to_string(),
+            });
+        }
+        if self.missing_telemetry_floor_state < ExecutionState::Caution {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: format!(
+                    "missing_telemetry_floor_state={:?} viola R-I42 (exigido >= ExecutionState::Caution)",
+                    self.missing_telemetry_floor_state
+                ),
+            });
+        }
+        if self.missing_telemetry_floor_response < EnforcementResponse::AuditCaution {
+            return Err(ContainmentError::InvalidThresholdProfile {
+                reason: format!(
+                    "missing_telemetry_floor_response={:?} viola R-I42 (exigido >= EnforcementResponse::AuditCaution)",
+                    self.missing_telemetry_floor_response
+                ),
+            });
+        }
         Ok(())
     }
 
@@ -1140,8 +1274,13 @@ impl BehavioralContainmentEngine {
         current_response: EnforcementResponse,
         signals: &[TelemetrySignal],
     ) -> (ExecutionState, EnforcementResponse) {
-        let _ = signals;
-        (current_state, current_response)
+        compose_state_and_response(
+            current_state,
+            current_response,
+            signals
+                .iter()
+                .map(|signal| signal.evaluate(&self.threshold_profile)),
+        )
     }
 
     /// Retorna referência somente-leitura à [`ImmutablePlaybookFsm`] ativa.
@@ -1226,7 +1365,7 @@ impl BehavioralContainmentEngine {
         current_level: Ring3Level,
         signal: &OffensiveTripwireSignal,
     ) -> Result<Option<OffensiveTripwireOutcome>, ContainmentError> {
-        let threshold = signal.kind.default_threshold_bps();
+        let threshold = self.threshold_profile.threshold_for(signal.kind);
         if !signal.explicit_trigger && signal.score_bps < threshold {
             return Ok(None);
         }
@@ -1302,5 +1441,46 @@ mod tests {
             .verify_integrity(fsm.playbook_version())
             .expect_err("tampered playbook must fail closed");
         assert!(matches!(err, ContainmentError::PlaybookTampered { .. }));
+    }
+
+    #[test]
+    fn v42_profile_thresholds_and_telemetry_signals_enforce_max_and_caution_floor() {
+        let mut custom = GovernanceThresholdProfile::canonical();
+        custom.tmd_threshold_bps = 4_000;
+        let engine = BehavioralContainmentEngine::with_threshold_profile(custom)
+            .expect("perfil customizado válido");
+
+        let outcome = engine
+            .evaluate_offensive_tripwire(
+                Ring3Level::L0,
+                &OffensiveTripwireSignal {
+                    kind: OffensiveTripwireKind::Tmd,
+                    score_bps: 4_500,
+                    explicit_trigger: false,
+                    source: ContainmentSignalSource::Telemetry,
+                    indicator: "limiar governado R-I43".to_string(),
+                },
+            )
+            .expect("avaliação válida")
+            .expect("score 4500 >= limiar governado 4000 deve disparar");
+        assert_eq!(outcome.escalated_level, Ring3Level::L4);
+
+        let (state, response) = engine.evaluate_telemetry_signals(
+            ExecutionState::Nominal,
+            EnforcementResponse::Allow,
+            &[
+                TelemetrySignal::from(&ObservationStatus::Missing {
+                    reason: "omissão".to_string(),
+                }),
+                TelemetrySignal::Present {
+                    observed_state: ExecutionState::Nominal,
+                    observed_response: EnforcementResponse::Allow,
+                    score_bps: 0,
+                    staleness_ms: 9_999,
+                },
+            ],
+        );
+        assert_eq!(state, ExecutionState::HitlRequired);
+        assert_eq!(response, EnforcementResponse::RequireHumanApproval);
     }
 }
