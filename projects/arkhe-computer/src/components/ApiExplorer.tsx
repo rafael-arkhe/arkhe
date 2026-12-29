@@ -4,6 +4,7 @@ import type {
   ArkheChainInspectFallbackResponse,
   ArkheChainInspectKind,
   GovernanceDomainKind,
+  LabArtifactKind,
 } from "../../lib/contracts";
 import {
   ARCHITECTURE_LAYERS,
@@ -27,6 +28,7 @@ const EXPLORABLE_PATHS = [
   "/api/chain",
   "/api/usf",
   "/api/governance",
+  "/api/lab",
   "/api/spec",
   "/api/status",
   "/api/chain-inspect",
@@ -79,6 +81,7 @@ const GOVERNANCE_KINDS: GovernanceDomainKind[] = [
 interface FallbackContext {
   inspectKind: ArkheChainInspectKind;
   governanceKind: GovernanceDomainKind;
+  labKind: LabArtifactKind;
   verifySignature: string;
   rpcMethod: ReadOnlyRpcMethod;
 }
@@ -136,6 +139,18 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
         kind: ctx.governanceKind,
         verdict: "HOLD",
         valid: false,
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
+        checkedAt,
+        source: "static-preview-fallback",
+      };
+    case "/api/lab":
+      return {
+        schema: "arkhe.lab.audit.v1",
+        kind: ctx.labKind,
+        valid: false,
+        verdict: "HOLD",
         offline: true,
         epistemicStatus: "HOLD",
         reason: "OFFLINE_UNVERIFIED",
@@ -201,6 +216,12 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
             justification: "Endpoint /api/governance indisponível offline; degradado para HOLD.",
             route: "/governance",
             backendDependency: "/api/governance",
+          },
+          experiment_lab: {
+            status: "DEGRADED",
+            justification: "Endpoint /api/lab indisponível offline; degradado para HOLD.",
+            route: "/lab",
+            backendDependency: "/api/lab",
           },
           developer_portal: {
             status: "DEGRADED",
@@ -299,6 +320,21 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       2,
     ),
   );
+  const [labKind, setLabKind] = useState<LabArtifactKind>("ablation_protocol");
+  const [labPayload, setLabPayload] = useState<string>(
+    JSON.stringify(
+      {
+        experimentId: "exp-acal-2026-01",
+        hypothesis: "Ablação multi-seed em modo determinístico.",
+        seeds: 5,
+        controlBaseline: "baseline-gwt-v1",
+        falsificationCriterion: "p < 0.01",
+        preregistered: true,
+      },
+      null,
+      2,
+    ),
+  );
   const [verifySignature, setVerifySignature] = useState<string>(
     "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
   );
@@ -314,6 +350,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       buildLocalFallback(defaultPath, {
         inspectKind: "anchor",
         governanceKind: "aaca_claim",
+        labKind: "ablation_protocol",
         verifySignature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
         rpcMethod: "getHealth",
       }),
@@ -340,6 +377,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         buildLocalFallback(initialPath, {
           inspectKind,
           governanceKind,
+          labKind,
           verifySignature,
           rpcMethod,
         }),
@@ -354,6 +392,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
   const currentFallbackCtx: FallbackContext = {
     inspectKind,
     governanceKind,
+    labKind,
     verifySignature,
     rpcMethod,
   };
@@ -361,7 +400,55 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
   async function runRequest() {
     let fetchInit: RequestInit = { method: "GET" };
 
-    if (selectedPath === "/api/chain-inspect") {
+    if (selectedPath === "/api/lab") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(labPayload);
+      } catch {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "MALFORMED_JSON",
+            message: "JSON malformado no campo de payload do laboratório.",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: JSON malformado no campo de payload do laboratório.",
+        });
+        return;
+      }
+
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "INVALID_ARTIFACT_PAYLOAD",
+            message: "O payload do laboratório deve ser um objeto JSON não nulo.",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: o payload do laboratório deve ser um objeto JSON não nulo.",
+        });
+        return;
+      }
+
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: labKind,
+          payload: parsed,
+        }),
+      };
+    } else if (selectedPath === "/api/chain-inspect") {
       let parsed: unknown;
       try {
         parsed = JSON.parse(inspectPayload);
@@ -741,6 +828,36 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
               {loading ? "Executando..." : "Executar requisição"}
             </button>
           </div>
+
+          {selectedPath === "/api/lab" && (
+            <div>
+              <div className="form-row">
+                <label htmlFor="explorer-lab-kind-select">Tipo de artefato de laboratório (kind):</label>
+                <select
+                  id="explorer-lab-kind-select"
+                  className="field-select"
+                  value={labKind}
+                  disabled={loading}
+                  onChange={(e) => setLabKind(e.target.value as LabArtifactKind)}
+                >
+                  <option value="ablation_protocol">ablation_protocol</option>
+                  <option value="asm_trace">asm_trace</option>
+                  <option value="foundry_lineage">foundry_lineage</option>
+                </select>
+              </div>
+              <label htmlFor="explorer-lab-payload-input" className="field-label">
+                Payload JSON (máximo 64 KB):
+              </label>
+              <textarea
+                id="explorer-lab-payload-input"
+                className="field-textarea"
+                value={labPayload}
+                disabled={loading}
+                aria-invalid={feedback.kind === "validation_error"}
+                onChange={(e) => setLabPayload(e.target.value)}
+              />
+            </div>
+          )}
 
           {selectedPath === "/api/chain-inspect" && (
             <div>

@@ -13,6 +13,7 @@ import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
 import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
+import { ExperimentLabWorkbench } from "./components/ExperimentLabWorkbench";
 import { GovernanceWorkbench } from "./components/GovernanceWorkbench";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
   { path: "/governance", label: "Governança" },
+  { path: "/lab", label: "Lab" },
   { path: "/verify", label: "Verificar" },
   { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
@@ -144,6 +146,7 @@ export function App() {
     const needStatus =
       activeRoute === "/" ||
       activeRoute === "/status" ||
+      activeRoute === "/lab" ||
       activeRoute === "/creator" ||
       activeRoute === "/verify" ||
       activeRoute === "/chain";
@@ -315,6 +318,7 @@ export function App() {
                     "chain_workbench",
                     "usf_telemetry",
                     "governance_workbench",
+                    "experiment_lab",
                     "developer_portal",
                     "docs",
                   ] as readonly ArkheCapabilitySurfaceId[]
@@ -642,6 +646,18 @@ export function App() {
               "Inspeção estrutural determinística fail-closed para AACA & Claims (disciplina tau), sondas RED-ARKHE P9–P12 e Model Registry (L2) com digest RFC 8785 JCS.",
             )}
             <GovernanceWorkbench />
+          </>
+        );
+
+      case "/lab":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · cognitive runtime & experiment lab",
+              "Cognitive Runtime, Experiment Lab e Data Foundry",
+              "Auditoria determinística fail-closed para protocolos ACAL multi-seed, traços ASM de working memory e linhagem Data Foundry com digest RFC 8785 JCS.",
+            )}
+            <ExperimentLabWorkbench />
           </>
         );
 

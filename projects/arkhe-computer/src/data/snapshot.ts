@@ -337,6 +337,14 @@ export const PUBLIC_ENDPOINTS: ArkheEndpointSpec[] = [
     failClosed: true,
   },
   {
+    path: "/api/lab",
+    method: "POST",
+    description:
+      "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+  },
+  {
     path: "/api/verify",
     method: "POST",
     description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
