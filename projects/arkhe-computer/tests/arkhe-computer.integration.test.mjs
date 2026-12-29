@@ -2308,7 +2308,11 @@ function loadArkheTokensCss() {
 
 function parseRootCssTokens(cssText, baseTokens = {}) {
   const tokens = { ...baseTokens };
-  for (const match of cssText.matchAll(/(?::root|\[data-theme="dark"\])\s*\{([\s\S]*?)\}/g)) {
+  const withoutLightMedia = cssText.replace(
+    /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{[\s\S]*?\}\s*\}/g,
+    "",
+  );
+  for (const match of withoutLightMedia.matchAll(/(?::root|\[data-theme="dark"\])\s*\{([\s\S]*?)\}/g)) {
     for (const decl of match[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
       tokens[decl[1]] = decl[2].trim();
     }
@@ -2872,4 +2876,212 @@ test("POST /api/csp-report validates report-uri and Reporting API payloads, reda
   );
   assert.equal(crossOriginRes._dump().statusCode, 403);
   assert.equal(crossOriginRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+});
+
+function extractCssCustomProperties(cssBlock) {
+  const props = {};
+  for (const match of cssBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+)\s*;/gi)) {
+    props[match[1]] = match[2].trim();
+  }
+  return props;
+}
+
+function loadArkheTokensBase() {
+  const tokensCssPath = path.join(
+    PROJECT_ROOT,
+    "node_modules",
+    "@arkhe",
+    "tokens",
+    "dist",
+    "tokens.css",
+  );
+  const tokensCss = fs.readFileSync(tokensCssPath, "utf8");
+  const baseProps = {};
+  for (const rootMatch of tokensCss.matchAll(/(?:^|\n):root\s*\{([\s\S]*?)\n\}/g)) {
+    Object.assign(baseProps, extractCssCustomProperties(rootMatch[1]));
+  }
+  return baseProps;
+}
+
+function resolveColorToken(tokenName, tokenMap, depth = 0) {
+  assert.ok(depth < 16, `Ciclo detectado ao resolver token CSS ${tokenName}`);
+  const raw = tokenMap[tokenName];
+  if (!raw) return null;
+  if (/^#[0-9a-f]{6}$/i.test(raw)) {
+    return raw.toLowerCase();
+  }
+  const varMatch = /^var\(\s*(--[a-z0-9-]+)\s*\)$/i.exec(raw);
+  if (varMatch) {
+    return resolveColorToken(varMatch[1], tokenMap, depth + 1);
+  }
+  return raw;
+}
+
+function collectFilesRecursive(dirPath, extensions) {
+  const collected = [];
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      collected.push(...collectFilesRecursive(fullPath, extensions));
+    } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
+      collected.push(fullPath);
+    }
+  }
+  return collected;
+}
+
+test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero inline styles in src/, and LHCI accessibility >= 0.95", () => {
+  const cssPath = path.join(PROJECT_ROOT, "src", "styles.css");
+  const css = fs.readFileSync(cssPath, "utf8");
+
+  // 1. Declaração dual color-scheme: light dark no bloco :root padrão
+  const darkRootMatch = /@layer\s+tokens\s*\{[\s\S]*?:root\s*\{([\s\S]*?)\}/.exec(css);
+  assert.ok(darkRootMatch, "styles.css deve definir bloco :root dentro de @layer tokens");
+  const darkRootBlock = darkRootMatch[1];
+  assert.match(
+    darkRootBlock,
+    /color-scheme\s*:\s*light\s+dark\s*;/,
+    ":root deve declarar color-scheme: light dark;",
+  );
+
+  // 2. Bloco @media (prefers-color-scheme: light) com :root dedicado
+  const lightMediaMatch =
+    /@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)\s*\{\s*:root\s*\{([\s\S]*?)\}\s*\}/.exec(
+      css,
+    );
+  assert.ok(
+    lightMediaMatch,
+    "styles.css deve definir @media (prefers-color-scheme: light) { :root { ... } }",
+  );
+
+  const arkheBaseTokens = loadArkheTokensBase();
+  const darkTokens = {
+    ...arkheBaseTokens,
+    ...extractCssCustomProperties(darkRootBlock),
+  };
+  const lightTokens = {
+    ...darkTokens,
+    ...extractCssCustomProperties(lightMediaMatch[1]),
+  };
+
+  // Garantir que o tema claro sobrescreve a superfície e o texto primário
+  assert.notEqual(
+    resolveColorToken("--bg-canvas", lightTokens),
+    resolveColorToken("--bg-canvas", darkTokens),
+    "Tema claro deve sobrescrever --bg-canvas",
+  );
+  assert.notEqual(
+    resolveColorToken("--text-primary", lightTokens),
+    resolveColorToken("--text-primary", darkTokens),
+    "Tema claro deve sobrescrever --text-primary",
+  );
+
+  const textContrastPairs = [
+    ["--text-primary", "--bg-canvas"],
+    ["--text-primary", "--bg-surface"],
+    ["--text-primary", "--bg-elevated"],
+    ["--text-primary", "--bg-input"],
+    ["--text-primary", "--status-warn-bg"],
+    ["--text-secondary", "--bg-canvas"],
+    ["--text-secondary", "--bg-surface"],
+    ["--text-secondary", "--bg-elevated"],
+    ["--text-secondary", "--status-warn-bg"],
+    ["--text-muted", "--bg-canvas"],
+    ["--text-muted", "--bg-surface"],
+    ["--text-muted", "--bg-elevated"],
+    ["--text-code", "--bg-code"],
+    ["--accent", "--bg-canvas"],
+    ["--accent", "--bg-surface"],
+    ["--accent", "--bg-elevated"],
+    ["--accent-hover", "--bg-canvas"],
+    ["--accent-hover", "--bg-surface"],
+    ["--accent-contrast", "--accent"],
+    ["--accent-contrast", "--accent-hover"],
+    ["--status-ok-text", "--status-ok-bg"],
+    ["--status-ok-text", "--bg-surface"],
+    ["--status-warn-text", "--status-warn-bg"],
+    ["--status-warn-text", "--bg-surface"],
+    ["--status-info-text", "--status-info-bg"],
+    ["--status-error-text", "--status-error-bg"],
+  ];
+
+  const nonTextContrastPairs = [
+    ["--border-subtle", "--bg-canvas"],
+    ["--border-subtle", "--bg-surface"],
+    ["--border-subtle", "--bg-elevated"],
+    ["--border-strong", "--bg-canvas"],
+    ["--border-strong", "--bg-surface"],
+    ["--border-strong", "--bg-elevated"],
+    ["--border-strong", "--bg-input"],
+    ["--status-ok-border", "--bg-canvas"],
+    ["--status-ok-border", "--bg-surface"],
+    ["--status-ok-border", "--status-ok-bg"],
+    ["--status-warn-border", "--bg-canvas"],
+    ["--status-warn-border", "--bg-surface"],
+    ["--status-warn-border", "--status-warn-bg"],
+    ["--status-info-border", "--bg-canvas"],
+    ["--status-info-border", "--bg-surface"],
+    ["--status-info-border", "--status-info-bg"],
+    ["--status-error-border", "--bg-canvas"],
+    ["--status-error-border", "--bg-surface"],
+    ["--status-error-border", "--status-error-bg"],
+    ["--focus-ring", "--bg-canvas"],
+    ["--focus-ring", "--bg-surface"],
+    ["--focus-ring", "--bg-elevated"],
+  ];
+
+  for (const [themeName, tokens] of [
+    ["dark", darkTokens],
+    ["light", lightTokens],
+  ]) {
+    for (const [fgToken, bgToken] of textContrastPairs) {
+      const fgHex = resolveColorToken(fgToken, tokens);
+      const bgHex = resolveColorToken(bgToken, tokens);
+      assert.ok(fgHex, `[${themeName}] Token obrigatório ausente: ${fgToken}`);
+      assert.ok(bgHex, `[${themeName}] Token obrigatório ausente: ${bgToken}`);
+      const ratio = wcagContrastRatio(fgHex, bgHex);
+      assert.ok(
+        ratio >= 4.5,
+        `[${themeName}] WCAG SC 1.4.3 violado: ${fgToken} (${fgHex}) sobre ${bgToken} (${bgHex}) = ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+
+    for (const [uiToken, bgToken] of nonTextContrastPairs) {
+      const uiHex = resolveColorToken(uiToken, tokens);
+      const bgHex = resolveColorToken(bgToken, tokens);
+      assert.ok(uiHex, `[${themeName}] Token obrigatório ausente: ${uiToken}`);
+      assert.ok(bgHex, `[${themeName}] Token obrigatório ausente: ${bgToken}`);
+      const ratio = wcagContrastRatio(uiHex, bgHex);
+      assert.ok(
+        ratio >= 3.0,
+        `[${themeName}] WCAG SC 1.4.11 violado: ${uiToken} (${uiHex}) sobre ${bgToken} (${bgHex}) = ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+      );
+    }
+  }
+
+  // 3. Zero style={{ em todos os arquivos TS/TSX sob src/
+  const srcFiles = collectFilesRecursive(path.join(PROJECT_ROOT, "src"), [".ts", ".tsx"]);
+  assert.ok(srcFiles.length > 0, "src/ deve conter arquivos TypeScript/TSX");
+  for (const filePath of srcFiles) {
+    const content = fs.readFileSync(filePath, "utf8");
+    const relPath = path.relative(PROJECT_ROOT, filePath);
+    assert.doesNotMatch(
+      content,
+      /style=\{\{/,
+      `${relPath} não deve conter estilos inline style={{`,
+    );
+  }
+
+  // 4. Lighthouse CI exige categories:accessibility >= 0.95 em modo fail-closed ("error")
+  const lhciPath = path.join(PROJECT_ROOT, "lighthouserc.json");
+  const lhciConfig = JSON.parse(fs.readFileSync(lhciPath, "utf8"));
+  const a11yAssertion = lhciConfig.ci?.assert?.assertions?.["categories:accessibility"];
+  assert.ok(
+    Array.isArray(a11yAssertion) && a11yAssertion[0] === "error",
+    "lighthouserc.json deve configurar categories:accessibility como fail-closed ('error')",
+  );
+  assert.ok(
+    typeof a11yAssertion[1]?.minScore === "number" && a11yAssertion[1].minScore >= 0.95,
+    "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
+  );
 });
