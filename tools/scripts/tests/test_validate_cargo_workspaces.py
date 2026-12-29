@@ -141,6 +141,91 @@ class ValidateCargoWorkspacesTest(unittest.TestCase):
             )
             self.assertIn("--locked", called_cmd)
 
+    def test_tonic_prost_0_14_unified_contract(self) -> None:
+        import tomllib
+
+        repo_root = SCRIPTS_DIR.parent.parent
+        root_manifest = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+        ws_deps = root_manifest["workspace"]["dependencies"]
+
+        for dep in ("prost", "tonic", "tonic-prost", "tonic-prost-build"):
+            spec = ws_deps.get(dep)
+            version = spec["version"] if isinstance(spec, dict) else spec
+            self.assertEqual(
+                version,
+                "0.14",
+                f"root [workspace.dependencies].{dep} deve fixar contrato unificado 0.14",
+            )
+
+        migrated_crates = (
+            ("safe-core-monorepo/crates/arkhe-evidence-client", True),
+            ("safe-core-monorepo/crates/arkhe-evidence-service", False),
+            ("safe-core-monorepo/crates/arkhe-agi-daemon", True),
+        )
+        for rel_dir, has_build_rs in migrated_crates:
+            crate_dir = repo_root / rel_dir
+            manifest = tomllib.loads((crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
+            deps = manifest.get("dependencies", {})
+            dev_deps = manifest.get("dev-dependencies", {})
+            build_deps = manifest.get("build-dependencies", {})
+
+            tonic_spec = deps.get("tonic")
+            self.assertIsInstance(tonic_spec, dict, f"{rel_dir}: tonic deve herdar do workspace")
+            self.assertTrue(
+                tonic_spec.get("workspace"),
+                f"{rel_dir}: tonic deve usar workspace = true (0.14)",
+            )
+            self.assertNotIn(
+                "tls",
+                tonic_spec.get("features", []),
+                f"{rel_dir}: feature legada `tls` do tonic 0.12 deve ser migrada para `tls-ring`",
+            )
+
+            prost_spec = deps.get("prost") or dev_deps.get("prost")
+            self.assertIsInstance(prost_spec, dict, f"{rel_dir}: prost deve herdar do workspace")
+            self.assertTrue(
+                prost_spec.get("workspace"),
+                f"{rel_dir}: prost deve usar workspace = true (0.14)",
+            )
+
+            self.assertNotIn(
+                "tonic-build",
+                build_deps,
+                f"{rel_dir}: tonic-build deve ser substituído por tonic-prost-build",
+            )
+            if has_build_rs:
+                tonic_prost_spec = deps.get("tonic-prost")
+                self.assertIsInstance(
+                    tonic_prost_spec,
+                    dict,
+                    f"{rel_dir}: tonic-prost deve herdar do workspace",
+                )
+                self.assertTrue(
+                    tonic_prost_spec.get("workspace"),
+                    f"{rel_dir}: tonic-prost deve usar workspace = true (0.14)",
+                )
+                build_spec = build_deps.get("tonic-prost-build")
+                self.assertIsInstance(
+                    build_spec,
+                    dict,
+                    f"{rel_dir}: tonic-prost-build deve herdar do workspace",
+                )
+                self.assertTrue(
+                    build_spec.get("workspace"),
+                    f"{rel_dir}: tonic-prost-build deve usar workspace = true (0.14)",
+                )
+                build_rs = (crate_dir / "build.rs").read_text(encoding="utf-8")
+                self.assertIn(
+                    "tonic_prost_build::configure()",
+                    build_rs,
+                    f"{rel_dir}/build.rs deve chamar tonic_prost_build::configure()",
+                )
+                self.assertNotIn(
+                    "tonic_build::configure()",
+                    build_rs,
+                    f"{rel_dir}/build.rs não deve chamar tonic_build::configure()",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -63,7 +63,11 @@ contract FederatedIdentityVerifier {
     );
 
     event EasAttestationVerified(
-        bytes32 indexed uid, bytes32 indexed schemaUid, address indexed attester, address recipient, bytes32 subjectDidHash
+        bytes32 indexed uid,
+        bytes32 indexed schemaUid,
+        address indexed attester,
+        address recipient,
+        bytes32 subjectDidHash
     );
 
     event EasAttestationRevoked(bytes32 indexed uid, address indexed revokedBy);

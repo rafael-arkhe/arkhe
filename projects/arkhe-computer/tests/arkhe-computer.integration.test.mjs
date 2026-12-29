@@ -7032,6 +7032,142 @@ test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_
   }
 });
 
+test("consumer-failing (ARIA 1.2 / WCAG 2.2 AA): guarda estática bloqueia <div|span> com aria-label/aria-labelledby sem role explícito em src/**/*.{ts,tsx} e exige <h1> pt-BR em /network", () => {
+  const srcRoot = path.join(PROJECT_ROOT, "src");
+
+  function scanProhibitedAriaAttrsInSource(source, relPath) {
+    const violations = [];
+    const tagStartRe = /<(div|span)\b/g;
+    let match;
+
+    while ((match = tagStartRe.exec(source)) !== null) {
+      const tagName = match[1];
+      const startIdx = match.index;
+      let i = startIdx + match[0].length;
+      let braceDepth = 0;
+      let quote = null;
+
+      while (i < source.length) {
+        const ch = source[i];
+        if (quote) {
+          if (ch === "\\" && i + 1 < source.length) {
+            i += 2;
+            continue;
+          }
+          if (ch === quote) {
+            quote = null;
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`") {
+          quote = ch;
+        } else if (ch === "{") {
+          braceDepth += 1;
+        } else if (ch === "}" && braceDepth > 0) {
+          braceDepth -= 1;
+        } else if (ch === ">" && braceDepth === 0) {
+          break;
+        }
+        i += 1;
+      }
+
+      const openTag = source.slice(startIdx, i + 1);
+      const hasProhibitedAriaLabel = /\baria-label(?:ledby)?\s*=/.test(openTag);
+      const hasExplicitRole = /\brole\s*=/.test(openTag);
+
+      if (hasProhibitedAriaLabel && !hasExplicitRole) {
+        const lineNumber = source.slice(0, startIdx).split(/\r?\n/).length;
+        const snippet = openTag.replace(/\s+/g, " ").trim();
+        violations.push(`src/${relPath}:${lineNumber}: <${tagName}> sem role explícito -> ${snippet}`);
+      }
+    }
+
+    return violations;
+  }
+
+  function collectAriaProhibitedAttrViolations(rootDir) {
+    const scannedFiles = [];
+    const violations = [];
+
+    function walk(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath);
+          continue;
+        }
+        if (!entry.isFile() || !/\.(tsx|ts)$/.test(entry.name)) {
+          continue;
+        }
+        const relPath = path.relative(rootDir, fullPath).split(path.sep).join("/");
+        scannedFiles.push(relPath);
+        const content = fs.readFileSync(fullPath, "utf8");
+        violations.push(...scanProhibitedAriaAttrsInSource(content, relPath));
+      }
+    }
+
+    walk(rootDir);
+    return { scannedFiles: scannedFiles.sort(), violations };
+  }
+
+  // Auto-verificação negativa (anti-vacuidade): garante que containers genéricos inválidos falham com arquivo:linha
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-aria-guard-"));
+  try {
+    fs.mkdirSync(path.join(tmpRoot, "components"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRoot, "components", "SyntheticAriaProbe.tsx"),
+      [
+        "export function Probe() {",
+        '  return (',
+        '    <section aria-labelledby="ok-heading">',
+        '      <div className="ok" role="group" aria-label="Válido" />',
+        '      <div className="bad-div" aria-label="Proibido sem role" />',
+        '      <span className="bad-span" aria-labelledby="ok-heading">UNAVAILABLE</span>',
+        "    </section>",
+        "  );",
+        "}",
+      ].join("\n"),
+      "utf8",
+    );
+    const probe = collectAriaProhibitedAttrViolations(tmpRoot);
+    assert.equal(
+      probe.violations.length,
+      2,
+      "Guarda estática anti-aria-prohibited-attr deve detectar exatamente as 2 violações sintéticas",
+    );
+    assert.match(probe.violations[0], /^src\/components\/SyntheticAriaProbe\.tsx:5:/);
+    assert.match(probe.violations[1], /^src\/components\/SyntheticAriaProbe\.tsx:6:/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 1. Varredura completa em src/**/*.{ts,tsx}
+  const { scannedFiles, violations } = collectAriaProhibitedAttrViolations(srcRoot);
+  assert.ok(
+    scannedFiles.includes("app/network/page.tsx") &&
+      scannedFiles.includes("components/ChainWorkbench.tsx") &&
+      scannedFiles.includes("components/ArkheVerifyWorkbench.tsx") &&
+      scannedFiles.includes("components/DigestCopyButton.tsx"),
+    "Guarda estática deve varrer src/app/network/page.tsx e os workbenches/componentes TSX",
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `Violações ARIA 1.2 (aria-prohibited-attr) detectadas em <div>/<span> sem role explícito:\n${violations.join("\n")}`,
+  );
+
+  // 2. Validação do <h1> em pt-BR em src/app/network/page.tsx (alinhado a src/route-seo.ts e lang="pt-BR")
+  const networkPageSource = fs.readFileSync(path.join(srcRoot, "app", "network", "page.tsx"), "utf8");
+  assert.match(
+    networkPageSource,
+    /<h1\s+id="network-page-heading">\s*Rede e Conectividade\s*<\/h1>/,
+    "src/app/network/page.tsx deve renderizar <h1> em pt-BR ('Rede e Conectividade')",
+  );
+  assert.doesNotMatch(
+    networkPageSource,
+    /Network\s*&(?:amp;)?\s*Connectivity/i,
+    "src/app/network/page.tsx não deve manter o título <h1> em inglês ('Network & Connectivity')",
+  );
+});
+
 test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manifestos USF com digest placeholder (jcs_sha256, evidence_digest, probe_digest) e nunca promovem para CONFIRMADO", async () => {
   const {
     buildUsfView,
