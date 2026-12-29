@@ -122,7 +122,8 @@ export function normalizeRoutePath(pathname: string): string {
   if (!pathname || pathname === "/") return "/";
   const trimmed = pathname.trim();
   const withLeadingSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  return withLeadingSlash.replace(/\/+$/, "") || "/";
+  const withoutIndexHtml = withLeadingSlash.replace(/\/index\.html$/i, "") || "/";
+  return withoutIndexHtml.replace(/\/+$/, "") || "/";
 }
 
 export function getRouteSeo(pathname: string): RouteSeoEntry {
