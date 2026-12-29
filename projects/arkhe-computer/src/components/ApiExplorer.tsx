@@ -13,6 +13,10 @@ import {
   TRUST_BOUNDARIES,
   USF_P7_SNAPSHOT,
 } from "../data/snapshot";
+import {
+  parseJsonResponseSafely,
+  validateApiExplorerResponse,
+} from "../lib/response-validators";
 
 const EXPLORABLE_PATHS = [
   "/api/overview",
@@ -414,9 +418,28 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         return;
       }
 
-      const data = await res.json();
-      setResponseText(JSON.stringify(data, null, 2));
+      const parsed = await parseJsonResponseSafely(res, selectedPath);
+      if (!parsed.ok) {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          verified: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: parsed.code,
+            message: parsed.message,
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: parsed.message,
+        });
+        return;
+      }
+
       if (!res.ok) {
+        setResponseText(JSON.stringify(parsed.data, null, 2));
         setFeedback({
           kind: "http_error",
           message: `HTTP ${res.status}: erro retornado por ${selectedPath}.`,
@@ -424,9 +447,31 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         return;
       }
 
+      const validation = validateApiExplorerResponse(selectedPath, parsed.data);
+      if (!validation.ok) {
+        const schemaErrorPayload = {
+          valid: false,
+          verified: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: validation.code,
+            message: validation.message,
+            issues: validation.issues,
+          },
+        };
+        setResponseText(JSON.stringify(schemaErrorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: validation.message,
+        });
+        return;
+      }
+
+      setResponseText(JSON.stringify(validation.data, null, 2));
       setFeedback({
         kind: "ok",
-        message: `HTTP ${res.status}: resposta ao vivo de ${selectedPath}.`,
+        message: `HTTP ${res.status}: resposta ao vivo validada de ${selectedPath}.`,
       });
     } catch (err) {
       if (
