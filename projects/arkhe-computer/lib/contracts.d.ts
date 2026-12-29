@@ -176,6 +176,20 @@ export type UsfEvidenceVerdict =
 
 export type UsfEpistemicClaim = "DECLARED" | "IMPLEMENTED" | "VERIFIED";
 
+export type EpistemicTauLabelPtBr =
+  | "CONFIRMADO"
+  | "REPORTADO"
+  | "DERIVADO"
+  | "HIPÓTESE"
+  | "NÃO ENCONTRADO";
+
+export interface UsfBuildViewOptions {
+  gate?: string | null;
+  status?: string | null;
+  lab?: string | null;
+  nowMs?: number;
+}
+
 export interface UsfNormativeGatesSnapshot {
   freeze_gate: "FREEZE_GATE: NOT_AUTHORIZED";
   authority_notice: string;
@@ -251,6 +265,8 @@ export interface ArkheUsfResponse {
   specId: "USF-P7-UNIFIED-STUDIO";
   phases: "F0-F12";
   checkedAt: string;
+  epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  canonicalTauPtBr: EpistemicTauLabelPtBr;
   authorityBanner: UsfAuthorityBanner;
   failClosedPolicy: UsfFailClosedPolicy;
   agiChecklist: {

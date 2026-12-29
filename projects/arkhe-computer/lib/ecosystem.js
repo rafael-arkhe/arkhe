@@ -711,47 +711,94 @@ export const USF_LAB_ENTRIES = Object.freeze(
   ),
 );
 
-export function canonicalizeRfc8785Jcs(value) {
-  if (value === null) {
-    return "null";
-  }
-  const valueType = typeof value;
-  if (valueType === "boolean") {
-    return value ? "true" : "false";
-  }
-  if (valueType === "number") {
+function compareUtf16CodeUnits(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function serializeJcsNode(value, seen) {
+  if (value === null) return "null";
+  const kind = typeof value;
+  if (kind === "boolean") return value ? "true" : "false";
+  if (kind === "string") return JSON.stringify(value);
+  if (kind === "number") {
     if (!Number.isFinite(value)) {
-      throw new TypeError("RFC 8785 JCS não permite números não-finitos (NaN/Infinity).");
+      throw new TypeError(
+        `Número não finito rejeitado pela serialização RFC 8785 JCS (${String(value)}).`,
+      );
     }
-    return JSON.stringify(value);
+    return Object.is(value, -0) ? "0" : JSON.stringify(value);
   }
-  if (valueType === "string") {
-    return JSON.stringify(value);
+  if (kind !== "object") {
+    throw new TypeError(`Tipo não serializável em RFC 8785 JCS (${kind}).`);
   }
-  if (Array.isArray(value)) {
-    return `[${value
-      .map((item) =>
+  if (typeof value.toJSON === "function") {
+    return serializeJcsNode(value.toJSON(), seen);
+  }
+  if (seen.has(value)) {
+    throw new Error("Referência circular detectada durante serialização RFC 8785 JCS.");
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const items = value.map((item) =>
         item === undefined || typeof item === "function" || typeof item === "symbol"
           ? "null"
-          : canonicalizeRfc8785Jcs(item),
-      )
-      .join(",")}]`;
-  }
-  if (valueType === "object") {
-    if (typeof value.toJSON === "function") {
-      return canonicalizeRfc8785Jcs(value.toJSON());
+          : serializeJcsNode(item, seen),
+      );
+      return `[${items.join(",")}]`;
     }
-    const keys = Object.keys(value)
-      .filter((key) => {
-        const entry = value[key];
-        return entry !== undefined && typeof entry !== "function" && typeof entry !== "symbol";
-      })
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${keys
-      .map((key) => `${JSON.stringify(key)}:${canonicalizeRfc8785Jcs(value[key])}`)
-      .join(",")}}`;
+    const sortedKeys = Object.keys(value).sort(compareUtf16CodeUnits);
+    const pairs = [];
+    for (const key of sortedKeys) {
+      const entry = value[key];
+      if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") {
+        continue;
+      }
+      pairs.push(`${JSON.stringify(key)}:${serializeJcsNode(entry, seen)}`);
+    }
+    return `{${pairs.join(",")}}`;
+  } finally {
+    seen.delete(value);
   }
-  throw new TypeError(`Tipo não suportado na serialização RFC 8785 JCS: ${valueType}`);
+}
+
+export function canonicalizeRfc8785Jcs(value) {
+  return serializeJcsNode(value, new Set());
+}
+
+export function computeUsfTelemetryJcsSha256(telemetryBase) {
+  const digestView = {
+    schema_version: telemetryBase.schema_version,
+    measured_at_utc: telemetryBase.measured_at_utc,
+    max_age_seconds: telemetryBase.max_age_seconds,
+    status: telemetryBase.status,
+    normative_gates: telemetryBase.normative_gates,
+    ac_gates: telemetryBase.ac_gates,
+    labs: telemetryBase.labs,
+  };
+  return `sha256:${sha256Hex(canonicalizeRfc8785Jcs(digestView))}`;
+}
+
+export function mapUsfStatusToCanonicalTauPtBr(status) {
+  const normalized = typeof status === "string" ? status.trim().toUpperCase() : "";
+  switch (normalized) {
+    case "VERIFIED":
+      return "CONFIRMADO";
+    case "IMPLEMENTED":
+      return "DERIVADO";
+    case "DECLARED":
+      return "REPORTADO";
+    case "FAIL_CLOSED_MISSING":
+    case "MISSING":
+    case "":
+      return "NÃO ENCONTRADO";
+    case "FAIL_CLOSED_EXPIRED":
+    case "FAIL_CLOSED_INVALID":
+    case "HOLD":
+    default:
+      return "HIPÓTESE";
+  }
 }
 
 const USF_TELEMETRY_BASE = Object.freeze({
@@ -766,7 +813,7 @@ const USF_TELEMETRY_BASE = Object.freeze({
 
 export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
   ...USF_TELEMETRY_BASE,
-  jcs_sha256: `sha256:${sha256Hex(canonicalizeRfc8785Jcs(USF_TELEMETRY_BASE))}`,
+  jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
 });
 
 function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
@@ -807,7 +854,7 @@ function buildUsfTelemetry(nowMs) {
   });
   return Object.freeze({
     ...payload,
-    jcs_sha256: `sha256:${sha256Hex(canonicalizeRfc8785Jcs(payload))}`,
+    jcs_sha256: computeUsfTelemetryJcsSha256(payload),
   });
 }
 
@@ -864,6 +911,7 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
     (l) => !l.implemented || l.verdict === "NOT_RUN",
   ).length;
   const telemetry = buildUsfTelemetry(nowMs);
+  const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
   const checkedAt =
     typeof nowMs === "number" && Number.isFinite(nowMs)
       ? new Date(nowMs).toISOString()
@@ -877,6 +925,8 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
       checkedAt,
+      epistemicTauLabelPtBr: canonicalTauPtBr,
+      canonicalTauPtBr,
       authorityBanner: USF_AUTHORITY_BANNER,
       failClosedPolicy: USF_FAIL_CLOSED_POLICY,
       agiChecklist: {
