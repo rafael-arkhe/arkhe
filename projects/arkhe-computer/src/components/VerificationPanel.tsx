@@ -28,7 +28,7 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
         </p>
       </div>
 
-      <div className="card-grid" style={{ marginBlockEnd: "1.5rem" }}>
+      <div className="card-grid section-block">
         <article className="card">
           <div className="card-title-row">
             <h3>Checklist AGI Verificável</h3>
@@ -90,7 +90,7 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
         Exibindo {visibleGates.length} de {gates.length} gates de release.
       </p>
 
-      <div className="table-wrap" style={{ marginBlockEnd: "1.5rem" }}>
+      <div className="table-wrap section-block">
         <table>
           <thead>
             <tr>

@@ -475,7 +475,7 @@ export function UsfPanel() {
               <option value="ALL">Todos (AC-01..AC-16)</option>
               {payload.telemetry.ac_gates.map((gate) => (
                 <option key={gate.ac_id} value={gate.ac_id}>
-                  {gate.ac_id} — {gate.criterion}
+                  {gate.ac_id}: {gate.criterion}
                 </option>
               ))}
             </select>
