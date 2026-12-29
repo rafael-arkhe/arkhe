@@ -127,6 +127,9 @@ export function UsfPanel() {
     const requestSeq = ++requestSeqRef.current;
     setIsRetrying(true);
     try {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("navegador offline");
+      }
       const response = await fetch("/api/usf", {
         method: "GET",
         signal: controller.signal,
@@ -175,6 +178,32 @@ export function UsfPanel() {
     return () => {
       activeRef.current = false;
       abortControllerRef.current?.abort();
+    };
+  }, [loadLiveUsf]);
+
+  useEffect(() => {
+    function handleOffline() {
+      abortControllerRef.current?.abort();
+      requestSeqRef.current += 1;
+      if (!activeRef.current) return;
+      setPayload(degradeUsfSnapshotToHold(USF_P7_SNAPSHOT));
+      setDataSource("degraded-hold");
+      setIsRetrying(false);
+      setFetchError(
+        "Conexão de rede indisponível (offline). Estado degradado fail-closed de VERIFIED para HOLD.",
+      );
+    }
+
+    function handleOnline() {
+      if (!activeRef.current) return;
+      void loadLiveUsf();
+    }
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
     };
   }, [loadLiveUsf]);
 

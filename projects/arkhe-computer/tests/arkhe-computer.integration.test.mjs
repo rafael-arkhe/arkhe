@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -2082,6 +2082,172 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   );
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+});
+
+test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra App.tsx e public/sitemap.xml", async () => {
+  const routeSeo = await import("../src/route-seo.ts");
+  const expectedPaths = [
+    "/",
+    "/platform",
+    "/system",
+    "/chain",
+    "/usf",
+    "/verify",
+    "/developers",
+    "/docs",
+    "/status",
+  ];
+
+  assert.equal(routeSeo.SITE_ORIGIN, "https://arkhe.computer");
+  assert.deepEqual(
+    routeSeo.ROUTE_SEO_ENTRIES.map((entry) => entry.path),
+    expectedPaths,
+    "ROUTE_SEO_ENTRIES deve cobrir exatamente as 9 rotas canônicas do portal",
+  );
+
+  const seenCanonicals = new Set();
+  const seenTitles = new Set();
+  for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
+    assert.ok(
+      entry.title.length > 0 && entry.title.length <= 60,
+      `Título fora do limite SEO (<=60) em ${entry.path}: "${entry.title}" (${entry.title.length})`,
+    );
+    assert.ok(
+      entry.description.length >= 30 && entry.description.length <= 160,
+      `Description fora do limite SEO (30..160) em ${entry.path}: (${entry.description.length})`,
+    );
+    const expectedCanonical =
+      entry.path === "/" ? "https://arkhe.computer/" : `https://arkhe.computer${entry.path}`;
+    assert.equal(entry.canonical, expectedCanonical);
+    assert.ok(!seenCanonicals.has(entry.canonical), `Canonical duplicado: ${entry.canonical}`);
+    assert.ok(!seenTitles.has(entry.title), `Título duplicado: ${entry.title}`);
+    seenCanonicals.add(entry.canonical);
+    seenTitles.add(entry.title);
+    assert.deepEqual(routeSeo.getRouteSeo(`${entry.path}/`), entry);
+  }
+
+  assert.equal(routeSeo.getRouteSeo("/rota-inexistente").path, "/404");
+
+  // Sitemap deve listar exatamente todas as 9 rotas canônicas do mapa src/route-seo.ts
+  const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
+  const sitemap = fs.readFileSync(sitemapPath, "utf8");
+  const sitemapLocs = [...sitemap.matchAll(/<loc>(https:\/\/[^<]+)<\/loc>/g)].map((m) => m[1]);
+  assert.deepEqual(
+    sitemapLocs,
+    routeSeo.ROUTE_SEO_ENTRIES.map((entry) => entry.canonical),
+    "public/sitemap.xml deve espelhar exatamente todas as rotas canônicas de src/route-seo.ts",
+  );
+
+  // App.tsx deve consumir src/route-seo.ts para sincronizar título, description e canonical no SPA
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(
+    appSource,
+    /from\s+"\.\/route-seo"/,
+    "src/App.tsx deve importar o mapa único de SEO em ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /applyRouteSeoToDocument\s*\(\s*route\s*\)/,
+    "src/App.tsx deve chamar applyRouteSeoToDocument(route) ao mudar de rota",
+  );
+});
+
+test("vite.config.ts materializa HTML estático por rota com <title>, description e canonical nativos", async () => {
+  const routeSeo = await import("../src/route-seo.ts");
+  const viteBin = path.join(PROJECT_ROOT, "node_modules", "vite", "bin", "vite.js");
+  const tmpOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-computer-static-routes-"));
+
+  try {
+    execFileSync(process.execPath, [viteBin, "build", "--outDir", tmpOutDir, "--emptyOutDir"], {
+      cwd: PROJECT_ROOT,
+      stdio: "pipe",
+    });
+
+    const robotsPath = path.join(PROJECT_ROOT, "public", "robots.txt");
+    const sitemapPath = path.join(PROJECT_ROOT, "public", "sitemap.xml");
+    const manifestPath = path.join(PROJECT_ROOT, "public", "manifest.webmanifest");
+
+    for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
+      const htmlPath =
+        entry.path === "/"
+          ? path.join(tmpOutDir, "index.html")
+          : path.join(tmpOutDir, entry.path.slice(1), "index.html");
+
+      assert.ok(
+        fs.existsSync(htmlPath),
+        `Build deve materializar arquivo HTML estático para a rota ${entry.path} (${htmlPath})`,
+      );
+
+      const html = fs.readFileSync(htmlPath, "utf8");
+      assert.ok(
+        html.includes(`<title>${entry.title}</title>`),
+        `${entry.path}: HTML estático deve conter <title>${entry.title}</title>`,
+      );
+      assert.ok(
+        html.includes(`name="description" content="${entry.description}"`),
+        `${entry.path}: HTML estático deve conter meta description nativa da rota`,
+      );
+      assert.ok(
+        html.includes(`<link rel="canonical" href="${entry.canonical}" />`),
+        `${entry.path}: HTML estático deve conter <link rel="canonical" href="${entry.canonical}" />`,
+      );
+      assert.ok(
+        html.includes(`property="og:url" content="${entry.canonical}"`),
+        `${entry.path}: HTML estático deve conter og:url canônico da rota`,
+      );
+
+      const seoReport = checkHtmlApp({
+        name: `arkhe-computer:${entry.path}`,
+        indexHtmlPath: htmlPath,
+        robotsPath,
+        sitemapPath,
+        manifestPath,
+        rootDir: PROJECT_ROOT,
+      });
+      assert.equal(
+        seoReport.ok,
+        true,
+        `Violações SEO no HTML estático de ${entry.path}: ${seoReport.violations
+          .map((v) => `[${v.code}] ${v.message}`)
+          .join("; ")}`,
+      );
+    }
+  } finally {
+    fs.rmSync(tmpOutDir, { recursive: true, force: true });
+  }
+});
+
+test("UsfPanel.tsx registra e limpa listeners online/offline com degradação fail-closed para HOLD", () => {
+  const usfSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    usfSource,
+    /window\.addEventListener\(\s*"offline"/,
+    "UsfPanel.tsx deve registrar listener window 'offline' para degradar fail-closed para HOLD",
+  );
+  assert.match(
+    usfSource,
+    /window\.addEventListener\(\s*"online"/,
+    "UsfPanel.tsx deve registrar listener window 'online' para revalidar /api/usf ao reconectar",
+  );
+  assert.match(
+    usfSource,
+    /window\.removeEventListener\(\s*"offline"/,
+    "UsfPanel.tsx deve remover listener window 'offline' no cleanup do efeito",
+  );
+  assert.match(
+    usfSource,
+    /window\.removeEventListener\(\s*"online"/,
+    "UsfPanel.tsx deve remover listener window 'online' no cleanup do efeito",
+  );
+  assert.match(
+    usfSource,
+    /navigator\.onLine\s*===\s*false/,
+    "UsfPanel.tsx deve falhar fechado quando navigator.onLine === false",
+  );
 });
 
 function parseHexColor(hex) {
