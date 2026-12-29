@@ -727,7 +727,7 @@ test("consumer-failing: paridade diferencial hash.rs (Rust) <-> src/lib/blake3.t
   assert.equal(sha256Hex(""), sha256EmptyMatch[1]);
 });
 
-test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos 175 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
+test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos 177 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
   // Garante fonte única canônica em docs/ e falha se cópias divergentes reaparecerem na raiz
   assert.equal(
     fs.existsSync(INVENTORY_JSON_PATH),
@@ -760,15 +760,15 @@ test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem dupli
 
   assert.equal(
     actualWasmTests.length,
-    147,
-    `Esperados 147 testes em arkhe-verify-wasm, encontrados ${actualWasmTests.length}`,
+    149,
+    `Esperados 149 testes em arkhe-verify-wasm, encontrados ${actualWasmTests.length}`,
   );
   assert.equal(
     actualTauriTests.length,
     28,
     `Esperados 28 testes em arkhe-ui/src-tauri, encontrados ${actualTauriTests.length}`,
   );
-  assert.equal(actualAll.length, 175);
+  assert.equal(actualAll.length, 177);
 
   // Valida métricas declaradas no inventário
   assert.equal(inventory.schema, "arkhe.rust-test-inventory.v1");
@@ -828,5 +828,5 @@ test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem dupli
   assert.match(contractMd, /\/api\/v12\/\*/);
   assert.match(contractMd, /arkhe-webapp-rust-ts-parity-pct = 100%/);
   assert.match(matrixMd, /arkhe-webapp-rust-ts-parity-pct/);
-  assert.match(matrixMd, /175\/175/);
+  assert.match(matrixMd, /177\/177/);
 });
