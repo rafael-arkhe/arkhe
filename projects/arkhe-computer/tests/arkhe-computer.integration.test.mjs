@@ -2466,6 +2466,7 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/system",
   "/chain",
   "/usf",
+  "/lab",
   "/verify",
   "/creator",
   "/developers",
@@ -2629,6 +2630,7 @@ test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra
     "/system",
     "/chain",
     "/usf",
+    "/lab",
     "/verify",
     "/creator",
     "/developers",
@@ -4352,4 +4354,295 @@ test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para trigg
     /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
     "handleClearDraft deve ignorar limpeza quando signing === true",
   );
+});
+
+test("consumer-failing: GET /api/lab retorna catálogo ancorado em arquivos reais do repositório com AVAILABLE vs UNAVAILABLE explícitos", async () => {
+  const { default: handler } = await import("../api/lab.js");
+  const req = createMockReq({ method: "GET", url: "/api/lab" });
+  const res = createMockRes();
+  await handler(req, res);
+
+  const out = res._dump();
+  assert.equal(out.statusCode, 200);
+  assertSecurityHeaders(out.headers);
+  assert.equal(out.json.schema, "arkhe.lab.catalog.v1");
+  assert.equal(out.json.statelessDeployment, true);
+  assert.ok(out.json.checkedAt);
+
+  const expectedAnchors = [
+    "safe-core-monorepo/crates/arkhe-agi/src/asm_controller.rs",
+    "safe-core-monorepo/crates/arkhe-agi-daemon/src/cognition_verifiers.rs",
+    "safe-core-monorepo/crates/arkhe-agi-daemon/src/provenance.rs",
+  ];
+  assert.ok(Array.isArray(out.json.anchoredSources));
+  for (const relPath of expectedAnchors) {
+    assert.ok(
+      out.json.anchoredSources.some((src) => src.path === relPath),
+      `GET /api/lab deve ancorar o arquivo real ${relPath}`,
+    );
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, relPath)),
+      `Arquivo ancorado ${relPath} deve existir fisicamente no repositório`,
+    );
+  }
+
+  assert.equal(out.json.capabilities.deterministicAudit.status, "AVAILABLE");
+  assert.equal(out.json.capabilities.gpuTrainingExecution.status, "UNAVAILABLE");
+  assert.deepEqual(
+    out.json.artifactKinds.map((entry) => entry.kind),
+    ["ablation_protocol", "asm_trace", "foundry_lineage"],
+  );
+});
+
+test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foundry_lineage em modo fail-closed com RFC 8785 JCS e guardas HTTP 400/403/405/413", async () => {
+  const { default: handler } = await import("../api/lab.js");
+  const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
+
+  const validHash64 = "a".repeat(64);
+  const validAblation = {
+    experimentId: "exp-acal-2026-01",
+    hypothesis: "A ablação do barramento global degrada calibração multi-seed acima de 15%.",
+    seeds: 5,
+    controlBaseline: "baseline-gwt-intacto-v1",
+    falsificationCriterion: "p-value < 0.01 em >= 5 seeds independentes com delta ECE >= 0.08",
+    preregistered: true,
+  };
+  const validAsm = {
+    episodeId: "ep-asm-2026-042",
+    workingMemoryHash: validHash64,
+    oodDriftScore: 0.18,
+    tauStatus: "VERIFIED",
+  };
+  const validFoundry = {
+    datasetId: "ds-foundry-2026-09",
+    sourceProvenance: ["safe-core-monorepo/crates/arkhe-agi-daemon/src/provenance.rs"],
+    syntheticRatio: 0.25,
+    quarantineStatus: "CLEARED",
+  };
+
+  // 1. Casos positivos para todos os 3 kinds + verificação determinística de jcsSha256
+  for (const [kind, payload] of [
+    ["ablation_protocol", validAblation],
+    ["asm_trace", validAsm],
+    ["foundry_lineage", validFoundry],
+  ]) {
+    const res = createMockRes();
+    await handler(
+      createMockReq({ method: "POST", url: "/api/lab", body: { kind, payload } }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(out.statusCode, 200, `kind=${kind} válido deve retornar HTTP 200`);
+    assertSecurityHeaders(out.headers);
+    assert.equal(out.json.schema, "arkhe.lab.audit.v1");
+    assert.equal(out.json.kind, kind);
+    assert.equal(out.json.valid, true);
+    assert.equal(out.json.verdict, "VALIDATED_CONTRACT");
+    assert.deepEqual(out.json.errors, []);
+    const expectedJcsSha = crypto
+      .createHash("sha256")
+      .update(canonicalizeRfc8785Jcs({ kind, payload }))
+      .digest("hex");
+    assert.equal(out.json.jcsSha256, expectedJcsSha);
+  }
+
+  // Invariância RFC 8785 JCS quanto à ordem das chaves
+  const reorderedRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: {
+        kind: "ablation_protocol",
+        payload: {
+          preregistered: true,
+          falsificationCriterion: validAblation.falsificationCriterion,
+          controlBaseline: validAblation.controlBaseline,
+          seeds: validAblation.seeds,
+          hypothesis: validAblation.hypothesis,
+          experimentId: validAblation.experimentId,
+        },
+      },
+    }),
+    reorderedRes,
+  );
+  const expectedAblationHash = crypto
+    .createHash("sha256")
+    .update(canonicalizeRfc8785Jcs({ kind: "ablation_protocol", payload: validAblation }))
+    .digest("hex");
+  assert.equal(reorderedRes._dump().json.jcsSha256, expectedAblationHash);
+
+  // 2. ablation_protocol negativo: seeds < 3 -> REJECT
+  const lowSeedsRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: { kind: "ablation_protocol", payload: { ...validAblation, seeds: 2 } },
+    }),
+    lowSeedsRes,
+  );
+  const lowSeedsOut = lowSeedsRes._dump();
+  assert.equal(lowSeedsOut.statusCode, 200);
+  assert.equal(lowSeedsOut.json.valid, false);
+  assert.equal(lowSeedsOut.json.verdict, "REJECT");
+  assert.ok(lowSeedsOut.json.errors.some((e) => e.field === "seeds"));
+
+  // 3. ablation_protocol negativo: preregistered !== true -> HOLD/REJECT (valid: false)
+  const unregRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: { kind: "ablation_protocol", payload: { ...validAblation, preregistered: false } },
+    }),
+    unregRes,
+  );
+  const unregOut = unregRes._dump();
+  assert.equal(unregOut.statusCode, 200);
+  assert.equal(unregOut.json.valid, false);
+  assert.ok(unregOut.json.verdict === "HOLD" || unregOut.json.verdict === "REJECT");
+  assert.ok(unregOut.json.errors.some((e) => e.field === "preregistered"));
+
+  // 4. asm_trace negativo: oodDriftScore > 0.35 com tauStatus !== "HOLD" -> REJECT fail-closed
+  const driftFailRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: {
+        kind: "asm_trace",
+        payload: { ...validAsm, oodDriftScore: 0.62, tauStatus: "VERIFIED" },
+      },
+    }),
+    driftFailRes,
+  );
+  const driftFailOut = driftFailRes._dump();
+  assert.equal(driftFailOut.statusCode, 200);
+  assert.equal(driftFailOut.json.valid, false);
+  assert.equal(driftFailOut.json.verdict, "REJECT");
+  assert.ok(driftFailOut.json.errors.some((e) => e.field === "tauStatus"));
+
+  // asm_trace com oodDriftScore > 0.35 e tauStatus === "HOLD" -> contrato válido em HOLD
+  const driftHoldRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: {
+        kind: "asm_trace",
+        payload: { ...validAsm, oodDriftScore: 0.62, tauStatus: "HOLD" },
+      },
+    }),
+    driftHoldRes,
+  );
+  assert.equal(driftHoldRes._dump().json.valid, true);
+  assert.equal(driftHoldRes._dump().json.verdict, "HOLD");
+
+  // 5. foundry_lineage negativo: syntheticRatio > 0.5 sem quarentena ativa -> REJECT
+  const synthFailRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: {
+        kind: "foundry_lineage",
+        payload: { ...validFoundry, syntheticRatio: 0.72, quarantineStatus: "INACTIVE" },
+      },
+    }),
+    synthFailRes,
+  );
+  const synthFailOut = synthFailRes._dump();
+  assert.equal(synthFailOut.statusCode, 200);
+  assert.equal(synthFailOut.json.valid, false);
+  assert.equal(synthFailOut.json.verdict, "REJECT");
+  assert.ok(synthFailOut.json.errors.some((e) => e.field === "quarantineStatus"));
+
+  // foundry_lineage negativo: sem proveniência -> REJECT
+  const noProvRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: {
+        kind: "foundry_lineage",
+        payload: { ...validFoundry, sourceProvenance: [] },
+      },
+    }),
+    noProvRes,
+  );
+  assert.equal(noProvRes._dump().json.valid, false);
+  assert.equal(noProvRes._dump().json.verdict, "REJECT");
+
+  // 6. Guardas HTTP fail-closed (400 / 403 / 405 / 413)
+  const badKindRes = createMockRes();
+  await handler(
+    createMockReq({ method: "POST", url: "/api/lab", body: { kind: "unknown", payload: {} } }),
+    badKindRes,
+  );
+  assert.equal(badKindRes._dump().statusCode, 400);
+
+  const badJsonRes = createMockRes();
+  await handler(
+    createMockReq({ method: "POST", url: "/api/lab", body: "{malformed" }),
+    badJsonRes,
+  );
+  assert.equal(badJsonRes._dump().statusCode, 400);
+
+  const crossOriginRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      headers: { origin: "https://evil.example.com" },
+      body: { kind: "ablation_protocol", payload: validAblation },
+    }),
+    crossOriginRes,
+  );
+  assert.equal(crossOriginRes._dump().statusCode, 403);
+
+  const methodRes = createMockRes();
+  await handler(createMockReq({ method: "DELETE", url: "/api/lab" }), methodRes);
+  assert.equal(methodRes._dump().statusCode, 405);
+
+  const oversizeRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/lab",
+      body: JSON.stringify({ kind: "ablation_protocol", payload: { blob: "x".repeat(70000) } }),
+    }),
+    oversizeRes,
+  );
+  assert.equal(oversizeRes._dump().statusCode, 413);
+});
+
+test("consumer-failing: rota /lab, capabilitiesRegistry e ExperimentLabWorkbench estão integrados sem regressões", async () => {
+  const { default: statusHandler } = await import("../api/status.js");
+  const statusRes = createMockRes();
+  await statusHandler(
+    createMockReq({ method: "GET", url: "/api/status?skipLive=true", query: { skipLive: "true" } }),
+    statusRes,
+  );
+  const statusJson = statusRes._dump().json;
+  assert.equal(statusJson.capabilities.experiment_lab.status, "AVAILABLE");
+  assert.equal(statusJson.capabilities.experiment_lab.route, "/lab");
+  assert.ok(statusJson.platform.capabilities.includes("experiment-lab-audit"));
+
+  const workbenchPath = path.join(PROJECT_ROOT, "src", "components", "ExperimentLabWorkbench.tsx");
+  assert.ok(fs.existsSync(workbenchPath), "ExperimentLabWorkbench.tsx deve existir");
+  const workbenchSource = fs.readFileSync(workbenchPath, "utf8");
+  assert.match(workbenchSource, /DigestCopyButton/);
+  assert.match(workbenchSource, /triggerJsonBlobDownload/);
+  assert.match(workbenchSource, /\/api\/lab/);
+
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(appSource, /case\s+"\/lab"\s*:/);
+  assert.match(appSource, /ExperimentLabWorkbench/);
+
+  const explorerSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ApiExplorer.tsx"),
+    "utf8",
+  );
+  assert.ok(explorerSource.includes('"/api/lab"'), "ApiExplorer deve expor /api/lab");
 });
