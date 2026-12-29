@@ -343,9 +343,84 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     path: "/api/csp-report",
     method: "POST",
     description:
-      "Coletor fail-closed de telemetria CSP/Trusted Types Report-Only (report-uri e Reporting API v1) com redação LGPD e classificação determinística de ruído.",
+      "Coletor fail-closed de telemetria CSP/Trusted Types (report-uri e Reporting API v1) com redação LGPD, classificação de ruído e log estruturado (DEGRADED: sem banco de dados server-side).",
     maxBytes: 16384,
     failClosed: true,
+    dataBoundary: "DEGRADED",
+    persistenceNote: "Emite somente log estruturado em stdout; sem banco de dados server-side.",
+  }),
+]);
+
+export const ARKHE_CAPABILITIES_REGISTRY = Object.freeze([
+  Object.freeze({
+    id: "overview-v2",
+    endpoint: "/api/overview",
+    status: "AVAILABLE",
+    summary: "Visão consolidada dos 5 repositórios conectados, gates e endpoints.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "architecture-filters",
+    endpoint: "/api/architecture",
+    status: "AVAILABLE",
+    summary: "Camadas arquiteturais, repositórios canônicos e marcos com filtros.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "chain-gates-audit",
+    endpoint: "/api/chain",
+    status: "AVAILABLE",
+    summary: "Gates de release do arkhe-chain com consulta opcional ao GitHub e fallback.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "usf-p7-matrix",
+    endpoint: "/api/usf",
+    status: "DEGRADED",
+    summary: "Matriz normativa USF P7 em modo contract_snapshot somente leitura (HOLD sem telemetria externa viva).",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "api-spec-v2",
+    endpoint: "/api/spec",
+    status: "AVAILABLE",
+    summary: "Especificação pública ARKHE_API_SPEC dos 10 endpoints e limites de confiança.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "platform-status",
+    endpoint: "/api/status",
+    status: "AVAILABLE",
+    summary: "Saúde operacional, capacidades serverless e sonda de latência Solana Devnet.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "chain-inspect-fail-closed",
+    endpoint: "/api/chain-inspect",
+    status: "AVAILABLE",
+    summary: "Validação estrutural real por kind (genesis, anchor, bundle, status, packet, lease) com digest RFC 8785.",
+    persistence: "stateless",
+  }),
+  Object.freeze({
+    id: "devnet-receipt-verify",
+    endpoint: "/api/verify",
+    status: "READ_ONLY",
+    summary: "Verificação fail-closed de assinaturas Base58 restrita à Solana Devnet.",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "devnet-readonly-rpc",
+    endpoint: "/api/rpc",
+    status: "READ_ONLY",
+    summary: "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (<= 12 KB).",
+    persistence: "external_rpc",
+  }),
+  Object.freeze({
+    id: "csp-report-collector",
+    endpoint: "/api/csp-report",
+    status: "DEGRADED",
+    summary: "Coletor fail-closed de violações CSP/Trusted Types com redação LGPD e log estruturado sem persistência em banco.",
+    persistence: "structured_log_only",
   }),
 ]);
 
@@ -569,6 +644,66 @@ export const INSPECTABLE_KINDS = Object.freeze([
   "lease",
 ]);
 
+const HEX_DIGEST_RE = /^(?:sha256:)?[0-9a-f]{64}$/i;
+const ALLOWED_ANCHOR_NETWORKS = new Set(["devnet", "testnet", "mainnet-beta"]);
+const ALLOWED_STATUS_STATES = new Set(["ok", "degraded", "halted"]);
+
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isNonNegativeInt(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isIsoDateString(value) {
+  return typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+}
+
+function isHexDigest(value) {
+  return typeof value === "string" && HEX_DIGEST_RE.test(value.trim());
+}
+
+const CHAIN_ARTIFACT_SCHEMAS = Object.freeze({
+  genesis: Object.freeze([
+    { field: "chainId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'chainId' deve ser uma string não vazia." },
+    { field: "genesisHash", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'genesisHash' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
+    { field: "timestamp", check: isIsoDateString, code: "INVALID_FORMAT", message: "Campo 'timestamp' deve ser uma data ISO 8601 válida." },
+    { field: "validators", check: (v) => Array.isArray(v) && v.length > 0, code: "EMPTY_COLLECTION", message: "Campo 'validators' deve ser um array não vazio." },
+  ]),
+  anchor: Object.freeze([
+    { field: "id", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'id' deve ser uma string não vazia." },
+    { field: "epoch", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'epoch' deve ser um número inteiro >= 0." },
+    { field: "network", check: (v) => typeof v === "string" && ALLOWED_ANCHOR_NETWORKS.has(v.trim().toLowerCase()), code: "INVALID_ENUM_VALUE", message: "Campo 'network' deve ser 'devnet', 'testnet' ou 'mainnet-beta'." },
+    { field: "rootHash", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'rootHash' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
+  ]),
+  bundle: Object.freeze([
+    { field: "bundleId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'bundleId' deve ser uma string não vazia." },
+    { field: "version", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'version' deve ser uma string não vazia." },
+    { field: "artifacts", check: (v) => Array.isArray(v) && v.length > 0, code: "EMPTY_COLLECTION", message: "Campo 'artifacts' deve ser um array não vazio." },
+    { field: "merkleRoot", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'merkleRoot' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
+  ]),
+  status: Object.freeze([
+    { field: "service", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'service' deve ser uma string não vazia." },
+    { field: "state", check: (v) => typeof v === "string" && ALLOWED_STATUS_STATES.has(v.trim().toLowerCase()), code: "INVALID_ENUM_VALUE", message: "Campo 'state' deve ser 'ok', 'degraded' ou 'halted'." },
+    { field: "checkedAt", check: isIsoDateString, code: "INVALID_FORMAT", message: "Campo 'checkedAt' deve ser uma data ISO 8601 válida." },
+    { field: "height", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'height' deve ser um número inteiro >= 0." },
+  ]),
+  packet: Object.freeze([
+    { field: "packetId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'packetId' deve ser uma string não vazia." },
+    { field: "sourceChain", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'sourceChain' deve ser uma string não vazia." },
+    { field: "destChain", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'destChain' deve ser uma string não vazia." },
+    { field: "sequence", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'sequence' deve ser um número inteiro >= 0." },
+    { field: "payloadHash", check: isHexDigest, code: "INVALID_FORMAT", message: "Campo 'payloadHash' deve ser um digest SHA-256 hexadecimal (64 chars, com ou sem prefixo 'sha256:')." },
+  ]),
+  lease: Object.freeze([
+    { field: "leaseId", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'leaseId' deve ser uma string não vazia." },
+    { field: "holder", check: isNonEmptyString, code: "INVALID_TYPE", message: "Campo 'holder' deve ser uma string não vazia." },
+    { field: "epoch", check: isNonNegativeInt, code: "INVALID_TYPE", message: "Campo 'epoch' deve ser um número inteiro >= 0." },
+    { field: "expiresAt", check: isIsoDateString, code: "INVALID_FORMAT", message: "Campo 'expiresAt' deve ser uma data ISO 8601 válida." },
+  ]),
+});
+
 export function inspectChainArtifact(body) {
   const kind = typeof body?.kind === "string" ? body.kind.trim().toLowerCase() : "";
   if (!INSPECTABLE_KINDS.includes(kind)) {
@@ -590,21 +725,49 @@ export function inspectChainArtifact(body) {
     };
   }
 
+  const schemaRules = CHAIN_ARTIFACT_SCHEMAS[kind];
+  const errors = [];
+  const requiredKeysPresent = [];
+  const requiredKeysMissing = [];
+
+  for (const rule of schemaRules) {
+    if (!Object.hasOwn(payload, rule.field) || payload[rule.field] === undefined || payload[rule.field] === null) {
+      requiredKeysMissing.push(rule.field);
+      errors.push({
+        field: rule.field,
+        code: "MISSING_REQUIRED_FIELD",
+        message: `Campo obrigatório '${rule.field}' ausente para artefato '${kind}'.`,
+      });
+      continue;
+    }
+    requiredKeysPresent.push(rule.field);
+    if (!rule.check(payload[rule.field])) {
+      errors.push({
+        field: rule.field,
+        code: rule.code,
+        message: rule.message,
+      });
+    }
+  }
+
   const keys = Object.keys(payload).sort();
-  const canonicalPayload = JSON.stringify(payload, keys);
+  const canonicalPayload = canonicalizeRfc8785Jcs(payload);
   const digestSha256 = sha256Hex(`${kind}:${canonicalPayload}`);
 
   return {
     ok: true,
     data: {
       schema: "arkhe.chain-inspect.v2",
-      valid: true,
+      valid: errors.length === 0,
       kind,
       checkedAt: new Date().toISOString(),
+      errors,
+      requiredKeysMissing,
       summary: {
         fieldCount: keys.length,
         digestSha256,
-        requiredKeysPresent: keys,
+        requiredKeysPresent,
+        requiredKeysMissing,
       },
     },
   };
@@ -700,8 +863,8 @@ export const USF_AC_MATRIX_GATES = Object.freeze(
       expected_evidence,
       test_symbol,
       verdict: "PASS",
-      evidence_digest: `sha256:${sha256Hex(`${USF_P7_CONTRACT_VERSION}:${ac_id}:${test_symbol}:${SNAPSHOT_DATE}`)}`,
-      summary_pt_br: `Critério ${ac_id} verificado em conformidade com ${expected_evidence}.`,
+      evidence_digest: null,
+      summary_pt_br: `Critério ${ac_id} declarado no contrato USF P7 (${expected_evidence}); sem digest externo vivo em modo contract_snapshot.`,
     }),
   ),
 );
@@ -712,10 +875,10 @@ export const USF_LAB_ENTRIES = Object.freeze(
       lab_id,
       domain,
       implemented: true,
-      epistemic_claim: "VERIFIED",
+      epistemic_claim: "IMPLEMENTED",
       verdict: "PASS",
-      probe_digest: `sha256:${sha256Hex(`${USF_P7_CONTRACT_VERSION}:${lab_id}:${domain}:${SNAPSHOT_DATE}`)}`,
-      summary_pt_br: `Laboratório ${lab_id} (${domain}) verificado no catálogo fechado USF P7.`,
+      probe_digest: null,
+      summary_pt_br: `Laboratório ${lab_id} (${domain}) catalogado no contrato fechado USF P7; sem sonda externa viva em modo contract_snapshot.`,
     }),
   ),
 );
@@ -782,6 +945,8 @@ export function computeUsfTelemetryJcsSha256(telemetryBase) {
     measured_at_utc: telemetryBase.measured_at_utc,
     max_age_seconds: telemetryBase.max_age_seconds,
     status: telemetryBase.status,
+    data_mode: telemetryBase.data_mode,
+    data_boundary: telemetryBase.data_boundary,
     normative_gates: telemetryBase.normative_gates,
     ac_gates: telemetryBase.ac_gates,
     labs: telemetryBase.labs,
@@ -810,20 +975,7 @@ export function mapUsfStatusToCanonicalTauPtBr(status) {
   }
 }
 
-const USF_TELEMETRY_BASE = Object.freeze({
-  schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
-  measured_at_utc: `${SNAPSHOT_DATE}T00:00:00.000Z`,
-  max_age_seconds: 900,
-  status: "VERIFIED",
-  normative_gates: USF_NORMATIVE_GATES,
-  ac_gates: USF_AC_MATRIX_GATES,
-  labs: USF_LAB_ENTRIES,
-});
-
-export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
-  ...USF_TELEMETRY_BASE,
-  jcs_sha256: computeUsfTelemetryJcsSha256(USF_TELEMETRY_BASE),
-});
+const USF_DEFAULT_MAX_AGE_SECONDS = 900;
 
 function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
   const measuredAtMs = Date.parse(measuredAtUtc);
@@ -848,19 +1000,50 @@ function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
   return "VERIFIED";
 }
 
-function buildUsfTelemetry(nowMs) {
-  const status = resolveUsfFreshnessStatus(
-    USF_TELEMETRY_BASE.measured_at_utc,
-    USF_TELEMETRY_BASE.max_age_seconds,
-    nowMs,
-  );
-  if (status === USF_TELEMETRY_BASE.status) {
-    return USF_AC_MATRIX_TELEMETRY_V1;
+function buildUsfTelemetry({
+  nowMs,
+  measuredAtUtc = null,
+  maxAgeSeconds = USF_DEFAULT_MAX_AGE_SECONDS,
+  dataMode = "contract_snapshot",
+} = {}) {
+  const normalizedDataMode = dataMode === "live_telemetry" ? "live_telemetry" : "contract_snapshot";
+  const effectiveCheckedAt =
+    typeof nowMs === "number" && Number.isFinite(nowMs)
+      ? new Date(nowMs).toISOString()
+      : new Date().toISOString();
+  const effectiveMeasuredAtUtc =
+    typeof measuredAtUtc === "string" && measuredAtUtc.trim()
+      ? measuredAtUtc.trim()
+      : effectiveCheckedAt;
+
+  const freshnessStatus = resolveUsfFreshnessStatus(effectiveMeasuredAtUtc, maxAgeSeconds, nowMs);
+  let status = freshnessStatus;
+  let dataBoundary = "DEGRADED";
+
+  if (freshnessStatus === "VERIFIED") {
+    if (normalizedDataMode === "live_telemetry") {
+      status = "VERIFIED";
+      dataBoundary = "LIVE_VERIFIED";
+    } else {
+      status = "HOLD";
+      dataBoundary = "DEGRADED";
+    }
+  } else {
+    dataBoundary = "DEGRADED";
   }
+
   const payload = Object.freeze({
-    ...USF_TELEMETRY_BASE,
+    schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
+    measured_at_utc: effectiveMeasuredAtUtc,
+    max_age_seconds: maxAgeSeconds,
     status,
+    data_mode: normalizedDataMode,
+    data_boundary: dataBoundary,
+    normative_gates: USF_NORMATIVE_GATES,
+    ac_gates: USF_AC_MATRIX_GATES,
+    labs: USF_LAB_ENTRIES,
   });
+
   return Object.freeze({
     ...payload,
     jcs_sha256: computeUsfTelemetryJcsSha256(payload),
@@ -870,7 +1053,15 @@ function buildUsfTelemetry(nowMs) {
 const VALID_USF_GATE_IDS = new Set(USF_AC_MATRIX_GATES.map((g) => g.ac_id));
 const VALID_USF_LAB_IDS = new Set(USF_LAB_ENTRIES.map((l) => l.lab_id));
 
-export function buildUsfView({ gate = null, status = null, lab = null, nowMs = Date.now() } = {}) {
+export function buildUsfView({
+  gate = null,
+  status = null,
+  lab = null,
+  nowMs = Date.now(),
+  measuredAtUtc = null,
+  maxAgeSeconds = USF_DEFAULT_MAX_AGE_SECONDS,
+  dataMode = "contract_snapshot",
+} = {}) {
   const normalizedGate = gate ? String(gate).trim().toUpperCase() : null;
   if (normalizedGate && !VALID_USF_GATE_IDS.has(normalizedGate)) {
     return {
@@ -913,13 +1104,18 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
     return true;
   });
 
-  const passedAcGates = USF_AC_MATRIX_GATES.filter((g) => g.verdict === "PASS").length;
+  const telemetry = buildUsfTelemetry({ nowMs, measuredAtUtc, maxAgeSeconds, dataMode });
+  const isLiveVerified = telemetry.status === "VERIFIED";
+  const passedAcGates = isLiveVerified
+    ? USF_AC_MATRIX_GATES.filter((g) => g.verdict === "PASS").length
+    : 0;
   const implementedLabs = USF_LAB_ENTRIES.filter((l) => l.implemented).length;
-  const verifiedLabs = USF_LAB_ENTRIES.filter((l) => l.epistemic_claim === "VERIFIED").length;
+  const verifiedLabs = isLiveVerified
+    ? USF_LAB_ENTRIES.filter((l) => l.epistemic_claim === "VERIFIED").length
+    : 0;
   const declaredOrNotRunLabs = USF_LAB_ENTRIES.filter(
     (l) => !l.implemented || l.verdict === "NOT_RUN",
   ).length;
-  const telemetry = buildUsfTelemetry(nowMs);
   const canonicalTauPtBr = mapUsfStatusToCanonicalTauPtBr(telemetry.status);
   const checkedAt =
     typeof nowMs === "number" && Number.isFinite(nowMs)
@@ -934,6 +1130,8 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
       checkedAt,
+      dataMode: telemetry.data_mode,
+      dataBoundary: telemetry.data_boundary,
       epistemicTauLabelPtBr: canonicalTauPtBr,
       canonicalTauPtBr,
       authorityBanner: USF_AUTHORITY_BANNER,
