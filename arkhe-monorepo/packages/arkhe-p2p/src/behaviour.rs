@@ -1,9 +1,12 @@
+use libp2p::autonat;
+use libp2p::dcutr;
 use libp2p::gossipsub::{Behaviour as Gossipsub, MessageAuthenticity};
 use libp2p::identify::{Behaviour as Identify, Config as IdentifyConfig};
 use libp2p::identity::Keypair;
 use libp2p::kad::{
     store::MemoryStore, Behaviour as KadBehaviour, Config as KadConfig, Mode, StoreInserts,
 };
+use libp2p::relay;
 use libp2p::swarm::NetworkBehaviour;
 use libp2p::PeerId;
 
@@ -14,16 +17,23 @@ pub struct Behaviour {
     pub kad: KadBehaviour<MemoryStore>,
     pub gossipsub: Gossipsub,
     pub identify: Identify,
+    pub relay_client: relay::client::Behaviour,
+    pub autonat: autonat::Behaviour,
+    pub dcutr: dcutr::Behaviour,
 }
 
 impl Behaviour {
-    pub fn new(key: &Keypair) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::with_score_policy(key, &PeerScorePolicy::default())
+    pub fn new(
+        key: &Keypair,
+        relay_client: relay::client::Behaviour,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Self::with_score_policy_and_relay(key, &PeerScorePolicy::default(), relay_client)
     }
 
-    pub fn with_score_policy(
+    pub fn with_score_policy_and_relay(
         key: &Keypair,
         score_policy: &PeerScorePolicy,
+        relay_client: relay::client::Behaviour,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let peer_id = key.public().to_peer_id();
         let mut kad_config = KadConfig::new(libp2p::kad::PROTOCOL_NAME);
@@ -42,10 +52,15 @@ impl Behaviour {
 
         let identify_config = IdentifyConfig::new("arkhe/1.0".to_string(), key.public());
         let identify = Identify::new(identify_config);
+        let autonat = autonat::Behaviour::new(peer_id, autonat::Config::default());
+        let dcutr = dcutr::Behaviour::new(peer_id);
         Ok(Self {
             kad,
             gossipsub,
             identify,
+            relay_client,
+            autonat,
+            dcutr,
         })
     }
 
