@@ -3348,3 +3348,235 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
     "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
   );
 });
+
+test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e contrato WCAG 2.2 AA via @axe-core/playwright", () => {
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const smokeSource = fs.readFileSync(path.join(PROJECT_ROOT, "e2e", "smoke.spec.ts"), "utf8");
+
+  // Extrai todos os títulos H1 passados a renderHero(eyebrow, title, description) em App.tsx
+  const appH1Matches = [
+    ...appSource.matchAll(/renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"\s*,/g),
+  ].map((match) => match[1]);
+  assert.ok(
+    appH1Matches.length >= 8,
+    `src/App.tsx deve declarar títulos <h1> em renderHero (encontrados: ${appH1Matches.length})`,
+  );
+  const appH1Set = new Set(appH1Matches);
+
+  // Extrai todas as asserções de heading level: 1 com string literal em e2e/smoke.spec.ts
+  const smokeH1Matches = [
+    ...smokeSource.matchAll(
+      /getByRole\(\s*"heading"\s*,\s*\{[\s\S]*?level:\s*1[\s\S]*?name:\s*"([^"]+)"[\s\S]*?\}\s*\)/g,
+    ),
+  ].map((match) => match[1]);
+  assert.ok(
+    smokeH1Matches.length >= 3,
+    `e2e/smoke.spec.ts deve validar <h1> em / e /usf (encontrados: ${smokeH1Matches.length})`,
+  );
+
+  for (const expectedH1 of smokeH1Matches) {
+    assert.ok(
+      appH1Set.has(expectedH1),
+      `Drift detectado entre e2e/smoke.spec.ts e src/App.tsx: <h1> "${expectedH1}" não existe em src/App.tsx`,
+    );
+  }
+
+  // Confirma explicitamente que os H1 de / e /usf estão sincronizados
+  const rootH1Match = /case\s+"\/":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(appSource);
+  const usfH1Match = /case\s+"\/usf":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(
+    appSource,
+  );
+  assert.ok(rootH1Match, 'src/App.tsx deve renderizar <h1> na rota "/"');
+  assert.ok(usfH1Match, 'src/App.tsx deve renderizar <h1> na rota "/usf"');
+  assert.ok(
+    smokeH1Matches.includes(rootH1Match[1]),
+    `e2e/smoke.spec.ts deve validar o <h1> exato de "/": "${rootH1Match[1]}"`,
+  );
+  assert.ok(
+    smokeH1Matches.filter((h1) => h1 === usfH1Match[1]).length >= 2,
+    `e2e/smoke.spec.ts deve validar o <h1> exato de "/usf" (SPA e carga direta): "${usfH1Match[1]}"`,
+  );
+
+  // Contrato de auditoria automatizada WCAG 2.2 AA via @axe-core/playwright em smoke.spec.ts
+  assert.match(
+    smokeSource,
+    /from\s+"@axe-core\/playwright"/,
+    'e2e/smoke.spec.ts deve importar AxeBuilder de "@axe-core/playwright"',
+  );
+  assert.match(
+    smokeSource,
+    /withTags\(\s*\[\s*"wcag2a"\s*,\s*"wcag2aa"\s*,\s*"wcag22aa"\s*\]\s*\)/,
+    'e2e/smoke.spec.ts deve auditar tags ["wcag2a", "wcag2aa", "wcag22aa"]',
+  );
+  assert.match(
+    smokeSource,
+    /expect\(\s*axeResults\.violations\b[\s\S]*?\)\.toEqual\(\s*\[\s*\]\s*\)/,
+    "e2e/smoke.spec.ts deve exigir expect(axeResults.violations).toEqual([])",
+  );
+});
+
+test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e index, follow nas rotas canônicas", async () => {
+  const routeSeo = await import("../src/route-seo.ts");
+  const templateHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+
+  // 1. Todas as 9 rotas canônicas devem declarar robots: "index, follow" e canonical não nulo
+  for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
+    assert.equal(
+      entry.robots,
+      "index, follow",
+      `Rota canônica ${entry.path} deve declarar robots="index, follow"`,
+    );
+    assert.ok(
+      typeof entry.canonical === "string" && entry.canonical.startsWith("https://arkhe.computer/"),
+      `Rota canônica ${entry.path} deve declarar canonical absoluto`,
+    );
+  }
+
+  // 2. NOT_FOUND_ROUTE_SEO (404) deve declarar noindex, nofollow e canonical: null
+  assert.equal(
+    routeSeo.NOT_FOUND_ROUTE_SEO.robots,
+    "noindex, nofollow",
+    'NOT_FOUND_ROUTE_SEO deve declarar robots="noindex, nofollow"',
+  );
+  assert.equal(
+    routeSeo.NOT_FOUND_ROUTE_SEO.canonical,
+    null,
+    "NOT_FOUND_ROUTE_SEO não deve emitir canonical apontando para a raiz (canonical deve ser null)",
+  );
+  assert.deepEqual(
+    routeSeo.getRouteSeo("/rota-inexistente-404"),
+    routeSeo.NOT_FOUND_ROUTE_SEO,
+  );
+
+  // 3. renderRouteSeoHtml para 404 deve injetar meta robots noindex, nofollow e remover canonical/og:url
+  const rendered404 = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.NOT_FOUND_ROUTE_SEO);
+  assert.match(
+    rendered404,
+    /<meta\s+name="robots"\s+content="noindex, nofollow"\s*\/>/,
+    'renderRouteSeoHtml para 404 deve emitir <meta name="robots" content="noindex, nofollow" />',
+  );
+  assert.doesNotMatch(
+    rendered404,
+    /<link\b[^>]*\brel=["']canonical["']/i,
+    "renderRouteSeoHtml para 404 não deve emitir <link rel='canonical'>",
+  );
+  assert.doesNotMatch(
+    rendered404,
+    /<meta\b[^>]*\bproperty=["']og:url["']/i,
+    "renderRouteSeoHtml para 404 não deve emitir <meta property='og:url'>",
+  );
+
+  // 4. renderRouteSeoHtml para rota indexável deve emitir robots="index, follow" e manter canonical
+  const renderedHome = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.ROUTE_SEO_ENTRIES[0]);
+  assert.match(
+    renderedHome,
+    /<meta\s+name="robots"\s+content="index, follow"\s*\/>/,
+    'renderRouteSeoHtml para "/" deve emitir <meta name="robots" content="index, follow" />',
+  );
+  assert.match(
+    renderedHome,
+    /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"\s*\/>/,
+    'renderRouteSeoHtml para "/" deve preservar <link rel="canonical" />',
+  );
+
+  // 5. applyRouteSeoToDocument sincroniza meta[name="robots"] e remove link[rel="canonical"] em 404
+  const elements = new Map();
+  const makeTag = (tagName, attrs = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    return {
+      tagName,
+      setAttribute(k, v) {
+        attrMap.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrMap.get(k) ?? null;
+      },
+      remove() {
+        for (const [key, val] of elements.entries()) {
+          if (val === this) {
+            elements.delete(key);
+          }
+        }
+      },
+    };
+  };
+
+  elements.set('meta[name="description"]', makeTag("meta", { name: "description", content: "" }));
+  elements.set('meta[property="og:title"]', makeTag("meta", { property: "og:title", content: "" }));
+  elements.set(
+    'meta[property="og:description"]',
+    makeTag("meta", { property: "og:description", content: "" }),
+  );
+  elements.set(
+    'meta[property="og:url"]',
+    makeTag("meta", { property: "og:url", content: "https://arkhe.computer/" }),
+  );
+  elements.set(
+    'meta[name="twitter:title"]',
+    makeTag("meta", { name: "twitter:title", content: "" }),
+  );
+  elements.set(
+    'meta[name="twitter:description"]',
+    makeTag("meta", { name: "twitter:description", content: "" }),
+  );
+  elements.set(
+    'link[rel="canonical"]',
+    makeTag("link", { rel: "canonical", href: "https://arkhe.computer/" }),
+  );
+
+  const mockDocument = {
+    title: "",
+    head: {
+      appendChild(node) {
+        if (node.tagName === "meta" && node.getAttribute("name")) {
+          elements.set(`meta[name="${node.getAttribute("name")}"]`, node);
+        } else if (node.tagName === "meta" && node.getAttribute("property")) {
+          elements.set(`meta[property="${node.getAttribute("property")}"]`, node);
+        } else if (node.tagName === "link" && node.getAttribute("rel")) {
+          elements.set(`link[rel="${node.getAttribute("rel")}"]`, node);
+        }
+        return node;
+      },
+    },
+    createElement(tagName) {
+      return makeTag(tagName);
+    },
+    querySelector(selector) {
+      return elements.get(selector) ?? null;
+    },
+  };
+
+  const prevDocument = globalThis.document;
+  globalThis.document = mockDocument;
+  try {
+    routeSeo.applyRouteSeoToDocument("/rota-inexistente-404");
+    assert.equal(
+      elements.get('meta[name="robots"]')?.getAttribute("content"),
+      "noindex, nofollow",
+      'applyRouteSeoToDocument deve definir meta[name="robots"] = "noindex, nofollow" em 404',
+    );
+    assert.equal(
+      elements.get('link[rel="canonical"]'),
+      undefined,
+      'applyRouteSeoToDocument deve remover link[rel="canonical"] em 404',
+    );
+
+    routeSeo.applyRouteSeoToDocument("/usf");
+    assert.equal(
+      elements.get('meta[name="robots"]')?.getAttribute("content"),
+      "index, follow",
+      'applyRouteSeoToDocument deve restaurar meta[name="robots"] = "index, follow" em /usf',
+    );
+    assert.equal(
+      elements.get('link[rel="canonical"]')?.getAttribute("href"),
+      "https://arkhe.computer/usf",
+      'applyRouteSeoToDocument deve restaurar link[rel="canonical"] em /usf',
+    );
+  } finally {
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
+});

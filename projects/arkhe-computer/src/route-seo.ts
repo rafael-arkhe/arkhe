@@ -5,7 +5,8 @@ export interface RouteSeoEntry {
   readonly navLabel: string;
   readonly title: string;
   readonly description: string;
-  readonly canonical: string;
+  readonly canonical: string | null;
+  readonly robots?: "index, follow" | "noindex, nofollow";
   readonly changefreq: "daily" | "weekly" | "monthly";
   readonly priority: string;
 }
