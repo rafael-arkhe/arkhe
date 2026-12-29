@@ -15,7 +15,7 @@ Documento normativo de baseline, inventário funcional, mapa de dependências, c
 | Stack de frontend | Vite `^6.1.0` + React `^19.0.0` + React DOM `^19.0.0` + TypeScript `^5.7.3` |
 | Tokens e design system | `@arkhe/tokens` (`file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz`) |
 | Criptografia no navegador | `@noble/hashes` (`^2.5.1`) para BLAKE3 puro em `src/lib/blake3.ts` |
-| Backend serverless | Vercel Serverless Functions em `projects/arkhe-computer/api/*.js` (11 endpoints ESM, `maxDuration: 30`) |
+| Backend serverless | Vercel Serverless Functions em `projects/arkhe-computer/api/*.js` (12 endpoints ESM, `maxDuration: 30`) |
 | Persistência | Stateless no servidor; `localStorage` no cliente para histórico de recibos (`arkhe.verify.receipts.v1`), sem segredos |
 | Suíte de testes e portões CI | Node.js `node --test` (unitários + integração), Playwright (`@playwright/test` + `@axe-core/playwright`), `@lhci/cli`, `tsc --noEmit`, `slop:gate --strict` |
 | Workflow CI | `.github/workflows/arkhe-computer-ci.yml` |
@@ -53,6 +53,8 @@ Varredura em `projects/arkhe-computer/src/`, `projects/arkhe-computer/api/` e `p
 | `FEAT-STATUS-11` | `/status` | `App.tsx`, `VerificationPanel.tsx` | `GET /api/status`, `GET /api/chain` | Nenhuma | Operador SRE | `AVAILABLE` (ou `DEGRADED` quando Devnet RPC inacessível) | `api/status.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-404-12` | `/*` (desconhecida) | `App.tsx` (tela 404 com `noindex, nofollow`) | Nenhum | Nenhuma | Navegação de recuperação | `AVAILABLE` | `src/route-seo.ts`, `tests/arkhe-computer.integration.test.mjs`, `e2e/functional-truth.spec.ts` | `Preserve` |
 | `FEAT-CSP-13` | `POST /api/csp-report` | Cabeçalhos CSP em `vercel.json` | `POST /api/csp-report` | Nenhuma (telemetria redigida LGPD, HTTP 204) | Navegador / segurança | `AVAILABLE` | `api/csp-report.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
+| `FEAT-GOV-14` | `/governance` | `GovernanceWorkbench.tsx` | `GET /api/governance`, `POST /api/governance` | Nenhuma (stateless com digest RFC 8785 JCS) | Auditor de governança AACA / RED-ARKHE / L2 | `AVAILABLE` (validação estrutural determinística; execução em cluster externo `PROPOSED`) | `api/governance.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
+| `FEAT-NET-15` | `/network` | `src/app/network/page.tsx` | Nenhuma (Browser Node P6 com WebCrypto Ed25519 não-extraível e relays P2 autenticados) | `IndexedDB` local apenas para identidade Ed25519 não-extraível (zero `localStorage`) | Operador de rede / nó navegador P6 | `AVAILABLE` (identidade Ed25519 não-extraível + limitações `P2P-AC07`: `NO_LOCAL_TOR_DAEMON`, `NO_LOCAL_WIREGUARD`, `NO_DIRECT_TCP_LISTENING`) | `src/lib/p2p-contract.ts`, `src/lib/browser-p2p-client.ts`, `tests/arkhe-computer.integration.test.mjs`, `tests/p2p-network-panel.spec.ts` | `Preserve` |
 
 ---
 
@@ -60,23 +62,26 @@ Varredura em `projects/arkhe-computer/src/`, `projects/arkhe-computer/api/` e `p
 
 ```text
 Routes (App.tsx + vercel.json rewrite + src/route-seo.ts)
-  -> Screens (11 rotas canônicas + 404)
+  -> Screens (13 rotas canônicas + 404)
     -> UI Components:
-       - EcosystemPanel.tsx, VerificationPanel.tsx, ApiExplorer.tsx
+       - EcosystemPanel.tsx, VerificationPanel.tsx, ApiExplorer.tsx, ChainWorkbench.tsx
        - ArkheVerifyWorkbench.tsx, DigestCopyButton.tsx, DevnetVerifyForm.tsx
-       - CreatorPanel.tsx, UsfPanel.tsx, ExperimentLabWorkbench.tsx
+       - CreatorPanel.tsx, UsfPanel.tsx, GovernanceWorkbench.tsx, ExperimentLabWorkbench.tsx
+       - src/app/network/page.tsx (Browser Node P6)
     -> Client Libs (src/lib/*):
        - blake3.ts (@noble/hashes/blake3.js) -> hashing local e comparação em tempo constante
        - api-schemas.ts & response-validators.ts -> validação runtime fail-closed de respostas JSON
        - verify-receipts.ts & verify-receipt.ts -> separação das 5 camadas criptográficas + persistência localStorage
        - blob-download.ts -> exportação determinística fail-closed de recibos JSON
+       - p2p-contract.ts & browser-p2p-client.ts -> identidade DID:key Ed25519 não-extraível em IndexedDB e métricas reais sem mocks
        - src/data/snapshot.ts -> metadados de fallback estritamente sinalizados (nunca promovidos a estado vivo; I-07)
-    -> Backend Serverless Routes (api/*.js -> lib/backend.js + lib/ecosystem.js):
+    -> Backend Serverless Routes (api/*.js -> lib/backend.js + lib/ecosystem.js, 12 endpoints ESM):
        - GET  /api/overview       -> buildOverview()
        - GET  /api/architecture   -> buildArchitecture()
        - GET  /api/chain          -> buildChainView() (+ sonda opcional Solana Devnet)
        - POST /api/chain-inspect  -> inspectChainArtifact() (SHA-256 + RFC 8785 JCS, max 64 KB)
        - GET  /api/usf            -> buildUsfView() (UsfAcMatrixTelemetryV1 + jcs_sha256)
+       - GET/POST /api/governance -> buildGovernanceCatalog() / inspectGovernanceArtifact() (AACA/RED-ARKHE/L2, max 64 KB)
        - GET/POST /api/lab        -> buildLabCatalog() / auditLabArtifact() (ACAL/ASM/Foundry, max 64 KB)
        - GET  /api/spec           -> ARKHE_API_SPEC
        - GET  /api/status         -> buildCapabilityRegistry() + sonda Solana Devnet
@@ -105,10 +110,10 @@ Nenhum componente órfão ou fluxo morto foi identificado em `projects/arkhe-com
 
 O portal publica autoritativamente seu Registro de Capacidades via `GET /api/status` e `GET /api/overview` (`lib/ecosystem.js#buildCapabilityRegistry`), utilizando exclusivamente os seis estados canônicos:
 
-- **`AVAILABLE`**: `home`, `chain_workbench` (APIs), `usf_telemetry`, `experiment_lab` (auditoria determinística), `developer_portal`, `docs`, cálculo BLAKE3 local em `/verify` (`src/lib/blake3.ts`), e `verify_solana_devnet` quando o RPC Devnet responde.
+- **`AVAILABLE`**: `home`, `verify_blake3` (cálculo BLAKE3 local em `/verify` via `src/lib/blake3.ts`), `chain_workbench` (`/chain` + `/api/chain-inspect`), `usf_telemetry`, `governance_workbench` (validação estrutural determinística em `/governance`), `experiment_lab` (auditoria determinística em `/lab`), `network_browser_node` (identidade Ed25519 não-extraível em `/network` com limitações explícitas `P2P-AC07`: `NO_LOCAL_TOR_DAEMON`, `NO_LOCAL_WIREGUARD`, `NO_DIRECT_TCP_LISTENING`), `developer_portal`, `docs`, e `verify_solana_devnet` quando o RPC Devnet responde.
 - **`LOCAL_BUILD`**: compilação e execução local dos kernels Rust/WASM (`safe-core-monorepo/crates/arkhe-verify-wasm`), shell desktop/mobile Tauri (`arkhe-ui/src-tauri`) e provas Lean 4 (`lean-llm-agi/`, `lean-ethereum/`).
-- **`PROPOSED`**: fluxo interativo `/creator` (preparação pré-assinatura com carteira externa Solana Devnet) e UI dedicada de inspeção em `/chain`.
-- **`UNAVAILABLE`**: manifestos C2PA (`c2pa_manifest`), provas de inclusão MMR (`mmr_inclusion_proof`), escrita em mainnet / custódia de chaves, execução de treino/GPU em `/lab` e kernel WASM empacotado em `@arkhe/ui` (`verify_blake3` no registro backend refere-se ao artefato WASM externo).
+- **`PROPOSED`**: fluxo interativo `/creator` (preparação pré-assinatura com carteira externa Solana Devnet) e execução em cluster externo de `/governance`.
+- **`UNAVAILABLE`**: manifestos C2PA (`c2pa_manifest`), provas de inclusão MMR (`mmr_inclusion_proof`), escrita em mainnet / custódia de chaves e execução de treino/GPU em `/lab`.
 - **`DEGRADED`**: `verify_solana_devnet` e `/api/status` quando `devnetRpc.reachable === false` ou `skipLive=true` (coagindo `verified: false` / `HOLD`).
 - **`UNKNOWN`**: estado de `verify_solana_devnet` quando não sondado e gate empírico `Rattle M1-A` (`NOT_FROZEN` / `NOT_RUN`).
 

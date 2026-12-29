@@ -6416,6 +6416,11 @@ test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_
       "AVAILABLE",
       `${endpoint} deve declarar status canônico AVAILABLE em vez de READ_ONLY`,
     );
+    assert.equal(
+      cap.accessMode,
+      "read_only",
+      `${endpoint} deve declarar accessMode 'read_only'`,
+    );
     assert.match(
       cap.summary,
       /somente leitura/i,
@@ -6464,10 +6469,25 @@ test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_
     const netSurface = capabilities.network_browser_node;
     assert.equal(netSurface.status, "AVAILABLE");
     assert.equal(netSurface.route, "/network");
+    assert.match(netSurface.justification, /Ed25519/);
     assert.match(netSurface.justification, /P2P-AC07/);
     assert.match(netSurface.justification, /Tor/i);
     assert.match(netSurface.justification, /WireGuard/i);
     assert.match(netSurface.justification, /TCP/i);
+    for (const code of [
+      "NO_LOCAL_TOR_DAEMON",
+      "NO_LOCAL_WIREGUARD",
+      "NO_DIRECT_TCP_LISTENING",
+    ]) {
+      assert.ok(
+        Array.isArray(netSurface.limitations) && netSurface.limitations.includes(code),
+        `network_browser_node.limitations deve declarar explicitamente ${code}`,
+      );
+      assert.ok(
+        netSurface.justification.includes(code),
+        `network_browser_node.justification deve citar ${code}`,
+      );
+    }
 
     const netRegistryEntry = capabilities.registry.find((item) => item.route === "/network");
     assert.ok(
@@ -6479,4 +6499,3 @@ test("consumer-failing (I-01): todos os status de capacidades pertencem a ARKHE_
     assert.match(netRegistryEntry.reason, /P2P-AC07/);
   }
 });
-
