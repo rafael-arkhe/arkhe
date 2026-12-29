@@ -4259,3 +4259,97 @@ test("README.md lista todos os endpoints serverless reais de api/*.js e referenc
     "README.md não deve conter o ID antigo do projeto Vercel",
   );
 });
+
+test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para triggerBlobDownload fail-closed e CreatorPanel trava formulário durante signing", () => {
+  const blobDownloadPath = path.join(PROJECT_ROOT, "src", "lib", "blob-download.ts");
+  assert.ok(
+    fs.existsSync(blobDownloadPath),
+    "src/lib/blob-download.ts deve existir para centralizar downloads de Blob em modo fail-closed",
+  );
+  const blobDownloadSource = fs.readFileSync(blobDownloadPath, "utf8");
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerBlobDownload\b/);
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerJsonBlobDownload\b/);
+
+  // 1. Contrato de ArkheVerifyWorkbench.tsx: delegação para triggerBlobDownload + setErrorAlert(result.error)
+  const workbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    workbenchSource,
+    /from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
+    "ArkheVerifyWorkbench.tsx deve importar o utilitário src/lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    workbenchSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "ArkheVerifyWorkbench.tsx não deve chamar URL.createObjectURL inline fora do utilitário fail-closed",
+  );
+  const exportFnMatch = workbenchSource.match(
+    /function\s+handleExportJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportJson deve existir em ArkheVerifyWorkbench.tsx");
+  const exportFnBody = exportFnMatch[0];
+  assert.match(
+    exportFnBody,
+    /\btriggerBlobDownload\s*\(/,
+    "handleExportJson deve delegar para triggerBlobDownload(...)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetErrorAlert\s*\(\s*result\.error\s*\)/,
+    "handleExportJson deve propagar result.error para setErrorAlert em caso de falha",
+  );
+
+  // 2. Contrato de CreatorPanel.tsx: campos e botões do formulário travados durante signing === true
+  const creatorSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx"),
+    "utf8",
+  );
+  const formMatch = creatorSource.match(/<form\b[\s\S]*?<\/form>/);
+  assert.ok(formMatch, "CreatorPanel.tsx deve conter o formulário pré-assinatura");
+  const formBlock = formMatch[0];
+
+  for (const fieldId of [
+    "creator-title-input",
+    "creator-digest-input",
+    "creator-memo-input",
+  ]) {
+    const fieldTagMatch = formBlock.match(
+      new RegExp(`<(?:input|textarea)\\b[^>]*id="${fieldId}"[^>]*>`, "s"),
+    );
+    assert.ok(fieldTagMatch, `Campo #${fieldId} deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      fieldTagMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Campo #${fieldId} deve declarar disabled={signing} para travar edição durante assinatura`,
+    );
+  }
+
+  for (const buttonLabel of [
+    "Preparar revisão pré-assinatura",
+    "Limpar rascunho",
+    "Assinar payload de revisão",
+  ]) {
+    const btnMatch = formBlock.match(
+      new RegExp(`<button\\b[^>]*>[\\s\\S]*?${buttonLabel}[\\s\\S]*?<\\/button>`),
+    );
+    assert.ok(btnMatch, `Botão "${buttonLabel}" deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      btnMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Botão "${buttonLabel}" deve declarar disabled={signing} durante assinatura`,
+    );
+  }
+
+  assert.match(
+    creatorSource,
+    /function\s+handlePrepareReview[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handlePrepareReview deve ignorar submissão quando signing === true",
+  );
+  assert.match(
+    creatorSource,
+    /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handleClearDraft deve ignorar limpeza quando signing === true",
+  );
+});
