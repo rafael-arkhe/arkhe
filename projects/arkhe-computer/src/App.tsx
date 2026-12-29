@@ -17,6 +17,7 @@ import { EcosystemPanel, type BackendHydrationState } from "./components/Ecosyst
 import { ExperimentLabWorkbench } from "./components/ExperimentLabWorkbench";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
+import { NetworkPage } from "./app/network/page";
 import { SNAPSHOT_UPDATED_AT, TRUST_BOUNDARIES } from "./data/snapshot";
 import { applyRouteSeoToDocument, normalizeRoutePath } from "./route-seo";
 
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
   { path: "/lab", label: "Lab" },
+  { path: "/network", label: "Rede" },
   { path: "/verify", label: "Verificar" },
   { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
@@ -996,6 +998,9 @@ export function App() {
             />
           </>
         );
+
+      case "/network":
+        return <NetworkPage />;
 
       case "/creator":
         return (

@@ -2492,6 +2492,7 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/chain",
   "/usf",
   "/lab",
+  "/network",
   "/verify",
   "/creator",
   "/developers",
@@ -2677,6 +2678,7 @@ test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra
     "/chain",
     "/usf",
     "/lab",
+    "/network",
     "/verify",
     "/creator",
     "/developers",
@@ -4763,3 +4765,71 @@ test("consumer-failing: rota /lab, capabilitiesRegistry e ExperimentLabWorkbench
   );
   assert.ok(explorerSource.includes('"/api/lab"'), "ApiExplorer deve expor /api/lab");
 });
+
+test("consumer-failing: Browser Node P6 (p2p-contract, vercel.json connect-src sem wildcards, /network e zero localStorage)", async () => {
+  const contract = await import("../src/lib/p2p-contract.ts");
+  const vercelConfig = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
+  );
+  const globalRule = vercelConfig.headers.find((rule) => rule.source === "/(.*)");
+  const cspHeader =
+    globalRule?.headers.find((entry) => entry.key === "Content-Security-Policy")?.value ?? "";
+  const connectSrc = cspHeader
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("connect-src "));
+
+  assert.ok(connectSrc, "vercel.json deve declarar diretiva connect-src");
+  assert.ok(!connectSrc.includes("*"), "connect-src não pode conter wildcard '*'");
+  assert.ok(!connectSrc.includes("ws://"), "connect-src não pode permitir ws:// em plaintext");
+  for (const origin of contract.ALLOWED_P2_CONNECT_SRC_ORIGINS) {
+    assert.ok(
+      connectSrc.includes(origin),
+      `connect-src em vercel.json deve autorizar explicitamente ${origin}`,
+    );
+  }
+
+  // DID:key Ed25519 encoding positivo e negativo
+  const sampleKey = new Uint8Array(32).fill(7);
+  const encoded = contract.encodeEd25519DidKey(sampleKey);
+  assert.match(encoded.did, /^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{40,}$/);
+  assert.throws(() => contract.encodeEd25519DidKey(new Uint8Array(16)));
+
+  // Negativo: métricas sintéticas devem lançar SyntheticMetricForbiddenError
+  assert.throws(
+    () =>
+      contract.assertHonestConnectivitySnapshot({
+        mode: "browser-node",
+        connectionState: "disconnected",
+        activeTransport: "disconnected",
+        relayPeerId: null,
+        relayEndpoint: null,
+        verifiedPeers: 2,
+        verifiedPeerIds: ["peer-a", "peer-b"],
+        fallbackReason: "offline",
+        limitations: contract.BROWSER_NODE_LIMITATIONS,
+        observedAt: new Date().toISOString(),
+        origin: "offline-fail-closed",
+      }),
+    contract.SyntheticMetricForbiddenError,
+  );
+
+  // Negativo: URLs fora da allowlist, wildcards ou plaintext devem falhar fechado
+  assert.throws(() => contract.assertAllowedRelayUrl("ws://relay-1.arkhe.computer/p2p/v2"));
+  assert.throws(() => contract.assertAllowedRelayUrl("wss://*.arkhe.computer/p2p/v2"));
+  assert.throws(() => contract.assertAllowedRelayUrl("wss://unauthorized.example.com/p2p/v2"));
+
+  // Cliente P2P nunca pode usar localStorage ou sessionStorage (I-11)
+  const clientSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "lib", "browser-p2p-client.ts"),
+    "utf8",
+  );
+  assert.ok(
+    !/\b(localStorage|sessionStorage)\s*\.\s*(setItem|getItem|removeItem|clear)\b/.test(
+      clientSource,
+    ),
+    "browser-p2p-client.ts não pode ler ou gravar segredos em localStorage/sessionStorage",
+  );
+  assert.match(clientSource, /generateKey\(\{\s*name:\s*"Ed25519"\s*\},\s*false/);
+});
+

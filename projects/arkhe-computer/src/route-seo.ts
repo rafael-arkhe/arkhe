@@ -79,6 +79,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.9",
   },
   {
+    path: "/network",
+    navLabel: "Rede",
+    title: "Rede e Conectividade (Browser Node P6) | Arkhe Computer",
+    description:
+      "Painel verificável do Browser Node P6 com identidade DID:key Ed25519 não-extraível em IndexedDB, relays P2 autenticados e métricas reais sem mocks.",
+    canonical: `${SITE_ORIGIN}/network`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.8",
+  },
+  {
     path: "/verify",
     navLabel: "Verificar",
     title: "Verificação Fail-Closed Devnet | Arkhe Computer",
