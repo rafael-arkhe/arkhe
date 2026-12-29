@@ -39,7 +39,19 @@ export interface P2RelayEndpoint {
   readonly wssUrl: string;
   readonly httpsUrl: string;
   readonly relayPeerId: string;
+  readonly relayPublicKeyHex: string;
   readonly transports: readonly ("webtransport" | "webrtc" | "circuit-relay-v2")[];
+}
+
+export interface SignedRelayHandshakeReceipt {
+  readonly type: "arkhe.relay.ack";
+  readonly relayPeerId: string;
+  readonly activeTransport: Exclude<BrowserNodeTransport, "disconnected">;
+  readonly verifiedPeerIds: readonly string[];
+  readonly issuedAt: string;
+  readonly nonce: string;
+  readonly signatureAlgorithm: "Ed25519";
+  readonly signatureHex: string;
 }
 
 export interface BrowserNodeIdentity {
@@ -97,26 +109,13 @@ export const BROWSER_NODE_LIMITATIONS: readonly BrowserNodeLimitation[] = Object
   }),
 ]);
 
-export const ALLOWED_P2_RELAYS: readonly P2RelayEndpoint[] = Object.freeze([
-  Object.freeze({
-    id: "relay-1",
-    label: "Arkhe Relay P2 Primário (EU)",
-    region: "eu-central",
-    wssUrl: "wss://relay-1.arkhe.computer/p2p/v2",
-    httpsUrl: "https://relay-1.arkhe.computer/p2p/v2",
-    relayPeerId: "12D3KooWArkheRelayDomainBP2Primary000000000000000001",
-    transports: Object.freeze(["webtransport", "webrtc", "circuit-relay-v2"] as const),
-  }),
-  Object.freeze({
-    id: "relay-2",
-    label: "Arkhe Relay P2 Secundário (US)",
-    region: "us-east",
-    wssUrl: "wss://relay-2.arkhe.computer/p2p/v2",
-    httpsUrl: "https://relay-2.arkhe.computer/p2p/v2",
-    relayPeerId: "12D3KooWArkheRelayDomainBP2Secondary0000000000000002",
-    transports: Object.freeze(["webtransport", "webrtc", "circuit-relay-v2"] as const),
-  }),
-]);
+/**
+ * Allowlist explícita de relays P2 autenticados do Domínio B.
+ *
+ * Fail-closed: nenhum PeerID placeholder é autorizado. Esta lista permanece vazia até que
+ * relays reais do Domínio B com chave pública Ed25519 e recibo assinado sejam provisionados.
+ */
+export const ALLOWED_P2_RELAYS: readonly P2RelayEndpoint[] = Object.freeze([]);
 
 export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
   "wss://relay-1.arkhe.computer",
@@ -265,6 +264,123 @@ export function assertHonestConnectivitySnapshot(
     );
   }
   return snapshot;
+}
+
+const HEX_64_BYTES_RE = /^[0-9a-f]{128}$/i;
+const HEX_32_BYTES_RE = /^[0-9a-f]{64}$/i;
+const PLACEHOLDER_PEER_ID_RE = /0{10,}|placeholder|example|dummy/i;
+
+export function hexToBytes(hex: string): Uint8Array {
+  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    throw new Error("FAIL_CLOSED: cadeia hexadecimal inválida.");
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Rejeita PeerIDs vazios, malformados ou placeholder em modo fail-closed.
+ */
+export function assertNoPlaceholderRelayPeerId(relayPeerId: string): void {
+  if (
+    typeof relayPeerId !== "string" ||
+    relayPeerId.trim().length < 16 ||
+    PLACEHOLDER_PEER_ID_RE.test(relayPeerId)
+  ) {
+    throw new Error(
+      `FAIL_CLOSED: relayPeerId inválido ou placeholder rejeitado ("${String(relayPeerId)}").`,
+    );
+  }
+}
+
+/**
+ * Valida chave pública Ed25519 raw de 32 bytes em hexadecimal (64 caracteres hex).
+ */
+export function assertEd25519PublicKeyHex(publicKeyHex: string): Uint8Array {
+  if (typeof publicKeyHex !== "string" || !HEX_32_BYTES_RE.test(publicKeyHex)) {
+    throw new Error(
+      "FAIL_CLOSED: relayPublicKeyHex deve conter uma chave pública Ed25519 válida de 32 bytes (64 hex).",
+    );
+  }
+  return hexToBytes(publicKeyHex);
+}
+
+/**
+ * Constrói o transcrito canônico assinado pelo relay em Ed25519 para o recibo de handshake.
+ */
+export function buildRelayReceiptTranscript(
+  receipt: Omit<SignedRelayHandshakeReceipt, "signatureHex">,
+): Uint8Array {
+  const canonical = JSON.stringify({
+    type: receipt.type,
+    relayPeerId: receipt.relayPeerId,
+    activeTransport: receipt.activeTransport,
+    verifiedPeerIds: receipt.verifiedPeerIds,
+    issuedAt: receipt.issuedAt,
+    nonce: receipt.nonce,
+    signatureAlgorithm: receipt.signatureAlgorithm,
+  });
+  return new TextEncoder().encode(`arkhe-p2p-relay-receipt-v1\n${canonical}`);
+}
+
+/**
+ * Valida estruturalmente um recibo de handshake de relay exigindo assinatura Ed25519 obrigatória.
+ * Recibos sem assinatura ou com formato inválido são bloqueados em modo fail-closed.
+ */
+export function assertSignedRelayHandshakeReceipt(value: unknown): SignedRelayHandshakeReceipt {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("FAIL_CLOSED: recibo de handshake de relay ausente ou inválido.");
+  }
+  const candidate = value as Record<string, unknown>;
+  if (candidate.type !== "arkhe.relay.ack") {
+    throw new Error("FAIL_CLOSED: tipo de recibo de handshake de relay inesperado.");
+  }
+  if (typeof candidate.relayPeerId !== "string") {
+    throw new Error("FAIL_CLOSED: relayPeerId ausente no recibo de relay.");
+  }
+  assertNoPlaceholderRelayPeerId(candidate.relayPeerId);
+  if (
+    candidate.activeTransport !== "webrtc" &&
+    candidate.activeTransport !== "webtransport" &&
+    candidate.activeTransport !== "circuit-relay-v2"
+  ) {
+    throw new Error("FAIL_CLOSED: activeTransport inválido no recibo de relay.");
+  }
+  if (
+    !Array.isArray(candidate.verifiedPeerIds) ||
+    !candidate.verifiedPeerIds.every(
+      (item): item is string => typeof item === "string" && item.trim().length > 0,
+    )
+  ) {
+    throw new Error("FAIL_CLOSED: lista verifiedPeerIds inválida no recibo de relay.");
+  }
+  if (typeof candidate.issuedAt !== "string" || Number.isNaN(Date.parse(candidate.issuedAt))) {
+    throw new Error("FAIL_CLOSED: issuedAt ausente ou inválido no recibo de relay.");
+  }
+  if (typeof candidate.nonce !== "string" || candidate.nonce.trim().length < 16) {
+    throw new Error("FAIL_CLOSED: nonce ausente ou fraco no recibo de relay.");
+  }
+  if (candidate.signatureAlgorithm !== "Ed25519") {
+    throw new Error("FAIL_CLOSED: assinatura Ed25519 obrigatória no recibo de relay.");
+  }
+  if (typeof candidate.signatureHex !== "string" || !HEX_64_BYTES_RE.test(candidate.signatureHex)) {
+    throw new Error(
+      "FAIL_CLOSED: signatureHex Ed25519 obrigatória (64 bytes / 128 hex) ausente ou malformada.",
+    );
+  }
+  return {
+    type: "arkhe.relay.ack",
+    relayPeerId: candidate.relayPeerId,
+    activeTransport: candidate.activeTransport,
+    verifiedPeerIds: candidate.verifiedPeerIds,
+    issuedAt: candidate.issuedAt,
+    nonce: candidate.nonce,
+    signatureAlgorithm: "Ed25519",
+    signatureHex: candidate.signatureHex,
+  };
 }
 
 export function createDisconnectedSnapshot(
