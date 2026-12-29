@@ -600,6 +600,20 @@ class TestAgievmSeamsParity(unittest.TestCase):
             self.assertEqual(len(seams_codes), 96)
             for code in SYNCED_11_REASON_CODES + SYNCED_6_REASON_CODES:
                 self.assertIn(code, seams_codes)
+            for code in (
+                "REJECTED_EP_QUORUM_NOT_FOUND",
+                "REJECTED_EP_QUORUM_REVOKED",
+                "REJECTED_EP_QUORUM_INVALID_WINDOW",
+                "REJECTED_EP_QUORUM_EXPIRED",
+                "REJECTED_EP_QUORUM_INSUFFICIENT",
+                "REJECTED_EP_QUORUM_OUT_OF_ORDER",
+                "REJECTED_EP_QUORUM_RISK_MISMATCH",
+                "REJECTED_EP_QUORUM_LEASH_REQUIRED",
+                "REJECTED_EP_QUORUM_LEASH_INVALID",
+                "REJECTED_EP_QUORUM_LEASH_EXPIRED",
+                "REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION",
+            ):
+                self.assertIn(code, seams_codes)
 
             chain_dir = _write_synthetic_arkhe_chain(
                 tmp_path / "arkhe-chain", manifest_data, manifest_path=manifest

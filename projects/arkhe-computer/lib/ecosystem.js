@@ -326,6 +326,14 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     failClosed: true,
   }),
   Object.freeze({
+    path: "/api/lab",
+    method: "POST",
+    description:
+      "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+  }),
+  Object.freeze({
     path: "/api/verify",
     method: "POST",
     description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
@@ -377,7 +385,247 @@ export function summarizeGates(gates) {
   };
 }
 
-export function buildOverview() {
+export const ARKHE_CAPABILITY_STATUSES = Object.freeze([
+  "AVAILABLE",
+  "LOCAL_BUILD",
+  "PROPOSED",
+  "UNAVAILABLE",
+  "DEGRADED",
+  "UNKNOWN",
+]);
+
+export const ARKHE_CAPABILITY_STATES = ARKHE_CAPABILITY_STATUSES;
+
+export const ARKHE_CAPABILITY_SURFACES = Object.freeze([
+  "home",
+  "verify_blake3",
+  "verify_solana_devnet",
+  "creator_solana_devnet",
+  "chain_workbench",
+  "usf_telemetry",
+  "experiment_lab",
+  "developer_portal",
+  "docs",
+]);
+
+export function buildCapabilityRegistry({
+  devnetRpcReachable = null,
+  devnetReachable = null,
+} = {}) {
+  const resolvedReachable =
+    devnetRpcReachable !== null ? devnetRpcReachable : devnetReachable;
+
+  const verifySolanaDevnet =
+    resolvedReachable === true
+      ? Object.freeze({
+          status: "AVAILABLE",
+          justification:
+            "RPC Solana Devnet acessível na sonda atual; endpoints GET/POST /api/verify e POST /api/rpc somente leitura operacionais.",
+          route: "/verify",
+          backendDependency: "/api/verify, /api/rpc, https://api.devnet.solana.com",
+        })
+      : resolvedReachable === false
+        ? Object.freeze({
+            status: "DEGRADED",
+            justification:
+              "RPC Solana Devnet inacessível ou modo skipLive ativo; verificações degradam fail-closed para verified: false (HOLD).",
+            route: "/verify",
+            backendDependency: "/api/verify, /api/rpc, https://api.devnet.solana.com",
+          })
+        : Object.freeze({
+            status: "UNKNOWN",
+            justification:
+              "Disponibilidade ao vivo do RPC Solana Devnet não sondada nesta rota; consulte GET /api/status para verificação ativa.",
+            route: "/verify",
+            backendDependency: "/api/status, /api/verify, /api/rpc",
+          });
+
+  const creatorSolanaDevnet =
+    resolvedReachable === false
+      ? Object.freeze({
+          status: "UNAVAILABLE",
+          justification:
+            "RPC Solana Devnet inacessível e portal sem custódia server-side (/api/rpc somente leitura); preparação on-chain indisponível.",
+          route: "/creator",
+          backendDependency: "/api/status, carteira Solana compatível no navegador",
+        })
+      : Object.freeze({
+          status: "PROPOSED",
+          justification:
+            "Rota /creator oferece preparação e revisão pré-assinatura para Solana Devnet com carteira externa compatível; envio on-chain não é custodiado pelo backend (/api/rpc somente leitura).",
+          route: "/creator",
+          backendDependency: "/api/status, carteira Solana compatível no navegador",
+        });
+
+  const registry = [
+    Object.freeze({
+      id: "portal-overview",
+      name: "Visão Geral do Ecossistema",
+      route: "/",
+      endpoint: "/api/overview",
+      state: "AVAILABLE",
+      reason: "Snapshot canônico dos 5 repositórios conectado e operacional.",
+    }),
+    Object.freeze({
+      id: "architecture-explorer",
+      name: "Explorador de Arquitetura",
+      route: "/platform",
+      endpoint: "/api/architecture",
+      state: "AVAILABLE",
+      reason: "Camadas arquiteturais e filtros por camada/repositório ativos.",
+    }),
+    Object.freeze({
+      id: "chain-gates-audit",
+      name: "Auditoria de Gates Arkhe Chain",
+      route: "/chain",
+      endpoint: "/api/chain",
+      state: "AVAILABLE",
+      reason: "Checklist AGI 48/48 e gates AGIEVM/PQC publicados com transparência.",
+    }),
+    Object.freeze({
+      id: "usf-p7-panel",
+      name: "Painel USF P7 (F0–F12)",
+      route: "/usf",
+      endpoint: "/api/usf",
+      state: "AVAILABLE",
+      reason: "Matriz normativa AC-01..AC-16 e 25/25 laboratórios em modo somente leitura fail-closed.",
+    }),
+    Object.freeze({
+      id: "experiment-lab-workbench",
+      name: "Cognitive Runtime & Experiment Lab Workbench",
+      route: "/lab",
+      endpoint: "/api/lab",
+      state: "AVAILABLE",
+      reason:
+        "Auditoria determinística fail-closed de protocolos ACAL multi-seed, traços ASM e linhagem Data Foundry com RFC 8785 JCS (execução GPU/treino UNAVAILABLE no deploy stateless).",
+    }),
+    Object.freeze({
+      id: "chain-artifact-inspect",
+      name: "Inspeção de Artefatos Chain",
+      route: "/verify",
+      endpoint: "/api/chain-inspect",
+      state: "AVAILABLE",
+      reason: "Validação estrutural determinística com digest SHA-256 para 6 tipos de artefato.",
+    }),
+    Object.freeze({
+      id: "devnet-verify-rpc",
+      name: "Verificação e Proxy RPC Solana Devnet",
+      route: "/verify",
+      endpoint: "/api/verify",
+      state: resolvedReachable === true ? "AVAILABLE" : "DEGRADED",
+      reason:
+        resolvedReachable === true
+          ? "RPC somente leitura da Solana Devnet acessível em modo live."
+          : "RPC da Solana Devnet inacessível ou em skipLive; operando em fallback offline fail-closed (verified: false).",
+    }),
+    Object.freeze({
+      id: "arkhe-creator",
+      name: "Arkhe Creator",
+      route: "/creator",
+      endpoint: null,
+      state: "PROPOSED",
+      reason: "Fluxo de criação e assinatura em Solana Devnet em especificação; rota publicada sem controles mortos.",
+    }),
+    Object.freeze({
+      id: "local-formal-and-wasm-build",
+      name: "Compilação Local Lean 4 / WASM / Tauri",
+      route: "/system",
+      endpoint: null,
+      state: "LOCAL_BUILD",
+      reason: "Disponível apenas em build local ou CI dos repositórios, sem execução serverless neste portal.",
+    }),
+    Object.freeze({
+      id: "mainnet-write-rpc",
+      name: "Escrita em Mainnet / Custódia de Chaves",
+      route: "/developers",
+      endpoint: "/api/rpc",
+      state: "UNAVAILABLE",
+      reason: "Bloqueado por política fail-closed: o portal aceita apenas leitura em Solana Devnet.",
+    }),
+    Object.freeze({
+      id: "rattle-m1a-gate",
+      name: "Verificação Empírica Rattle M1-A",
+      route: "/chain",
+      endpoint: "/api/chain",
+      state: "UNKNOWN",
+      reason: "Gate reportado explicitamente como NOT_FROZEN / NOT_RUN até execução empírica dedicada.",
+    }),
+  ];
+
+  const summary = {
+    AVAILABLE: 0,
+    LOCAL_BUILD: 0,
+    PROPOSED: 0,
+    UNAVAILABLE: 0,
+    DEGRADED: 0,
+    UNKNOWN: 0,
+  };
+  for (const entry of registry) {
+    if (Object.hasOwn(summary, entry.state)) {
+      summary[entry.state] += 1;
+    }
+  }
+
+  return Object.freeze({
+    schema: "arkhe.capabilities.v1",
+    states: [...ARKHE_CAPABILITY_STATES],
+    summary,
+    registry,
+    home: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Portal inicial hidratado de forma autoritativa por GET /api/overview e GET /api/status com fallback fail-closed explícito.",
+      route: "/",
+      backendDependency: "/api/overview, /api/status",
+    }),
+    verify_blake3: Object.freeze({
+      status: "UNAVAILABLE",
+      justification:
+        "Cálculo local BLAKE3 em WASM pertence ao pacote @arkhe/ui (arkhe-verify-wasm) e não está empacotado no portal serverless arkhe.computer.",
+      route: "/verify",
+      backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+    }),
+    verify_solana_devnet: verifySolanaDevnet,
+    creator_solana_devnet: creatorSolanaDevnet,
+    chain_workbench: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Consulta de gates via GET /api/chain e inspeção estrutural determinística SHA-256 via POST /api/chain-inspect operacionais.",
+      route: "/chain",
+      backendDependency: "/api/chain, /api/chain-inspect",
+    }),
+    usf_telemetry: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Telemetria USF P7 servida por GET /api/usf com contrato UsfAcMatrixTelemetryV1, jcs_sha256 e política fail-closed FREEZE_GATE: NOT_AUTHORIZED.",
+      route: "/usf",
+      backendDependency: "/api/usf",
+    }),
+    experiment_lab: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Auditoria determinística fail-closed via GET/POST /api/lab com digest RFC 8785 JCS; execução de treino/GPU declarada explicitamente como UNAVAILABLE neste deploy stateless.",
+      route: "/lab",
+      backendDependency: "/api/lab",
+    }),
+    developer_portal: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Explorador interativo e especificação pública servidos por GET /api/spec e endpoints serverless v2 com política mesma origem.",
+      route: "/developers",
+      backendDependency: "/api/spec, /api/*",
+    }),
+    docs: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Documentação técnica, limites de confiança e especificação de contratos servidos por GET /api/spec.",
+      route: "/docs",
+      backendDependency: "/api/spec",
+    }),
+  });
+}
+
+export function buildOverview({ devnetRpcReachable = null } = {}) {
   return {
     schema: "arkhe.overview.v2",
     checkedAt: new Date().toISOString(),
@@ -411,6 +659,7 @@ export function buildOverview() {
       repositories: ARKHE_REPOSITORIES,
       recentMilestones: ARKHE_RECENT_MILESTONES,
     },
+    capabilities: buildCapabilityRegistry({ devnetRpcReachable }),
     endpoints: ARKHE_API_ENDPOINTS,
   };
 }
@@ -1500,119 +1749,377 @@ export function buildUsfView({ gate = null, status = null, lab = null, nowMs = D
   };
 }
 
-export const ARKHE_CAPABILITY_STATES = Object.freeze([
-  "AVAILABLE",
-  "LOCAL_BUILD",
-  "PROPOSED",
-  "UNAVAILABLE",
-  "DEGRADED",
-  "UNKNOWN",
+export const LAB_ARTIFACT_KINDS = Object.freeze([
+  "ablation_protocol",
+  "asm_trace",
+  "foundry_lineage",
 ]);
 
-export function buildCapabilityRegistry({ devnetReachable = false } = {}) {
-  const registry = [
-    Object.freeze({
-      id: "portal-overview",
-      name: "Visão Geral do Ecossistema",
-      route: "/",
-      endpoint: "/api/overview",
-      state: "AVAILABLE",
-      reason: "Snapshot canônico dos 5 repositórios conectado e operacional.",
-    }),
-    Object.freeze({
-      id: "architecture-explorer",
-      name: "Explorador de Arquitetura",
-      route: "/platform",
-      endpoint: "/api/architecture",
-      state: "AVAILABLE",
-      reason: "Camadas arquiteturais e filtros por camada/repositório ativos.",
-    }),
-    Object.freeze({
-      id: "chain-gates-audit",
-      name: "Auditoria de Gates Arkhe Chain",
-      route: "/chain",
-      endpoint: "/api/chain",
-      state: "AVAILABLE",
-      reason: "Checklist AGI 48/48 e gates AGIEVM/PQC publicados com transparência.",
-    }),
-    Object.freeze({
-      id: "usf-p7-panel",
-      name: "Painel USF P7 (F0–F12)",
-      route: "/usf",
-      endpoint: "/api/usf",
-      state: "AVAILABLE",
-      reason: "Matriz normativa AC-01..AC-16 e 25/25 laboratórios em modo somente leitura fail-closed.",
-    }),
-    Object.freeze({
-      id: "chain-artifact-inspect",
-      name: "Inspeção de Artefatos Chain",
-      route: "/verify",
-      endpoint: "/api/chain-inspect",
-      state: "AVAILABLE",
-      reason: "Validação estrutural determinística com digest SHA-256 para 6 tipos de artefato.",
-    }),
-    Object.freeze({
-      id: "devnet-verify-rpc",
-      name: "Verificação e Proxy RPC Solana Devnet",
-      route: "/verify",
-      endpoint: "/api/verify",
-      state: devnetReachable ? "AVAILABLE" : "DEGRADED",
-      reason: devnetReachable
-        ? "RPC somente leitura da Solana Devnet acessível em modo live."
-        : "RPC da Solana Devnet inacessível ou em skipLive; operando em fallback offline fail-closed (verified: false).",
-    }),
-    Object.freeze({
-      id: "arkhe-creator",
-      name: "Arkhe Creator",
-      route: "/creator",
-      endpoint: null,
-      state: "PROPOSED",
-      reason: "Fluxo de criação e assinatura em Solana Devnet em especificação; rota publicada sem controles mortos.",
-    }),
-    Object.freeze({
-      id: "local-formal-and-wasm-build",
-      name: "Compilação Local Lean 4 / WASM / Tauri",
-      route: "/system",
-      endpoint: null,
-      state: "LOCAL_BUILD",
-      reason: "Disponível apenas em build local ou CI dos repositórios, sem execução serverless neste portal.",
-    }),
-    Object.freeze({
-      id: "mainnet-write-rpc",
-      name: "Escrita em Mainnet / Custódia de Chaves",
-      route: "/developers",
-      endpoint: "/api/rpc",
-      state: "UNAVAILABLE",
-      reason: "Bloqueado por política fail-closed: o portal aceita apenas leitura em Solana Devnet.",
-    }),
-    Object.freeze({
-      id: "rattle-m1a-gate",
-      name: "Verificação Empírica Rattle M1-A",
-      route: "/chain",
-      endpoint: "/api/chain",
-      state: "UNKNOWN",
-      reason: "Gate reportado explicitamente como NOT_FROZEN / NOT_RUN até execução empírica dedicada.",
-    }),
-  ];
+export const LAB_MAX_BYTES = 65536;
 
-  const summary = {
-    AVAILABLE: 0,
-    LOCAL_BUILD: 0,
-    PROPOSED: 0,
-    UNAVAILABLE: 0,
-    DEGRADED: 0,
-    UNKNOWN: 0,
+export const LAB_ANCHORED_SOURCES = Object.freeze([
+  Object.freeze({
+    id: "asm-controller",
+    module: "Cognitive Runtime (ASM)",
+    path: "safe-core-monorepo/crates/arkhe-agi/src/asm_controller.rs",
+    repository: "rafael-arkhe/arkhe",
+    role: "Controlador autônomo de working memory (ASM-G1..G3) com retenção sob incerteza, retropropagação de relevância e aposentadoria não destrutiva.",
+  }),
+  Object.freeze({
+    id: "cognition-verifiers",
+    module: "Experiment Lab (ACAL)",
+    path: "safe-core-monorepo/crates/arkhe-agi-daemon/src/cognition_verifiers.rs",
+    repository: "rafael-arkhe/arkhe",
+    role: "Verificadores fail-closed da Camada 1 (PromptSafetyVerifier e AttestedDryRunVerifier) com atestação canônica de métricas.",
+  }),
+  Object.freeze({
+    id: "foundry-provenance",
+    module: "Recursive Data Foundry",
+    path: "safe-core-monorepo/crates/arkhe-agi-daemon/src/provenance.rs",
+    repository: "rafael-arkhe/arkhe",
+    role: "Camada 4 de proveniência evidencial em enclave TEE, política zero-trust fail-closed e digests BLAKE3 separados por domínio.",
+  }),
+]);
+
+export const LAB_ARTIFACT_SPECS = Object.freeze([
+  Object.freeze({
+    kind: "ablation_protocol",
+    label: "Protocolo ACAL / Ablação Multi-Seed",
+    requiredFields: Object.freeze([
+      "experimentId",
+      "hypothesis",
+      "seeds",
+      "controlBaseline",
+      "falsificationCriterion",
+      "preregistered",
+    ]),
+    failClosedRules: Object.freeze([
+      "seeds deve ser inteiro >= 3 (abaixo disso -> REJECT)",
+      "preregistered deve ser true (false -> HOLD; inválido -> REJECT)",
+      "controlBaseline e falsificationCriterion devem ser strings não vazias",
+    ]),
+  }),
+  Object.freeze({
+    kind: "asm_trace",
+    label: "Traço ASM / Cognitive Runtime",
+    requiredFields: Object.freeze([
+      "episodeId",
+      "workingMemoryHash",
+      "oodDriftScore",
+      "tauStatus",
+    ]),
+    failClosedRules: Object.freeze([
+      "workingMemoryHash deve ser hexadecimal de 64 caracteres",
+      "oodDriftScore deve estar em [0, 1]",
+      "oodDriftScore > 0.35 exige tauStatus === 'HOLD' (caso contrário -> REJECT fail-closed)",
+    ]),
+  }),
+  Object.freeze({
+    kind: "foundry_lineage",
+    label: "Linhagem Data Foundry",
+    requiredFields: Object.freeze([
+      "datasetId",
+      "sourceProvenance",
+      "syntheticRatio",
+      "quarantineStatus",
+    ]),
+    failClosedRules: Object.freeze([
+      "sourceProvenance deve ser array não vazio de origens verificáveis",
+      "syntheticRatio deve estar em [0, 1]",
+      "syntheticRatio > 0.5 exige quarantineStatus === 'ACTIVE' (sem quarentena -> REJECT)",
+    ]),
+  }),
+]);
+
+const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
+const VALID_TAU_STATUSES = Object.freeze(["VERIFIED", "HOLD", "REJECT"]);
+const VALID_QUARANTINE_STATUSES = Object.freeze(["ACTIVE", "INACTIVE", "CLEARED"]);
+
+function isFiniteUnitInterval(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+export function buildLabCatalog() {
+  return {
+    schema: "arkhe.lab.catalog.v1",
+    checkedAt: new Date().toISOString(),
+    service: "arkhe.computer",
+    statelessDeployment: true,
+    anchoredSources: LAB_ANCHORED_SOURCES,
+    capabilities: {
+      deterministicAudit: {
+        id: "lab-deterministic-audit",
+        label: "Auditoria Determinística de Protocolos e Manifestos",
+        status: "AVAILABLE",
+        justification:
+          "Validação estrita por kind (ablation_protocol, asm_trace, foundry_lineage) e cálculo determinístico de digest RFC 8785 JCS SHA-256 executados em POST /api/lab.",
+      },
+      gpuTrainingExecution: {
+        id: "lab-gpu-training-execution",
+        label: "Execução de Treino, Ablação em GPU e Banco Persistente",
+        status: "UNAVAILABLE",
+        justification:
+          "Este deploy serverless na Vercel é estritamente stateless, sem GPU e sem banco de dados persistente; treinos reais e benchmarks multi-seed rodam apenas em ambiente dedicado.",
+      },
+    },
+    artifactKinds: LAB_ARTIFACT_SPECS,
+    failClosedPolicy: {
+      maxBytes: LAB_MAX_BYTES,
+      canonicalization: "RFC 8785 JCS",
+      digestAlgorithm: "SHA-256",
+      statelessNoDbNoGpu: true,
+    },
   };
-  for (const entry of registry) {
-    if (Object.hasOwn(summary, entry.state)) {
-      summary[entry.state] += 1;
+}
+
+const isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
+
+export function auditLabArtifact(body) {
+  const kind = typeof body?.kind === "string" ? body.kind.trim().toLowerCase() : "";
+  if (!LAB_ARTIFACT_KINDS.includes(kind)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_LAB_ARTIFACT_KIND",
+      message: `Campo 'kind' inválido. Valores aceitos: ${LAB_ARTIFACT_KINDS.join(", ")}.`,
+    };
+  }
+
+  const payload = body?.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_LAB_PAYLOAD",
+      message: "Campo 'payload' deve ser um objeto JSON não nulo.",
+    };
+  }
+
+  let canonicalJson;
+  try {
+    canonicalJson = canonicalizeRfc8785Jcs({ kind, payload });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_LAB_PAYLOAD",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Payload não pôde ser canonizado conforme RFC 8785 JCS.",
+    };
+  }
+
+  const jcsSha256 = sha256Hex(canonicalJson);
+  const errors = [];
+  const rulesEvaluated = [];
+
+  if (kind === "ablation_protocol") {
+    rulesEvaluated.push(
+      "experimentId:non_empty_string",
+      "hypothesis:non_empty_string",
+      "seeds:integer_gte_3",
+      "controlBaseline:non_empty_string",
+      "falsificationCriterion:non_empty_string",
+      "preregistered:boolean_true",
+    );
+
+    if (!isNonEmptyString(payload.experimentId)) {
+      errors.push({
+        field: "experimentId",
+        code: "INVALID_EXPERIMENT_ID",
+        severity: "REJECT",
+        message: "Campo 'experimentId' obrigatório e deve ser uma string não vazia.",
+      });
+    }
+    if (!isNonEmptyString(payload.hypothesis)) {
+      errors.push({
+        field: "hypothesis",
+        code: "INVALID_HYPOTHESIS",
+        severity: "REJECT",
+        message: "Campo 'hypothesis' obrigatório e deve ser uma string não vazia.",
+      });
+    }
+    if (typeof payload.seeds !== "number" || !Number.isInteger(payload.seeds) || payload.seeds < 3) {
+      errors.push({
+        field: "seeds",
+        code: "INSUFFICIENT_SEEDS",
+        severity: "REJECT",
+        message: "Campo 'seeds' deve ser um número inteiro >= 3 para separação estatística multi-seed.",
+      });
+    }
+    if (!isNonEmptyString(payload.controlBaseline)) {
+      errors.push({
+        field: "controlBaseline",
+        code: "MISSING_CONTROL_BASELINE",
+        severity: "REJECT",
+        message: "Campo 'controlBaseline' obrigatório e deve ser uma string não vazia.",
+      });
+    }
+    if (!isNonEmptyString(payload.falsificationCriterion)) {
+      errors.push({
+        field: "falsificationCriterion",
+        code: "MISSING_FALSIFICATION_CRITERION",
+        severity: "REJECT",
+        message: "Campo 'falsificationCriterion' obrigatório e deve ser uma string não vazia.",
+      });
+    }
+    if (payload.preregistered === false) {
+      errors.push({
+        field: "preregistered",
+        code: "NOT_PREREGISTERED",
+        severity: "HOLD",
+        message: "Protocolo não pré-registrado (preregistered !== true); retido em HOLD fail-closed.",
+      });
+    } else if (payload.preregistered !== true) {
+      errors.push({
+        field: "preregistered",
+        code: "INVALID_PREREGISTERED",
+        severity: "REJECT",
+        message: "Campo 'preregistered' deve ser booleano true.",
+      });
+    }
+  } else if (kind === "asm_trace") {
+    rulesEvaluated.push(
+      "episodeId:non_empty_string",
+      "workingMemoryHash:hex_64",
+      "oodDriftScore:unit_interval_0_1",
+      "tauStatus:canonical_enum",
+      "oodDriftScore_gt_0.35:requires_tau_HOLD",
+    );
+
+    if (!isNonEmptyString(payload.episodeId)) {
+      errors.push({
+        field: "episodeId",
+        code: "INVALID_EPISODE_ID",
+        severity: "REJECT",
+        message: "Campo 'episodeId' obrigatório e deve ser uma string não vazia.",
+      });
+    }
+    if (typeof payload.workingMemoryHash !== "string" || !HEX_64_RE.test(payload.workingMemoryHash)) {
+      errors.push({
+        field: "workingMemoryHash",
+        code: "INVALID_WORKING_MEMORY_HASH",
+        severity: "REJECT",
+        message: "Campo 'workingMemoryHash' deve ser uma string hexadecimal de exatamente 64 caracteres.",
+      });
+    }
+    const driftValid = isFiniteUnitInterval(payload.oodDriftScore);
+    if (!driftValid) {
+      errors.push({
+        field: "oodDriftScore",
+        code: "INVALID_OOD_DRIFT_SCORE",
+        severity: "REJECT",
+        message: "Campo 'oodDriftScore' deve ser um número finito no intervalo [0, 1].",
+      });
+    }
+    const tauValid =
+      typeof payload.tauStatus === "string" && VALID_TAU_STATUSES.includes(payload.tauStatus);
+    if (!tauValid) {
+      errors.push({
+        field: "tauStatus",
+        code: "INVALID_TAU_STATUS",
+        severity: "REJECT",
+        message: `Campo 'tauStatus' deve ser um dos valores: ${VALID_TAU_STATUSES.join(", ")}.`,
+      });
+    }
+    if (driftValid && payload.oodDriftScore > 0.35 && payload.tauStatus !== "HOLD") {
+      errors.push({
+        field: "tauStatus",
+        code: "OOD_DRIFT_WITHOUT_HOLD",
+        severity: "REJECT",
+        message:
+          "Deriva OOD acima de 0.35 exige rebaixamento epistêmico para tauStatus === 'HOLD' (fail-closed).",
+      });
+    }
+  } else if (kind === "foundry_lineage") {
+    rulesEvaluated.push(
+      "datasetId:non_empty_string",
+      "sourceProvenance:non_empty_string_array",
+      "syntheticRatio:unit_interval_0_1",
+      "quarantineStatus:canonical_enum",
+      "syntheticRatio_gt_0.5:requires_quarantine_ACTIVE",
+    );
+
+    if (!isNonEmptyString(payload.datasetId)) {
+      errors.push({
+        field: "datasetId",
+        code: "INVALID_DATASET_ID",
+        severity: "REJECT",
+        message: "Campo 'datasetId' obrigatório e deve ser uma string não vazia.",
+      });
+    }
+    const hasValidProvenance =
+      Array.isArray(payload.sourceProvenance) &&
+      payload.sourceProvenance.length > 0 &&
+      payload.sourceProvenance.every((item) => isNonEmptyString(item));
+    if (!hasValidProvenance) {
+      errors.push({
+        field: "sourceProvenance",
+        code: "MISSING_SOURCE_PROVENANCE",
+        severity: "REJECT",
+        message: "Campo 'sourceProvenance' deve ser um array não vazio de origens verificáveis.",
+      });
+    }
+    const ratioValid = isFiniteUnitInterval(payload.syntheticRatio);
+    if (!ratioValid) {
+      errors.push({
+        field: "syntheticRatio",
+        code: "INVALID_SYNTHETIC_RATIO",
+        severity: "REJECT",
+        message: "Campo 'syntheticRatio' deve ser um número finito no intervalo [0, 1].",
+      });
+    }
+    const quarantineValid =
+      typeof payload.quarantineStatus === "string" &&
+      VALID_QUARANTINE_STATUSES.includes(payload.quarantineStatus);
+    if (!quarantineValid) {
+      errors.push({
+        field: "quarantineStatus",
+        code: "INVALID_QUARANTINE_STATUS",
+        severity: "REJECT",
+        message: `Campo 'quarantineStatus' deve ser um dos valores: ${VALID_QUARANTINE_STATUSES.join(", ")}.`,
+      });
+    }
+    if (ratioValid && payload.syntheticRatio > 0.5 && payload.quarantineStatus !== "ACTIVE") {
+      errors.push({
+        field: "quarantineStatus",
+        code: "SYNTHETIC_RATIO_WITHOUT_QUARANTINE",
+        severity: "REJECT",
+        message:
+          "Razão sintética acima de 0.5 exige quarentena anti-colapso ativa (quarantineStatus === 'ACTIVE').",
+      });
     }
   }
 
+  let verdict = "VALIDATED_CONTRACT";
+  const valid = errors.length === 0;
+  if (!valid) {
+    verdict = errors.some((item) => item.severity === "REJECT") ? "REJECT" : "HOLD";
+  } else if (
+    (kind === "asm_trace" && payload.tauStatus === "HOLD") ||
+    (kind === "foundry_lineage" && payload.quarantineStatus === "ACTIVE" && payload.syntheticRatio > 0.5)
+  ) {
+    verdict = "HOLD";
+  } else if (kind === "asm_trace" && payload.tauStatus === "REJECT") {
+    verdict = "REJECT";
+  }
+
   return {
-    schema: "arkhe.capabilities.v1",
-    states: [...ARKHE_CAPABILITY_STATES],
-    summary,
-    registry,
+    ok: true,
+    data: {
+      schema: "arkhe.lab.audit.v1",
+      kind,
+      valid,
+      verdict,
+      checkedAt: new Date().toISOString(),
+      jcsSha256,
+      errors,
+      summary: {
+        fieldCount: Object.keys(payload).length,
+        errorCount: errors.length,
+        rulesEvaluated,
+      },
+    },
   };
 }

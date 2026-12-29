@@ -329,6 +329,14 @@ export const PUBLIC_ENDPOINTS: ArkheEndpointSpec[] = [
     failClosed: true,
   },
   {
+    path: "/api/lab",
+    method: "POST",
+    description:
+      "Catálogo (GET) e auditoria determinística fail-closed (POST) para Experiment Lab (ACAL), Cognitive Runtime (ASM) e Data Foundry com digest RFC 8785 JCS.",
+    maxBytes: 65536,
+    failClosed: true,
+  },
+  {
     path: "/api/verify",
     method: "POST",
     description: "Verificação fail-closed de recibos na Solana Devnet (aceita POST JSON e GET por query).",
@@ -341,6 +349,14 @@ export const PUBLIC_ENDPOINTS: ArkheEndpointSpec[] = [
     method: "POST",
     description: "Proxy JSON-RPC 2.0 somente leitura restrito à Solana Devnet (máximo 12 KB).",
     maxBytes: 12288,
+    failClosed: true,
+  },
+  {
+    path: "/api/csp-report",
+    method: "POST",
+    description:
+      "Coletor fail-closed de telemetria CSP/Trusted Types (report-uri e Reporting API v1) com redação LGPD.",
+    maxBytes: 16384,
     failClosed: true,
   },
 ];

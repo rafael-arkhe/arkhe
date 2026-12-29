@@ -573,8 +573,9 @@ theorem SafetyPlane.alpha_domain_isolation
     sp.canPerformContainment account .EXECUTION_AND_MODEL = true ∧
     sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = false ∧
     sp.canPerformContainment account .CONSENT_COMPLIANCE = false := by
-  simp [SafetyPlane.canPerformContainment, Bool.eq_false_iff, beq_iff_eq,
-    h_nonempty, h_not_warden, h_alpha, h_ne_beta, h_ne_gamma]
+  subst h_alpha
+  simp [SafetyPlane.canPerformContainment, beq_iff_eq, beq_eq_false_iff_ne,
+    h_nonempty, h_not_warden, h_ne_beta, h_ne_gamma]
 
 /-- Isolamento de domínio L7 para `BETA`: quando `account` é exclusivamente `guardianBeta`,
     autoriza apenas `PROPOSAL_AND_ATTENDANT` e é bloqueado em `EXECUTION_AND_MODEL` e `CONSENT_COMPLIANCE`. -/
@@ -589,8 +590,9 @@ theorem SafetyPlane.beta_domain_isolation
     sp.canPerformContainment account .EXECUTION_AND_MODEL = false ∧
     sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = true ∧
     sp.canPerformContainment account .CONSENT_COMPLIANCE = false := by
-  simp [SafetyPlane.canPerformContainment, Bool.eq_false_iff, beq_iff_eq,
-    h_nonempty, h_not_warden, h_ne_alpha, h_beta, h_ne_gamma]
+  subst h_beta
+  simp [SafetyPlane.canPerformContainment, beq_iff_eq, beq_eq_false_iff_ne,
+    h_nonempty, h_not_warden, h_ne_alpha, h_ne_gamma]
 
 /-- Isolamento de domínio L7 para `GAMMA`: quando `account` é exclusivamente `guardianGamma`,
     autoriza apenas `CONSENT_COMPLIANCE` e é bloqueado em `EXECUTION_AND_MODEL` e `PROPOSAL_AND_ATTENDANT`. -/
@@ -605,8 +607,9 @@ theorem SafetyPlane.gamma_domain_isolation
     sp.canPerformContainment account .EXECUTION_AND_MODEL = false ∧
     sp.canPerformContainment account .PROPOSAL_AND_ATTENDANT = false ∧
     sp.canPerformContainment account .CONSENT_COMPLIANCE = true := by
-  simp [SafetyPlane.canPerformContainment, Bool.eq_false_iff, beq_iff_eq,
-    h_nonempty, h_not_warden, h_ne_alpha, h_ne_beta, h_gamma]
+  subst h_gamma
+  simp [SafetyPlane.canPerformContainment, beq_iff_eq, beq_eq_false_iff_ne,
+    h_nonempty, h_not_warden, h_ne_alpha, h_ne_beta]
 
 /-- Após o bootstrap (`triumvirateConfigured = true`), `admin` unilateral que não pertence ao
     `Warden Triumvirate` é rejeitado em `authorizeAdminOrQuorum`. -/
@@ -723,7 +726,7 @@ theorem SafetyPlane.grantConsentScope_requires_strict_warden_quorum
   · intro h_req
     rcases h_req with ⟨_, h_warden, h_quorum⟩
     simp [SafetyPlane.canExecuteCriticalAction, SafetyPlane.authorizeStrictWardenQuorum,
-      Bool.and_eq_true, decide_eq_true_eq, h_warden, h_quorum]
+      h_warden, h_quorum]
 
 /-- `grantConsentScope` rejeita `admin` unilateral que não pertence ao `Warden Triumvirate`,
     mesmo antes do bootstrap (`triumvirateConfigured = false`). -/

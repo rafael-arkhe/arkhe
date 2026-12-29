@@ -1,6 +1,13 @@
 import { useState } from "react";
-import type { ArkheChainGate, ArkheGateStatus } from "../../lib/contracts";
-import { CHAIN_SPEC, GATE_LABELS, RECENT_MILESTONES } from "../data/snapshot";
+import type {
+  ArkheChainGate,
+  ArkheChainResponse,
+  ArkheGateStatus,
+  ArkheMilestone,
+  ArkheStatusResponse,
+} from "../../lib/contracts";
+import { GATE_LABELS } from "../data/snapshot";
+import type { BackendHydrationState } from "./EcosystemPanel";
 
 const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> = [
   { value: "all", label: "Todos" },
@@ -11,46 +18,134 @@ const FILTER_OPTIONS: Array<{ value: "all" | ArkheGateStatus; label: string }> =
   { value: "scaffold", label: "Scaffold" },
 ];
 
-export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheChainGate[] } = {}) {
+export interface VerificationPanelProps {
+  gates?: ArkheChainGate[];
+  chainData?: ArkheChainResponse | null;
+  statusData?: ArkheStatusResponse | null;
+  milestones?: ArkheMilestone[] | null;
+  sourceState?: BackendHydrationState;
+  errorMessage?: string | null;
+  onRetry?: () => void;
+}
+
+export function VerificationPanel({
+  gates,
+  chainData = null,
+  statusData = null,
+  milestones = null,
+  sourceState = "unavailable",
+  errorMessage = null,
+  onRetry,
+}: VerificationPanelProps = {}) {
   const [gateFilter, setGateFilter] = useState<"all" | ArkheGateStatus>("all");
+
+  const resolvedGates: ArkheChainGate[] = gates ?? chainData?.spec?.gates ?? [];
+  const agiChecklist = chainData?.spec?.agiChecklist ?? statusData?.arkheChain?.agiChecklist ?? null;
+  const rattleM1A = chainData?.spec?.rattleM1A ?? statusData?.arkheChain?.rattleM1A ?? null;
+  const agievm = chainData?.spec?.agievm ?? null;
+  const chainSpec = chainData?.spec ?? null;
+  const devnetRpc = statusData?.arkheChain?.devnetRpc ?? null;
 
   const visibleGates =
     gateFilter === "all"
-      ? gates
-      : gates.filter((gate) => gate.status === gateFilter);
+      ? resolvedGates
+      : resolvedGates.filter((gate) => gate.status === gateFilter);
+
+  const isDegradedOrUnavailable =
+    sourceState === "degraded" ||
+    sourceState === "unavailable" ||
+    statusData?.status === "degraded";
 
   return (
     <section className="section" aria-labelledby="verification-heading">
       <div className="section-header">
         <h2 id="verification-heading">Estado de Verificação &amp; Gates de Release</h2>
         <p className="section-subtitle">
-          Reportagem transparente sem maquiagem de gates pendentes.
+          {sourceState === "live"
+            ? "Reportagem autoritativa hidratada do backend sem maquiagem de gates pendentes."
+            : sourceState === "loading"
+              ? "Consultando /api/chain e /api/status no backend..."
+              : "Backend degradado ou indisponível: dados estáticos não são exibidos como estado vivo."}
         </p>
       </div>
+
+      {sourceState === "loading" && (
+        <div className="usf-degraded-alert" role="status" aria-live="polite">
+          <div className="usf-degraded-alert-body">
+            <strong>Consultando backend:</strong> Verificando resposta JSON autoritativa de{" "}
+            <code>GET /api/chain</code> e <code>GET /api/status</code>.
+          </div>
+          {onRetry && (
+            <button type="button" className="btn" disabled>
+              Consultando...
+            </button>
+          )}
+        </div>
+      )}
+
+      {isDegradedOrUnavailable && (
+        <div className="usf-degraded-alert" role="alert">
+          <div className="usf-degraded-alert-body">
+            <strong>
+              {sourceState === "unavailable" ? "Backend UNAVAILABLE:" : "Estado DEGRADED:"}
+            </strong>{" "}
+            {errorMessage ??
+              (statusData?.status === "degraded"
+                ? "GET /api/status reportou status: degraded (RPC Solana Devnet inacessível ou modo skipLive)."
+                : "Não foi possível obter resposta JSON autoritativa de /api/chain ou /api/status.")}
+          </div>
+          {onRetry && (
+            <button type="button" className="btn" onClick={onRetry}>
+              Tentar novamente
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="card-grid section-block">
         <article className="card">
           <div className="card-title-row">
             <h3>Checklist AGI Verificável</h3>
-            <span className="badge badge-ok">
-              {CHAIN_SPEC.agiChecklist.passed}/{CHAIN_SPEC.agiChecklist.total} ({CHAIN_SPEC.agiChecklist.percentage})
+            <span className={`badge ${agiChecklist ? "badge-ok" : "badge-error"}`}>
+              {agiChecklist
+                ? `${agiChecklist.passed}/${agiChecklist.total} (${agiChecklist.percentage})`
+                : sourceState === "loading"
+                  ? "Consultando..."
+                  : "UNAVAILABLE"}
             </span>
           </div>
-          <p>
-            O-06: <strong>{CHAIN_SPEC.agiChecklist.o06Status}</strong> · freeze_gate:{" "}
-            <strong>{CHAIN_SPEC.agiChecklist.freezeGate}</strong>
-          </p>
-          <div className="meta-row">
-            <span>{CHAIN_SPEC.repository}@{CHAIN_SPEC.commit}</span>
-            <span>PR #{CHAIN_SPEC.latestPr}</span>
-          </div>
+          {agiChecklist ? (
+            <>
+              <p>
+                O-06: <strong>{agiChecklist.o06Status}</strong> · freeze_gate:{" "}
+                <strong>{agiChecklist.freezeGate}</strong>
+              </p>
+              {chainSpec && (
+                <div className="meta-row">
+                  <span>
+                    {chainSpec.repository}@{chainSpec.commit}
+                  </span>
+                  <span>PR #{chainSpec.latestPr}</span>
+                </div>
+              )}
+            </>
+          ) : (
+            <p>
+              Sem confirmação autoritativa do backend (<code>GET /api/chain</code> /{" "}
+              <code>GET /api/status</code>).
+            </p>
+          )}
         </article>
 
         <article className="card">
           <div className="card-title-row">
             <h3>Rattle M1-A</h3>
-            <span className="badge badge-warn">
-              {CHAIN_SPEC.rattleM1A.status} / {CHAIN_SPEC.rattleM1A.execution}
+            <span className={`badge ${rattleM1A ? "badge-warn" : "badge-error"}`}>
+              {rattleM1A
+                ? `${rattleM1A.status} / ${rattleM1A.execution}`
+                : sourceState === "loading"
+                  ? "Consultando..."
+                  : "UNAVAILABLE"}
             </span>
           </div>
           <p>
@@ -61,14 +156,51 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
 
         <article className="card">
           <div className="card-title-row">
-            <h3>AGIEVM, PQC &amp; USF P7</h3>
-            <span className="badge badge-ok">Operacional</span>
+            <h3>RPC Devnet &amp; AGIEVM</h3>
+            <span
+              className={`badge ${
+                devnetRpc?.reachable
+                  ? "badge-ok"
+                  : devnetRpc
+                    ? "badge-warn"
+                    : agievm
+                      ? "badge-info"
+                      : "badge-error"
+              }`}
+            >
+              {devnetRpc
+                ? devnetRpc.reachable
+                  ? "AVAILABLE"
+                  : "DEGRADED"
+                : agievm
+                  ? agievm.status
+                  : sourceState === "loading"
+                    ? "Consultando..."
+                    : "UNAVAILABLE"}
+            </span>
           </div>
-          <p>
-            Roteamento PQC via <code>{CHAIN_SPEC.agievm.pqcRouter}</code> +{" "}
-            <code>{CHAIN_SPEC.agievm.pqcAdapter}</code>, provas Lean 4, Arkhe-OS,
-            Quadratic-AGI e integração RBB.
-          </p>
+          {agievm ? (
+            <p>
+              Roteamento PQC via <code>{agievm.pqcRouter}</code> +{" "}
+              <code>{agievm.pqcAdapter}</code>.
+              {devnetRpc && (
+                <>
+                  {" "}
+                  RPC Devnet: <code>{devnetRpc.mode}</code> (
+                  {devnetRpc.reachable ? "acessível" : "inacessível"}).
+                </>
+              )}
+            </p>
+          ) : devnetRpc ? (
+            <p>
+              Sonda <code>GET /api/status</code>: rede <code>{devnetRpc.network}</code> em modo{" "}
+              <code>{devnetRpc.mode}</code> ({devnetRpc.reachable ? "acessível" : "inacessível"}).
+            </p>
+          ) : (
+            <p>
+              Sem telemetria ao vivo de <code>GET /api/chain</code> ou <code>GET /api/status</code>.
+            </p>
+          )}
         </article>
       </div>
 
@@ -87,7 +219,7 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
       </div>
 
       <p role="status" aria-live="polite" className="section-subtitle status-count">
-        Exibindo {visibleGates.length} de {gates.length} gates de release.
+        Exibindo {visibleGates.length} de {resolvedGates.length} gates de release.
       </p>
 
       <div className="table-wrap section-block">
@@ -104,7 +236,9 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
             {visibleGates.length === 0 ? (
               <tr role="status">
                 <td colSpan={4}>
-                  Nenhum gate corresponde ao filtro selecionado.{" "}
+                  {resolvedGates.length === 0
+                    ? "Nenhum gate hidratado do backend no momento. "
+                    : "Nenhum gate corresponde ao filtro selecionado. "}
                   <button
                     type="button"
                     className="btn"
@@ -144,16 +278,18 @@ export function VerificationPanel({ gates = CHAIN_SPEC.gates }: { gates?: ArkheC
         </table>
       </div>
 
-      <details className="details-box">
-        <summary>Marcos recentes verificados (2026-12-28)</summary>
-        <ul className="details-list">
-          {RECENT_MILESTONES.map((milestone) => (
-            <li key={milestone.id}>
-              <strong>{milestone.repo}</strong> ({milestone.ref}): {milestone.title}
-            </li>
-          ))}
-        </ul>
-      </details>
+      {Array.isArray(milestones) && milestones.length > 0 && (
+        <details className="details-box">
+          <summary>Marcos recentes hidratados do backend</summary>
+          <ul className="details-list">
+            {milestones.map((milestone) => (
+              <li key={milestone.id}>
+                <strong>{milestone.repo}</strong> ({milestone.ref}): {milestone.title}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

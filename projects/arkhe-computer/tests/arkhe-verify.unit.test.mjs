@@ -27,6 +27,12 @@ import {
   loadReceiptHistory,
   saveReceiptToHistory,
 } from "../src/lib/verify-receipts.ts";
+import {
+  DEFAULT_BLOB_REVOKE_DELAY_MS,
+  JSON_BLOB_MIME_TYPE,
+  triggerBlobDownload,
+  triggerJsonBlobDownload,
+} from "../src/lib/blob-download.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -293,4 +299,208 @@ test("Arkhe Verify receipts separate all 5 cryptographic layers and persist acro
   const afterClear = loadReceiptHistory(storage);
   assert.equal(afterClear.ok, true);
   assert.deepEqual(afterClear.receipts, []);
+});
+
+test("consumer-failing: triggerBlobDownload e triggerJsonBlobDownload falham fechado sem URL.createObjectURL ou quando createObjectURL/click lançam erro, e limpam DOM/URL determinísticamente", () => {
+  // 1. URL.createObjectURL ausente -> fail-closed sem lançar
+  const missingUrlRes = triggerBlobDownload('{"ok":true}', "receipt.json", JSON_BLOB_MIME_TYPE, {
+    urlApi: {},
+    doc: {
+      createElement() {
+        throw new Error("não deve alcançar createElement quando urlApi está ausente");
+      },
+    },
+  });
+  assert.equal(missingUrlRes.ok, false);
+  if (!missingUrlRes.ok) {
+    assert.match(missingUrlRes.error, /URL\.createObjectURL/i);
+  }
+
+  const nullUrlRes = triggerJsonBlobDownload('{"ok":true}', "receipt.json", {
+    urlApi: null,
+    doc: null,
+  });
+  assert.equal(nullUrlRes.ok, false);
+  if (!nullUrlRes.ok) {
+    assert.ok(nullUrlRes.error.length > 0);
+  }
+
+  // 2. URL.createObjectURL lança exceção -> fail-closed preservando detalhe do erro
+  const throwingUrlRes = triggerBlobDownload('{"ok":true}', "receipt.json", JSON_BLOB_MIME_TYPE, {
+    urlApi: {
+      createObjectURL() {
+        throw new Error("quota exceeded in object URL store");
+      },
+      revokeObjectURL() {
+        throw new Error("não deve revogar quando createObjectURL falhou");
+      },
+    },
+    doc: {
+      createElement() {
+        throw new Error("não deve criar elemento quando createObjectURL falhou");
+      },
+    },
+  });
+  assert.equal(throwingUrlRes.ok, false);
+  if (!throwingUrlRes.ok) {
+    assert.match(throwingUrlRes.error, /quota exceeded in object URL store/);
+  }
+
+  // 3. Documento DOM ausente (SSR) -> fail-closed
+  const missingDocRes = triggerJsonBlobDownload('{"ok":true}', "receipt.json", {
+    urlApi: {
+      createObjectURL() {
+        return "blob:arkhe-ssr";
+      },
+      revokeObjectURL() {},
+    },
+    doc: null,
+  });
+  assert.equal(missingDocRes.ok, false);
+  if (!missingDocRes.ok) {
+    assert.match(missingDocRes.error, /DOM/i);
+  }
+
+  // 4. Nome de arquivo vazio -> fail-closed
+  const emptyNameRes = triggerBlobDownload("{}", "   ", JSON_BLOB_MIME_TYPE, {
+    urlApi: { createObjectURL: () => "blob:x", revokeObjectURL: () => {} },
+    doc: { createElement: () => ({ href: "", download: "", click() {} }) },
+  });
+  assert.equal(emptyNameRes.ok, false);
+
+  // 5. Falha em link.click() -> remove <a> em finally e revoga Object URL imediatamente
+  const leakedAnchors = new Set();
+  const revokedOnError = [];
+  const clickErrorRes = triggerJsonBlobDownload('{"err":true}', "fail.json", {
+    urlApi: {
+      createObjectURL() {
+        return "blob:arkhe-click-fail";
+      },
+      revokeObjectURL(url) {
+        revokedOnError.push(url);
+      },
+    },
+    doc: {
+      body: {
+        appendChild(node) {
+          leakedAnchors.add(node);
+        },
+        removeChild(node) {
+          leakedAnchors.delete(node);
+        },
+      },
+      createElement() {
+        const anchor = {
+          href: "",
+          download: "",
+          style: {},
+          click() {
+            throw new Error("blocked popup/download");
+          },
+          remove() {
+            leakedAnchors.delete(anchor);
+          },
+        };
+        return anchor;
+      },
+    },
+  });
+  assert.equal(clickErrorRes.ok, false);
+  if (!clickErrorRes.ok) {
+    assert.match(clickErrorRes.error, /blocked popup\/download/);
+  }
+  assert.equal(leakedAnchors.size, 0, "nó <a> deve ser removido mesmo quando click() lança erro");
+  assert.deepEqual(
+    revokedOnError,
+    ["blob:arkhe-click-fail"],
+    "Object URL deve ser revogada imediatamente quando o disparo falha",
+  );
+
+  // 6. Caminho feliz: cria Blob JSON, dispara clique, limpa <a> e agenda revokeObjectURL
+  const attachedAnchors = new Set();
+  const createdBlobs = [];
+  const clickedLinks = [];
+  const revokedUrls = [];
+  const scheduledTimers = [];
+  let urlSeq = 0;
+
+  class MockBlob {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type ?? "";
+      createdBlobs.push(this);
+    }
+  }
+
+  const mockDoc = {
+    body: {
+      appendChild(node) {
+        attachedAnchors.add(node);
+      },
+      removeChild(node) {
+        attachedAnchors.delete(node);
+      },
+    },
+    createElement(tagName) {
+      assert.equal(tagName, "a");
+      const anchor = {
+        href: "",
+        download: "",
+        style: {},
+        click() {
+          clickedLinks.push({ href: anchor.href, download: anchor.download });
+        },
+        remove() {
+          attachedAnchors.delete(anchor);
+        },
+      };
+      return anchor;
+    },
+  };
+
+  const mockUrlApi = {
+    createObjectURL() {
+      urlSeq += 1;
+      return `blob:arkhe-verify-${urlSeq}`;
+    },
+    revokeObjectURL(url) {
+      revokedUrls.push(url);
+    },
+  };
+
+  const okRes1 = triggerJsonBlobDownload('{"id":"ARK-1"}', "arkhe-verify-1.json", {
+    urlApi: mockUrlApi,
+    doc: mockDoc,
+    blobCtor: MockBlob,
+    scheduleTimeout(cb, delayMs) {
+      scheduledTimers.push({ cb, delayMs });
+      return { unref() {} };
+    },
+  });
+  const okRes2 = triggerBlobDownload('{"id":"ARK-2"}', "arkhe-verify-2.json", JSON_BLOB_MIME_TYPE, {
+    urlApi: mockUrlApi,
+    doc: mockDoc,
+    blobCtor: MockBlob,
+    scheduleTimeout(cb, delayMs) {
+      scheduledTimers.push({ cb, delayMs });
+      return { unref() {} };
+    },
+  });
+
+  assert.deepEqual(okRes1, { ok: true });
+  assert.deepEqual(okRes2, { ok: true });
+  assert.equal(createdBlobs.length, 2);
+  assert.equal(createdBlobs[0].type, JSON_BLOB_MIME_TYPE);
+  assert.equal(attachedAnchors.size, 0, "chamadas repetidas não devem deixar <a> órfãos no DOM");
+  assert.deepEqual(clickedLinks, [
+    { href: "blob:arkhe-verify-1", download: "arkhe-verify-1.json" },
+    { href: "blob:arkhe-verify-2", download: "arkhe-verify-2.json" },
+  ]);
+  assert.deepEqual(revokedUrls, [], "revokeObjectURL não deve rodar de forma síncrona após sucesso");
+  assert.equal(scheduledTimers.length, 2);
+  assert.equal(scheduledTimers[0].delayMs, DEFAULT_BLOB_REVOKE_DELAY_MS);
+  for (const timer of scheduledTimers) {
+    timer.cb();
+  }
+  assert.deepEqual(revokedUrls, ["blob:arkhe-verify-1", "blob:arkhe-verify-2"]);
 });

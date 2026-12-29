@@ -15,6 +15,50 @@ export type ArkheChainInspectKind =
 
 export type ArkheArchitectureView = "summary" | "full";
 
+export type ArkheCapabilityStatus =
+  | "AVAILABLE"
+  | "LOCAL_BUILD"
+  | "PROPOSED"
+  | "UNAVAILABLE"
+  | "DEGRADED"
+  | "UNKNOWN";
+
+export type ArkheCapabilityState = ArkheCapabilityStatus;
+
+export type ArkheCapabilitySurfaceId =
+  | "home"
+  | "verify_blake3"
+  | "verify_solana_devnet"
+  | "creator_solana_devnet"
+  | "chain_workbench"
+  | "usf_telemetry"
+  | "experiment_lab"
+  | "developer_portal"
+  | "docs";
+
+export interface ArkheCapabilityEntry {
+  status: ArkheCapabilityStatus;
+  justification: string;
+  route: string;
+  backendDependency: string;
+}
+
+export interface ArkheCapabilityListEntry {
+  id: string;
+  name: string;
+  route: string;
+  endpoint: string | null;
+  state: ArkheCapabilityState;
+  reason: string;
+}
+
+export type ArkheCapabilityRegistry = Record<ArkheCapabilitySurfaceId, ArkheCapabilityEntry> & {
+  schema?: "arkhe.capabilities.v1";
+  states?: ArkheCapabilityState[];
+  summary?: Record<ArkheCapabilityState, number>;
+  registry?: ArkheCapabilityListEntry[];
+};
+
 export interface ArkheRepository {
   id: string;
   slug: string;
@@ -139,6 +183,7 @@ export interface ArkheOverviewResponse {
     repositories: ArkheRepository[];
     recentMilestones: ArkheMilestone[];
   };
+  capabilities: ArkheCapabilityRegistry;
   endpoints: ArkheEndpointSpec[];
 }
 
@@ -356,30 +401,6 @@ export interface ArkheChainResponse {
   };
 }
 
-export type ArkheCapabilityState =
-  | "AVAILABLE"
-  | "LOCAL_BUILD"
-  | "PROPOSED"
-  | "UNAVAILABLE"
-  | "DEGRADED"
-  | "UNKNOWN";
-
-export interface ArkheCapabilityEntry {
-  id: string;
-  name: string;
-  route: string;
-  endpoint: string | null;
-  state: ArkheCapabilityState;
-  reason: string;
-}
-
-export interface ArkheCapabilityRegistry {
-  schema: "arkhe.capabilities.v1";
-  states: ArkheCapabilityState[];
-  summary: Record<ArkheCapabilityState, number>;
-  registry: ArkheCapabilityEntry[];
-}
-
 export interface ArkheStatusResponse {
   schema: "arkhe.status.v2";
   status: "ok" | "degraded";
@@ -472,6 +493,8 @@ export type ArkheApiErrorCode =
   | "INCOMPLETE_ARTIFACT_PAYLOAD"
   | "INVALID_ARTIFACT_PAYLOAD"
   | "INVALID_SIGNATURE"
+  | "INVALID_RPC_PARAMS"
+  | "INVALID_RESPONSE_SCHEMA"
   | "UNSUPPORTED_NETWORK"
   | "NETWORK_UNAVAILABLE";
 
@@ -552,4 +575,74 @@ export interface CspReportRecord {
   scriptSample: string;
   lineNumber: number | null;
   columnNumber: number | null;
+}
+
+export type LabArtifactKind = "ablation_protocol" | "asm_trace" | "foundry_lineage";
+
+export type LabAuditVerdict = "VALIDATED_CONTRACT" | "HOLD" | "REJECT";
+
+export interface LabAuditError {
+  field: string;
+  code: string;
+  severity: "HOLD" | "REJECT";
+  message: string;
+}
+
+export interface LabAuditRequest {
+  kind: LabArtifactKind;
+  payload: Record<string, unknown>;
+}
+
+export interface LabAuditResult {
+  schema: "arkhe.lab.audit.v1";
+  kind: LabArtifactKind;
+  valid: boolean;
+  verdict: LabAuditVerdict;
+  checkedAt: string;
+  jcsSha256: string;
+  errors: LabAuditError[];
+  summary: {
+    fieldCount: number;
+    errorCount: number;
+    rulesEvaluated: string[];
+  };
+}
+
+export interface LabAnchoredSource {
+  id: string;
+  module: string;
+  path: string;
+  repository: "rafael-arkhe/arkhe";
+  role: string;
+}
+
+export interface LabRuntimeCapability {
+  id: string;
+  label: string;
+  status: "AVAILABLE" | "UNAVAILABLE";
+  justification: string;
+}
+
+export interface LabCatalogPayload {
+  schema: "arkhe.lab.catalog.v1";
+  checkedAt: string;
+  service: "arkhe.computer";
+  statelessDeployment: true;
+  anchoredSources: LabAnchoredSource[];
+  capabilities: {
+    deterministicAudit: LabRuntimeCapability;
+    gpuTrainingExecution: LabRuntimeCapability;
+  };
+  artifactKinds: {
+    kind: LabArtifactKind;
+    label: string;
+    requiredFields: string[];
+    failClosedRules: string[];
+  }[];
+  failClosedPolicy: {
+    maxBytes: number;
+    canonicalization: "RFC 8785 JCS";
+    digestAlgorithm: "SHA-256";
+    statelessNoDbNoGpu: true;
+  };
 }

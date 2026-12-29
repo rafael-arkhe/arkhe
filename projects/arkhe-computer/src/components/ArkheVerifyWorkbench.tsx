@@ -24,6 +24,7 @@ import {
   type ArkheVerifyReceipt,
   type ArkheVerifySolanaEvidence,
 } from "../lib/verify-receipts.ts";
+import { JSON_BLOB_MIME_TYPE, triggerBlobDownload } from "../lib/blob-download.ts";
 
 const BASE58_SIGNATURE_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
@@ -324,16 +325,17 @@ export function ArkheVerifyWorkbench() {
 
   function handleExportJson(receipt: ArkheVerifyReceipt) {
     setActionFeedback(null);
+    setErrorAlert(null);
     const json = serializeReceiptJson(receipt);
-    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `arkhe-verify-${receipt.operationId}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const result = triggerBlobDownload(
+      json,
+      `arkhe-verify-${receipt.operationId}.json`,
+      JSON_BLOB_MIME_TYPE,
+    );
+    if (!result.ok) {
+      setErrorAlert(result.error);
+      return;
+    }
     setActionFeedback(`Recibo ${receipt.operationId} exportado em JSON.`);
   }
 
