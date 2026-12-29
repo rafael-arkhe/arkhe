@@ -228,7 +228,7 @@ export function App() {
             <p>
               A rota <code>{route}</code> não faz parte do portal <code>arkhe.computer</code>.
             </p>
-            <div style={{ marginTop: "1.25rem" }}>
+            <div className="not-found-actions">
               <button
                 type="button"
                 className="btn btn-primary"

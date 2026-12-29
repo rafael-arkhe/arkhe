@@ -7,7 +7,7 @@
     --bg-surface: #111b2e;
     --bg-elevated: #17243d;
     --border-subtle: #263654;
-    --border-strong: #3b527a;
+    --border-strong: #7b93b8;
     --text-primary: #f1f5f9;
     --text-secondary: #cbd5e1;
     --text-muted: #94a3b8;
@@ -452,7 +452,7 @@
     width: 100%;
     padding: 0.7rem 0.85rem;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     background-color: var(--bg-surface);
     color: var(--text-primary);
     cursor: pointer;
@@ -670,5 +670,33 @@
 
   .status-count {
     margin-block-end: 0.75rem;
+  }
+
+  .section-block {
+    margin-block-end: 1.5rem;
+  }
+
+  .endpoint-desc {
+    margin-block: 0.35rem 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+  }
+
+  .field-label-block {
+    display: block;
+    margin-block-end: 0.35rem;
+  }
+
+  .status-note,
+  .card .status-note {
+    font-size: 0.84rem;
+  }
+
+  .not-found-actions {
+    margin-block-start: 1.25rem;
+  }
+
+  .verify-actions {
+    margin-block-start: 0.85rem;
   }
 }
