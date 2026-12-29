@@ -95,7 +95,7 @@ Routes (App.tsx + vercel.json rewrite + src/route-seo.ts)
        - Política estrita same-origin (HTTP 403 cross-origin), CSP com Trusted Types, sem custódia de chaves
     -> Observable Results & Tests:
        - tests/arkhe-computer.integration.test.mjs (contratos API, CSP, SEO, WCAG, I-07, /lab, /creator)
-       - tests/arkhe-verify.unit.test.mjs (BLAKE3, paridade diferencial Rust->TS 175/175, schemas, recibos, blob-download)
+       - tests/arkhe-verify.unit.test.mjs (BLAKE3, paridade diferencial Rust->TS 177/177, schemas, recibos, blob-download)
        - tests/blake3-and-schema-validation.test.mjs (vetores oficiais BLAKE3, recibos, validadores)
        - tests/playwright-determinism.test.mjs + e2e/{smoke,verify,functional-truth}.spec.ts
 ```
@@ -132,7 +132,7 @@ O portal publica autoritativamente seu Registro de Capacidades via `GET /api/sta
 | `projects/arkhe-computer/src/**` | `Preserve` | Implementação produtiva validada pela suíte existente e por `slop:gate --strict`. |
 | `projects/arkhe-computer/api/**` e `lib/**` | `Preserve` | Contratos serverless v1/v2 e registro de capacidades preservados sem regressão (`I-12`). |
 | `projects/arkhe-computer/docs/ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md` | `Add` | Formaliza baseline, inventário, mapa de dependências, `NOT_APPLICABLE_IN_REPO` e portões G0-G2. |
-| `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json` | `Add` | Inventário legível por máquina contabilizando 100% dos 175 `#[test]` Rust (`147 + 28`). |
+| `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json` | `Add` | Inventário legível por máquina contabilizando 100% dos 177 `#[test]` Rust (`149 + 28`). |
 | `projects/arkhe-computer/docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md` | `Add` | Matriz de paridade semântica Rust->TS (`TSBehavior ≡ RustContract`). |
 | `projects/arkhe-computer/tests/arkhe-verify.unit.test.mjs` | `Refactor` (aditivo) | Acrescenta testes diferenciais consumer-failing `hash.rs` <-> `src/lib/blake3.ts` e guarda de 100% sobre `RUST-TEST-INVENTORY.json`. |
 
@@ -140,7 +140,7 @@ O portal publica autoritativamente seu Registro de Capacidades via `GET /api/sta
 
 ## 5. Fechamento Formal do Portão G2 (Paridade Semântica Rust->TS)
 
-- **Escopo auditado**: 100% dos `#[test]` em `safe-core-monorepo/crates/arkhe-verify-wasm` (`147` testes) e `arkhe-ui/src-tauri` (`28` testes), totalizando **175 testes Rust**.
+- **Escopo auditado**: 100% dos `#[test]` em `safe-core-monorepo/crates/arkhe-verify-wasm` (`149` testes) e `arkhe-ui/src-tauri` (`28` testes), totalizando **177 testes Rust**.
 - **Artefatos normativos**:
   - `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json`
   - `projects/arkhe-computer/docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md`
@@ -148,4 +148,4 @@ O portal publica autoritativamente seu Registro de Capacidades via `GET /api/sta
 - **Contrato executável (`TSBehavior ≡ RustContract`)**:
   - Todos os vetores de `safe-core-monorepo/crates/arkhe-verify-wasm/src/hash.rs` são validados diretamente contra `projects/arkhe-computer/src/lib/blake3.ts` (BLAKE3) e `projects/arkhe-computer/lib/backend.js` (`sha256Hex` para SHA-256).
   - O teste automatizado falha imediatamente se surgir qualquer novo `#[test]` em `arkhe-verify-wasm` (incluindo `hash.rs`) ou `arkhe-ui/src-tauri` sem entrada correspondente em `RUST-TEST-INVENTORY.json`, se faltar cobertura na matriz `RUST-TS-SEMANTIC-PARITY-MATRIX.md`, ou se houver qualquer divergência de digest BLAKE3 entre Rust e TypeScript.
-- **Métrica de fechamento**: `arkhe-webapp-rust-ts-parity-pct = 100%` (`175/175`).
+- **Métrica de fechamento**: `arkhe-webapp-rust-ts-parity-pct = 100%` (`177/177`).
