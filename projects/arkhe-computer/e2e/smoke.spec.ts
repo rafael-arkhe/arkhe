@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { ROUTE_SEO_ENTRIES } from "../src/route-seo";
 
 async function runWcag22AaAudit(page: Page, routeLabel: string): Promise<void> {
   const axeResults = await new AxeBuilder({ page })
@@ -662,7 +663,10 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
 
     await runWcag22AaAudit(page, "/governance");
 
-    // Verifica barra de navegação desktop em linha única (9 links primários + menu disclosure para 4 rotas secundárias)
+    const SECONDARY_NAV_LABELS = ["Creator", "Desenvolvedores", "Documentação", "Status"] as const;
+    const expectedPrimaryLinkCount = ROUTE_SEO_ENTRIES.length - SECONDARY_NAV_LABELS.length;
+
+    // Verifica barra de navegação desktop em linha única (links primários + menu disclosure para rotas secundárias)
     await page.setViewportSize({ width: 1280, height: 800 });
     const navLayout = await page.evaluate(() => {
       const brandRect = document.querySelector(".brand")?.getBoundingClientRect();
@@ -671,6 +675,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         top: Math.round(el.getBoundingClientRect().top),
         bottom: Math.round(el.getBoundingClientRect().bottom),
       }));
+      const secondaryLinkCount = document.querySelectorAll(".nav-disclosure-link").length;
       const disclosureToggle = document.querySelector(".nav-disclosure-toggle");
       const toggleRect = disclosureToggle?.getBoundingClientRect();
       const allHeaderItems = [
@@ -691,14 +696,24 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         uniqueTops,
         firstLinkTop: allHeaderItems[0]?.top ?? 0,
         primaryLinkCount: primaryLinkRects.length,
+        secondaryLinkCount,
+        totalLinkCount: primaryLinkRects.length + secondaryLinkCount,
         hasDisclosureToggle: Boolean(disclosureToggle),
         overflowPx: document.documentElement.scrollWidth - window.innerWidth,
       };
     });
     expect(
+      navLayout.totalLinkCount,
+      `Barra de navegação (primária + menu disclosure) deve conter os ${ROUTE_SEO_ENTRIES.length} links públicos`,
+    ).toBe(ROUTE_SEO_ENTRIES.length);
+    expect(
       navLayout.primaryLinkCount,
-      "Barra de navegação deve exibir exatamente os 9 links primários no header",
-    ).toBe(9);
+      `Barra de navegação deve exibir exatamente os ${expectedPrimaryLinkCount} links primários no header`,
+    ).toBe(expectedPrimaryLinkCount);
+    expect(
+      navLayout.secondaryLinkCount,
+      `Menu disclosure deve conter exatamente as ${SECONDARY_NAV_LABELS.length} rotas secundárias`,
+    ).toBe(SECONDARY_NAV_LABELS.length);
     expect(
       navLayout.hasDisclosureToggle,
       "Barra de navegação deve expor botão disclosure para rotas secundárias",
@@ -716,7 +731,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       `Overflow horizontal detectado em /governance no desktop 1280px (${navLayout.overflowPx}px)`,
     ).toBeLessThanOrEqual(0);
 
-    // Verifica menu disclosure acessível (aria-expanded, 4 rotas secundárias, WCAG 2.2 AA aberto e Escape)
+    // Verifica menu disclosure acessível (aria-expanded, rotas secundárias, WCAG 2.2 AA aberto e Escape)
     const primaryNav = page.getByRole("navigation", { name: "Navegação principal" });
     const moreToggle = primaryNav.getByRole("button", { name: "Mais" });
     await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
@@ -727,7 +742,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     await moreToggle.click();
     await expect(moreToggle).toHaveAttribute("aria-expanded", "true");
     await expect(secondaryMenu).toBeVisible();
-    for (const label of ["Creator", "Desenvolvedores", "Documentação", "Status"]) {
+    for (const label of SECONDARY_NAV_LABELS) {
       await expect(secondaryMenu.getByRole("link", { name: label })).toBeVisible();
     }
     await runWcag22AaAudit(page, "/governance (menu disclosure aberto)");
