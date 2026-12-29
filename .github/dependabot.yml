@@ -15,6 +15,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # curve25519-dalek 5.x exige rand_core 0.10+, incompatível com rand 0.8 (rand_core 0.6)
+      # consolidado no workspace (evita regressão E0277 em arkhe-vss e duplicação no Cargo.lock).
+      - dependency-name: "curve25519-dalek"
+        update-types:
+          - "version-update:semver-major"
     groups:
       cargo-weekly:
         patterns:

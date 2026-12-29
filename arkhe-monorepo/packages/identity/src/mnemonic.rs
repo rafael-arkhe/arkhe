@@ -1,5 +1,5 @@
 use crate::error::IdentityError;
-use bip39::{Language, Mnemonic};
+use bip39::{Language, Mnemonic, WordCount};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -9,7 +9,7 @@ pub struct ArkheMnemonic {
 
 impl ArkheMnemonic {
     pub fn generate() -> Result<Self, IdentityError> {
-        let m = Mnemonic::generate_in(Language::English, 24)?;
+        let m = Mnemonic::generate_in(Language::English, WordCount::Words24)?;
         Ok(Self {
             phrase: m.to_string(),
         })

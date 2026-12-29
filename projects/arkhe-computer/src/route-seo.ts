@@ -68,6 +68,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.9",
   },
   {
+    path: "/governance",
+    navLabel: "Governança",
+    title: "Governança e Garantia (Workbench) | Arkhe Computer",
+    description:
+      "Validação determinística fail-closed para AACA, RED-ARKHE P9–P12 e Model Registry L2 com disciplina tau e digest RFC 8785 JCS.",
+    canonical: `${SITE_ORIGIN}/governance`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.9",
+  },
+  {
     path: "/lab",
     navLabel: "Lab",
     title: "Experiment Lab e Cognitive Runtime | Arkhe Computer",
@@ -77,6 +88,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     robots: "index, follow",
     changefreq: "weekly",
     priority: "0.9",
+  },
+  {
+    path: "/network",
+    navLabel: "Rede",
+    title: "Rede e Conectividade (Browser Node P6) | Arkhe Computer",
+    description:
+      "Painel verificável do Browser Node P6 com identidade DID:key Ed25519 não-extraível em IndexedDB, relays P2 autenticados e métricas reais sem mocks.",
+    canonical: `${SITE_ORIGIN}/network`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.8",
   },
   {
     path: "/verify",
@@ -138,7 +160,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
 export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   path: "/404",
   navLabel: "Não encontrada",
-  title: "Página não encontrada | Arkhe Computer",
+  title: "Página não encontrada (404) | Arkhe Computer",
   description:
     "A rota solicitada não faz parte do portal verificável arkhe.computer. Retorne à página inicial para explorar os repositórios e APIs.",
   canonical: null,
@@ -231,7 +253,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta name="description" content="${safeDescription}" />`,
     'meta[name="description"]',
   );
-
   const robotsTag = `<meta name="robots" content="${safeRobots}" />`;
   const robotsPattern = /<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i;
   if (robotsPattern.test(output)) {
@@ -256,7 +277,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
   } else {
     output = output.replace(canonicalPattern, "");
   }
-
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bproperty=["']og:title["'][^>]*\/?>/i,
@@ -269,7 +289,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
   );
-
   const ogUrlPattern = /[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>\r?\n?/i;
   if (safeCanonical !== null) {
     output = replaceRequiredTag(
@@ -281,7 +300,6 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
   } else {
     output = output.replace(ogUrlPattern, "");
   }
-
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bname=["']twitter:title["'][^>]*\/?>/i,
@@ -326,51 +344,40 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
   return output;
 }
 
+function upsertMetaTag(
+  selector: string,
+  attrName: "name" | "property",
+  attrValue: string,
+  content: string,
+): void {
+  if (!document.head) return;
+  let element = document.querySelector<HTMLMetaElement>(selector);
+  if (!element) {
+    element = document.createElement("meta");
+    element.setAttribute(attrName, attrValue);
+    document.head.appendChild(element);
+  }
+  element.setAttribute("content", content);
+}
+
 export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
   const seo = getRouteSeo(pathname);
-  if (typeof document === "undefined") {
+  if (typeof document === "undefined" || !document.head) {
     return seo;
   }
 
   document.title = seo.title;
 
-  const upsertMetaContent = (
-    selector: string,
-    attrName: "name" | "property",
-    attrValue: string,
-    content: string,
-  ) => {
-    let element = document.querySelector<HTMLMetaElement>(selector);
-    if (!element && document.head) {
-      element = document.createElement("meta");
-      element.setAttribute(attrName, attrValue);
-      document.head.appendChild(element);
-    }
-    if (element) {
-      element.setAttribute("content", content);
-    }
-  };
-
-  upsertMetaContent('meta[name="description"]', "name", "description", seo.description);
-  upsertMetaContent('meta[name="robots"]', "name", "robots", seo.robots);
-  upsertMetaContent('meta[property="og:title"]', "property", "og:title", seo.title);
-  upsertMetaContent(
-    'meta[property="og:description"]',
-    "property",
-    "og:description",
-    seo.description,
-  );
-  upsertMetaContent('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
-  upsertMetaContent(
-    'meta[name="twitter:description"]',
-    "name",
-    "twitter:description",
-    seo.description,
-  );
+  upsertMetaTag('meta[name="description"]', "name", "description", seo.description);
+  upsertMetaTag('meta[name="robots"]', "name", "robots", seo.robots);
+  upsertMetaTag('meta[property="og:title"]', "property", "og:title", seo.title);
+  upsertMetaTag('meta[property="og:description"]', "property", "og:description", seo.description);
+  upsertMetaTag('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
+  upsertMetaTag('meta[name="twitter:description"]', "name", "twitter:description", seo.description);
 
   const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
   if (seo.canonical !== null) {
-    upsertMetaContent('meta[property="og:url"]', "property", "og:url", seo.canonical);
+    upsertMetaTag('meta[property="og:url"]', "property", "og:url", seo.canonical);
   } else if (ogUrlMeta) {
     ogUrlMeta.remove();
   }
@@ -379,7 +386,7 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
   if (seo.canonical !== null) {
     if (canonicalLink) {
       canonicalLink.setAttribute("href", seo.canonical);
-    } else if (document.head) {
+    } else {
       const link = document.createElement("link");
       link.setAttribute("rel", "canonical");
       link.setAttribute("href", seo.canonical);

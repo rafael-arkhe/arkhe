@@ -157,9 +157,9 @@ function buildMockCapabilities(devnetReachable: boolean) {
     verify_blake3: {
       status: "AVAILABLE",
       justification:
-        "Cálculo local BLAKE3-256 em JavaScript puro via @noble/hashes ativo na rota /verify sem dependência de WASM externo.",
+        "Cálculo local BLAKE3-256 no navegador operacional em /verify via @noble/hashes/blake3.",
       route: "/verify",
-      backendDependency: "client-local (@noble/hashes/blake3.js em /verify, sem WASM externo)",
+      backendDependency: "nenhuma (execução local no navegador via @noble/hashes/blake3)",
     },
     verify_solana_devnet: {
       status: devnetReachable ? "AVAILABLE" : "DEGRADED",
@@ -180,9 +180,9 @@ function buildMockCapabilities(devnetReachable: boolean) {
     chain_workbench: {
       status: "PROPOSED",
       justification:
-        "Interface interativa de inspeção em /chain declarada como PROPOSED até entrega dedicada; consulta de gates via GET /api/chain e contrato POST /api/chain-inspect estão AVAILABLE via Developer Portal (/developers).",
+        "Workbench interativo em /chain encontra-se em estado PROPOSED; GET /api/chain e POST /api/chain-inspect estão AVAILABLE via /developers.",
       route: "/chain",
-      backendDependency: "/api/chain, /api/chain-inspect (UI interativa /chain: PROPOSED)",
+      backendDependency: "/api/chain, /api/chain-inspect (via /developers)",
     },
     usf_telemetry: {
       status: "AVAILABLE",
@@ -428,9 +428,12 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
       await page.screenshot({ path: "/tmp/e2e-functional-truth-status.png", fullPage: true });
     }
 
-    // 3. /chain hidrata gates do backend e filtra por estado
+    // 3. /chain declara workbench PROPOSED coerente com /status, hidrata gates do backend e filtra por estado
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Chain" }).click();
     await expect(page).toHaveURL(/\/chain$/);
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Workbench Interativo de Inspeção: PROPOSED" }),
+    ).toBeVisible();
     await expect(page.getByText("Exibindo 2 de 2 gates de release.")).toBeVisible();
     await page.getByRole("group", { name: "Filtrar gates por estado" }).getByRole("button", { name: "Pendente" }).click();
     await expect(page.getByText("Exibindo 1 de 2 gates de release.")).toBeVisible();

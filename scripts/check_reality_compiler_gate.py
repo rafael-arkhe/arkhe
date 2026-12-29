@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contrato normativo e gate CLI fail-closed do Reality Compiler (`RC-AC21`).
+"""Contrato normativo, agregador de matriz e gate CLI fail-closed do Reality Compiler (`RC-AC21`).
 
 Espelha o manifesto normativo de `REALITY-COMPILER-ARCHITECTURE-v0.1-draft`:
 - 12 subsistemas (`RC-M01..RC-M12`);
@@ -8,6 +8,8 @@ Espelha o manifesto normativo de `REALITY-COMPILER-ARCHITECTURE-v0.1-draft`:
 - 25 critérios de aceitação (`RC-AC01..RC-AC25`);
 - Distinção estrita entre `SPECIFICATION_READY`, `IMPLEMENTED`, `TESTED` e
   `VERIFIED_IN_SCOPE`;
+- Agregador fail-closed da matriz canônica de 53 itens (`RC-M01..M12`,
+  `RC-I01..I16`, `RC-AC01..AC25`) via `evaluate_reality_compiler_matrix` e `--matrix`;
 - Alinhamento estrutural à disciplina epistêmica `tau`/proveniência de
   `lean-llm-agi/AcalEpistemic.lean`, marcando explicitamente
   `FORMAL_SOFTWARE_PROOF_ONLY != EMPIRICAL_VALIDITY` (`RC-AC21`).
@@ -20,6 +22,7 @@ import json
 import re
 import sys
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -29,11 +32,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ACAL_VECTORS_PATH = REPO_ROOT / "lean-llm-agi" / "acal_epistemic_vectors.json"
 
 SCHEMA_VERSION = "arkhe-reality-compiler-gate/v1"
+GATE_REPORT_SCHEMA_VERSION = "reality-compiler-gate/v1"
+MATRIX_INPUT_SCHEMA_VERSION = "reality-compiler-matrix/v1"
 PARITY_VECTORS_SCHEMA_VERSION = "arkhe-reality-compiler-rc-ac21-vectors/v1"
 DOCUMENT_ID = "REALITY-COMPILER-ARCHITECTURE-v0.1-draft"
 DOCUMENT_VERSION = "0.1.0-draft"
 ACAL_EPISTEMIC_SOURCE = "lean-llm-agi/AcalEpistemic.lean"
 ACAL_VECTORS_SCHEMA_VERSION = "arkhe-acal-epistemic-vectors-v1"
+
+RC_AC21_VECTOR_EXPORTER_TARGET = ACAL_EPISTEMIC_SOURCE
+RC_AC21_VECTOR_EXPORTER_STATUS = "DEFERRED"
 
 RC_AC21_FORMAL_PROOF_LABEL = "FORMAL_SOFTWARE_PROOF_ONLY"
 RC_AC21_EMPIRICAL_VALIDITY_LABEL = "EMPIRICAL_VALIDITY"
@@ -69,6 +77,10 @@ HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ACAL_DIGEST_PREFIXES = ("sha256:", "blake3:", "0x")
 
 
+class RealityCompilerGateError(ValueError):
+    """Erro fail-closed para entrada inválida ou violação de schema do portão."""
+
+
 class MaturityStatus(str, Enum):
     """Estados de maturidade estritamente distintos do Reality Compiler."""
 
@@ -80,6 +92,10 @@ class MaturityStatus(str, Enum):
     VERIFIED_IN_SCOPE = "VERIFIED_IN_SCOPE"
     REJECTED = "REJECTED"
 
+
+ALLOWED_ITEM_STATES: frozenset[str] = frozenset(status.value for status in MaturityStatus)
+ALLOWED_MATRIX_ENVELOPE_KEYS: frozenset[str] = frozenset({"schema_version", "items"})
+ALLOWED_ENTRY_KEYS: frozenset[str] = frozenset({"status", "evidence", "notes"})
 
 CORE_MATURITY_DISTINCTIONS: tuple[str, ...] = (
     MaturityStatus.SPECIFICATION_READY.value,
@@ -503,6 +519,18 @@ ACCEPTANCE_CRITERIA_MANIFEST: tuple[AcceptanceCriterionSpec, ...] = (
     ),
 )
 
+SUBSYSTEM_CATALOG: dict[str, str] = {spec.subsystem_id: spec.name for spec in SUBSYSTEM_MANIFEST}
+INVARIANT_CATALOG: dict[str, str] = {inv.invariant_id: inv.name for inv in INVARIANT_MANIFEST}
+ACCEPTANCE_CRITERIA_CATALOG: dict[str, str] = {
+    ac.criterion_id: ac.statement for ac in ACCEPTANCE_CRITERIA_MANIFEST
+}
+
+SUBSYSTEM_IDS: tuple[str, ...] = tuple(SUBSYSTEM_CATALOG.keys())
+INVARIANT_IDS: tuple[str, ...] = tuple(INVARIANT_CATALOG.keys())
+ACCEPTANCE_CRITERIA_IDS: tuple[str, ...] = tuple(ACCEPTANCE_CRITERIA_CATALOG.keys())
+ALL_CANONICAL_IDS: tuple[str, ...] = SUBSYSTEM_IDS + INVARIANT_IDS + ACCEPTANCE_CRITERIA_IDS
+CANONICAL_ID_SET: frozenset[str] = frozenset(ALL_CANONICAL_IDS)
+
 ALLOWED_EVIDENCE_TOP_KEYS: frozenset[str] = frozenset(
     {
         "schema_version",
@@ -538,18 +566,28 @@ ALLOWED_RC_AC21_CLAIM_KEYS: frozenset[str] = frozenset(
 
 def _reject_non_finite_json_constant(token: str) -> NoReturn:
     """Rejeita em modo fail-closed constantes JSON não-finitas (`NaN`, `Infinity`, `-Infinity`)."""
-    raise ValueError(f"FAIL_CLOSED: constante JSON não-finita proibida (AACA/F0.1): {token}")
+    raise RealityCompilerGateError(
+        f"FAIL_CLOSED: constante JSON não-finita proibida (AACA/F0.1): {token}"
+    )
 
 
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Rejeita em modo fail-closed chaves JSON duplicadas (incluindo colisões pós-NFC)."""
     result: dict[str, Any] = {}
-    seen_nfc: set[str] = set()
+    seen_nfc: dict[str, str] = {}
     for key, value in pairs:
+        if key in result:
+            raise RealityCompilerGateError(
+                f"FAIL_CLOSED: chave JSON duplicada proibida (AACA/F0.1): {key!r}"
+            )
         nfc_key = unicodedata.normalize("NFC", key)
-        if key in result or nfc_key in seen_nfc:
-            raise ValueError(f"FAIL_CLOSED: chave JSON duplicada proibida (AACA/F0.1): {key!r}")
-        seen_nfc.add(nfc_key)
+        if nfc_key in seen_nfc:
+            prev = seen_nfc[nfc_key]
+            raise RealityCompilerGateError(
+                f"FAIL_CLOSED: chave JSON duplicada (colisão NFC) proibida (AACA/F0.1): "
+                f"{prev!r} e {key!r}"
+            )
+        seen_nfc[nfc_key] = key
         result[key] = value
     return result
 
@@ -563,18 +601,281 @@ def load_strict_json(raw: str) -> Any:
     )
 
 
+def parse_strict_json(raw: str) -> Any:
+    """Analisa JSON em modo fail-closed (F0.1): rejeita NaN/Infinity, duplicatas e JSON inválido."""
+    try:
+        return load_strict_json(raw)
+    except RealityCompilerGateError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise RealityCompilerGateError(f"FAIL_CLOSED: JSON inválido: {exc}") from exc
+
+
 def validate_allowed_keys(
-    obj: dict[str, Any],
+    obj: Mapping[str, Any],
     allowed_keys: frozenset[str],
     context: str,
 ) -> None:
     """Enforça schema fechado (`additionalProperties: false`) em modo fail-closed."""
     unknown_keys = sorted(set(obj.keys()) - allowed_keys)
     if unknown_keys:
-        raise ValueError(
+        raise RealityCompilerGateError(
             f"FAIL_CLOSED: chaves desconhecidas proibidas em {context} (AACA/F0.1): "
             + ", ".join(unknown_keys)
         )
+
+
+def _normalize_matrix_entry(item_id: str, raw_entry: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(raw_entry, Mapping):
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: entrada de {item_id} deve ser objeto JSON, "
+            f"recebido {type(raw_entry).__name__}"
+        )
+    validate_allowed_keys(raw_entry, ALLOWED_ENTRY_KEYS, f"item {item_id}")
+
+    status = raw_entry.get("status")
+    if not isinstance(status, str) or status not in ALLOWED_ITEM_STATES:
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: estado inválido para {item_id}: {status!r} "
+            f"(permitidos: {', '.join(sorted(ALLOWED_ITEM_STATES))})"
+        )
+
+    raw_evidence = raw_entry.get("evidence", [])
+    if not isinstance(raw_evidence, list) or any(
+        not isinstance(ev, str) or not ev.strip() for ev in raw_evidence
+    ):
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: campo 'evidence' de {item_id} deve ser lista de strings não vazias"
+        )
+    evidence = [ev.strip() for ev in raw_evidence]
+
+    notes = raw_entry.get("notes")
+    if notes is not None and not isinstance(notes, str):
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: campo 'notes' de {item_id} deve ser string quando informado"
+        )
+
+    normalized: dict[str, Any] = {
+        "status": status,
+        "evidence": evidence,
+    }
+    if notes is not None:
+        normalized["notes"] = notes
+    return normalized
+
+
+def load_matrix_file(matrix_path: Path) -> dict[str, dict[str, Any]]:
+    """Carrega e valida arquivo JSON de matriz do Reality Compiler em modo fail-closed."""
+    if not matrix_path.is_file():
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: arquivo de matriz não encontrado: {matrix_path}"
+        )
+    try:
+        raw = matrix_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: falha ao ler arquivo de matriz {matrix_path}: {exc}"
+        ) from exc
+
+    payload = parse_strict_json(raw)
+    if not isinstance(payload, dict):
+        raise RealityCompilerGateError(
+            "FAIL_CLOSED: raiz do arquivo de matriz deve ser objeto JSON"
+        )
+    validate_allowed_keys(payload, ALLOWED_MATRIX_ENVELOPE_KEYS, "matriz do Reality Compiler")
+
+    schema_version = payload.get("schema_version")
+    if schema_version is not None and schema_version != MATRIX_INPUT_SCHEMA_VERSION:
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: schema_version inválido: {schema_version!r} "
+            f"(esperado: {MATRIX_INPUT_SCHEMA_VERSION!r})"
+        )
+
+    items = payload.get("items")
+    if not isinstance(items, dict):
+        raise RealityCompilerGateError(
+            "FAIL_CLOSED: campo obrigatório 'items' deve ser objeto JSON"
+        )
+
+    validated: dict[str, dict[str, Any]] = {}
+    for item_id, entry in items.items():
+        if item_id not in CANONICAL_ID_SET:
+            raise RealityCompilerGateError(
+                f"FAIL_CLOSED: identificador fora da matriz canônica do Reality Compiler: {item_id!r}"
+            )
+        validated[item_id] = _normalize_matrix_entry(item_id, entry)
+    return validated
+
+
+def _catalog_for_id(item_id: str) -> tuple[str, str]:
+    if item_id in SUBSYSTEM_CATALOG:
+        return "subsystems", SUBSYSTEM_CATALOG[item_id]
+    if item_id in INVARIANT_CATALOG:
+        return "invariants", INVARIANT_CATALOG[item_id]
+    return "acceptance_criteria", ACCEPTANCE_CRITERIA_CATALOG[item_id]
+
+
+def evaluate_reality_compiler_matrix(
+    entries: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Agrega `RC-M01..M12`, `RC-I01..I16` e `RC-AC01..AC25` e emite veredito fail-closed."""
+    normalized_entries: dict[str, dict[str, Any]] = {}
+    if entries is not None:
+        if not isinstance(entries, Mapping):
+            raise RealityCompilerGateError(
+                "FAIL_CLOSED: entradas da matriz devem ser um mapeamento"
+            )
+        for item_id, raw_entry in entries.items():
+            if not isinstance(item_id, str) or item_id not in CANONICAL_ID_SET:
+                raise RealityCompilerGateError(
+                    f"FAIL_CLOSED: identificador fora da matriz canônica do Reality Compiler: {item_id!r}"
+                )
+            normalized_entries[item_id] = _normalize_matrix_entry(item_id, raw_entry)
+
+    category_stats: dict[str, dict[str, int]] = {
+        "subsystems": {"total": len(SUBSYSTEM_IDS), "verified": 0, "unverified": 0, "missing": 0},
+        "invariants": {"total": len(INVARIANT_IDS), "verified": 0, "unverified": 0, "missing": 0},
+        "acceptance_criteria": {
+            "total": len(ACCEPTANCE_CRITERIA_IDS),
+            "verified": 0,
+            "unverified": 0,
+            "missing": 0,
+        },
+    }
+    state_counts: dict[str, int] = {state: 0 for state in sorted(ALLOWED_ITEM_STATES)}
+    state_counts["MISSING"] = 0
+
+    missing_ids: list[str] = []
+    unverified_ids: list[str] = []
+    missing_evidence_ids: list[str] = []
+    consolidated_items: list[dict[str, Any]] = []
+
+    for item_id in ALL_CANONICAL_IDS:
+        category, title = _catalog_for_id(item_id)
+        entry = normalized_entries.get(item_id)
+        if entry is None:
+            category_stats[category]["missing"] += 1
+            state_counts["MISSING"] += 1
+            missing_ids.append(item_id)
+            consolidated_items.append(
+                {
+                    "id": item_id,
+                    "category": category,
+                    "title": title,
+                    "status": "MISSING",
+                    "verified": False,
+                    "evidence": [],
+                }
+            )
+            continue
+
+        status = entry["status"]
+        evidence = entry["evidence"]
+        state_counts[status] += 1
+
+        is_verified = status == "VERIFIED_IN_SCOPE" and len(evidence) > 0
+        if is_verified:
+            category_stats[category]["verified"] += 1
+        else:
+            category_stats[category]["unverified"] += 1
+            unverified_ids.append(item_id)
+            if status == "VERIFIED_IN_SCOPE" and len(evidence) == 0:
+                missing_evidence_ids.append(item_id)
+
+        item_record: dict[str, Any] = {
+            "id": item_id,
+            "category": category,
+            "title": title,
+            "status": status,
+            "verified": is_verified,
+            "evidence": evidence,
+        }
+        if "notes" in entry:
+            item_record["notes"] = entry["notes"]
+        consolidated_items.append(item_record)
+
+    verified_count = sum(stats["verified"] for stats in category_stats.values())
+    unverified_count = sum(stats["unverified"] for stats in category_stats.values())
+    missing_count = sum(stats["missing"] for stats in category_stats.values())
+    matrix_complete = missing_count == 0 and unverified_count == 0
+
+    blocking_reasons: list[str] = []
+    if missing_ids:
+        blocking_reasons.append(
+            f"Matriz incompleta: {len(missing_ids)} de {len(ALL_CANONICAL_IDS)} itens canônicos ausentes."
+        )
+    if unverified_ids:
+        blocking_reasons.append(
+            f"Itens ainda não verificados em escopo (`VERIFIED_IN_SCOPE` com evidência): "
+            f"{', '.join(unverified_ids)}."
+        )
+    if missing_evidence_ids:
+        blocking_reasons.append(
+            f"Declaração de `VERIFIED_IN_SCOPE` sem evidência auditável rejeitada para: "
+            f"{', '.join(missing_evidence_ids)}."
+        )
+    blocking_reasons.append(
+        f"Exportador de vetores estruturais `RC-AC21` para `{RC_AC21_VECTOR_EXPORTER_TARGET}` "
+        f"permanece adiado (`{RC_AC21_VECTOR_EXPORTER_STATUS}`) no modo agregador de matriz; "
+        "freeze bloqueado em modo fail-closed."
+    )
+
+    return {
+        "schema_version": GATE_REPORT_SCHEMA_VERSION,
+        "freeze_status": FREEZE_NOT_AUTHORIZED,
+        "matrix_complete": matrix_complete,
+        "rc_ac21_vector_exporter": {
+            "criterion": "RC-AC21",
+            "status": RC_AC21_VECTOR_EXPORTER_STATUS,
+            "target": RC_AC21_VECTOR_EXPORTER_TARGET,
+        },
+        "summary": {
+            "total_items": len(ALL_CANONICAL_IDS),
+            "verified_items": verified_count,
+            "unverified_items": unverified_count,
+            "missing_items": missing_count,
+            "categories": category_stats,
+            "states": state_counts,
+        },
+        "missing_ids": missing_ids,
+        "unverified_ids": unverified_ids,
+        "blocking_reasons": blocking_reasons,
+        "items": consolidated_items,
+    }
+
+
+def format_human_report(report: Mapping[str, Any]) -> str:
+    """Formata resumo legível em pt-BR do relatório do agregador de matriz."""
+    summary = report["summary"]
+    cats = summary["categories"]
+    exporter = report["rc_ac21_vector_exporter"]
+    lines = [
+        f"Veredito do portão Reality Compiler: {report['freeze_status']}",
+        (
+            f"Cobertura da matriz: {summary['verified_items']}/{summary['total_items']} verificados "
+            f"(não verificados: {summary['unverified_items']}, ausentes: {summary['missing_items']})"
+        ),
+        (
+            f"  - Subsistemas (RC-M01..RC-M12): "
+            f"{cats['subsystems']['verified']}/{cats['subsystems']['total']} verificados"
+        ),
+        (
+            f"  - Invariantes (RC-I01..RC-I16): "
+            f"{cats['invariants']['verified']}/{cats['invariants']['total']} verificados"
+        ),
+        (
+            f"  - Critérios de aceitação (RC-AC01..RC-AC25): "
+            f"{cats['acceptance_criteria']['verified']}/{cats['acceptance_criteria']['total']} verificados"
+        ),
+        (
+            f"Exportador de vetores {exporter['criterion']}: "
+            f"{exporter['status']} (destino: {exporter['target']})"
+        ),
+        "Motivos de bloqueio:",
+    ]
+    for reason in report["blocking_reasons"]:
+        lines.append(f"  - {reason}")
+    return "\n".join(lines)
 
 
 def is_valid_attestation_digest(digest: str | None) -> bool:
@@ -938,11 +1239,13 @@ def build_rc_ac21_parity_vectors(
 
 def _parse_maturity_status(raw: Any, context: str) -> MaturityStatus:
     if not isinstance(raw, str):
-        raise ValueError(f"FAIL_CLOSED: estado de maturidade inválido em {context}: {raw!r}")
+        raise RealityCompilerGateError(
+            f"FAIL_CLOSED: estado de maturidade inválido em {context}: {raw!r}"
+        )
     try:
         return MaturityStatus(raw)
     except ValueError as exc:
-        raise ValueError(
+        raise RealityCompilerGateError(
             f"FAIL_CLOSED: estado de maturidade desconhecido em {context}: {raw!r}"
         ) from exc
 
@@ -969,10 +1272,10 @@ def evaluate_reality_compiler_gate(
     """
     if evidence is not None:
         if not isinstance(evidence, dict):
-            raise ValueError("FAIL_CLOSED: evidência deve ser um objeto JSON")
+            raise RealityCompilerGateError("FAIL_CLOSED: evidência deve ser um objeto JSON")
         validate_allowed_keys(evidence, ALLOWED_EVIDENCE_TOP_KEYS, "evidence")
         if "schema_version" in evidence and evidence["schema_version"] != SCHEMA_VERSION:
-            raise ValueError(
+            raise RealityCompilerGateError(
                 f"FAIL_CLOSED: schema_version inválido: {evidence['schema_version']!r}"
             )
     else:
@@ -982,11 +1285,13 @@ def evaluate_reality_compiler_gate(
 
     raw_subsystems = evidence.get("subsystems", {})
     if not isinstance(raw_subsystems, dict):
-        raise ValueError("FAIL_CLOSED: campo `subsystems` deve ser objeto JSON")
+        raise RealityCompilerGateError("FAIL_CLOSED: campo `subsystems` deve ser objeto JSON")
     known_subsystems = {s.subsystem_id for s in SUBSYSTEM_MANIFEST}
     unknown_subsystems = sorted(set(raw_subsystems.keys()) - known_subsystems)
     if unknown_subsystems:
-        raise ValueError("FAIL_CLOSED: subsistemas desconhecidos: " + ", ".join(unknown_subsystems))
+        raise RealityCompilerGateError(
+            "FAIL_CLOSED: subsistemas desconhecidos: " + ", ".join(unknown_subsystems)
+        )
 
     evaluated_subsystems: list[dict[str, Any]] = []
     verified_subsystems = 0
@@ -1015,11 +1320,13 @@ def evaluate_reality_compiler_gate(
 
     raw_invariants = evidence.get("invariants", {})
     if not isinstance(raw_invariants, dict):
-        raise ValueError("FAIL_CLOSED: campo `invariants` deve ser objeto JSON")
+        raise RealityCompilerGateError("FAIL_CLOSED: campo `invariants` deve ser objeto JSON")
     known_invariants = {inv.invariant_id for inv in INVARIANT_MANIFEST}
     unknown_invariants = sorted(set(raw_invariants.keys()) - known_invariants)
     if unknown_invariants:
-        raise ValueError("FAIL_CLOSED: invariantes desconhecidos: " + ", ".join(unknown_invariants))
+        raise RealityCompilerGateError(
+            "FAIL_CLOSED: invariantes desconhecidos: " + ", ".join(unknown_invariants)
+        )
 
     evaluated_invariants: list[dict[str, Any]] = []
     verified_invariants = 0
@@ -1035,7 +1342,7 @@ def evaluate_reality_compiler_gate(
             )
         else:
             if not isinstance(entry, dict):
-                raise ValueError(
+                raise RealityCompilerGateError(
                     f"FAIL_CLOSED: entrada de invariante inválida para {inv.invariant_id}"
                 )
             validate_allowed_keys(
@@ -1082,11 +1389,13 @@ def evaluate_reality_compiler_gate(
 
     raw_tests = evidence.get("tests", {})
     if not isinstance(raw_tests, dict):
-        raise ValueError("FAIL_CLOSED: campo `tests` deve ser objeto JSON")
+        raise RealityCompilerGateError("FAIL_CLOSED: campo `tests` deve ser objeto JSON")
     known_tests = {t.test_id for t in TEST_MANIFEST}
     unknown_tests = sorted(set(raw_tests.keys()) - known_tests)
     if unknown_tests:
-        raise ValueError("FAIL_CLOSED: testes desconhecidos: " + ", ".join(unknown_tests))
+        raise RealityCompilerGateError(
+            "FAIL_CLOSED: testes desconhecidos: " + ", ".join(unknown_tests)
+        )
 
     evaluated_tests: list[dict[str, Any]] = []
     verified_tests = 0
@@ -1114,11 +1423,13 @@ def evaluate_reality_compiler_gate(
 
     raw_criteria = evidence.get("acceptance_criteria", {})
     if not isinstance(raw_criteria, dict):
-        raise ValueError("FAIL_CLOSED: campo `acceptance_criteria` deve ser objeto JSON")
+        raise RealityCompilerGateError(
+            "FAIL_CLOSED: campo `acceptance_criteria` deve ser objeto JSON"
+        )
     known_criteria = {ac.criterion_id for ac in ACCEPTANCE_CRITERIA_MANIFEST}
     unknown_criteria = sorted(set(raw_criteria.keys()) - known_criteria)
     if unknown_criteria:
-        raise ValueError(
+        raise RealityCompilerGateError(
             "FAIL_CLOSED: critérios de aceitação desconhecidos: " + ", ".join(unknown_criteria)
         )
 
@@ -1160,7 +1471,9 @@ def evaluate_reality_compiler_gate(
         )
     else:
         if not isinstance(raw_review, dict):
-            raise ValueError("FAIL_CLOSED: `external_independent_review` deve ser objeto JSON")
+            raise RealityCompilerGateError(
+                "FAIL_CLOSED: `external_independent_review` deve ser objeto JSON"
+            )
         validate_allowed_keys(
             raw_review, ALLOWED_EXTERNAL_REVIEW_KEYS, "external_independent_review"
         )
@@ -1206,11 +1519,13 @@ def evaluate_reality_compiler_gate(
 
     raw_claims = evidence.get("rc_ac21_claims", [])
     if not isinstance(raw_claims, list):
-        raise ValueError("FAIL_CLOSED: `rc_ac21_claims` deve ser lista JSON")
+        raise RealityCompilerGateError("FAIL_CLOSED: `rc_ac21_claims` deve ser lista JSON")
     rc_ac21_violations: list[dict[str, Any]] = []
     for idx, raw_claim in enumerate(raw_claims):
         if not isinstance(raw_claim, dict):
-            raise ValueError(f"FAIL_CLOSED: rc_ac21_claims[{idx}] deve ser objeto JSON")
+            raise RealityCompilerGateError(
+                f"FAIL_CLOSED: rc_ac21_claims[{idx}] deve ser objeto JSON"
+            )
         validate_allowed_keys(raw_claim, ALLOWED_RC_AC21_CLAIM_KEYS, f"rc_ac21_claims[{idx}]")
         evaluated_claim = validate_rc_ac21_claim(
             claim_id=raw_claim.get("claim_id", f"claim-{idx}"),
@@ -1284,10 +1599,10 @@ def evaluate_reality_compiler_gate(
     }
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Gate CLI fail-closed do Reality Compiler (RC-M01..M12, RC-I01..I16, "
+            "Gate CLI e agregador fail-closed do Reality Compiler (RC-M01..M12, RC-I01..I16, "
             "RC-T001..T016, RC-AC01..AC25) com vetores de paridade RC-AC21."
         )
     )
@@ -1303,6 +1618,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Caminho opcional para arquivo JSON de evidências do Reality Compiler.",
     )
     parser.add_argument(
+        "--matrix",
+        type=Path,
+        default=None,
+        help="Caminho opcional para arquivo JSON de matriz (`reality-compiler-matrix/v1`).",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Caminho opcional para gravar o relatório JSON consolidado.",
+    )
+    parser.add_argument(
         "--export-vectors",
         type=Path,
         default=None,
@@ -1313,34 +1640,89 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Sai com código 2 caso freeze_status permaneça FREEZE_NOT_AUTHORIZED.",
     )
+    parser.add_argument(
+        "--allow-not-authorized",
+        action="store_true",
+        help=(
+            "No modo --matrix, retorna código de saída 0 mesmo quando o veredito "
+            "for FREEZE_NOT_AUTHORIZED."
+        ),
+    )
     return parser
 
 
+_build_arg_parser = build_arg_parser
+
+
+def _export_parity_vectors_if_requested(export_path: Path | None) -> None:
+    if export_path is None:
+        return
+    vectors_payload = build_rc_ac21_parity_vectors()
+    export_path.parent.mkdir(parents=True, exist_ok=True)
+    export_path.write_text(
+        json.dumps(vectors_payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = _build_arg_parser().parse_args(argv)
+    args = build_arg_parser().parse_args(argv)
+
+    if args.matrix is not None and args.evidence is not None:
+        print(
+            "FAIL_CLOSED: --matrix e --evidence não podem ser usados simultaneamente.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.matrix is not None:
+        try:
+            entries = load_matrix_file(args.matrix)
+            report = evaluate_reality_compiler_matrix(entries)
+            _export_parity_vectors_if_requested(args.export_vectors)
+        except RealityCompilerGateError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+        serialized = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(serialized, encoding="utf-8")
+
+        if args.json:
+            sys.stdout.write(serialized)
+        else:
+            print(format_human_report(report))
+
+        if report["freeze_status"] != FREEZE_AUTHORIZED:
+            if args.require_freeze_authorized:
+                return 2
+            if not args.allow_not_authorized:
+                return 1
+        return 0
 
     try:
         evidence: dict[str, Any] | None = None
         if args.evidence is not None:
             if not args.evidence.is_file():
-                raise ValueError(f"FAIL_CLOSED: arquivo de evidência ausente: {args.evidence}")
+                raise RealityCompilerGateError(
+                    f"FAIL_CLOSED: arquivo de evidência ausente: {args.evidence}"
+                )
             evidence = load_strict_json(args.evidence.read_text(encoding="utf-8"))
 
         report = evaluate_reality_compiler_gate(evidence)
-
-        if args.export_vectors is not None:
-            vectors_payload = build_rc_ac21_parity_vectors()
-            args.export_vectors.parent.mkdir(parents=True, exist_ok=True)
-            args.export_vectors.write_text(
-                json.dumps(vectors_payload, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+        _export_parity_vectors_if_requested(args.export_vectors)
     except (OSError, ValueError) as exc:
         print(f"ERRO FAIL_CLOSED: {exc}", file=sys.stderr)
         return 1
 
+    serialized = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(serialized, encoding="utf-8")
+
     if args.json:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        sys.stdout.write(serialized)
     else:
         counts = report["counts"]
         verified = counts["verified_in_scope"]

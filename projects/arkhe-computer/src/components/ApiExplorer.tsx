@@ -3,16 +3,15 @@ import type {
   ArkheApiErrorPayload,
   ArkheChainInspectFallbackResponse,
   ArkheChainInspectKind,
+  ArkheEndpointSpec,
+  GovernanceDomainKind,
   LabArtifactKind,
 } from "../../lib/contracts";
 import {
-  ARCHITECTURE_LAYERS,
-  CHAIN_SPEC,
-  CONNECTED_REPOSITORIES,
-  PUBLIC_ENDPOINTS,
-  RECENT_MILESTONES,
-  TRUST_BOUNDARIES,
-  USF_P7_SNAPSHOT,
+  CHAIN_INSPECT_SAMPLES,
+  PUBLIC_ENDPOINTS_FALLBACK,
+  TRUST_BOUNDARIES_FALLBACK,
+  USF_DEGRADED_FALLBACK,
 } from "../data/snapshot";
 
 import {
@@ -26,12 +25,14 @@ const EXPLORABLE_PATHS = [
   "/api/architecture",
   "/api/chain",
   "/api/usf",
+  "/api/governance",
   "/api/lab",
   "/api/spec",
   "/api/status",
   "/api/chain-inspect",
   "/api/verify",
   "/api/rpc",
+  "/api/csp-report",
 ] as const;
 
 export type ExplorablePath = (typeof EXPLORABLE_PATHS)[number];
@@ -43,6 +44,7 @@ export type RequestFeedback = {
 
 export interface ApiExplorerProps {
   initialPath?: ExplorablePath;
+  endpoints?: readonly ArkheEndpointSpec[];
 }
 
 const INSPECT_KINDS: ArkheChainInspectKind[] = [
@@ -70,8 +72,15 @@ type ReadOnlyRpcMethod = (typeof READ_ONLY_RPC_METHODS)[number];
 
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
+const GOVERNANCE_KINDS: GovernanceDomainKind[] = [
+  "aaca_claim",
+  "red_arkhe_probe",
+  "model_promotion",
+];
+
 interface FallbackContext {
   inspectKind: ArkheChainInspectKind;
+  governanceKind: GovernanceDomainKind;
   labKind: LabArtifactKind;
   verifySignature: string;
   rpcMethod: ReadOnlyRpcMethod;
@@ -84,43 +93,47 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
       return {
         schema: "arkhe.overview.v2",
         checkedAt,
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         source: "static-preview-fallback",
-        ecosystem: {
-          connectedRepositoriesCount: CONNECTED_REPOSITORIES.length,
-          repositories: CONNECTED_REPOSITORIES,
-        },
-        arkheChain: {
-          repository: CHAIN_SPEC.repository,
-          commit: CHAIN_SPEC.commit,
-          latestPr: CHAIN_SPEC.latestPr,
-          agiChecklist: CHAIN_SPEC.agiChecklist,
-          rattleM1A: CHAIN_SPEC.rattleM1A,
-        },
-        trustBoundaries: TRUST_BOUNDARIES,
-        endpoints: PUBLIC_ENDPOINTS,
+        endpoints: PUBLIC_ENDPOINTS_FALLBACK,
+        trustBoundaries: TRUST_BOUNDARIES_FALLBACK,
       };
     case "/api/architecture":
       return {
         schema: "arkhe.architecture.v2",
-        view: "full",
+        view: "summary",
+        checkedAt,
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         source: "static-preview-fallback",
-        layersCount: ARCHITECTURE_LAYERS.length,
-        repositoriesCount: CONNECTED_REPOSITORIES.length,
-        layers: ARCHITECTURE_LAYERS,
-        repositories: CONNECTED_REPOSITORIES,
-        recentMilestones: RECENT_MILESTONES,
       };
     case "/api/chain":
       return {
         schema: "arkhe.chain.v2",
+        checkedAt,
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         source: "static-preview-fallback",
-        spec: CHAIN_SPEC,
-        gateFilter: null,
-        filteredGates: CHAIN_SPEC.gates,
       };
     case "/api/usf":
       return {
-        ...USF_P7_SNAPSHOT,
+        ...USF_DEGRADED_FALLBACK,
+        checkedAt,
+        source: "static-preview-fallback",
+      };
+    case "/api/governance":
+      return {
+        schema: "arkhe.governance-inspect.v1",
+        kind: ctx.governanceKind,
+        verdict: "HOLD",
+        valid: false,
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         checkedAt,
         source: "static-preview-fallback",
       };
@@ -140,18 +153,20 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
       return {
         schema: "arkhe.spec.v2",
         service: "arkhe.computer",
+        checkedAt,
+        offline: true,
         source: "static-preview-fallback",
-        endpoints: PUBLIC_ENDPOINTS,
-        trustBoundaries: TRUST_BOUNDARIES,
+        endpoints: PUBLIC_ENDPOINTS_FALLBACK,
+        trustBoundaries: TRUST_BOUNDARIES_FALLBACK,
       };
     case "/api/status":
       return {
         schema: "arkhe.status.v2",
         status: "degraded",
+        checkedAt,
         offline: true,
         epistemicStatus: "HOLD",
         reason: "OFFLINE_UNVERIFIED",
-        checkedAt,
         source: "static-preview-fallback",
         capabilities: {
           home: {
@@ -192,6 +207,18 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
             route: "/usf",
             backendDependency: "/api/usf",
           },
+          governance_workbench: {
+            status: "DEGRADED",
+            justification: "Endpoint /api/governance indisponível offline; degradado para HOLD.",
+            route: "/governance",
+            backendDependency: "/api/governance",
+          },
+          experiment_lab: {
+            status: "DEGRADED",
+            justification: "Endpoint /api/lab indisponível offline; degradado para HOLD.",
+            route: "/lab",
+            backendDependency: "/api/lab",
+          },
           developer_portal: {
             status: "DEGRADED",
             justification: "Runtime serverless indisponível em prévia estática.",
@@ -206,12 +233,11 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
           },
         },
         arkheChain: {
-          agiChecklist: CHAIN_SPEC.agiChecklist,
-          rattleM1A: CHAIN_SPEC.rattleM1A,
           devnetRpc: {
             network: "devnet",
             reachable: false,
             mode: "offline_fallback",
+            latencyMs: null,
           },
         },
       };
@@ -265,15 +291,43 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
         checkedAt,
         source: "static-preview-fallback",
       };
+    case "/api/csp-report":
+      return {
+        schema: "arkhe.csp-report.v1",
+        accepted: false,
+        offline: true,
+        dataBoundary: "DEGRADED",
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
+        persistenceNote:
+          "Registro em log estruturado sem persistência em banco de dados (serverless stateless).",
+        checkedAt,
+        source: "static-preview-fallback",
+      };
   }
 }
 
-export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
+export function ApiExplorer({ initialPath, endpoints }: ApiExplorerProps = {}) {
+  const endpointCatalog = endpoints && endpoints.length > 0 ? endpoints : PUBLIC_ENDPOINTS_FALLBACK;
   const defaultPath: ExplorablePath = initialPath ?? "/api/overview";
   const [selectedPath, setSelectedPath] = useState<ExplorablePath>(defaultPath);
   const [inspectKind, setInspectKind] = useState<ArkheChainInspectKind>("anchor");
   const [inspectPayload, setInspectPayload] = useState<string>(
-    JSON.stringify({ id: "anchor-2026-12-28", epoch: 48, network: "devnet" }, null, 2),
+    JSON.stringify(CHAIN_INSPECT_SAMPLES.anchor, null, 2),
+  );
+  const [governanceKind, setGovernanceKind] = useState<GovernanceDomainKind>("aaca_claim");
+  const [governancePayload, setGovernancePayload] = useState<string>(
+    JSON.stringify(
+      {
+        claimId: "AACA-CLAIM-01",
+        tau: "PROVADO",
+        statement: "Teorema de disciplina tau sem axiomas fenomenais.",
+        proofArtifactUri: "lean-llm-agi/AacaFormalVerification.lean#tau_discipline",
+        digestSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      },
+      null,
+      2,
+    ),
   );
   const [labKind, setLabKind] = useState<LabArtifactKind>("ablation_protocol");
   const [labPayload, setLabPayload] = useState<string>(
@@ -304,6 +358,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
     JSON.stringify(
       buildLocalFallback(defaultPath, {
         inspectKind: "anchor",
+        governanceKind: "aaca_claim",
         labKind: "ablation_protocol",
         verifySignature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
         rpcMethod: "getHealth",
@@ -330,6 +385,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       JSON.stringify(
         buildLocalFallback(initialPath, {
           inspectKind,
+          governanceKind,
           labKind,
           verifySignature,
           rpcMethod,
@@ -341,9 +397,10 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
     setFeedback({ kind: "ok", message: `Contrato selecionado: ${initialPath}` });
   }, [initialPath]);
 
-  const selectedEndpoint = PUBLIC_ENDPOINTS.find((ep) => ep.path === selectedPath);
+  const selectedEndpoint = endpointCatalog.find((ep) => ep.path === selectedPath);
   const currentFallbackCtx: FallbackContext = {
     inspectKind,
+    governanceKind,
     labKind,
     verifySignature,
     rpcMethod,
@@ -448,6 +505,54 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
           payload: parsed,
         }),
       };
+    } else if (selectedPath === "/api/governance") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(governancePayload);
+      } catch {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "MALFORMED_JSON",
+            message: "JSON malformado no campo de payload de governança.",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: JSON malformado no campo de payload de governança.",
+        });
+        return;
+      }
+
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        const errorPayload: ArkheApiErrorPayload = {
+          valid: false,
+          epistemicStatus: "HOLD",
+          checkedAt: new Date().toISOString(),
+          error: {
+            code: "INVALID_GOVERNANCE_PAYLOAD",
+            message: "O payload de governança deve ser um objeto JSON não nulo (ex.: { ... }).",
+          },
+        };
+        setResponseText(JSON.stringify(errorPayload, null, 2));
+        setFeedback({
+          kind: "validation_error",
+          message: "Erro de validação: o payload de governança deve ser um objeto JSON não nulo.",
+        });
+        return;
+      }
+
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: governanceKind,
+          payload: parsed,
+        }),
+      };
     } else if (selectedPath === "/api/verify") {
       const trimmedSig = verifySignature.trim();
       if (!trimmedSig || !BASE58_SIG_RE.test(trimmedSig)) {
@@ -532,6 +637,20 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
           network: "devnet",
         }),
       };
+    } else if (selectedPath === "/api/csp-report") {
+      fetchInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/csp-report" },
+        body: JSON.stringify({
+          "csp-report": {
+            "document-uri": "https://arkhe.computer/developers",
+            "violated-directive": "script-src-elem",
+            "effective-directive": "script-src-elem",
+            "blocked-uri": "https://example.invalid/probe.js",
+            disposition: "report",
+          },
+        }),
+      };
     }
 
     abortControllerRef.current?.abort();
@@ -546,6 +665,26 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         signal: controller.signal,
       });
       const contentType = res.headers.get("content-type") || "";
+      if (res.status === 204) {
+        setResponseText(
+          JSON.stringify(
+            {
+              status: 204,
+              accepted: true,
+              dataBoundary: "DEGRADED",
+              persistenceNote:
+                "Relatório CSP registrado em log estruturado (sem banco de dados).",
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "ok",
+          message: `HTTP 204: relatório aceito por ${selectedPath} (log estruturado sem banco).`,
+        });
+        return;
+      }
       if (!contentType.includes("application/json")) {
         const fallback = buildLocalFallback(selectedPath, currentFallbackCtx);
         setResponseText(JSON.stringify(fallback, null, 2));
@@ -616,6 +755,15 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         return;
       }
 
+      if (selectedPath === "/api/csp-report") {
+        setResponseText(JSON.stringify(parsed.data, null, 2));
+        setFeedback({
+          kind: "ok",
+          message: `HTTP ${res.status}: resposta ao vivo de ${selectedPath}.`,
+        });
+        return;
+      }
+
       const validated = validateEndpointResponse(selectedPath, parsed.data);
       if (!validated.ok) {
         setResponseText(
@@ -681,14 +829,15 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
       <div className="section-header">
         <h2 id="explorer-heading">Explorador Interativo de APIs</h2>
         <p className="section-subtitle">
-          Inspecione os endpoints públicos fail-closed de <code>arkhe.computer</code>.
+          Inspecione os {EXPLORABLE_PATHS.length} endpoints públicos fail-closed de{" "}
+          <code>arkhe.computer</code>.
         </p>
       </div>
 
       <div className="explorer-grid">
         <div className="endpoint-list" role="group" aria-label="Selecionar endpoint da API">
           {EXPLORABLE_PATHS.map((epPath) => {
-            const spec = PUBLIC_ENDPOINTS.find((item) => item.path === epPath);
+            const spec = endpointCatalog.find((item) => item.path === epPath);
             return (
               <button
                 key={epPath}
@@ -706,11 +855,14 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
               >
                 <div className="card-title-row">
                   <code>{epPath}</code>
-                  <span className="badge badge-info">{spec?.method ?? "GET"}</span>
+                  <span
+                    className={`badge ${spec?.dataBoundary === "DEGRADED" ? "badge-warn" : "badge-info"}`}
+                  >
+                    {spec?.method ?? "GET"}
+                    {spec?.dataBoundary === "DEGRADED" ? " · DEGRADED" : ""}
+                  </span>
                 </div>
-                <p className="endpoint-description">
-                  {spec?.description}
-                </p>
+                <p className="endpoint-description">{spec?.description}</p>
               </button>
             );
           })}
@@ -732,6 +884,13 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
               {loading ? "Executando..." : "Executar requisição"}
             </button>
           </div>
+
+          {selectedEndpoint?.persistenceNote && (
+            <p className="status-note">
+              <strong>Nota de fronteira ({selectedEndpoint.dataBoundary ?? "DEGRADED"}):</strong>{" "}
+              {selectedEndpoint.persistenceNote}
+            </p>
+          )}
 
           {selectedPath === "/api/lab" && (
             <div>
@@ -772,7 +931,11 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                   className="field-select"
                   value={inspectKind}
                   disabled={loading}
-                  onChange={(e) => setInspectKind(e.target.value as ArkheChainInspectKind)}
+                  onChange={(e) => {
+                    const nextKind = e.target.value as ArkheChainInspectKind;
+                    setInspectKind(nextKind);
+                    setInspectPayload(JSON.stringify(CHAIN_INSPECT_SAMPLES[nextKind], null, 2));
+                  }}
                 >
                   {INSPECT_KINDS.map((kind) => (
                     <option key={kind} value={kind}>
@@ -791,6 +954,38 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
                 disabled={loading}
                 aria-invalid={feedback.kind === "validation_error"}
                 onChange={(e) => setInspectPayload(e.target.value)}
+              />
+            </div>
+          )}
+
+          {selectedPath === "/api/governance" && (
+            <div>
+              <div className="form-row">
+                <label htmlFor="governance-kind-select">Domínio de governança (kind):</label>
+                <select
+                  id="governance-kind-select"
+                  className="field-select"
+                  value={governanceKind}
+                  disabled={loading}
+                  onChange={(e) => setGovernanceKind(e.target.value as GovernanceDomainKind)}
+                >
+                  {GOVERNANCE_KINDS.map((kind) => (
+                    <option key={kind} value={kind}>
+                      {kind}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label htmlFor="governance-explorer-payload-input" className="field-label">
+                Payload JSON de governança (máximo 64 KB):
+              </label>
+              <textarea
+                id="governance-explorer-payload-input"
+                className="field-textarea"
+                value={governancePayload}
+                disabled={loading}
+                aria-invalid={feedback.kind === "validation_error"}
+                onChange={(e) => setGovernancePayload(e.target.value)}
               />
             </div>
           )}
@@ -818,7 +1013,9 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
           {selectedPath === "/api/rpc" && (
             <div>
               <div className="form-row">
-                <label htmlFor="rpc-method-select">Método JSON-RPC somente leitura (Devnet):</label>
+                <label htmlFor="rpc-method-select">
+                  Método JSON-RPC somente leitura (Devnet):
+                </label>
                 <select
                   id="rpc-method-select"
                   className="field-select"

@@ -1069,7 +1069,7 @@ mod tests {
         assert!(jcs.contains(r#""boundary_outcome":"Approved""#));
         assert!(jcs.contains(r#""operator_id":"op:rafael""#));
         assert!(jcs.contains(r#""schema_version":2"#));
-        assert!(jcs.contains(r#""tau":"Confirmado""#));
+        assert!(jcs.contains(r#""tau":"CONFIRMADO""#));
 
         let digest = verify_decision_receipt(&receipt_a, &pk.to_bytes()).unwrap();
         assert_eq!(hex::encode(digest), receipt_a.payload_digest_hex);

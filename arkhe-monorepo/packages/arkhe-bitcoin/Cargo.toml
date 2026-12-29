@@ -14,7 +14,7 @@ pott = ["dep:arkhe-pott"]
 # Curva secp256k1 (Rust toolchain, usado pelo ecossistema bitcoin oficial).
 # 0.29 alinha com o secp256k1 interno do bitcoin 0.32 (evita dois versões
 # incompatíveis no dependency graph: Secp256k1, XOnlyPublicKey etc.).
-secp256k1 = { version = "0.30", features = ["rand"] }
+secp256k1 = { version = "0.29", features = ["rand"] }
 # Tipos e serialização inerentes da rede Bitcoin (Address, Network, WIF via Base58Check).
 bitcoin = { version = "0.32" }
 rand = "0.8"

@@ -25,7 +25,6 @@ plus carried-over H-143, H-156, H-160, and frozen invariants I-1..I-5):
 """
 
 import copy
-import json
 import os
 import uuid
 
@@ -49,6 +48,8 @@ from .crypto_and_locks_v0616 import (
     sha256_bytes,
     sha256_file,
     sha256_json,
+    strict_json_load_v0616,
+    strict_json_loads_v0616,
     unlink_and_sync,
     validate_identifier,
     write_append_fsync,
@@ -532,9 +533,9 @@ class AnchorAuthorityService:
         assert_safe_path_no_symlinks(self.registry_path, self.allowed_root, "anchor_registry_path")
         try:
             with open(self.registry_path, encoding="utf-8") as f:
-                doc = json.load(f)
-        except json.JSONDecodeError as exc:
-            raise IntegrityError("H-166: ANCHOR_CORRUPT_JSON") from exc
+                doc = strict_json_load_v0616(f)
+        except IntegrityError as exc:
+            raise IntegrityError(f"H-166: ANCHOR_CORRUPT_JSON: {exc}") from exc
 
         if not isinstance(doc, dict) or set(doc.keys()) != ANCHOR_ROOT_KEYS:
             raise IntegrityError("H-166: ANCHOR_ROOT_SCHEMA_INVALID")
@@ -919,7 +920,7 @@ def quarantine_and_recover_segment(
 
         if os.path.exists(op_journal_p):
             with open(op_journal_p, encoding="utf-8") as jf:
-                jdoc = json.load(jf)
+                jdoc = strict_json_load_v0616(jf)
             if (
                 not isinstance(jdoc, dict)
                 or jdoc.get("schema") != RECOVERY_OP_SCHEMA
@@ -990,10 +991,10 @@ def quarantine_and_recover_segment(
         lines = orig_bytes.splitlines(keepends=True)
         for idx, raw_line in enumerate(lines):
             try:
-                s = raw_line.decode("utf-8").strip()
+                s = raw_line.decode("utf-8", errors="strict").strip()
                 if not s:
                     raise IntegrityError(f"EMPTY_LINE_IN_SOURCE line={idx + 1}")
-                ev = json.loads(s)
+                ev = strict_json_loads_v0616(s)
                 cand = copy.deepcopy(proj)
                 expected_prev = apply_event_semantic(
                     cand, ev, expected_prev, anchor_service.trust_store
@@ -1175,7 +1176,7 @@ class LedgerV0616:
             if not mf["tail_integrity_failed"]:
                 raise IntegrityError("H-157: APPROVED_REQUIRES_TAIL_FAILURE_MANIFEST")
             with open(ap_p, encoding="utf-8") as af:
-                ap = json.load(af)
+                ap = strict_json_load_v0616(af)
             ap_dig = validate_approval_v0616(ap, mf, mf_digest, self.trust_store)
             # H-165 / I-2: Anchor's approval_digest MUST match sidecar's approval_digest!
             if anchor_entry["approval_digest"] != ap_dig:
@@ -1219,7 +1220,7 @@ class LedgerV0616:
     ) -> tuple[dict, str]:
         assert_safe_path_no_symlinks(mf_path, self.allowed_root, "manifest_sidecar")
         with open(mf_path, encoding="utf-8") as f:
-            mf = json.load(f)
+            mf = strict_json_load_v0616(f)
         mf_digest = validate_manifest_v0616(mf, self.persist_path, self.allowed_root)
         if (
             anchor_entry["manifest_sha256"] != mf_digest
@@ -1313,7 +1314,7 @@ class LedgerV0616:
                 if not os.path.isfile(ap_p):
                     raise IntegrityError("P1-03: APPROVED_ANCHOR_MISSING_APPROVAL_SIDECAR")
                 with open(ap_p, encoding="utf-8") as af:
-                    existing = json.load(af)
+                    existing = strict_json_load_v0616(af)
                 ap_dig = validate_approval_v0616(existing, mf, mf_digest, self.trust_store)
                 if ap_dig != anchor_entry["approval_digest"]:
                     raise IntegrityError("H-165: ANCHOR_APPROVAL_DIGEST_MISMATCH")
@@ -1353,10 +1354,10 @@ class LedgerV0616:
                 if not os.path.isfile(ap_op_p):
                     raise IntegrityError("H-157: PENDING_ORPHAN_APPROVAL_SIDECAR_WITHOUT_JOURNAL")
                 with open(ap_p, encoding="utf-8") as af:
-                    approval = json.load(af)
+                    approval = strict_json_load_v0616(af)
                 ap_dig = validate_approval_v0616(approval, mf, mf_digest, self.trust_store)
                 with open(ap_op_p, encoding="utf-8") as jf:
-                    jdoc = json.load(jf)
+                    jdoc = strict_json_load_v0616(jf)
                 if (
                     not isinstance(jdoc, dict)
                     or jdoc.get("schema") != APPROVAL_OP_SCHEMA
@@ -1368,7 +1369,7 @@ class LedgerV0616:
             else:
                 if os.path.exists(ap_op_p):
                     with open(ap_op_p, encoding="utf-8") as jf:
-                        jdoc = json.load(jf)
+                        jdoc = strict_json_load_v0616(jf)
                     if (
                         not isinstance(jdoc, dict)
                         or jdoc.get("schema") != APPROVAL_OP_SCHEMA
@@ -1478,7 +1479,7 @@ class LedgerV0616:
             if not os.path.exists(tx_p):
                 return {"status": "NO_IN_FLIGHT_TX"}
             with open(tx_p, encoding="utf-8") as tf:
-                intent = json.load(tf)
+                intent = strict_json_load_v0616(tf)
             if not isinstance(intent, dict) or intent.get("schema") != TX_INTENT_SCHEMA:
                 raise IntegrityError("CORRUPT_TX_INTENT_JOURNAL")
 
