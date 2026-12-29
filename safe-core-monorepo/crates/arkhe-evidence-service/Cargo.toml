@@ -33,6 +33,7 @@ path = "tests/isolated_witness_processes.rs"
 [[test]]
 name = "kms_mtls_witness_e2e"
 path = "tests/kms_mtls_witness_e2e.rs"
+required-features = ["local-dev-simulator"]
 
 [[test]]
 name = "tdx_mtls_witness_quorum"

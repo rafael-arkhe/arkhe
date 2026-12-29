@@ -403,6 +403,7 @@ dependencies = [
  "arkhe-agi-lean-bridge",
  "arkhe-epistemic",
  "arkhe-evidence-client",
+ "arkhe-evidence-verify",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
  "arkhe-orchestrator-gate",
