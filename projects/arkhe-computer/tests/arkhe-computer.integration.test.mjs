@@ -163,39 +163,30 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
     "upgrade-insecure-requests",
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
   assert.ok(
-    !csp.includes("require-trusted-types-for"),
-    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
+    !csp.includes("allow-duplicates"),
+    "Content-Security-Policy não deve declarar allow-duplicates",
   );
-
-  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
+  const trustedTypesDirective = csp
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("trusted-types "));
   assert.ok(
-    cspReportOnly.includes("require-trusted-types-for 'script'"),
-    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+    trustedTypesDirective && !/\bdefault\b/i.test(trustedTypesDirective),
+    "Content-Security-Policy não deve declarar política Trusted Types 'default'",
   );
-  assert.ok(
-    cspReportOnly.includes("trusted-types 'none'"),
-    "Content-Security-Policy-Report-Only deve incluir \"trusted-types 'none'\"",
-  );
-  assert.ok(
-    cspReportOnly.includes("report-uri /api/csp-report"),
-    'Content-Security-Policy-Report-Only deve incluir "report-uri /api/csp-report"',
-  );
-  assert.ok(
-    cspReportOnly.includes("report-to csp-endpoint"),
-    'Content-Security-Policy-Report-Only deve incluir "report-to csp-endpoint"',
-  );
-  assert.ok(
-    !cspReportOnly.includes("allow-duplicates"),
-    "Content-Security-Policy-Report-Only não deve declarar allow-duplicates",
-  );
-  assert.ok(
-    !/\bdefault\b/i.test(cspReportOnly),
-    "Content-Security-Policy-Report-Only não deve declarar política Trusted Types 'default'",
+  assert.equal(
+    headerMap["Content-Security-Policy-Report-Only"],
+    undefined,
+    "Content-Security-Policy-Report-Only deve ser removido após promoção de Trusted Types para Enforce",
   );
   assert.equal(
     headerMap["Reporting-Endpoints"],
