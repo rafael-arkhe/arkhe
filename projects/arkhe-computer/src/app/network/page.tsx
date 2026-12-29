@@ -361,22 +361,31 @@ export function NetworkPage() {
               </tr>
             </thead>
             <tbody>
-              {ALLOWED_P2_RELAYS.map((relay) => (
-                <tr key={relay.id}>
-                  <td>
-                    <strong>{relay.label}</strong>
-                  </td>
-                  <td>
-                    <code>{relay.region}</code>
-                  </td>
-                  <td>
-                    <code>{relay.wssUrl}</code>
-                  </td>
-                  <td>
-                    <code>{relay.relayPeerId}</code>
+              {ALLOWED_P2_RELAYS.length === 0 ? (
+                <tr>
+                  <td colSpan={4} data-testid="no-relays-configured-row">
+                    Offline / sem relay P2 assinado configurado (fail-closed). Nenhum PeerID
+                    placeholder autorizado.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                ALLOWED_P2_RELAYS.map((relay) => (
+                  <tr key={relay.id}>
+                    <td>
+                      <strong>{relay.label}</strong>
+                    </td>
+                    <td>
+                      <code>{relay.region}</code>
+                    </td>
+                    <td>
+                      <code>{relay.wssUrl}</code>
+                    </td>
+                    <td>
+                      <code>{relay.relayPeerId}</code>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
