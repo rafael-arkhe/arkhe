@@ -1,15 +1,23 @@
 import {
   ALLOWED_P2_RELAYS,
   BROWSER_NODE_LIMITATIONS,
+  P2P_BROWSER_PROTOCOL_VERSION,
   assertAllowedRelayUrl,
   assertHonestConnectivitySnapshot,
+  assertValidEd25519PeerId,
+  buildChallengeTranscript,
+  buildHandshakeTranscript,
+  buildReceiptTranscript,
   createDisconnectedSnapshot,
+  decodeEd25519PeerId,
   encodeEd25519DidKey,
+  type BrowserActiveTransport,
   type BrowserNodeIdentity,
-  type BrowserNodeTransport,
   type ConnectivitySnapshot,
   type P2RelayEndpoint,
-} from "./p2p-contract";
+  type RelayHandshakeChallenge,
+  type RelayHandshakeReceipt,
+} from "./p2p-contract.ts";
 
 export const BROWSER_NODE_IDB_NAME = "arkhe-browser-node-p6";
 export const BROWSER_NODE_IDB_VERSION = 1;
@@ -116,6 +124,82 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    throw new Error("FAIL_CLOSED: representação hexadecimal de assinatura inválida.");
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+async function verifyEd25519Signature(
+  publicKeyRaw: Uint8Array,
+  signatureHex: string,
+  transcript: Uint8Array,
+): Promise<boolean> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    return false;
+  }
+  if (typeof signatureHex !== "string" || signatureHex.length !== 128) {
+    return false;
+  }
+  let sigBytes: Uint8Array;
+  try {
+    sigBytes = hexToBytes(signatureHex);
+  } catch {
+    return false;
+  }
+  const key = await subtle.importKey(
+    "raw",
+    toArrayBuffer(publicKeyRaw),
+    { name: "Ed25519" },
+    true,
+    ["verify"],
+  );
+  return subtle.verify("Ed25519", key, toArrayBuffer(sigBytes), toArrayBuffer(transcript));
+}
+
+export interface BrowserNodeHandshakeSigner {
+  readonly did: string;
+  readonly publicKeyHex: string;
+  sign(payload: Uint8Array): Promise<Uint8Array>;
+}
+
+async function loadIndexedDbHandshakeSigner(): Promise<BrowserNodeHandshakeSigner> {
+  const { subtle, idb } = assertWebCryptoAndIdbAvailable();
+  const db = await openIdentityDatabase(idb);
+  try {
+    const existing = await readIdentityRecord(db);
+    if (!existing) {
+      throw new Error("FAIL_CLOSED: identidade Ed25519 ainda não inicializada em IndexedDB.");
+    }
+    if (existing.privateKey.extractable !== false) {
+      throw new Error("FAIL_CLOSED: chave privada Ed25519 viola extractable: false.");
+    }
+    const rawPub = new Uint8Array(await subtle.exportKey("raw", existing.publicKey));
+    return {
+      did: existing.did,
+      publicKeyHex: bytesToHex(rawPub),
+      async sign(payload: Uint8Array): Promise<Uint8Array> {
+        const sigBuf = await subtle.sign("Ed25519", existing.privateKey, toArrayBuffer(payload));
+        return new Uint8Array(sigBuf);
+      },
+    };
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Carrega ou gera a identidade Ed25519 do Browser Node P6 com extractable: false
  * persistida exclusivamente em IndexedDB (nunca em localStorage/sessionStorage).
@@ -220,14 +304,7 @@ export async function signChallengeWithBrowserNode(
   }
 }
 
-interface RelayHandshakeAck {
-  readonly type?: unknown;
-  readonly relayPeerId?: unknown;
-  readonly activeTransport?: unknown;
-  readonly verifiedPeerIds?: unknown;
-}
-
-function isSupportedLiveTransport(value: unknown): value is Exclude<BrowserNodeTransport, "disconnected"> {
+function isSupportedLiveTransport(value: unknown): value is BrowserActiveTransport {
   return value === "webrtc" || value === "webtransport" || value === "circuit-relay-v2";
 }
 
@@ -236,28 +313,45 @@ export type ConnectivityListener = (snapshot: ConnectivitySnapshot) => void;
 export interface BrowserP2PClientOptions {
   readonly relays?: readonly P2RelayEndpoint[];
   readonly connectTimeoutMs?: number;
+  readonly allowInsecureLoopbackForTesting?: boolean;
+  readonly signer?: BrowserNodeHandshakeSigner;
 }
+
+const MIN_CHALLENGE_NONCE_LENGTH = 32;
 
 export class BrowserP2PClient {
   private readonly relays: readonly P2RelayEndpoint[];
   private readonly connectTimeoutMs: number;
+  private readonly allowInsecureLoopbackForTesting: boolean;
+  private readonly signer?: BrowserNodeHandshakeSigner;
   private readonly listeners = new Set<ConnectivityListener>();
   private activeSocket: WebSocket | null = null;
   private snapshot: ConnectivitySnapshot;
 
   constructor(options: BrowserP2PClientOptions = {}) {
-    const configured = options.relays ?? ALLOWED_P2_RELAYS;
-    if (configured.length === 0) {
+    this.allowInsecureLoopbackForTesting = options.allowInsecureLoopbackForTesting ?? false;
+    this.signer = options.signer;
+
+    if (options.relays !== undefined && options.relays.length === 0) {
       throw new Error("FAIL_CLOSED: nenhum relay P2 configurado na allowlist.");
     }
+
+    const configured = options.relays ?? ALLOWED_P2_RELAYS;
     for (const relay of configured) {
-      assertAllowedRelayUrl(relay.wssUrl);
-      assertAllowedRelayUrl(relay.httpsUrl);
+      assertAllowedRelayUrl(relay.wssUrl, {
+        allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
+      });
+      assertAllowedRelayUrl(relay.httpsUrl, {
+        allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
+      });
+      assertValidEd25519PeerId(relay.relayPeerId);
     }
     this.relays = configured;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 2500;
     this.snapshot = createDisconnectedSnapshot(
-      "Conexão com relays P2 não iniciada. Acione Conectar aos relays P2 para negociar transporte real.",
+      this.relays.length === 0
+        ? "Nenhum relay P2 configurado em VITE_ARKHE_P2_RELAYS (modo fail-closed com 0 peers verificados)."
+        : "Conexão com relays P2 não iniciada. Acione Conectar aos relays P2 para negociar transporte real.",
     );
   }
 
@@ -306,6 +400,35 @@ export class BrowserP2PClient {
       );
     }
 
+    if (this.relays.length === 0) {
+      return this.publish(
+        createDisconnectedSnapshot(
+          "Nenhum relay P2 autenticado configurado em VITE_ARKHE_P2_RELAYS. Operando desconectado com 0 peers verificados.",
+        ),
+      );
+    }
+
+    let activeSigner: BrowserNodeHandshakeSigner;
+    try {
+      activeSigner = this.signer ?? (await loadIndexedDbHandshakeSigner());
+    } catch (error) {
+      const detail =
+        error instanceof Error ? error.message : "identidade Ed25519 indisponível para handshake";
+      return this.publish(
+        createDisconnectedSnapshot(
+          `Handshake bloqueado (${detail}). Operando desconectado com 0 peers verificados.`,
+        ),
+      );
+    }
+
+    if (identity && identity.did !== activeSigner.did) {
+      return this.publish(
+        createDisconnectedSnapshot(
+          "FAIL_CLOSED: DID da sessão diverge da chave Ed25519 ativa. Operando desconectado com 0 peers verificados.",
+        ),
+      );
+    }
+
     this.publish({
       mode: "browser-node",
       connectionState: "connecting",
@@ -314,7 +437,7 @@ export class BrowserP2PClient {
       relayEndpoint: null,
       verifiedPeers: 0,
       verifiedPeerIds: [],
-      fallbackReason: "Negociando transporte autenticado com relays P2 da allowlist...",
+      fallbackReason: "Negociando handshake Ed25519 mútuo com relays P2 da allowlist...",
       limitations: BROWSER_NODE_LIMITATIONS,
       observedAt: new Date().toISOString(),
       origin: "offline-fail-closed",
@@ -323,7 +446,7 @@ export class BrowserP2PClient {
     const failureReasons: string[] = [];
 
     for (const relay of this.relays) {
-      const attempt = await this.dialRelay(relay, identity);
+      const attempt = await this.dialRelay(relay, activeSigner);
       if (attempt.ok) {
         return this.publish(attempt.snapshot);
       }
@@ -340,9 +463,13 @@ export class BrowserP2PClient {
 
   private dialRelay(
     relay: P2RelayEndpoint,
-    identity: BrowserNodeIdentity | null,
+    signer: BrowserNodeHandshakeSigner,
   ): Promise<{ ok: true; snapshot: ConnectivitySnapshot } | { ok: false; reason: string }> {
-    assertAllowedRelayUrl(relay.wssUrl);
+    assertAllowedRelayUrl(relay.wssUrl, {
+      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
+    });
+    const pinnedRelayPubKeyRaw = decodeEd25519PeerId(relay.relayPeerId);
+    const pinnedRelayPubKeyHex = bytesToHex(pinnedRelayPubKeyRaw);
 
     if (typeof WebSocket !== "function") {
       return Promise.resolve({
@@ -353,6 +480,8 @@ export class BrowserP2PClient {
 
     return new Promise((resolve) => {
       let settled = false;
+      let awaitingReceipt = false;
+      let expectedNonce: string | null = null;
       let ws: WebSocket;
 
       const finish = (
@@ -392,11 +521,12 @@ export class BrowserP2PClient {
         try {
           ws.send(
             JSON.stringify({
-              type: "arkhe.browser-node.hello",
-              mode: "browser-node",
-              did: identity?.did ?? null,
-              expectedRelayPeerId: relay.relayPeerId,
-              supportedTransports: relay.transports,
+              type: "hello",
+              protocolVersion: P2P_BROWSER_PROTOCOL_VERSION,
+              clientRole: "browser-light-client",
+              did: signer.did,
+              publicKeyHex: signer.publicKeyHex,
+              relayUrl: relay.wssUrl,
             }),
           );
         } catch (error) {
@@ -406,64 +536,225 @@ export class BrowserP2PClient {
       });
 
       ws.addEventListener("message", (event) => {
-        try {
-          const parsed = JSON.parse(String(event.data)) as RelayHandshakeAck;
-          if (parsed.type !== "arkhe.relay.ack") {
-            finish({ ok: false, reason: "handshake inválido (tipo inesperado)" });
+        void (async () => {
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
+          } catch {
+            finish({ ok: false, reason: "payload JSON inválido recebido do relay P2" });
             return;
           }
-          if (parsed.relayPeerId !== relay.relayPeerId) {
+
+          if (parsed.type === "error") {
             finish({
               ok: false,
-              reason: "relayPeerId divergente do pin autenticado (fail-closed)",
+              reason: `relay rejeitou handshake (${String(parsed.code ?? "ERROR")}): ${String(parsed.message ?? "falha")}`,
             });
             return;
           }
-          if (!isSupportedLiveTransport(parsed.activeTransport)) {
-            finish({ ok: false, reason: "transporte reportado pelo relay não suportado" });
-            return;
-          }
-          if (
-            !Array.isArray(parsed.verifiedPeerIds) ||
-            !parsed.verifiedPeerIds.every(
-              (item): item is string => typeof item === "string" && item.trim().length > 0,
-            )
-          ) {
-            finish({ ok: false, reason: "lista verifiedPeerIds inválida no handshake do relay" });
-            return;
-          }
 
-          const uniquePeerIds = Array.from(new Set(parsed.verifiedPeerIds));
-          this.activeSocket = ws;
-
-          ws.addEventListener("close", () => {
-            if (this.activeSocket === ws) {
-              this.activeSocket = null;
-              this.publish(
-                createDisconnectedSnapshot(
-                  `Conexão com ${relay.label} encerrada pelo endpoint remoto.`,
-                ),
-              );
+          if (!awaitingReceipt && parsed.type === "challenge") {
+            const challenge = parsed as unknown as RelayHandshakeChallenge;
+            if (
+              challenge.relayPeerId !== relay.relayPeerId ||
+              challenge.relayId !== relay.relayPeerId
+            ) {
+              finish({
+                ok: false,
+                reason: "relayPeerId no desafio diverge do pin Ed25519 autenticado (fail-closed)",
+              });
+              return;
             }
-          });
+            if (
+              typeof challenge.relayPublicKeyHex !== "string" ||
+              challenge.relayPublicKeyHex.toLowerCase() !== pinnedRelayPubKeyHex
+            ) {
+              finish({
+                ok: false,
+                reason: "relayPublicKeyHex no desafio diverge do PeerId Ed25519 (fail-closed)",
+              });
+              return;
+            }
+            if (
+              typeof challenge.nonce !== "string" ||
+              challenge.nonce.length < MIN_CHALLENGE_NONCE_LENGTH ||
+              !/^[0-9a-fA-F]+$/.test(challenge.nonce)
+            ) {
+              finish({ ok: false, reason: "nonce inválido no desafio do relay P2" });
+              return;
+            }
+            const expiresMs = Date.parse(challenge.expiresAt);
+            if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+              finish({ ok: false, reason: "desafio do relay P2 expirado" });
+              return;
+            }
 
-          const liveSnapshot = assertHonestConnectivitySnapshot({
-            mode: "browser-node",
-            connectionState: "connected",
-            activeTransport: parsed.activeTransport,
-            relayPeerId: relay.relayPeerId,
-            relayEndpoint: relay.wssUrl,
-            verifiedPeers: uniquePeerIds.length,
-            verifiedPeerIds: uniquePeerIds,
-            fallbackReason: null,
-            limitations: BROWSER_NODE_LIMITATIONS,
-            observedAt: new Date().toISOString(),
-            origin: "live-relay",
+            const challengeTranscript = buildChallengeTranscript({
+              relayPeerId: challenge.relayPeerId,
+              relayPublicKeyHex: challenge.relayPublicKeyHex,
+              clientDid: signer.did,
+              nonce: challenge.nonce,
+              issuedAt: challenge.issuedAt,
+              expiresAt: challenge.expiresAt,
+            });
+            const challengeVerified = await verifyEd25519Signature(
+              pinnedRelayPubKeyRaw,
+              challenge.challengeSignatureHex,
+              challengeTranscript,
+            );
+            if (!challengeVerified) {
+              finish({
+                ok: false,
+                reason: "assinatura Ed25519 do desafio do relay P2 ausente ou inválida (fail-closed)",
+              });
+              return;
+            }
+
+            awaitingReceipt = true;
+            expectedNonce = challenge.nonce;
+            try {
+              const clientTranscript = buildHandshakeTranscript({
+                relayUrl: relay.wssUrl,
+                relayId: challenge.relayId,
+                did: signer.did,
+                nonce: challenge.nonce,
+                issuedAt: challenge.issuedAt,
+                expiresAt: challenge.expiresAt,
+              });
+              const sigBytes = await signer.sign(clientTranscript);
+              if (settled) return;
+              ws.send(
+                JSON.stringify({
+                  type: "authenticate",
+                  did: signer.did,
+                  nonce: challenge.nonce,
+                  signatureHex: bytesToHex(sigBytes),
+                }),
+              );
+            } catch (error) {
+              const detail = error instanceof Error ? error.message : "falha ao assinar desafio";
+              finish({ ok: false, reason: detail });
+            }
+            return;
+          }
+
+          if (awaitingReceipt && parsed.type === "authenticated") {
+            const receipt = parsed as unknown as RelayHandshakeReceipt;
+            if (
+              receipt.relayPeerId !== relay.relayPeerId ||
+              receipt.relayId !== relay.relayPeerId ||
+              typeof receipt.relayPublicKeyHex !== "string" ||
+              receipt.relayPublicKeyHex.toLowerCase() !== pinnedRelayPubKeyHex
+            ) {
+              finish({
+                ok: false,
+                reason: "identidade do relay no recibo diverge do pin Ed25519 (fail-closed)",
+              });
+              return;
+            }
+            if (
+              typeof receipt.sessionId !== "string" ||
+              receipt.sessionId.trim().length < 8 ||
+              receipt.nonce !== expectedNonce ||
+              receipt.clientDid !== signer.did
+            ) {
+              finish({
+                ok: false,
+                reason: "recibo de handshake com sessionId, nonce ou clientDid inválido",
+              });
+              return;
+            }
+            if (!isSupportedLiveTransport(receipt.activeTransport)) {
+              finish({ ok: false, reason: "transporte reportado pelo relay não suportado" });
+              return;
+            }
+            if (
+              !Array.isArray(receipt.verifiedPeerIds) ||
+              !Number.isInteger(receipt.verifiedPeerCount) ||
+              receipt.verifiedPeerCount !== receipt.verifiedPeerIds.length
+            ) {
+              finish({ ok: false, reason: "lista verifiedPeerIds inválida no recibo do relay" });
+              return;
+            }
+
+            const uniquePeerIds: string[] = [];
+            const seenPeers = new Set<string>();
+            for (const item of receipt.verifiedPeerIds) {
+              if (typeof item !== "string" || seenPeers.has(item)) {
+                finish({ ok: false, reason: "verifiedPeerIds contém entrada inválida ou duplicada" });
+                return;
+              }
+              try {
+                assertValidEd25519PeerId(item);
+              } catch {
+                finish({
+                  ok: false,
+                  reason: "verifiedPeerIds contém PeerId placeholder ou inválido (fail-closed)",
+                });
+                return;
+              }
+              seenPeers.add(item);
+              uniquePeerIds.push(item);
+            }
+
+            const receiptTranscript = buildReceiptTranscript({
+              relayPeerId: receipt.relayPeerId,
+              sessionId: receipt.sessionId,
+              clientDid: receipt.clientDid,
+              nonce: receipt.nonce,
+              activeTransport: receipt.activeTransport,
+              verifiedPeerIds: uniquePeerIds,
+              verifiedPeerCount: uniquePeerIds.length,
+              serverTime: receipt.serverTime,
+            });
+            const receiptVerified = await verifyEd25519Signature(
+              pinnedRelayPubKeyRaw,
+              receipt.receiptSignatureHex,
+              receiptTranscript,
+            );
+            if (!receiptVerified) {
+              finish({
+                ok: false,
+                reason: "recibo sem assinatura Ed25519 válida do relay P2 (fail-closed)",
+              });
+              return;
+            }
+
+            this.activeSocket = ws;
+
+            ws.addEventListener("close", () => {
+              if (this.activeSocket === ws) {
+                this.activeSocket = null;
+                this.publish(
+                  createDisconnectedSnapshot(
+                    `Conexão com ${relay.label} encerrada pelo endpoint remoto.`,
+                  ),
+                );
+              }
+            });
+
+            const liveSnapshot = assertHonestConnectivitySnapshot({
+              mode: "browser-node",
+              connectionState: "connected",
+              activeTransport: receipt.activeTransport,
+              relayPeerId: relay.relayPeerId,
+              relayEndpoint: relay.wssUrl,
+              verifiedPeers: uniquePeerIds.length,
+              verifiedPeerIds: uniquePeerIds,
+              fallbackReason: null,
+              limitations: BROWSER_NODE_LIMITATIONS,
+              observedAt: new Date().toISOString(),
+              origin: "live-relay",
+            });
+            finish({ ok: true, snapshot: liveSnapshot });
+            return;
+          }
+
+          finish({
+            ok: false,
+            reason: `handshake inválido: mensagem inesperada ou protocolo legado não assinado ("${String(parsed.type)}")`,
           });
-          finish({ ok: true, snapshot: liveSnapshot });
-        } catch {
-          finish({ ok: false, reason: "payload JSON inválido recebido do relay P2" });
-        }
+        })();
       });
 
       ws.addEventListener("error", () => {

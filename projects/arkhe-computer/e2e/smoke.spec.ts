@@ -295,6 +295,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       "validators",
     );
     await expect(workbenchSection.getByRole("alert")).toContainText("Campos obrigatórios ausentes");
+    await runWcag22AaAudit(page, "/chain (veredito INVALID com erros estruturados)");
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-chain-invalid.png", fullPage: true });
@@ -411,8 +412,9 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     }
   });
 
-  test("valida todos os 6 kind em /verify (positivo e negativo) e cobre todas as 9 rotas + 404", async ({
+  test("valida todos os 6 kind em /verify (positivo e negativo), audita WCAG 2.2 AA em todas as 13 rotas públicas de ROUTE_SEO_ENTRIES e valida 404", async ({
     page,
+    browserName,
   }) => {
     const externalRequests = await enforceHermeticNetwork(page);
 
@@ -445,19 +447,43 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-verify.png", fullPage: true });
     }
 
-    // Todas as rotas canônicas + diferenciação de /developers, /docs, /system e /status ao vivo
-    const routes: Array<[string, RegExp]> = [
-      ["/platform", /Camadas Arquiteturais/i],
-      ["/system", /Substrato Soberano/i],
-      ["/chain", /AGIEVM, PQC/i],
-      ["/developers", /Catálogo de Endpoints/i],
-      ["/docs", /Limites de Confiança/i],
-      ["/status", /Saúde da Plataforma/i],
-    ];
-    for (const [routePath, headingRe] of routes) {
-      const res = await page.goto(routePath, { waitUntil: "domcontentloaded" });
-      expect(res?.status()).toBe(200);
+    // Todas as 13 rotas públicas derivadas de ROUTE_SEO_ENTRIES com auditoria WCAG 2.2 AA (axe-core)
+    const expectedHeadingsByRoute: Record<string, RegExp> = {
+      "/": /Infraestrutura Constitucional/i,
+      "/platform": /Camadas Arquiteturais/i,
+      "/system": /Substrato Soberano/i,
+      "/chain": /AGIEVM, PQC/i,
+      "/usf": /Universal Systems Foundry/i,
+      "/governance": /Governance & Assurance Workbench/i,
+      "/lab": /Cognitive Runtime, Experiment Lab e Data Foundry/i,
+      "/network": /Rede e Conectividade/i,
+      "/verify": /Inspeção de Artefatos e Verificação Solana Devnet/i,
+      "/creator": /Arkhe Creator/i,
+      "/developers": /Catálogo de Endpoints/i,
+      "/docs": /Limites de Confiança/i,
+      "/status": /Saúde da Plataforma/i,
+    };
+
+    expect(
+      ROUTE_SEO_ENTRIES.length,
+      "ROUTE_SEO_ENTRIES deve declarar todas as 13 rotas públicas",
+    ).toBe(13);
+
+    for (const entry of ROUTE_SEO_ENTRIES) {
+      const headingRe = expectedHeadingsByRoute[entry.path];
+      expect(
+        headingRe,
+        `Mapeamento de <h1> ausente em e2e/smoke.spec.ts para a rota pública ${entry.path}`,
+      ).toBeDefined();
+
+      const res = await page.goto(entry.path, { waitUntil: "domcontentloaded" });
+      expect(res?.status(), `Rota ${entry.path} deve responder HTTP 200`).toBe(200);
       await expect(page.locator("h1")).toContainText(headingRe);
+      await runWcag22AaAudit(page, entry.path);
+
+      if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium" && entry.path === "/network") {
+        await page.screenshot({ path: "/tmp/e2e-arkhe-computer-network.png", fullPage: true });
+      }
     }
 
     // Rota 404 com noindex e ações de recuperação

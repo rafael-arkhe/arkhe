@@ -29,12 +29,10 @@ path = "src/bin/arkhe-witness.rs"
 [[test]]
 name = "isolated_witness_processes"
 path = "tests/isolated_witness_processes.rs"
-required-features = ["local-dev-simulator"]
 
 [[test]]
 name = "kms_mtls_witness_e2e"
 path = "tests/kms_mtls_witness_e2e.rs"
-required-features = ["local-dev-simulator"]
 
 [[test]]
 name = "tdx_mtls_witness_quorum"
@@ -65,13 +63,13 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
 tokio-stream = "0.1"
-tonic = { version = "0.12", features = ["transport", "tls"] }
+tonic = { workspace = true, features = ["transport", "tls-ring"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
 arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
 dcap-qvl = { version = "0.7.1", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
-prost = "0.13"
+prost = { workspace = true }
 rcgen = "0.14"
 scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
 tempfile = { workspace = true }

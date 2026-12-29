@@ -21,7 +21,7 @@ use arkhe_evidence_service::{
     TeeEvidentialService, WitnessQuorumAnchor,
 };
 use ed25519_dalek::SigningKey;
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
 use tempfile::TempDir;
 
 struct TestPki {
@@ -42,7 +42,7 @@ fn generate_test_pki(server_spiffe: &str, client_spiffe: &str, rogue_spiffe: &st
         .push(DnType::CommonName, "Arkhe Test SPIRE Root CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
-    let ca_issuer = Issuer::from_params(&ca_params, &ca_key);
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
         let mut params = CertificateParams::default();

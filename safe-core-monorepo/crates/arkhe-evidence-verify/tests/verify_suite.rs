@@ -390,7 +390,7 @@ fn spiffe_tls_handshake_rejects_spoofed_der_multi_uri_and_wrong_spiffe_id() {
     let ca_key = KeyPair::generate().unwrap();
     let ca_cert = ca_params.self_signed(&ca_key).unwrap();
     let ca_der = CertificateDer::from(ca_cert.der().to_vec());
-    let ca_issuer = Issuer::from_params(&ca_params, &ca_key);
+    let ca_issuer = Issuer::new(ca_params, ca_key);
 
     let sign_cert = |sans: Vec<SanType>, custom_exts: Vec<CustomExtension>| {
         let mut params = CertificateParams::default();

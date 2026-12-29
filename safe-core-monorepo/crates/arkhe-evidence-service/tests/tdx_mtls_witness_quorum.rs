@@ -26,7 +26,7 @@ use dcap_qvl::quote::{
 };
 use dcap_qvl::QuoteCollateralV3;
 use ed25519_dalek::SigningKey;
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
 use scale::Encode;
 use tempfile::TempDir;
 
@@ -162,7 +162,7 @@ fn generate_witness_pki(
         .push(DnType::CommonName, "Arkhe Witness Test SPIRE CA");
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
-    let ca_issuer = Issuer::from_params(&ca_params, &ca_key);
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
         let mut params = CertificateParams::default();

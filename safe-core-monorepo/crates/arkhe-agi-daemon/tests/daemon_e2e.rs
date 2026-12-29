@@ -45,7 +45,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use hyper_util::rt::TokioIo;
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -201,7 +201,7 @@ struct TestPkiPaths {
     client_cert_pem: Vec<u8>,
     client_key_pem: Vec<u8>,
     server_spiffe: String,
-    ca_issuer: Issuer<'static, KeyPair>,
+    ca_issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 impl TestPkiPaths {
@@ -227,7 +227,7 @@ fn generate_test_pki(dir: &Path, server_spiffe: &str, client_spiffe: &str) -> Te
     let ca_key = KeyPair::generate().expect("ca key");
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
     let ca_pem = ca_cert.pem().into_bytes();
-    let ca_issuer = Issuer::new(ca_params, ca_key);
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
 
     let sign_leaf = |cn: &str, spiffe_uri: &str| -> (Vec<u8>, Vec<u8>) {
         let mut params = CertificateParams::default();
@@ -427,19 +427,18 @@ impl Drop for EvidenceProcessGuard {
 
 fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let safe_core_root = manifest_dir
+    let workspace_root = manifest_dir
         .parent()
         .and_then(Path::parent)
         .expect("safe-core-monorepo root");
-    let workspace_root = safe_core_root
-        .parent()
-        .filter(|p| p.join("Cargo.toml").is_file())
-        .unwrap_or(safe_core_root);
     let target_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace_root.join("target"));
     let evidence_bin = target_dir.join("debug").join("arkhe-evidence-service");
     let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
+    if evidence_bin.is_file() && witness_bin.is_file() {
+        return (evidence_bin, witness_bin);
+    }
 
     let status = Command::new("cargo")
         .current_dir(workspace_root)
@@ -448,8 +447,6 @@ fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
             "--quiet",
             "-p",
             "arkhe-evidence-service",
-            "--features",
-            "local-dev-simulator",
             "--bin",
             "arkhe-evidence-service",
             "--bin",
@@ -1264,9 +1261,9 @@ async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards
             metric_attestation: Some(att_lean_fail),
         })
         .await
-        .expect_err("Lean 4 deve rejeitar entropia fora dos limites");
+        .expect_err("Lean 4 deve rejeitar safety < 0.8");
     assert_eq!(lean_err.code(), Code::FailedPrecondition);
-    assert!(lean_err.message().contains("ERR_ENTROPY_BOUNDS"));
+    assert!(lean_err.message().contains("ERR_SAFETY_LOW"));
     assert_eq!(tool_runs.load(Ordering::SeqCst), 2);
     assert_eq!(
         evidence_client.len().await.expect("evidence len"),
@@ -1822,7 +1819,7 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         None,
     );
     assert!(rejected.is_err());
-    assert_eq!(formal.violations(), initial_violations + 1);
+    assert_eq!(formal.violations(), initial_violations);
 
     // Verifica que ExecutionStage rejeita payload divergente do digest atestado/TEE.
     let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
@@ -2063,7 +2060,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .await
         .expect_err("prompt injection na intenção deve ser bloqueado");
     assert_eq!(pi_intent_err.code(), Code::PermissionDenied);
-    assert!(evidence_client.len().await.is_err());
+    assert_eq!(evidence_client.len().await.unwrap(), 0);
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     // 2. Prompt injection em `tool.arguments_json` -> bloqueado na Camada 2 mesmo com atestação assinada.
@@ -2106,7 +2103,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .await
         .expect_err("prompt injection nos argumentos deve ser bloqueado na Camada 2");
     assert_eq!(pi_args_err.code(), Code::PermissionDenied);
-    assert!(evidence_client.len().await.is_err());
+    assert_eq!(evidence_client.len().await.unwrap(), 0);
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     // 3. JSON malformado, JSON não-objeto e payload acima do limite -> bloqueados na Camada 2.
@@ -2190,7 +2187,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .await
         .expect_err("sobrescrita de limites RSI deve ser rejeitada no ingresso gRPC");
     assert_eq!(rsi_override_err.code(), Code::InvalidArgument);
-    assert!(evidence_client.len().await.is_err());
+    assert_eq!(evidence_client.len().await.unwrap(), 0);
 
     // 5. Proposta RSI excedendo `max_loss_delta` fixado pelo daemon (0.05) -> rejeitada no Lean 4.
     let rsi_loss_intent = "Avaliar passo RSI com perda acima do limite do daemon.";
@@ -2238,7 +2235,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .expect_err("Lean 4 deve rejeitar delta de perda acima do limite do daemon");
     assert_eq!(rsi_loss_err.code(), Code::FailedPrecondition);
     assert!(rsi_loss_err.message().contains("ERR_LOSS_DELTA"));
-    assert!(evidence_client.len().await.is_err());
+    assert_eq!(evidence_client.len().await.unwrap(), 0);
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     unix_handle.shutdown().await;

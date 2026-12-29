@@ -38,7 +38,7 @@ blake3 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 hex = { workspace = true }
-prost = "0.13"
+prost = { workspace = true }
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -47,14 +47,14 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros", "fs", "io-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 toml = "1.2"
-tonic = { version = "0.12", features = ["tls"] }
+tonic = { workspace = true, features = ["tls-ring"] }
+tonic-prost = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
 arkhe-agi-daemon = { path = ".", features = ["test-utils"] }
-arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
 arkhe-epistemic = { path = "../../../arkhe-monorepo/packages/arkhe-epistemic" }
 arkhe-orchestrator-gate = { path = "../../../arkhe-monorepo/packages/arkhe-orchestrator-gate" }
 # Mesmo em testes de integração, `arkhe-evidence-service` é executado como processo
@@ -73,7 +73,7 @@ tower = "0.5"
 
 [build-dependencies]
 protoc-bin-vendored = "3"
-tonic-build = "0.12"
+tonic-prost-build = { workspace = true }
 
 [lints]
 workspace = true

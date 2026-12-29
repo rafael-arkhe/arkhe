@@ -26,7 +26,7 @@ use arkhe_evidence_service::{
 use arkhe_pqc_core::generate_ml_dsa_65_keypair;
 use arkhe_tee::derive_report_data;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, SanType};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -81,7 +81,7 @@ struct RemoteWitnessEntryJson {
 
 struct TestPki {
     ca_pem: Vec<u8>,
-    ca_issuer: Issuer<'static, KeyPair>,
+    ca_issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 impl TestPki {
@@ -94,7 +94,7 @@ impl TestPki {
         let ca_key = KeyPair::generate().expect("ca key");
         let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
         let ca_pem = ca_cert.pem().into_bytes();
-        let ca_issuer = Issuer::new(ca_params, ca_key);
+        let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
         Self { ca_pem, ca_issuer }
     }
 
