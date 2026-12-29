@@ -521,16 +521,38 @@ test("GET /api/status returns platform capabilities, 5 repositories, and gracefu
   assert.equal(out.json.arkheChain.devnetRpc.mode, "offline_fallback");
 });
 
+const VALID_CHAIN_INSPECT_FIXTURES = {
+  genesis: { id: "sample-genesis", chainId: "arkhe-devnet-1", epoch: 0 },
+  anchor: { id: "sample-anchor", epoch: 1, network: "devnet" },
+  bundle: { id: "sample-bundle", items: [{ tx: "0x01", seq: 1 }] },
+  status: { id: "sample-status", state: "healthy", epoch: 1 },
+  packet: {
+    id: "sample-packet",
+    sequence: 1,
+    source: "arkhe-chain",
+    destination: "rbb-arkhe",
+  },
+  lease: {
+    id: "sample-lease",
+    holder: "validator-01",
+    expiresAt: "2026-12-31T00:00:00.000Z",
+  },
+};
+
 test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on invalid input/method/size", async () => {
   const { default: handler } = await import("../api/chain-inspect.js");
+  const { INSPECTABLE_ARTIFACT_SCHEMAS, canonicalizeRfc8785Jcs } = await import(
+    "../lib/ecosystem.js"
+  );
 
   for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+    const payload = VALID_CHAIN_INSPECT_FIXTURES[kind];
     const res = createMockRes();
     await handler(
       createMockReq({
         method: "POST",
         url: "/api/chain-inspect",
-        body: { kind, payload: { id: `sample-${kind}`, epoch: 1 } },
+        body: { kind, payload },
       }),
       res,
     );
@@ -540,7 +562,203 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     assert.equal(out.json.kind, kind);
     assert.equal(out.json.valid, true);
     assert.match(out.json.summary.digestSha256, /^[0-9a-f]{64}$/);
+    assert.deepEqual(
+      out.json.summary.requiredKeysPresent,
+      [...INSPECTABLE_ARTIFACT_SCHEMAS[kind].required],
+    );
+    const expectedDigest = crypto
+      .createHash("sha256")
+      .update(`${kind}:${canonicalizeRfc8785Jcs(payload)}`)
+      .digest("hex");
+    assert.equal(out.json.summary.digestSha256, expectedDigest);
   }
+
+  // Empty payload {} must fail closed for every kind -> 400 INCOMPLETE_ARTIFACT_PAYLOAD
+  for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+    const emptyRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: { kind, payload: {} },
+      }),
+      emptyRes,
+    );
+    const out = emptyRes._dump();
+    assert.equal(out.statusCode, 400, `kind=${kind} must reject empty payload {}`);
+    assert.equal(out.json.error.code, "INCOMPLETE_ARTIFACT_PAYLOAD");
+    for (const reqField of INSPECTABLE_ARTIFACT_SCHEMAS[kind].required) {
+      assert.ok(
+        out.json.error.message.includes(reqField),
+        `kind=${kind} error message must mention missing required field '${reqField}'`,
+      );
+    }
+  }
+
+  // Missing individual required field per kind -> 400 INCOMPLETE_ARTIFACT_PAYLOAD
+  for (const kind of ["genesis", "anchor", "bundle", "status", "packet", "lease"]) {
+    const basePayload = VALID_CHAIN_INSPECT_FIXTURES[kind];
+    for (const missingField of INSPECTABLE_ARTIFACT_SCHEMAS[kind].required) {
+      const incompletePayload = { ...basePayload };
+      delete incompletePayload[missingField];
+      const res = createMockRes();
+      await handler(
+        createMockReq({
+          method: "POST",
+          url: "/api/chain-inspect",
+          body: { kind, payload: incompletePayload },
+        }),
+        res,
+      );
+      const out = res._dump();
+      assert.equal(
+        out.statusCode,
+        400,
+        `kind=${kind} missing '${missingField}' must fail closed with 400`,
+      );
+      assert.equal(out.json.error.code, "INCOMPLETE_ARTIFACT_PAYLOAD");
+      assert.ok(out.json.error.message.includes(missingField));
+    }
+  }
+
+  // Invalid field types/values -> 400 INVALID_ARTIFACT_PAYLOAD
+  const invalidTypeCases = [
+    { kind: "genesis", payload: { id: "   ", chainId: "arkhe-1", epoch: 0 } },
+    { kind: "anchor", payload: { id: "a1", epoch: -1, network: "devnet" } },
+    { kind: "anchor", payload: { id: "a1", epoch: 1.5, network: "devnet" } },
+    { kind: "bundle", payload: { id: "b1", items: [] } },
+    { kind: "status", payload: { id: "s1", state: "", epoch: 1 } },
+    {
+      kind: "packet",
+      payload: { id: "p1", sequence: "1", source: "a", destination: "b" },
+    },
+    { kind: "lease", payload: { id: "l1", holder: "h1", expiresAt: null } },
+  ];
+  for (const invalidCase of invalidTypeCases) {
+    const res = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: invalidCase,
+      }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(out.statusCode, 400, `kind=${invalidCase.kind} must reject invalid field type`);
+    assert.equal(out.json.error.code, "INVALID_ARTIFACT_PAYLOAD");
+  }
+
+  // Digest MUST be sensitive to nested properties (RFC 8785 JCS full canonicalization)
+  const nestedResA = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          id: "anchor-nested",
+          epoch: 48,
+          network: "devnet",
+          metadata: { signer: "alice", proof: { leaf: "hash-a" } },
+        },
+      },
+    }),
+    nestedResA,
+  );
+  const nestedResB = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          id: "anchor-nested",
+          epoch: 48,
+          network: "devnet",
+          metadata: { signer: "alice", proof: { leaf: "hash-b" } },
+        },
+      },
+    }),
+    nestedResB,
+  );
+  const nestedResAReordered = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: {
+        kind: "anchor",
+        payload: {
+          network: "devnet",
+          metadata: { proof: { leaf: "hash-a" }, signer: "alice" },
+          epoch: 48,
+          id: "anchor-nested",
+        },
+      },
+    }),
+    nestedResAReordered,
+  );
+  assert.equal(nestedResA._dump().statusCode, 200);
+  assert.equal(nestedResB._dump().statusCode, 200);
+  assert.equal(nestedResAReordered._dump().statusCode, 200);
+  assert.notEqual(
+    nestedResA._dump().json.summary.digestSha256,
+    nestedResB._dump().json.summary.digestSha256,
+    "digestSha256 must change when nested property values change",
+  );
+  assert.equal(
+    nestedResA._dump().json.summary.digestSha256,
+    nestedResAReordered._dump().json.summary.digestSha256,
+    "digestSha256 must be invariant to key order at root and nested levels (RFC 8785 JCS)",
+  );
+
+  // Digest MUST be sensitive to object properties inside arrays (e.g. bundle.items)
+  const bundleItemsA = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "bundle", payload: { id: "b-arr", items: [{ hash: "aaa", weight: 1 }] } },
+    }),
+    bundleItemsA,
+  );
+  const bundleItemsB = createMockRes();
+  await handler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: { kind: "bundle", payload: { id: "b-arr", items: [{ hash: "bbb", weight: 1 }] } },
+    }),
+    bundleItemsB,
+  );
+  assert.equal(bundleItemsA._dump().statusCode, 200);
+  assert.equal(bundleItemsB._dump().statusCode, 200);
+  assert.notEqual(
+    bundleItemsA._dump().json.summary.digestSha256,
+    bundleItemsB._dump().json.summary.digestSha256,
+    "digestSha256 must change when properties of objects inside arrays change",
+  );
+
+  // Non-finite numbers in nested payload fail closed via RFC 8785 JCS
+  const { inspectChainArtifact } = await import("../lib/ecosystem.js");
+  const nonFiniteResult = inspectChainArtifact({
+    kind: "anchor",
+    payload: { id: "a-nan", epoch: 1, network: "devnet", extra: { score: Number.NaN } },
+  });
+  assert.equal(nonFiniteResult.ok, false);
+  assert.equal(nonFiniteResult.status, 400);
+  assert.equal(nonFiniteResult.code, "INVALID_ARTIFACT_PAYLOAD");
+
+  // /chain route declares explicit PROPOSED banner for browser workbench and AVAILABLE for API
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  assert.match(
+    appSource,
+    /case\s+"\/chain":[\s\S]*?PROPOSED[\s\S]*?POST \/api\/chain-inspect[\s\S]*?AVAILABLE[\s\S]*?Developer Portal/,
+    "/chain route must explicitly display PROPOSED banner for browser workbench while POST /api/chain-inspect is AVAILABLE via Developer Portal",
+  );
 
   // Invalid kind -> 400
   const invalidKindRes = createMockRes();
@@ -940,6 +1158,16 @@ test("GET /api/usf returns UsfAcMatrixTelemetryV1 with AC-01..AC-16, 25/25 labs,
     "Sob telemetria expirada/indisponível, todos os laboratórios devem ser rebaixados para STALE_UNVERIFIED / UNKNOWN",
   );
 
+  // Separação explícita live_verification vs historical_snapshot
+  assert.equal(out.json.live_verification.status, "UNKNOWN");
+  assert.equal(out.json.live_verification.passed_ac_gates, 0);
+  assert.equal(out.json.live_verification.verified_labs, 0);
+  assert.equal(out.json.live_verification.live_evidence_digests_present, 0);
+  assert.equal(out.json.live_verification.live_probe_digests_present, 0);
+  assert.equal(out.json.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(out.json.historical_snapshot.total_ac_gates, 16);
+  assert.equal(out.json.historical_snapshot.total_labs, 25);
+
   // Filtro por gate=AC-06
   const gateRes = createMockRes();
   await handler(
@@ -1190,7 +1418,6 @@ test("buildUsfView enforces FAIL_CLOSED_EXPIRED freshness, real signed artifact 
     independentJcsSha256(freshView.data.telemetry),
     "Fresh telemetry jcs_sha256 must match independent RFC 8785 JCS SHA-256",
   );
-
   // 2. Without real artifact even inside TTL -> UNAVAILABLE (fail-closed, zero synthetic digests)
   const noArtifactView = buildUsfView({ nowMs: freshNowMs, artifact: null });
   assert.equal(noArtifactView.ok, true);
@@ -1465,6 +1692,15 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
     refJcsSha256(fresh.data.telemetry),
     "Fresh telemetry jcs_sha256 must match RFC 8785 JCS digest",
   );
+  assert.equal(fresh.data.live_verification.status, "VERIFIED");
+  assert.equal(fresh.data.live_verification.within_ttl, true);
+  assert.equal(fresh.data.live_verification.passed_ac_gates, 16);
+  assert.equal(fresh.data.live_verification.verified_labs, 25);
+  assert.equal(fresh.data.live_verification.live_evidence_digests_present, 16);
+  assert.equal(fresh.data.live_verification.live_probe_digests_present, 25);
+  assert.equal(fresh.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(fresh.data.historical_snapshot.freshness, "WITHIN_TTL");
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.epistemic_claim === "VERIFIED"));
 
   // Expired window: 21 hours after 2026-12-28T00:00:00.000Z (> max_age_seconds=900)
   const expired = ecosystem.buildUsfView({
@@ -1475,9 +1711,25 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   assert.equal(expired.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
   assert.equal(expired.data.epistemicTauLabelPtBr, "HIPÓTESE");
   assert.equal(expired.data.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(expired.data.live_verification.status, "UNKNOWN");
+  assert.equal(expired.data.live_verification.within_ttl, false);
+  assert.equal(expired.data.live_verification.passed_ac_gates, 0);
+  assert.equal(expired.data.live_verification.verified_labs, 0);
+  assert.equal(expired.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(expired.data.historical_snapshot.freshness, "EXPIRED");
   assert.equal(expired.data.summary.passed_ac_gates, 0);
   assert.equal(expired.data.summary.verified_labs, 0);
   assert.equal(expired.data.summary.stale_snapshot_passed_ac_gates, 16);
+  assert.ok(
+    expired.data.telemetry.ac_gates.every((g) => g.evidence_digest === null && g.verdict === "UNKNOWN"),
+    "Expired telemetry ac_gates must have null evidence_digest and downgrade verdict to UNKNOWN",
+  );
+  assert.ok(
+    expired.data.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "STALE_UNVERIFIED" && l.verdict === "UNKNOWN",
+    ),
+    "Expired telemetry labs must downgrade epistemic_claim to STALE_UNVERIFIED, verdict to UNKNOWN, and probe_digest to null",
+  );
   assert.equal(
     expired.data.telemetry.jcs_sha256,
     refJcsSha256(expired.data.telemetry),
@@ -1497,6 +1749,17 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   assert.equal(futureClock.ok, true);
   assert.equal(futureClock.data.telemetry.status, "FAIL_CLOSED_INVALID");
   assert.equal(futureClock.data.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(futureClock.data.live_verification.status, "UNKNOWN");
+  assert.equal(futureClock.data.live_verification.passed_ac_gates, 0);
+  assert.equal(futureClock.data.live_verification.verified_labs, 0);
+  assert.equal(futureClock.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(futureClock.data.historical_snapshot.freshness, "INVALID");
+  assert.ok(
+    futureClock.data.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "STALE_UNVERIFIED" && l.verdict === "UNKNOWN",
+    ),
+    "Invalid telemetry labs must downgrade epistemic_claim to STALE_UNVERIFIED, verdict to UNKNOWN, and probe_digest to null",
+  );
   assert.equal(futureClock.data.telemetry.jcs_sha256, refJcsSha256(futureClock.data.telemetry));
 
   // Pure mapping check
@@ -1506,9 +1769,24 @@ test("GET /api/usf degrades expired telemetry to FAIL_CLOSED_EXPIRED and emits R
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_INVALID"), "HIPÓTESE");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("STALE_UNVERIFIED"), "HIPÓTESE");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("UNAVAILABLE"), "NÃO ENCONTRADO");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("EXPIRED"), "HIPÓTESE");
+  assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("HYPOTHESIS"), "HIPÓTESE");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("FAIL_CLOSED_MISSING"), "NÃO ENCONTRADO");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("IMPLEMENTED"), "DERIVADO");
   assert.equal(ecosystem.mapUsfStatusToCanonicalTauPtBr("DECLARED"), "REPORTADO");
+
+  // Source-level guardrail: lib/ecosystem.js must not compute synthetic sha256Hex over USF template strings
+  const ecosystemSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "ecosystem.js"), "utf8");
+  assert.doesNotMatch(
+    ecosystemSource,
+    /evidence_digest:\s*`sha256:\$\{sha256Hex/,
+    "lib/ecosystem.js must not synthesize evidence_digest via sha256Hex over template strings",
+  );
+  assert.doesNotMatch(
+    ecosystemSource,
+    /probe_digest:\s*`sha256:\$\{sha256Hex/,
+    "lib/ecosystem.js must not synthesize probe_digest via sha256Hex over template strings",
+  );
 });
 
 test("GET /api/usf ingests real signed artifact via ARKHE_USF_ARTIFACT_PATH within TTL and fails closed when expired", async () => {
@@ -1616,8 +1894,8 @@ test("snapshot.ts eliminates latestPr: 3530 duplication and hardcoded 2026-12-28
   // UsfPanel.tsx must reflect DEGRADED / UNKNOWN when telemetry is not FRESH
   assert.match(usfPanelSource, /isTelemetryFresh\s*=\s*payload\.telemetry\.status\s*===\s*"FRESH"/);
   assert.match(usfPanelSource, /DEGRADED\s*·\s*UNKNOWN/);
-  assert.match(usfPanelSource, /isTelemetryFresh\s*&&\s*gate\.verdict\s*===\s*"PASS"/);
-  assert.match(usfPanelSource, /isTelemetryFresh\s*&&\s*lab\.verdict\s*===\s*"PASS"/);
+  assert.match(usfPanelSource, /const\s+isWithinTtl\s*=\s*\n?\s*isTelemetryFresh\s*&&/);
+  assert.match(usfPanelSource, /const\s+showOkBadge\s*=\s*isWithinTtl\s*&&\s*effectiveVerdict\s*===\s*"PASS"/);
 });
 
 test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without synthetic VERIFIED placeholders", async () => {
@@ -1702,6 +1980,105 @@ test("USF_P7_SNAPSHOT and UsfPanel project canonical pt-BR tau labels without sy
     /NÃO ENCONTRADO/,
     "UsfPanel.tsx must map missing status to canonical pt-BR NÃO ENCONTRADO",
   );
+});
+
+test("GET /api/usf separa live_verification de historical_snapshot, remove digests sintéticos e garante coerência entre telemetry.status e labs[*].epistemic_claim", async () => {
+  const { buildUsfView, USF_AC_MATRIX_TELEMETRY_V1 } = await import("../lib/ecosystem.js");
+  const { USF_P7_SNAPSHOT, degradeUsfSnapshotToHold } = await import("../src/data/snapshot.ts");
+  const usfPanelSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "UsfPanel.tsx"),
+    "utf8",
+  );
+
+  const measuredAtMs = Date.parse(USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc);
+  const maxAgeMs = USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds * 1000;
+
+  // 1. Dentro do TTL com artefato assinado real: live_verification VERIFIED com digests reais verificados;
+  //    sem artefato assinado mesmo dentro do TTL: fail-closed UNAVAILABLE / UNKNOWN sem digests sintéticos
+  const signedArtifact = createSignedUsfArtifactFixture({
+    measuredAtUtc: USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc,
+    maxAgeSeconds: 900,
+  });
+  const fresh = buildUsfView({ nowMs: measuredAtMs, artifact: signedArtifact });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.data.telemetry.status, "FRESH");
+  assert.equal(fresh.data.live_verification.status, "VERIFIED");
+  assert.equal(fresh.data.live_verification.within_ttl, true);
+  assert.equal(fresh.data.live_verification.passed_ac_gates, 16);
+  assert.equal(fresh.data.live_verification.verified_labs, 25);
+  assert.equal(fresh.data.live_verification.live_evidence_digests_present, 16);
+  assert.equal(fresh.data.live_verification.live_probe_digests_present, 25);
+  assert.equal(fresh.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(fresh.data.historical_snapshot.freshness, "WITHIN_TTL");
+  assert.ok(fresh.data.telemetry.ac_gates.every((g) => g.digest_source === "verified_artifact"));
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.digest_source === "verified_artifact"));
+  assert.ok(fresh.data.telemetry.labs.every((l) => l.epistemic_claim === "VERIFIED"));
+
+  const withoutArtifact = buildUsfView({ nowMs: measuredAtMs, artifact: null });
+  assert.equal(withoutArtifact.ok, true);
+  assert.equal(withoutArtifact.data.telemetry.status, "UNAVAILABLE");
+  assert.equal(withoutArtifact.data.live_verification.status, "UNKNOWN");
+  assert.equal(withoutArtifact.data.live_verification.within_ttl, false);
+  assert.equal(withoutArtifact.data.live_verification.passed_ac_gates, 0);
+  assert.equal(withoutArtifact.data.live_verification.verified_labs, 0);
+  assert.equal(withoutArtifact.data.live_verification.live_evidence_digests_present, 0);
+  assert.equal(withoutArtifact.data.live_verification.live_probe_digests_present, 0);
+  assert.ok(withoutArtifact.data.telemetry.ac_gates.every((g) => g.evidence_digest === null));
+  assert.ok(withoutArtifact.data.telemetry.labs.every((l) => l.probe_digest === null));
+
+  // 2. Expirado fora do TTL: live_verification zerado/UNKNOWN, historical_snapshot LOCAL_BUILD/EXPIRED, labs[*].epistemic_claim=STALE_UNVERIFIED
+  const expired = buildUsfView({ nowMs: measuredAtMs + maxAgeMs + 60_000, artifact: signedArtifact });
+  assert.equal(expired.ok, true);
+  assert.equal(expired.data.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  assert.equal(expired.data.live_verification.status, "UNKNOWN");
+  assert.equal(expired.data.live_verification.within_ttl, false);
+  assert.equal(expired.data.live_verification.passed_ac_gates, 0);
+  assert.equal(expired.data.live_verification.verified_labs, 0);
+  assert.equal(expired.data.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(expired.data.historical_snapshot.freshness, "EXPIRED");
+  assert.equal(expired.data.historical_snapshot.snapshot_passed_ac_gates, 16);
+  assert.equal(expired.data.historical_snapshot.snapshot_implemented_labs, 25);
+  assert.ok(
+    expired.data.telemetry.ac_gates.every((g) => g.evidence_digest === null && g.verdict === "UNKNOWN"),
+    "Portões expirados não podem emitir evidence_digest sintético nem veredito PASS",
+  );
+  assert.ok(
+    expired.data.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "STALE_UNVERIFIED" && l.verdict === "UNKNOWN",
+    ),
+    "Laboratórios expirados devem rebaixar epistemic_claim para STALE_UNVERIFIED e não emitir PASS",
+  );
+
+  // 3. Snapshot local e degradação HOLD: sem digests sintéticos, sem VERIFIED/PASS
+  assert.equal(USF_P7_SNAPSHOT.live_verification.status, "UNKNOWN");
+  assert.equal(USF_P7_SNAPSHOT.historical_snapshot.origin, "LOCAL_BUILD");
+  assert.equal(USF_P7_SNAPSHOT.historical_snapshot.freshness, "EXPIRED");
+  assert.ok(USF_P7_SNAPSHOT.telemetry.ac_gates.every((g) => g.evidence_digest === null && g.verdict === "UNKNOWN"));
+  assert.ok(
+    USF_P7_SNAPSHOT.telemetry.labs.every(
+      (l) => l.probe_digest === null && l.epistemic_claim === "STALE_UNVERIFIED" && l.verdict === "UNKNOWN",
+    ),
+  );
+  assert.equal(
+    USF_P7_SNAPSHOT.telemetry.jcs_sha256,
+    independentJcsSha256(USF_P7_SNAPSHOT.telemetry),
+    "USF_P7_SNAPSHOT.telemetry.jcs_sha256 must match real RFC 8785 JCS SHA-256",
+  );
+
+  const degradedFromFresh = degradeUsfSnapshotToHold(fresh.data);
+  assert.equal(degradedFromFresh.live_verification.status, "UNKNOWN");
+  assert.equal(degradedFromFresh.live_verification.passed_ac_gates, 0);
+  assert.equal(degradedFromFresh.live_verification.verified_labs, 0);
+  assert.ok(degradedFromFresh.telemetry.ac_gates.every((g) => g.verdict === "UNKNOWN" && g.evidence_digest === null));
+  assert.ok(
+    degradedFromFresh.telemetry.labs.every(
+      (l) => l.epistemic_claim === "STALE_UNVERIFIED" && l.verdict === "UNKNOWN" && l.probe_digest === null,
+    ),
+  );
+
+  // 4. UsfPanel.tsx condiciona selos PASS/badge-ok a isWithinTtl
+  assert.match(usfPanelSource, /const\s+isWithinTtl\s*=/);
+  assert.match(usfPanelSource, /const\s+showOkBadge\s*=\s*isWithinTtl\s*&&\s*effectiveVerdict\s*===\s*"PASS"/);
 });
 
 test("apiExplorerFallbackNeverReturnsValidTrueOffline", () => {
@@ -3630,5 +4007,193 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
   assert.ok(
     typeof a11yAssertion[1]?.minScore === "number" && a11yAssertion[1].minScore >= 0.95,
     "lighthouserc.json deve exigir categories:accessibility minScore >= 0.95",
+  );
+});
+
+const CANONICAL_CAPABILITY_STATES = [
+  "AVAILABLE",
+  "LOCAL_BUILD",
+  "PROPOSED",
+  "UNAVAILABLE",
+  "DEGRADED",
+  "UNKNOWN",
+];
+
+test("GET /api/status reflete degradação real quando devnetRpc.reachable === false e publica Registro de Capacidades com os 6 estados canônicos", async () => {
+  const { default: handler } = await import("../api/status.js");
+
+  // 1. Cenário degradado via skipLive=true
+  const offlineRes = createMockRes();
+  await handler(
+    createMockReq({
+      method: "GET",
+      url: "/api/status?skipLive=true",
+      query: { skipLive: "true" },
+    }),
+    offlineRes,
+  );
+  const offlineOut = offlineRes._dump();
+  assert.equal(offlineOut.statusCode, 200);
+  assert.equal(offlineOut.json.schema, "arkhe.status.v2");
+  assert.equal(
+    offlineOut.json.arkheChain.devnetRpc.reachable,
+    false,
+    "skipLive=true deve reportar devnetRpc.reachable === false",
+  );
+  assert.equal(
+    offlineOut.json.status,
+    "degraded",
+    "status deve ser 'degraded' quando devnetRpc.reachable === false",
+  );
+  assert.equal(offlineOut.json.capabilities.schema, "arkhe.capabilities.v1");
+  assert.deepEqual(
+    offlineOut.json.capabilities.states,
+    CANONICAL_CAPABILITY_STATES,
+    "capabilities.states deve expor os 6 estados canônicos exatos",
+  );
+  for (const state of CANONICAL_CAPABILITY_STATES) {
+    assert.equal(
+      typeof offlineOut.json.capabilities.summary[state],
+      "number",
+      `capabilities.summary deve contabilizar o estado canônico ${state}`,
+    );
+  }
+  const degradedDevnetCap = offlineOut.json.capabilities.registry.find(
+    (entry) => entry.id === "devnet-verify-rpc",
+  );
+  assert.ok(degradedDevnetCap, "Registro deve incluir capacidade devnet-verify-rpc");
+  assert.equal(degradedDevnetCap.state, "DEGRADED");
+
+  const creatorCap = offlineOut.json.capabilities.registry.find(
+    (entry) => entry.id === "arkhe-creator",
+  );
+  assert.ok(creatorCap, "Registro deve incluir capacidade arkhe-creator");
+  assert.equal(creatorCap.route, "/creator");
+  assert.equal(creatorCap.state, "PROPOSED");
+
+  // 2. Cenário degradado por falha real de rede/HTTP no probeDevnetRpc (sem skipLive)
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    const rpcDownRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "GET",
+        url: "/api/status",
+        query: {},
+      }),
+      rpcDownRes,
+    );
+    const rpcDownOut = rpcDownRes._dump();
+    assert.equal(rpcDownOut.statusCode, 200);
+    assert.equal(rpcDownOut.json.arkheChain.devnetRpc.reachable, false);
+    assert.equal(rpcDownOut.json.status, "degraded");
+    assert.equal(
+      rpcDownOut.json.capabilities.registry.find((entry) => entry.id === "devnet-verify-rpc")?.state,
+      "DEGRADED",
+    );
+
+    // 3. Cenário saudável quando RPC Devnet responde ok
+    globalThis.fetch = async () => ({ ok: true, status: 200 });
+    const liveRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "GET",
+        url: "/api/status",
+        query: {},
+      }),
+      liveRes,
+    );
+    const liveOut = liveRes._dump();
+    assert.equal(liveOut.statusCode, 200);
+    assert.equal(liveOut.json.arkheChain.devnetRpc.reachable, true);
+    assert.equal(liveOut.json.arkheChain.devnetRpc.mode, "live");
+    assert.equal(liveOut.json.status, "ok");
+    assert.equal(
+      liveOut.json.capabilities.registry.find((entry) => entry.id === "devnet-verify-rpc")?.state,
+      "AVAILABLE",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 nem controles mortos", async () => {
+  const ts = (await import("typescript")).default;
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+
+  assert.match(appSource, /case\s+"\/creator"\s*:/, "App.tsx deve tratar a rota /creator");
+  const creatorBranchMatch = appSource.match(
+    /case\s+"\/creator"\s*:([\s\S]*?)default\s*:/,
+  );
+  assert.ok(creatorBranchMatch, "Bloco da rota /creator deve estar presente em renderRouteContent");
+  const creatorBranch = creatorBranchMatch[1];
+  assert.match(creatorBranch, /\bPROPOSED\b/, "Rota /creator deve declarar explicitamente estado PROPOSED");
+  assert.doesNotMatch(
+    creatorBranch,
+    /\bdisabled\b/,
+    "Rota /creator não deve expor controles mortos ou botões desabilitados falsos",
+  );
+
+  // Avalia resolveRouteSeoMetadata('/creator') para garantir que não cai em 404
+  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const neededNames = new Set([
+    "normalizePath",
+    "SITE_ORIGIN",
+    "ROUTE_SEO_METADATA",
+    "NOT_FOUND_SEO_METADATA",
+    "resolveRouteSeoMetadata",
+  ]);
+  const snippets = [];
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
+      snippets.push(appSource.slice(stmt.pos, stmt.end));
+    } else if (ts.isVariableStatement(stmt)) {
+      const hasNeeded = stmt.declarationList.declarations.some(
+        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
+      );
+      if (hasNeeded) {
+        snippets.push(appSource.slice(stmt.pos, stmt.end));
+      }
+    }
+  }
+  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
+  const compiled = ts.transpileModule(pureTs, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
+    `${compiled}\nreturn { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
+  )();
+
+  const creatorMeta = resolveRouteSeoMetadata("/creator");
+  assert.notDeepEqual(
+    creatorMeta,
+    NOT_FOUND_SEO_METADATA,
+    "/creator não deve resolver para metadados de 404",
+  );
+  assert.match(creatorMeta.title, /PROPOSED/);
+  assert.equal(creatorMeta.canonical, "https://arkhe.computer/creator");
+});
+
+test("README.md lista todos os endpoints serverless reais de api/*.js e referencia o projeto Vercel correto", () => {
+  const readme = fs.readFileSync(path.join(PROJECT_ROOT, "README.md"), "utf8");
+  const apiFiles = fs
+    .readdirSync(path.join(PROJECT_ROOT, "api"))
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => `/api/${file.replace(/\.js$/, "")}`);
+
+  for (const endpoint of apiFiles) {
+    assert.ok(
+      readme.includes(endpoint),
+      `README.md deve documentar o endpoint real ${endpoint}`,
+    );
+  }
+  assert.ok(
+    readme.includes("prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3"),
+    "README.md deve referenciar o ID do projeto Vercel prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3",
+  );
+  assert.ok(
+    !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
+    "README.md não deve conter o ID antigo do projeto Vercel",
   );
 });

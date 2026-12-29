@@ -87,6 +87,31 @@ export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
   checkedAt: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
   epistemicTauLabelPtBr: "HIPÓTESE",
   canonicalTauPtBr: "HIPÓTESE",
+  live_verification: {
+    status: "UNKNOWN",
+    freshness_status: "FAIL_CLOSED_EXPIRED",
+    within_ttl: false,
+    checked_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+    ttl_seconds: 900,
+    age_seconds: null,
+    passed_ac_gates: 0,
+    verified_labs: 0,
+    live_evidence_digests_present: 0,
+    live_probe_digests_present: 0,
+  },
+  historical_snapshot: {
+    origin: "LOCAL_BUILD",
+    freshness: "EXPIRED",
+    snapshot_date: SNAPSHOT_UPDATED_AT,
+    measured_at_utc: `${SNAPSHOT_UPDATED_AT}T00:00:00.000Z`,
+    max_age_seconds: 900,
+    total_ac_gates: USF_SNAPSHOT_GATES.length,
+    snapshot_passed_ac_gates: 0,
+    total_labs: USF_SNAPSHOT_LABS.length,
+    snapshot_implemented_labs: USF_SNAPSHOT_LABS.length,
+    note_pt_br:
+      "Snapshot histórico local de build (LOCAL_BUILD) expirado fora do TTL; não constitui verificação ao vivo.",
+  },
   authorityBanner: USF_AUTHORITY_BANNER,
   failClosedPolicy: USF_FAIL_CLOSED_POLICY,
   agiChecklist: {
@@ -154,11 +179,24 @@ export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfRe
     digest_source: null,
     evidence_status: "UNAVAILABLE",
   }));
-
   return {
     ...snapshot,
     epistemicTauLabelPtBr: "HIPÓTESE",
     canonicalTauPtBr: "HIPÓTESE",
+    live_verification: {
+      ...(snapshot.live_verification ?? {
+        checked_at_utc: snapshot.checkedAt,
+        ttl_seconds: snapshot.telemetry.max_age_seconds,
+        age_seconds: null,
+      }),
+      status: "UNKNOWN",
+      freshness_status: "HOLD",
+      within_ttl: false,
+      passed_ac_gates: 0,
+      verified_labs: 0,
+      live_evidence_digests_present: 0,
+      live_probe_digests_present: 0,
+    },
     summary: {
       ...snapshot.summary,
       passed_ac_gates: 0,

@@ -182,11 +182,43 @@ export type UsfEpistemicClaim =
   | "DECLARED"
   | "IMPLEMENTED"
   | "VERIFIED"
-  | "STALE_UNVERIFIED";
+  | "STALE_UNVERIFIED"
+  | "HYPOTHESIS"
+  | "EXPIRED";
 
 export type UsfDigestSource = "verified_artifact" | null;
 
 export type UsfEvidenceStatus = "VERIFIED" | "UNAVAILABLE";
+
+export type UsfLiveVerificationStatus = "VERIFIED" | "UNKNOWN";
+
+export type UsfHistoricalSnapshotFreshness = "WITHIN_TTL" | "EXPIRED" | "INVALID";
+
+export interface UsfLiveVerificationState {
+  status: UsfLiveVerificationStatus;
+  freshness_status: UsfTelemetryFreshnessStatus;
+  within_ttl: boolean;
+  checked_at_utc: string;
+  ttl_seconds: number;
+  age_seconds: number | null;
+  passed_ac_gates: number;
+  verified_labs: number;
+  live_evidence_digests_present: number;
+  live_probe_digests_present: number;
+}
+
+export interface UsfHistoricalSnapshotState {
+  origin: "LOCAL_BUILD";
+  freshness: UsfHistoricalSnapshotFreshness;
+  snapshot_date: string;
+  measured_at_utc: string;
+  max_age_seconds: number;
+  total_ac_gates: number;
+  snapshot_passed_ac_gates: number;
+  total_labs: number;
+  snapshot_implemented_labs: number;
+  note_pt_br: string;
+}
 
 export type EpistemicTauLabelPtBr =
   | "CONFIRMADO"
@@ -318,6 +350,8 @@ export interface ArkheUsfResponse {
   checkedAt: string;
   epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
   canonicalTauPtBr: EpistemicTauLabelPtBr;
+  live_verification: UsfLiveVerificationState;
+  historical_snapshot: UsfHistoricalSnapshotState;
   authorityBanner: UsfAuthorityBanner;
   failClosedPolicy: UsfFailClosedPolicy;
   agiChecklist: {
@@ -369,10 +403,35 @@ export interface ArkheChainResponse {
   };
 }
 
+export type ArkheCapabilityState =
+  | "AVAILABLE"
+  | "LOCAL_BUILD"
+  | "PROPOSED"
+  | "UNAVAILABLE"
+  | "DEGRADED"
+  | "UNKNOWN";
+
+export interface ArkheCapabilityEntry {
+  id: string;
+  name: string;
+  route: string;
+  endpoint: string | null;
+  state: ArkheCapabilityState;
+  reason: string;
+}
+
+export interface ArkheCapabilityRegistry {
+  schema: "arkhe.capabilities.v1";
+  states: ArkheCapabilityState[];
+  summary: Record<ArkheCapabilityState, number>;
+  registry: ArkheCapabilityEntry[];
+}
+
 export interface ArkheStatusResponse {
   schema: "arkhe.status.v2";
   status: "ok" | "degraded";
   checkedAt: string;
+  capabilities: ArkheCapabilityRegistry;
   platform: {
     service: string;
     version: string;
@@ -422,6 +481,8 @@ export interface ArkheChainInspectFallbackResponse {
 
 export type ArkheApiErrorCode =
   | "MALFORMED_JSON"
+  | "INVALID_ARTIFACT_KIND"
+  | "INCOMPLETE_ARTIFACT_PAYLOAD"
   | "INVALID_ARTIFACT_PAYLOAD"
   | "INVALID_SIGNATURE"
   | "UNSUPPORTED_NETWORK"
