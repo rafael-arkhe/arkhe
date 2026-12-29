@@ -15,6 +15,7 @@ import {
   validateRpcApiResponse,
   validateVerifyApiResponse,
 } from "../lib/api-schemas.ts";
+import { triggerJsonBlobDownload } from "../lib/blob-download.ts";
 
 const BASE58_SIGNATURE_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
@@ -266,20 +267,14 @@ export function DevnetVerifyForm() {
   }
 
   function handleExportInspectJson() {
-    try {
-      const blob = new Blob([inspectRawOutput], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `arkhe-chain-inspect-${inspectKind}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-      setInspectStatus(`Relatório JSON exportado (arkhe-chain-inspect-${inspectKind}.json).`);
-    } catch {
-      setInspectAlert("Não foi possível exportar o arquivo JSON neste navegador.");
+    const filename = `arkhe-chain-inspect-${inspectKind}.json`;
+    const result = triggerJsonBlobDownload(inspectRawOutput, filename);
+    if (!result.ok) {
+      setInspectAlert(result.error);
+      return;
     }
+    setInspectAlert(null);
+    setInspectStatus(`Relatório JSON exportado (${filename}).`);
   }
 
   async function handleVerifySubmit(event: FormEvent<HTMLFormElement>) {
