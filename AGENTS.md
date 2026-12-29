@@ -612,6 +612,7 @@ python3 -m unittest discover -s tests -p test_governance_parity.py -v
 Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter paridade local com `.github/workflows/*.yml`:
 
 ```bash
+python3 scripts/check_reality_compiler_gate.py --json
 python3 tools/scripts/check_agievm_seams_parity.py
 python3 tools/scripts/check_assurance_case_graph.py
 python3 tools/scripts/check_lean_bridge_verdict_parity.py
