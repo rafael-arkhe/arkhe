@@ -223,7 +223,7 @@ export function getQueryParams(req) {
   return merged;
 }
 
-export async function readJsonBody(req, { maxBytes = 65536 } = {}) {
+export async function readJsonBody(req, { maxBytes = 65536, allowArray = false } = {}) {
   let rawText = "";
 
   if (req?.body !== undefined && req.body !== null) {
@@ -270,12 +270,16 @@ export async function readJsonBody(req, { maxBytes = 65536 } = {}) {
 
   try {
     const data = JSON.parse(rawText);
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
+    const isValidContainer =
+      data !== null && typeof data === "object" && (allowArray || !Array.isArray(data));
+    if (!isValidContainer) {
       return {
         ok: false,
         status: 400,
         code: "INVALID_JSON_OBJECT",
-        message: "O payload deve ser um objeto JSON.",
+        message: allowArray
+          ? "O payload deve ser um objeto ou array JSON."
+          : "O payload deve ser um objeto JSON.",
       };
     }
     const keyViolation = findStrictJsonKeyViolation(rawText);
@@ -300,4 +304,281 @@ export async function readJsonBody(req, { maxBytes = 65536 } = {}) {
 
 export function sha256Hex(input) {
   return crypto.createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+const EXTENSION_SCHEMES = [
+  "chrome-extension:",
+  "moz-extension:",
+  "safari-extension:",
+  "safari-web-extension:",
+];
+
+const OPAQUE_REDACT_SCHEMES = ["data:", "blob:", "javascript:", "filesystem:"];
+const MAX_CSP_URI_LENGTH = 256;
+const MAX_CSP_SAMPLE_LENGTH = 40;
+const MAX_CSP_REPORTS_PER_BATCH = 50;
+
+function redactInlineTokens(text) {
+  return text
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[redacted-token]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi, "Bearer [redacted]")
+    .replace(
+      /\b(token|access_token|id_token|refresh_token|api_key|apikey|secret|auth|session|jwt)=([^/;&\s#]+)/gi,
+      "$1=[redacted]",
+    );
+}
+
+export function redactCspUri(rawUri) {
+  if (typeof rawUri !== "string") return "";
+  const trimmed = rawUri.trim();
+  if (!trimmed) return "";
+
+  const lower = trimmed.toLowerCase();
+  for (const scheme of OPAQUE_REDACT_SCHEMES) {
+    if (lower.startsWith(scheme)) {
+      return `${scheme}[redacted]`;
+    }
+  }
+
+  // Remove querystrings e fragmentos antes de qualquer parsing (redação LGPD fail-closed)
+  const stripped = trimmed.split(/[?#]/, 1)[0];
+
+  let sanitized = stripped;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(stripped)) {
+    try {
+      const parsed = new URL(stripped);
+      const protocol = parsed.protocol.toLowerCase();
+      if (protocol === "http:" || protocol === "https:") {
+        sanitized = `${parsed.origin}${parsed.pathname}`;
+      } else if (EXTENSION_SCHEMES.includes(protocol)) {
+        sanitized = `${protocol}//${parsed.host}${parsed.pathname}`;
+      } else {
+        sanitized = `${protocol}${parsed.pathname || ""}`;
+      }
+    } catch {
+      sanitized = stripped;
+    }
+  }
+
+  sanitized = redactInlineTokens(sanitized).replace(/[\r\n\t]+/g, " ").trim();
+  return sanitized.slice(0, MAX_CSP_URI_LENGTH);
+}
+
+export function redactCspScriptSample(rawSample, maxLength = MAX_CSP_SAMPLE_LENGTH) {
+  if (typeof rawSample !== "string") return "";
+  const limit = Number.isInteger(maxLength) && maxLength > 0 ? maxLength : MAX_CSP_SAMPLE_LENGTH;
+  const cleaned = redactInlineTokens(rawSample)
+    .replace(/[\r\n\t]+/g, " ")
+    .trim();
+  return cleaned.slice(0, limit);
+}
+
+function isExtensionUri(uri) {
+  if (typeof uri !== "string" || !uri) return false;
+  const lower = uri.trim().toLowerCase();
+  return EXTENSION_SCHEMES.some((scheme) => lower.startsWith(scheme));
+}
+
+function isFirstPartyHttpUri(uri) {
+  if (typeof uri !== "string" || !uri) return false;
+  try {
+    const parsed = new URL(uri);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== "http:" && protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_CANONICAL_HOSTS.has(host) || ALLOWED_LOCAL_HOSTS.has(host);
+  } catch {
+    return false;
+  }
+}
+
+function isHttpUri(uri) {
+  if (typeof uri !== "string" || !uri) return false;
+  const lower = uri.trim().toLowerCase();
+  return lower.startsWith("http://") || lower.startsWith("https://");
+}
+
+export function classifyCspViolation({ documentUri = "", blockedUri = "", sourceFile = "" } = {}) {
+  if (isExtensionUri(sourceFile) || isExtensionUri(blockedUri) || isExtensionUri(documentUri)) {
+    return "extension_noise";
+  }
+
+  if (sourceFile && isHttpUri(sourceFile)) {
+    return isFirstPartyHttpUri(sourceFile) ? "first_party_legitimate" : "third_party_noise";
+  }
+
+  if (documentUri && isFirstPartyHttpUri(documentUri)) {
+    return "first_party_legitimate";
+  }
+
+  return "third_party_noise";
+}
+
+function toOptionalInteger(value) {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+    return value;
+  }
+  return null;
+}
+
+function buildCspReportRecord(fields, format, receivedAt) {
+  const documentUri = redactCspUri(fields.documentUri);
+  const blockedUri = redactCspUri(fields.blockedUri);
+  const sourceFile = redactCspUri(fields.sourceFile);
+  const effectiveDirective =
+    typeof fields.effectiveDirective === "string"
+      ? fields.effectiveDirective.trim().slice(0, 128)
+      : "";
+  const violatedDirective =
+    typeof fields.violatedDirective === "string"
+      ? fields.violatedDirective.trim().slice(0, 128)
+      : effectiveDirective;
+  const disposition =
+    typeof fields.disposition === "string" && fields.disposition.trim()
+      ? fields.disposition.trim().slice(0, 32)
+      : "report";
+  const scriptSample = redactCspScriptSample(fields.scriptSample, MAX_CSP_SAMPLE_LENGTH);
+
+  if (!documentUri && !effectiveDirective && !violatedDirective) {
+    return null;
+  }
+
+  const classification = classifyCspViolation({ documentUri, blockedUri, sourceFile });
+
+  return {
+    schema: "arkhe.csp-report.v1",
+    receivedAt,
+    format,
+    classification,
+    isNoise: classification !== "first_party_legitimate",
+    disposition,
+    effectiveDirective: effectiveDirective || violatedDirective,
+    violatedDirective: violatedDirective || effectiveDirective,
+    documentUri,
+    blockedUri,
+    sourceFile,
+    scriptSample,
+    lineNumber: toOptionalInteger(fields.lineNumber),
+    columnNumber: toOptionalInteger(fields.columnNumber),
+  };
+}
+
+export function normalizeCspReportPayload(payload, { receivedAt = new Date().toISOString() } = {}) {
+  if (Array.isArray(payload)) {
+    if (payload.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_CSP_REPORT",
+        message: "Lote Reporting API vazio.",
+      };
+    }
+    if (payload.length > MAX_CSP_REPORTS_PER_BATCH) {
+      return {
+        ok: false,
+        status: 400,
+        code: "TOO_MANY_REPORTS",
+        message: `Lote excede o máximo de ${MAX_CSP_REPORTS_PER_BATCH} relatórios por requisição.`,
+      };
+    }
+
+    const records = [];
+    for (const item of payload) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_CSP_REPORT",
+          message: "Item inválido no lote Reporting API.",
+        };
+      }
+      if (item.type !== "csp-violation") {
+        continue;
+      }
+      const body = item.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_CSP_REPORT",
+          message: "Corpo de violação CSP ausente no lote Reporting API.",
+        };
+      }
+      const record = buildCspReportRecord(
+        {
+          documentUri: body.documentURL || body["document-uri"] || item.url || "",
+          blockedUri: body.blockedURL || body["blocked-uri"] || "",
+          sourceFile: body.sourceFile || body["source-file"] || "",
+          effectiveDirective: body.effectiveDirective || body["effective-directive"] || "",
+          violatedDirective: body.violatedDirective || body["violated-directive"] || "",
+          disposition: body.disposition || "report",
+          scriptSample: body.sample || body["script-sample"] || "",
+          lineNumber: body.lineNumber ?? body["line-number"],
+          columnNumber: body.columnNumber ?? body["column-number"],
+        },
+        "reporting-api-v1",
+        receivedAt,
+      );
+      if (record) {
+        records.push(record);
+      }
+    }
+
+    if (records.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_CSP_REPORT",
+        message: "Nenhuma violação CSP válida encontrada no lote Reporting API.",
+      };
+    }
+
+    return { ok: true, records };
+  }
+
+  if (!payload || typeof payload !== "object") {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_CSP_REPORT",
+      message: "Relatório CSP inválido.",
+    };
+  }
+
+  const report = payload["csp-report"];
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_CSP_REPORT",
+      message: "Campo 'csp-report' obrigatório para relatório legado.",
+    };
+  }
+
+  const record = buildCspReportRecord(
+    {
+      documentUri: report["document-uri"] || "",
+      blockedUri: report["blocked-uri"] || "",
+      sourceFile: report["source-file"] || "",
+      effectiveDirective: report["effective-directive"] || "",
+      violatedDirective: report["violated-directive"] || "",
+      disposition: report.disposition || "report",
+      scriptSample: report["script-sample"] || "",
+      lineNumber: report["line-number"],
+      columnNumber: report["column-number"],
+    },
+    "csp-report-legacy",
+    receivedAt,
+  );
+
+  if (!record) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_CSP_REPORT",
+      message: "Relatório CSP legado sem campos mínimos obrigatórios.",
+    };
+  }
+
+  return { ok: true, records: [record] };
 }
