@@ -159,9 +159,7 @@ def strict_json_loads_v0616(raw: str | bytes | bytearray) -> Any:
                 raise IntegrityError(f"DUPLICATE_JSON_KEY ({key!r})")
             nfc_key = unicodedata.normalize("NFC", key)
             if nfc_key in seen_nfc:
-                raise IntegrityError(
-                    f"NFC_DUPLICATE_JSON_KEY ({seen_nfc[nfc_key]!r} vs {key!r})"
-                )
+                raise IntegrityError(f"NFC_DUPLICATE_JSON_KEY ({seen_nfc[nfc_key]!r} vs {key!r})")
             seen_nfc[nfc_key] = key
             result[key] = value
         return result
@@ -228,9 +226,13 @@ class PrincipalSigner:
 
     @classmethod
     def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> "PrincipalSigner":
-        return cls(
-            principal_id, role, Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
-        )
+        if not isinstance(priv_hex, str) or HEX64_RE.fullmatch(priv_hex) is None:
+            raise IntegrityError("INVALID_ED25519_PRIVKEY_HEX")
+        try:
+            private_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
+        except Exception as exc:
+            raise IntegrityError(f"INVALID_ED25519_PRIVKEY_BYTES ({principal_id})") from exc
+        return cls(principal_id, role, private_key)
 
     def private_key_hex(self) -> str:
         return self._sk.private_bytes(
@@ -333,10 +335,9 @@ class AuthorityTrustStore:
             )
         if not isinstance(signature_hex, str) or len(signature_hex) != 128:
             raise AdjudicationError("MALFORMED_ED25519_SIGNATURE_HEX")
-        try:
-            sig_bytes = bytes.fromhex(signature_hex)
-        except ValueError as exc:
-            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE") from exc
+        if HEX128_RE.fullmatch(signature_hex) is None:
+            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE")
+        sig_bytes = bytes.fromhex(signature_hex)
         pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(rec["public_key_hex"]))
         msg = domain_tag.encode("utf-8") + b"\x00" + canonical_bytes(signed_payload)
         try:
