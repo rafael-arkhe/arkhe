@@ -51,6 +51,102 @@ SKIP_DIRS = frozenset(
 )
 
 TOML_ERR_LINE_RE = re.compile(r"\(at line (\d+)")
+SEMVER_MAJOR_MINOR_RE = re.compile(r"^[=^~<>!*\s]*(\d+)\.(\d+)")
+TONIC_0_12_EXPECTED_BUILD = (0, 12)
+TONIC_0_12_EXPECTED_PROST = (0, 13)
+DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def _parse_major_minor(version_req: str) -> tuple[int, int] | None:
+    """Extract (major, minor) from a Cargo version requirement string."""
+    match = SEMVER_MAJOR_MINOR_RE.match(version_req.strip())
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _resolve_dep_version(
+    dep_name: str,
+    spec: object,
+    workspace_deps: dict[str, object] | None = None,
+) -> str | None:
+    """Return the declared version string for a dependency entry, resolving workspace=true."""
+    if isinstance(spec, str):
+        return spec
+    if isinstance(spec, dict):
+        ver = spec.get("version")
+        if isinstance(ver, str):
+            return ver
+        if spec.get("workspace") is True and workspace_deps is not None:
+            ws_spec = workspace_deps.get(dep_name)
+            if isinstance(ws_spec, str):
+                return ws_spec
+            if isinstance(ws_spec, dict) and isinstance(ws_spec.get("version"), str):
+                return ws_spec["version"]
+    return None
+
+
+def _iter_dep_tables(data: dict) -> list[tuple[str, dict]]:
+    """Return (section_name, table) pairs for top-level and target-specific dep tables."""
+    tables: list[tuple[str, dict]] = []
+    for section in DEP_SECTIONS:
+        tbl = data.get(section)
+        if isinstance(tbl, dict):
+            tables.append((section, tbl))
+    target_tbl = data.get("target")
+    if isinstance(target_tbl, dict):
+        for cfg_key, cfg_val in target_tbl.items():
+            if not isinstance(cfg_val, dict):
+                continue
+            for section in DEP_SECTIONS:
+                tbl = cfg_val.get(section)
+                if isinstance(tbl, dict):
+                    tables.append((f"target.{cfg_key}.{section}", tbl))
+    return tables
+
+
+def validate_tonic_prost_parity(
+    manifest_path: Path,
+    data: dict,
+    repo_root: Path,
+    workspace_deps: dict[str, object] | None = None,
+) -> list[str]:
+    """Ensure crates using tonic 0.12 keep tonic-build 0.12 and prost 0.13."""
+    rel = manifest_path.relative_to(repo_root).as_posix()
+    dep_tables = _iter_dep_tables(data)
+
+    uses_tonic_0_12 = False
+    for _, tbl in dep_tables:
+        if "tonic" not in tbl:
+            continue
+        ver = _resolve_dep_version("tonic", tbl["tonic"], workspace_deps)
+        if ver is not None and _parse_major_minor(ver) == (0, 12):
+            uses_tonic_0_12 = True
+            break
+
+    if not uses_tonic_0_12:
+        return []
+
+    errors: list[str] = []
+    for section, tbl in dep_tables:
+        if "tonic-build" in tbl:
+            ver = _resolve_dep_version("tonic-build", tbl["tonic-build"], workspace_deps)
+            mm = _parse_major_minor(ver) if ver is not None else None
+            if mm != TONIC_0_12_EXPECTED_BUILD:
+                errors.append(
+                    f"::error file={rel},line=1::tonic/tonic-build version mismatch in [{section}]: "
+                    f"crate uses tonic 0.12, which requires tonic-build 0.12 "
+                    f"(found {ver!r}; tonic-build 0.14 moved configure() to tonic-prost-build)"
+                )
+        if "prost" in tbl:
+            ver = _resolve_dep_version("prost", tbl["prost"], workspace_deps)
+            mm = _parse_major_minor(ver) if ver is not None else None
+            if mm != TONIC_0_12_EXPECTED_PROST:
+                errors.append(
+                    f"::error file={rel},line=1::tonic/prost version mismatch in [{section}]: "
+                    f"crate uses tonic 0.12, which requires prost 0.13 (found {ver!r})"
+                )
+    return errors
 
 
 def iter_cargo_manifests(repo_root: Path) -> list[Path]:
@@ -250,6 +346,23 @@ def validate_repository(
             errors.append(err)
         elif data is not None:
             parsed[manifest.resolve()] = data
+
+    root_ws_data = parsed.get((repo_root / "Cargo.toml").resolve())
+    root_ws_deps = (
+        root_ws_data.get("workspace", {}).get("dependencies")
+        if isinstance(root_ws_data, dict) and isinstance(root_ws_data.get("workspace"), dict)
+        else None
+    )
+    ws_deps_map = root_ws_deps if isinstance(root_ws_deps, dict) else None
+    for manifest_path, data in parsed.items():
+        errors.extend(
+            validate_tonic_prost_parity(
+                manifest_path,
+                data,
+                repo_root,
+                workspace_deps=ws_deps_map,
+            )
+        )
 
     target_workspaces: list[Path] = []
     if workspaces:
