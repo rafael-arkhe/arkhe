@@ -307,7 +307,7 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 }
 
 fn address_from_verifying_key(vk: &VerifyingKey) -> String {
-    let pt = vk.to_encoded_point(false);
+    let pt = vk.to_sec1_point(false);
     let public_key = &pt.as_bytes()[1..]; // 64 bytes
     let hash = Keccak256::digest(public_key);
     let bytes = &hash[12..];
@@ -505,7 +505,14 @@ mod tests {
     use k256::ecdsa::SigningKey;
 
     fn signer() -> (SigningKey, String) {
-        let signing = SigningKey::random(&mut rand::rngs::OsRng);
+        let mut rng = rand::rngs::OsRng;
+        let mut buf = [0u8; 32];
+        let signing = loop {
+            rand::RngCore::fill_bytes(&mut rng, &mut buf);
+            if let Ok(sk) = SigningKey::from_bytes((&buf).into()) {
+                break sk;
+            }
+        };
         let vk = signing.verifying_key();
         let addr = address_from_verifying_key(vk);
         (signing, addr)
@@ -513,9 +520,7 @@ mod tests {
 
     /// Assina (prehash) e serializa no formato compacto r‖s‖v.
     fn sign_recoverable(sk: &SigningKey, prehash: &[u8]) -> Vec<u8> {
-        let (sig, rid) = sk
-            .sign_prehash_recoverable(prehash)
-            .expect("falhou assinatura recoverable");
+        let (sig, rid) = sk.sign_prehash_recoverable(prehash);
         let mut raw = sig.to_bytes().to_vec();
         raw.push(u8::from(rid));
         raw

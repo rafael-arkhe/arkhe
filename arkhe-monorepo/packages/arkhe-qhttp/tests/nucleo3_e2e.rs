@@ -21,7 +21,7 @@ use arkhe_qhttp::{
 };
 use arkhe_tzinor::{choose_strategy, ico_region, DetectionStrategy, QuantumSwitch};
 use k256::ecdsa::{SigningKey, VerifyingKey};
-use rand::rngs::OsRng;
+use rand::{rngs::OsRng, RngCore};
 
 #[test]
 fn five_layers_close_with_the_seven_seals() {
@@ -86,7 +86,14 @@ fn five_layers_close_with_the_seven_seals() {
     assert_eq!(report.class, arkhe_qhttp::AnomalyClass::CoherentField);
 
     // ── Integridade — assinatura com rotação de fase de δ (MITM falha) ───────
-    let sk = SigningKey::random(&mut OsRng);
+    let mut rng = OsRng;
+    let mut buf = [0u8; 32];
+    let sk = loop {
+        rng.fill_bytes(&mut buf);
+        if let Ok(sk) = SigningKey::from_bytes((&buf).into()) {
+            break sk;
+        }
+    };
     let pk = VerifyingKey::from(&sk);
     let rotation = PhaseRotation::from_delta_degrees(phase_deg);
     assert!(rotation.lambda > 1);

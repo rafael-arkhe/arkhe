@@ -50,9 +50,7 @@ pub fn sign_phase(
     rotation: &PhaseRotation,
 ) -> Result<PhaseAlignedSignature, MitmError> {
     let prehash = digest_of(message, rotation);
-    let (sig, rid) = sk
-        .sign_prehash_recoverable(&prehash)
-        .map_err(|_| MitmError::SigningFailed)?;
+    let (sig, rid) = sk.sign_prehash_recoverable(&prehash);
     let mut raw = [0u8; 65];
     raw[..64].copy_from_slice(&sig.to_bytes());
     raw[64] = u8::from(rid);
@@ -84,7 +82,7 @@ pub fn verify_phase(pk: &VerifyingKey, message: &[u8], sig: &PhaseAlignedSignatu
         Ok(vk) => vk,
         Err(_) => return false,
     };
-    recovered.to_encoded_point(false) == pk.to_encoded_point(false)
+    recovered.to_sec1_point(false) == pk.to_sec1_point(false)
 }
 
 /// Demonstração MITM: intercepta uma assinatura válida e **troca** a rotação de
@@ -98,13 +96,24 @@ pub fn intercept_phase(sig: &PhaseAlignedSignature, injected_lambda: u64) -> Pha
 
 #[cfg(test)]
 mod tests {
-    use rand::rngs::OsRng;
+    use rand::{rngs::OsRng, RngCore};
 
     use super::*;
 
+    fn random_signing_key() -> SigningKey {
+        let mut rng = OsRng;
+        let mut buf = [0u8; 32];
+        loop {
+            rng.fill_bytes(&mut buf);
+            if let Ok(sk) = SigningKey::from_bytes((&buf).into()) {
+                return sk;
+            }
+        }
+    }
+
     #[test]
     fn sign_and_verify_with_matching_phase() {
-        let sk = SigningKey::random(&mut OsRng);
+        let sk = random_signing_key();
         let pk = VerifyingKey::from(&sk);
         let rot = PhaseRotation::from_delta_degrees(227.0);
         let msg = b"arkhe:phase-aligned-signature";
@@ -114,7 +123,7 @@ mod tests {
 
     #[test]
     fn identity_phase_is_plain_ecdsa() {
-        let sk = SigningKey::random(&mut OsRng);
+        let sk = random_signing_key();
         let pk = VerifyingKey::from(&sk);
         let sig = sign_phase(&sk, b"no-phase", &PhaseRotation::identity()).unwrap();
         assert_eq!(sig.rotation_lambda, 1);
@@ -123,7 +132,7 @@ mod tests {
 
     #[test]
     fn tampered_message_fails() {
-        let sk = SigningKey::random(&mut OsRng);
+        let sk = random_signing_key();
         let pk = VerifyingKey::from(&sk);
         let rot = PhaseRotation::from_delta_degrees(227.0);
         let sig = sign_phase(&sk, b"good", &rot).unwrap();
@@ -132,7 +141,7 @@ mod tests {
 
     #[test]
     fn mitm_phase_rotation_is_detected() {
-        let sk = SigningKey::random(&mut OsRng);
+        let sk = random_signing_key();
         let pk = VerifyingKey::from(&sk);
         let msg = b"intercepted";
         let auth = PhaseRotation::from_delta_degrees(227.0);

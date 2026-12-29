@@ -67,10 +67,10 @@ fn unhex(s: &str) -> Vec<u8> {
 /// standard relays treat it as non-signing. Arkhe-side verification uses the
 /// ML-DSA key directly.
 pub fn pqc_to_pubkey(identity: &PqcIdentity) -> String {
-    let mut h = Sha3_256::new();
-    h.update(&identity.dsa_public);
-    h.update(&identity.kem_public);
-    let digest = h.finalize();
+    let mut h = <Sha3_256 as sha3::Digest>::new();
+    sha3::Digest::update(&mut h, &identity.dsa_public);
+    sha3::Digest::update(&mut h, &identity.kem_public);
+    let digest = sha3::Digest::finalize(h);
     hex(&digest[..32])
 }
 

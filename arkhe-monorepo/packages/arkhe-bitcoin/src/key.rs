@@ -1,8 +1,8 @@
 //! Geração de chaves Bitcoin (privada, pública, x-only) e endereços.
 
 use bitcoin::hashes::Hash as BtcHash;
-use rand::thread_rng;
-use secp256k1::{PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
+use bitcoin::secp256k1::{self, PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
+use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -27,10 +27,15 @@ impl PrivateKey {
     /// * `compressed == true` (serialização default da rede).
     #[must_use]
     pub fn generate() -> Self {
-        let secp = Secp256k1::new();
-        let (sk, _) = secp.generate_keypair(&mut thread_rng());
-        tracing::debug!(key_gen = "completed", "new bitcoin private key generated");
-        Self::unsafe_from_bytes(sk.secret_bytes())
+        let mut rng = OsRng;
+        let mut buf = [0u8; 32];
+        loop {
+            rng.fill_bytes(&mut buf);
+            if let Ok(sk) = SecretKey::from_slice(&buf) {
+                tracing::debug!(key_gen = "completed", "new bitcoin private key generated");
+                return Self::unsafe_from_bytes(sk.secret_bytes());
+            }
+        }
     }
 
     /// Cria uma chave privada a partir de exatamente 32 bytes.

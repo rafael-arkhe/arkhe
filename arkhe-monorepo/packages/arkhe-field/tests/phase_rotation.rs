@@ -10,7 +10,18 @@ use arkhe_ecdsa_mitm::{intercept_phase, sign_phase, verify_phase, PhaseRotation}
 use arkhe_field::mixing::{juno_theta12_rad, Cmplx, EigenAxis};
 use arkhe_field::{LayerMatrix, JUNO_DELTA_M21_SQ_EV2};
 use k256::ecdsa::{SigningKey, VerifyingKey};
-use rand::rngs::OsRng;
+use rand::{rngs::OsRng, RngCore};
+
+fn random_signing_key() -> SigningKey {
+    let mut rng = OsRng;
+    let mut buf = [0u8; 32];
+    loop {
+        rng.fill_bytes(&mut buf);
+        if let Ok(sk) = SigningKey::from_bytes((&buf).into()) {
+            return sk;
+        }
+    }
+}
 
 const DM31_SQ_REACTOR: f64 = 2.52e-3;
 
@@ -49,7 +60,7 @@ fn jarlskog_is_sensitive_to_phase() {
 
 #[test]
 fn ecdsa_rotation_mirrors_jarlskog_sensitivity() {
-    let sk = SigningKey::random(&mut OsRng);
+    let sk = random_signing_key();
     let pk = VerifyingKey::from(&sk);
     let msg = b"arquivo:camada-quantica->classica";
 
@@ -92,7 +103,7 @@ fn chain_sealed_by_monster_and_phase() {
     chain.append(arkhe_field::MONSTER_NAME, Some(true));
     assert!(chain.is_monster_closed());
 
-    let sk = SigningKey::random(&mut OsRng);
+    let sk = random_signing_key();
     let pk = VerifyingKey::from(&sk);
     let rot = PhaseRotation::from_delta_degrees(227.0);
     let blob = format!("{:?}:{}", led, rot.lambda).into_bytes();
