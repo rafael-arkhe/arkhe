@@ -1616,7 +1616,73 @@ test("devnetVerifyFormValidatesSignatureAndFailsClosed", async () => {
   );
 });
 
-test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
+test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", async () => {
+  const {
+    USF_P7_SNAPSHOT,
+    degradeUsfSnapshotToHold,
+    parseUsfUrlFilters,
+    buildUsfUrlSearch,
+  } = await import("../src/data/snapshot.ts");
+
+  // Pure fail-closed degradation contract in snapshot.ts: degrades fallback and VERIFIED payloads to HOLD / HIPÓTESE without mutating inputs
+  assert.equal(USF_P7_SNAPSHOT.telemetry.status, "FAIL_CLOSED_EXPIRED");
+  const degradedFallback = degradeUsfSnapshotToHold(USF_P7_SNAPSHOT);
+  assert.equal(degradedFallback.telemetry.status, "HOLD");
+  assert.equal(degradedFallback.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(degradedFallback.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(degradedFallback.summary.passed_ac_gates, 0);
+  assert.equal(degradedFallback.summary.verified_labs, 0);
+  assert.equal(
+    USF_P7_SNAPSHOT.telemetry.status,
+    "FAIL_CLOSED_EXPIRED",
+    "degradeUsfSnapshotToHold must not mutate USF_P7_SNAPSHOT",
+  );
+  assert.equal(degradedFallback.telemetry.jcs_sha256, USF_P7_SNAPSHOT.telemetry.jcs_sha256);
+  assert.equal(degradedFallback.telemetry.ac_gates.length, 16);
+  assert.equal(degradedFallback.telemetry.labs.length, 25);
+
+  const verifiedInput = {
+    ...USF_P7_SNAPSHOT,
+    epistemicTauLabelPtBr: "CONFIRMADO",
+    canonicalTauPtBr: "CONFIRMADO",
+    telemetry: {
+      ...USF_P7_SNAPSHOT.telemetry,
+      status: "VERIFIED",
+    },
+  };
+  const degradedVerified = degradeUsfSnapshotToHold(verifiedInput);
+  assert.equal(degradedVerified.telemetry.status, "HOLD");
+  assert.equal(degradedVerified.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(degradedVerified.canonicalTauPtBr, "HIPÓTESE");
+  assert.equal(
+    verifiedInput.telemetry.status,
+    "VERIFIED",
+    "degradeUsfSnapshotToHold must not mutate verified input snapshot",
+  );
+
+  // Pure URL filter parsing & serialization contract (?gate= and ?status=)
+  assert.deepEqual(parseUsfUrlFilters("?gate=AC-06&status=PASS"), {
+    gate: "AC-06",
+    status: "PASS",
+  });
+  assert.deepEqual(parseUsfUrlFilters("?gate=ac-06&status=pass"), {
+    gate: "AC-06",
+    status: "PASS",
+  });
+  assert.deepEqual(parseUsfUrlFilters("?gate=AC-99&status=BOGUS"), {
+    gate: "ALL",
+    status: "ALL",
+  });
+  assert.equal(
+    buildUsfUrlSearch("?ref=audit", { gate: "AC-06", status: "PASS" }),
+    "?ref=audit&gate=AC-06&status=PASS",
+  );
+  assert.equal(
+    buildUsfUrlSearch("?ref=audit&gate=AC-06&status=PASS", { gate: "ALL", status: "ALL" }),
+    "?ref=audit",
+  );
+  assert.equal(buildUsfUrlSearch("?gate=AC-06", { gate: "ALL", status: "ALL" }), "");
+
   const contractsSource = fs.readFileSync(path.join(PROJECT_ROOT, "lib", "contracts.d.ts"), "utf8");
   const digestSource = fs.readFileSync(
     path.join(PROJECT_ROOT, "src", "components", "DigestCopyButton.tsx"),
@@ -1664,7 +1730,7 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
     "DigestCopyButton must announce clipboard errors in a role='alert' region",
   );
 
-  // Degradação fail-closed VERIFIED -> HOLD em UsfPanel
+  // Degradação fail-closed VERIFIED -> HOLD e AbortController em UsfPanel
   assert.match(
     usfSource,
     /export function degradeUsfSnapshotToHold\s*\(/,
@@ -1680,6 +1746,8 @@ test("usfPanelDegradesToHoldOnFetchFailureAndSyncsUrlFilters", () => {
     /catch\s*\{\s*(\/\/[^\n]*\n\s*)?\}/,
     "UsfPanel must not contain a silent empty catch {} block",
   );
+  assert.match(usfSource, /new AbortController\(/, "UsfPanel must use AbortController for live fetches");
+  assert.match(usfSource, /signal:\s*controller\.signal/, "UsfPanel must pass AbortController signal to fetch");
   assert.match(
     usfSource,
     /role="alert"/,
@@ -1731,6 +1799,11 @@ test("verificationPanelRendersEmptyStateAndStatusCount", () => {
     verificationSource,
     /role="status"/,
     "VerificationPanel must render a role='status' region announcing visible gate count",
+  );
+  assert.match(
+    verificationSource,
+    /<tr\s+role="status">/,
+    "VerificationPanel must render <tr role='status'> when visibleGates.length === 0",
   );
   assert.match(
     verificationSource,

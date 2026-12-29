@@ -8,6 +8,7 @@ import type {
   ArkheTrustBoundary,
   ArkheUsfResponse,
   UsfAcGateId,
+  UsfEvidenceVerdict,
 } from "../../lib/contracts";
 
 export const SNAPSHOT_UPDATED_AT = "2026-12-28";
@@ -528,3 +529,74 @@ export const USF_P7_SNAPSHOT: ArkheUsfResponse = {
   filteredGates: USF_SNAPSHOT_GATES,
   filteredLabs: USF_SNAPSHOT_LABS,
 };
+
+const VALID_USF_GATE_IDS = new Set<string>(USF_SNAPSHOT_GATES.map((gate) => gate.ac_id));
+const VALID_USF_VERDICTS = new Set<string>([
+  "PASS",
+  "FAIL",
+  "INCONCLUSIVE",
+  "NOT_RUN",
+  "BLOCKED",
+  "INVALID",
+]);
+
+export interface UsfUrlFilters {
+  gate: "ALL" | UsfAcGateId;
+  status: "ALL" | UsfEvidenceVerdict;
+}
+
+/**
+ * Pure fail-closed degradation contract: offline or failed GET /api/usf
+ * responses must never remain VERIFIED and must degrade telemetry.status to HOLD.
+ */
+export function degradeUsfSnapshotToHold(snapshot: ArkheUsfResponse): ArkheUsfResponse {
+  return {
+    ...snapshot,
+    epistemicTauLabelPtBr: "HIPÓTESE",
+    canonicalTauPtBr: "HIPÓTESE",
+    summary: {
+      ...snapshot.summary,
+      passed_ac_gates: 0,
+      verified_labs: 0,
+    },
+    telemetry: {
+      ...snapshot.telemetry,
+      status: "HOLD",
+    },
+  };
+}
+
+/**
+ * Parses ?gate= and ?status= query params from window.location.search.
+ * Unknown or invalid values fail closed to "ALL".
+ */
+export function parseUsfUrlFilters(search: string): UsfUrlFilters {
+  const params = new URLSearchParams(search || "");
+  const rawGate = params.get("gate")?.trim().toUpperCase() ?? "";
+  const rawStatus = params.get("status")?.trim().toUpperCase() ?? "";
+
+  return {
+    gate: VALID_USF_GATE_IDS.has(rawGate) ? (rawGate as UsfAcGateId) : "ALL",
+    status: VALID_USF_VERDICTS.has(rawStatus) ? (rawStatus as UsfEvidenceVerdict) : "ALL",
+  };
+}
+
+/**
+ * Synchronizes ?gate= and ?status= into a URL search string without clobbering
+ * unrelated query parameters.
+ */
+export function buildUsfUrlSearch(currentSearch: string, filters: UsfUrlFilters): string {
+  const params = new URLSearchParams(currentSearch || "");
+  if (filters.gate !== "ALL") {
+    params.set("gate", filters.gate);
+  } else {
+    params.delete("gate");
+  }
+  if (filters.status !== "ALL") {
+    params.set("status", filters.status);
+  } else {
+    params.delete("status");
+  }
+  const serialized = params.toString();
+  return serialized ? `?${serialized}` : "";
+}
