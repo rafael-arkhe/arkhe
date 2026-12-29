@@ -1,4 +1,15 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+
+async function runWcag22AaAudit(page: Page, routeLabel: string): Promise<void> {
+  const axeResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+    .analyze();
+  expect(
+    axeResults.violations,
+    `Violações WCAG 2.2 AA detectadas por axe-core na rota ${routeLabel}`,
+  ).toEqual([]);
+}
 
 function isAllowedHermeticUrl(rawUrl: string): boolean {
   if (rawUrl.startsWith("data:") || rawUrl.startsWith("blob:")) {
@@ -113,6 +124,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
       }),
     ).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Explorador Interativo de APIs" })).toBeVisible();
+    await runWcag22AaAudit(page, "/");
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-home.png", fullPage: true });
@@ -170,6 +182,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         name: /FREEZE_GATE: NOT_AUTHORIZED · Sem autoridade de segurança/,
       }),
     ).toBeVisible();
+    await runWcag22AaAudit(page, "/usf");
 
     // Filtra portão AC-06 e laboratório LAB-06
     await page.getByLabel("Portão AC:").selectOption("AC-06");
@@ -247,7 +260,12 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(creatorResponse, "Resposta HTTP ausente para /creator").not.toBeNull();
     expect(creatorResponse?.status(), "Rota /creator deve retornar HTTP 200 sem 404").toBe(200);
 
-    await expect(page.getByRole("heading", { level: 1, name: "Arkhe Creator" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
+      }),
+    ).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "PROPOSED" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Página não encontrada" })).toHaveCount(0);
 

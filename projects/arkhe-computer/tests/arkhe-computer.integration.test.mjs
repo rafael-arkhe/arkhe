@@ -2467,6 +2467,7 @@ const CANONICAL_PUBLIC_ROUTES = [
   "/chain",
   "/usf",
   "/verify",
+  "/creator",
   "/developers",
   "/docs",
   "/status",
@@ -2507,57 +2508,49 @@ test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS wit
   );
 });
 
-test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and syncs document head on route changes", async () => {
-  const ts = (await import("typescript")).default;
+test("App.tsx delegates SEO metadata and document head sync directly to src/route-seo.ts without duplication", async () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const routeSeoSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "route-seo.ts"), "utf8");
+  const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import(
+    "../src/route-seo.ts"
+  );
 
-  assert.match(appSource, /export\s+interface\s+RouteSeoMetadata/, "App.tsx must export RouteSeoMetadata");
-  assert.match(appSource, /export\s+const\s+ROUTE_SEO_METADATA/, "App.tsx must export ROUTE_SEO_METADATA");
+  // App.tsx deve re-exportar os contratos de SEO a partir da fonte única ./route-seo
   assert.match(
     appSource,
-    /export\s+const\s+NOT_FOUND_SEO_METADATA/,
-    "App.tsx must export NOT_FOUND_SEO_METADATA",
+    /export\s*\{[\s\S]*?\btype\s+RouteSeoMetadata\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export RouteSeoMetadata from ./route-seo",
   );
   assert.match(
     appSource,
-    /export\s+function\s+resolveRouteSeoMetadata\s*\(/,
-    "App.tsx must export resolveRouteSeoMetadata",
+    /export\s*\{[\s\S]*?\bROUTE_SEO_METADATA\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export ROUTE_SEO_METADATA from ./route-seo",
   );
-
-  // Avalia as constantes puras de metadados SEO transpilando o bloco puro de App.tsx
-  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-  const neededNames = new Set([
-    "normalizePath",
-    "SITE_ORIGIN",
-    "ROUTE_SEO_METADATA",
-    "NOT_FOUND_SEO_METADATA",
-    "resolveRouteSeoMetadata",
-  ]);
-  const snippets = [];
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
-      snippets.push(appSource.slice(stmt.pos, stmt.end));
-    } else if (ts.isVariableStatement(stmt)) {
-      const hasNeeded = stmt.declarationList.declarations.some(
-        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
-      );
-      if (hasNeeded) {
-        snippets.push(appSource.slice(stmt.pos, stmt.end));
-      }
-    }
-  }
-  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
-  const compiled = ts.transpileModule(pureTs, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
-    `${compiled}\nreturn { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
-  )();
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bNOT_FOUND_SEO_METADATA\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export NOT_FOUND_SEO_METADATA from ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bresolveRouteSeoMetadata\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export resolveRouteSeoMetadata from ./route-seo",
+  );
+  assert.doesNotMatch(
+    appSource,
+    /export\s+const\s+ROUTE_SEO_METADATA\s*:/,
+    "App.tsx must not duplicate ROUTE_SEO_METADATA locally",
+  );
+  assert.doesNotMatch(
+    appSource,
+    /function\s+syncDocumentHead\s*\(/,
+    "App.tsx must not duplicate syncDocumentHead locally",
+  );
 
   assert.deepEqual(
     Object.keys(ROUTE_SEO_METADATA),
     CANONICAL_PUBLIC_ROUTES,
-    "ROUTE_SEO_METADATA must define metadata for all 9 canonical routes",
+    "ROUTE_SEO_METADATA must define metadata for all canonical routes",
   );
 
   for (const route of CANONICAL_PUBLIC_ROUTES) {
@@ -2600,32 +2593,31 @@ test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and 
   assert.equal(notFoundMeta.robots, "noindex, nofollow");
   assert.equal(notFoundMeta.canonical, null);
 
-  // Verifica sincronização real de <head> em useEffect([route])
+  // Verifica delegação única de <head> em useEffect([route]) sem mutação dupla
   assert.match(
     appSource,
-    /function\s+syncDocumentHead\s*\(/,
-    "App.tsx must implement syncDocumentHead to update document head tags",
+    /useEffect\(\s*\(\)\s*=>\s*\{\s*applyRouteSeoToDocument\(route\);\s*\},\s*\[route\]\s*\)/,
+    "App.tsx must delegate document head sync exclusively to applyRouteSeoToDocument(route) inside useEffect([route])",
   );
   assert.match(
-    appSource,
-    /useEffect\(\s*\(\)\s*=>\s*\{[\s\S]*?syncDocumentHead\(\s*resolveRouteSeoMetadata\(route\)\s*\)[\s\S]*?\},\s*\[route\]\s*\)/,
-    "App.tsx must sync document head inside useEffect([route])",
+    routeSeoSource,
+    /document\.title\s*=/,
+    "applyRouteSeoToDocument must update document.title",
   );
-  assert.match(appSource, /document\.title\s*=/, "syncDocumentHead must update document.title");
   assert.match(
-    appSource,
+    routeSeoSource,
     /meta\[name="description"\]/,
-    "syncDocumentHead must update <meta name='description'>",
+    "applyRouteSeoToDocument must update <meta name='description'>",
   );
   assert.match(
-    appSource,
+    routeSeoSource,
     /link\[rel="canonical"\]/,
-    "syncDocumentHead must synchronize <link rel='canonical'>",
+    "applyRouteSeoToDocument must synchronize <link rel='canonical'>",
   );
   assert.match(
-    appSource,
+    routeSeoSource,
     /meta\[name="robots"\]/,
-    "syncDocumentHead must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
+    "applyRouteSeoToDocument must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
   );
 });
 
@@ -2638,6 +2630,7 @@ test("src/route-seo.ts define contrato único de SEO por rota em pt-BR e integra
     "/chain",
     "/usf",
     "/verify",
+    "/creator",
     "/developers",
     "/docs",
     "/status",
@@ -3725,60 +3718,89 @@ test("styles.css enforces WCAG 2.2 AA contrast in dark and light themes, zero in
   );
 });
 
-function extractSmokeH1HeadingNames(smokeSource) {
-  const names = [];
-  const roleCallPattern = /getByRole\(\s*["']heading["']\s*,\s*\{([\s\S]*?)\}\s*\)/g;
-  for (const match of smokeSource.matchAll(roleCallPattern)) {
-    const optionsBlock = match[1];
-    if (!/\blevel\s*:\s*1\b/.test(optionsBlock)) {
-      continue;
-    }
-    const nameMatch = optionsBlock.match(/\bname\s*:\s*["']([^"']+)["']/);
-    if (nameMatch) {
-      names.push(nameMatch[1]);
-    }
-  }
-  return names;
-}
-
-test("e2e/smoke.spec.ts H1 heading assertions match literal headings in src/App.tsx (fail-closed anti-drift)", () => {
-  const smokeSource = fs.readFileSync(path.join(PROJECT_ROOT, "e2e", "smoke.spec.ts"), "utf8");
+test("anti-drift App.tsx <-> e2e/smoke.spec.ts garante paridade exata de <h1> e contrato WCAG 2.2 AA via @axe-core/playwright", () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const smokeSource = fs.readFileSync(path.join(PROJECT_ROOT, "e2e", "smoke.spec.ts"), "utf8");
 
-  const smokeH1Names = extractSmokeH1HeadingNames(smokeSource);
+  // Extrai todos os títulos H1 passados a renderHero(eyebrow, title, description) ou declarados em <h1 ...> em App.tsx
+  const appH1Matches = [
+    ...[...appSource.matchAll(/renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"\s*,/g)].map(
+      (match) => match[1],
+    ),
+    ...[...appSource.matchAll(/<h1\b[^>]*>([^<{]+)<\/h1>/g)]
+      .map((match) => match[1].trim())
+      .filter((text) => text.length > 0),
+  ];
   assert.ok(
-    smokeH1Names.length >= 2,
-    `e2e/smoke.spec.ts deve declarar ao menos 2 asserções getByRole("heading", { level: 1, name: ... }) (encontradas: ${smokeH1Names.length})`,
+    appH1Matches.length >= 8,
+    `src/App.tsx deve declarar títulos <h1> em renderHero (encontrados: ${appH1Matches.length})`,
+  );
+  const appH1Set = new Set(appH1Matches);
+
+  // Extrai todas as asserções de heading level: 1 com string literal em e2e/smoke.spec.ts
+  const smokeH1Matches = [
+    ...smokeSource.matchAll(
+      /getByRole\(\s*"heading"\s*,\s*\{[\s\S]*?level:\s*1[\s\S]*?name:\s*"([^"]+)"[\s\S]*?\}\s*\)/g,
+    ),
+  ].map((match) => match[1]);
+  assert.ok(
+    smokeH1Matches.length >= 3,
+    `e2e/smoke.spec.ts deve validar <h1> em / e /usf (encontrados: ${smokeH1Matches.length})`,
   );
 
-  for (const headingName of smokeH1Names) {
+  for (const expectedH1 of smokeH1Matches) {
     assert.ok(
-      appSource.includes(headingName),
-      `Drift detectado: heading H1 "${headingName}" exigido em e2e/smoke.spec.ts não existe literalmente em src/App.tsx`,
+      appH1Set.has(expectedH1),
+      `Drift detectado entre e2e/smoke.spec.ts e src/App.tsx: <h1> "${expectedH1}" não existe em src/App.tsx`,
     );
   }
 
   // Teste negativo sintético: garante que divergência com travessão (em-dash) falha fechado
-  const syntheticDriftSmoke = `
-    await expect(page.getByRole("heading", {
-      level: 1,
-      name: "Universal Systems Foundry — Painel Verificável USF P7",
-    })).toBeVisible();
-  `;
-  const syntheticNames = extractSmokeH1HeadingNames(syntheticDriftSmoke);
-  assert.deepEqual(syntheticNames, ["Universal Systems Foundry — Painel Verificável USF P7"]);
   assert.equal(
-    appSource.includes(syntheticNames[0]),
+    appH1Set.has("Universal Systems Foundry — Painel Verificável USF P7"),
     false,
     "O detector anti-drift deve rejeitar heading com em-dash ausente em src/App.tsx",
   );
+
+  // Confirma explicitamente que os H1 de / e /usf estão sincronizados
+  const rootH1Match = /case\s+"\/":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(appSource);
+  const usfH1Match = /case\s+"\/usf":[\s\S]*?renderHero\(\s*"[^"]*"\s*,\s*"([^"]+)"/.exec(
+    appSource,
+  );
+  assert.ok(rootH1Match, 'src/App.tsx deve renderizar <h1> na rota "/"');
+  assert.ok(usfH1Match, 'src/App.tsx deve renderizar <h1> na rota "/usf"');
+  assert.ok(
+    smokeH1Matches.includes(rootH1Match[1]),
+    `e2e/smoke.spec.ts deve validar o <h1> exato de "/": "${rootH1Match[1]}"`,
+  );
+  assert.ok(
+    smokeH1Matches.filter((h1) => h1 === usfH1Match[1]).length >= 2,
+    `e2e/smoke.spec.ts deve validar o <h1> exato de "/usf" (SPA e carga direta): "${usfH1Match[1]}"`,
+  );
+
+  // Contrato de auditoria automatizada WCAG 2.2 AA via @axe-core/playwright em smoke.spec.ts
+  assert.match(
+    smokeSource,
+    /from\s+"@axe-core\/playwright"/,
+    'e2e/smoke.spec.ts deve importar AxeBuilder de "@axe-core/playwright"',
+  );
+  assert.match(
+    smokeSource,
+    /withTags\(\s*\[\s*"wcag2a"\s*,\s*"wcag2aa"\s*,\s*"wcag22aa"\s*\]\s*\)/,
+    'e2e/smoke.spec.ts deve auditar tags ["wcag2a", "wcag2aa", "wcag22aa"]',
+  );
+  assert.match(
+    smokeSource,
+    /expect\(\s*axeResults\.violations\b[\s\S]*?\)\.toEqual\(\s*\[\s*\]\s*\)/,
+    "e2e/smoke.spec.ts deve exigir expect(axeResults.violations).toEqual([])",
+  );
 });
 
-test("src/route-seo.ts emits meta[name=robots] noindex, nofollow and omits canonical pointing to / on 404 routes", async () => {
+test("src/route-seo.ts impõe robots noindex, nofollow sem canonical em 404 e index, follow nas rotas canônicas", async () => {
   const routeSeo = await import("../src/route-seo.ts");
-  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+  const templateHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
 
-  // 1. Contrato de dados: rotas canônicas são indexáveis; 404 é noindex, nofollow sem canonical
+  // 1. Todas as rotas canônicas devem declarar robots: "index, follow" e canonical não nulo
   for (const entry of routeSeo.ROUTE_SEO_ENTRIES) {
     assert.equal(
       entry.robots,
@@ -3791,52 +3813,40 @@ test("src/route-seo.ts emits meta[name=robots] noindex, nofollow and omits canon
     );
   }
 
+  // 2. NOT_FOUND_ROUTE_SEO (404) deve declarar noindex, nofollow e canonical: null
   assert.equal(
     routeSeo.NOT_FOUND_ROUTE_SEO.robots,
     "noindex, nofollow",
-    'NOT_FOUND_ROUTE_SEO.robots deve ser "noindex, nofollow"',
+    'NOT_FOUND_ROUTE_SEO deve declarar robots="noindex, nofollow"',
   );
   assert.equal(
     routeSeo.NOT_FOUND_ROUTE_SEO.canonical,
     null,
-    "NOT_FOUND_ROUTE_SEO.canonical deve ser null (não apontar para /)",
+    "NOT_FOUND_ROUTE_SEO não deve emitir canonical apontando para a raiz (canonical deve ser null)",
   );
-  assert.notEqual(
-    routeSeo.NOT_FOUND_ROUTE_SEO.canonical,
-    `${routeSeo.SITE_ORIGIN}/`,
-    "NOT_FOUND_ROUTE_SEO não deve emitir canonical apontando para a raiz /",
-  );
-
-  // 2. renderRouteSeoHtml: emite meta[name="robots"] em rotas canônicas e 404; omite canonical/og:url/JSON-LD url em 404
-  const homeHtml = routeSeo.renderRouteSeoHtml(indexHtml, routeSeo.ROUTE_SEO_ENTRIES[0]);
-  assert.match(
-    homeHtml,
-    /<meta\s+name="robots"\s+content="index, follow"\s*\/>/,
-    'HTML renderizado de / deve emitir <meta name="robots" content="index, follow" />',
-  );
-  assert.match(
-    homeHtml,
-    /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"\s*\/>/,
-    "HTML renderizado de / deve manter link canonical autorreferente",
+  assert.deepEqual(
+    routeSeo.getRouteSeo("/rota-inexistente-404"),
+    routeSeo.NOT_FOUND_ROUTE_SEO,
   );
 
-  const notFoundHtml = routeSeo.renderRouteSeoHtml(indexHtml, routeSeo.NOT_FOUND_ROUTE_SEO);
+  // 3. renderRouteSeoHtml para 404 deve injetar meta robots noindex, nofollow e remover canonical/og:url/JSON-LD url
+  const rendered404 = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.NOT_FOUND_ROUTE_SEO);
   assert.match(
-    notFoundHtml,
+    rendered404,
     /<meta\s+name="robots"\s+content="noindex, nofollow"\s*\/>/,
-    'HTML renderizado de /404 deve emitir <meta name="robots" content="noindex, nofollow" />',
+    'renderRouteSeoHtml para 404 deve emitir <meta name="robots" content="noindex, nofollow" />',
   );
   assert.doesNotMatch(
-    notFoundHtml,
+    rendered404,
     /<link\b[^>]*\brel=["']canonical["']/i,
-    "HTML renderizado de /404 não deve conter <link rel='canonical'> apontando para /",
+    "renderRouteSeoHtml para 404 não deve emitir <link rel='canonical'>",
   );
   assert.doesNotMatch(
-    notFoundHtml,
+    rendered404,
     /<meta\b[^>]*\bproperty=["']og:url["']/i,
-    "HTML renderizado de /404 não deve conter og:url apontando para /",
+    "renderRouteSeoHtml para 404 não deve emitir <meta property='og:url'>",
   );
-  const notFoundJsonLdMatch = notFoundHtml.match(
+  const notFoundJsonLdMatch = rendered404.match(
     /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i,
   );
   assert.ok(notFoundJsonLdMatch, "HTML renderizado de /404 deve manter JSON-LD válido");
@@ -3847,98 +3857,127 @@ test("src/route-seo.ts emits meta[name=robots] noindex, nofollow and omits canon
     "JSON-LD de /404 não deve declarar url apontando para /",
   );
 
-  // 3. applyRouteSeoToDocument: sincroniza meta[name="robots"], remove canonical em 404 e restaura ao navegar para rota válida
-  const createFakeElement = (tagName, initialAttrs = {}) => {
-    const attrs = new Map(Object.entries(initialAttrs));
-    const el = {
-      tagName: tagName.toUpperCase(),
-      setAttribute(name, value) {
-        attrs.set(name, String(value));
+  // 4. renderRouteSeoHtml para rota indexável deve emitir robots="index, follow" e manter canonical
+  const renderedHome = routeSeo.renderRouteSeoHtml(templateHtml, routeSeo.ROUTE_SEO_ENTRIES[0]);
+  assert.match(
+    renderedHome,
+    /<meta\s+name="robots"\s+content="index, follow"\s*\/>/,
+    'renderRouteSeoHtml para "/" deve emitir <meta name="robots" content="index, follow" />',
+  );
+  assert.match(
+    renderedHome,
+    /<link\s+rel="canonical"\s+href="https:\/\/arkhe\.computer\/"\s*\/>/,
+    'renderRouteSeoHtml para "/" deve preservar <link rel="canonical" />',
+  );
+
+  // 5. applyRouteSeoToDocument sincroniza meta[name="robots"] e remove link[rel="canonical"] e og:url em 404
+  const elements = new Map();
+  const makeTag = (tagName, attrs = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    return {
+      tagName,
+      setAttribute(k, v) {
+        attrMap.set(k, String(v));
       },
-      getAttribute(name) {
-        return attrs.has(name) ? attrs.get(name) : null;
+      getAttribute(k) {
+        return attrMap.get(k) ?? null;
       },
       remove() {
-        const idx = headChildren.indexOf(el);
-        if (idx !== -1) {
-          headChildren.splice(idx, 1);
+        for (const [key, val] of elements.entries()) {
+          if (val === this) {
+            elements.delete(key);
+          }
         }
       },
     };
-    return el;
   };
 
-  const headChildren = [
-    createFakeElement("meta", { name: "description", content: "initial" }),
-    createFakeElement("meta", { property: "og:title", content: "initial" }),
-    createFakeElement("meta", { property: "og:description", content: "initial" }),
-    createFakeElement("meta", { property: "og:url", content: "https://arkhe.computer/" }),
-    createFakeElement("meta", { name: "twitter:title", content: "initial" }),
-    createFakeElement("meta", { name: "twitter:description", content: "initial" }),
-    createFakeElement("link", { rel: "canonical", href: "https://arkhe.computer/" }),
-  ];
+  elements.set('meta[name="description"]', makeTag("meta", { name: "description", content: "" }));
+  elements.set('meta[property="og:title"]', makeTag("meta", { property: "og:title", content: "" }));
+  elements.set(
+    'meta[property="og:description"]',
+    makeTag("meta", { property: "og:description", content: "" }),
+  );
+  elements.set(
+    'meta[property="og:url"]',
+    makeTag("meta", { property: "og:url", content: "https://arkhe.computer/" }),
+  );
+  elements.set(
+    'meta[name="twitter:title"]',
+    makeTag("meta", { name: "twitter:title", content: "" }),
+  );
+  elements.set(
+    'meta[name="twitter:description"]',
+    makeTag("meta", { name: "twitter:description", content: "" }),
+  );
+  elements.set(
+    'link[rel="canonical"]',
+    makeTag("link", { rel: "canonical", href: "https://arkhe.computer/" }),
+  );
 
-  const matchesSelector = (el, selector) => {
-    const attrMatch = selector.match(/^([a-z]+)\[([a-z-]+)="([^"]+)"\]$/i);
-    if (!attrMatch) return false;
-    const [, tag, attrName, attrVal] = attrMatch;
-    return el.tagName === tag.toUpperCase() && el.getAttribute(attrName) === attrVal;
-  };
-
-  const fakeDocument = {
+  const mockDocument = {
     title: "",
     head: {
-      appendChild(el) {
-        headChildren.push(el);
-        return el;
+      appendChild(node) {
+        if (node.tagName === "meta" && node.getAttribute("name")) {
+          elements.set(`meta[name="${node.getAttribute("name")}"]`, node);
+        } else if (node.tagName === "meta" && node.getAttribute("property")) {
+          elements.set(`meta[property="${node.getAttribute("property")}"]`, node);
+        } else if (node.tagName === "link" && node.getAttribute("rel")) {
+          elements.set(`link[rel="${node.getAttribute("rel")}"]`, node);
+        }
+        return node;
       },
-      querySelector(selector) {
-        return headChildren.find((el) => matchesSelector(el, selector)) ?? null;
-      },
-    },
-    querySelector(selector) {
-      return headChildren.find((el) => matchesSelector(el, selector)) ?? null;
     },
     createElement(tagName) {
-      return createFakeElement(tagName);
+      return makeTag(tagName);
+    },
+    querySelector(selector) {
+      return elements.get(selector) ?? null;
     },
   };
 
-  const previousDocument = globalThis.document;
-  globalThis.document = fakeDocument;
+  const prevDocument = globalThis.document;
+  globalThis.document = mockDocument;
   try {
     routeSeo.applyRouteSeoToDocument("/rota-inexistente-404");
-    const robots404 = fakeDocument.querySelector('meta[name="robots"]');
-    assert.ok(robots404, 'applyRouteSeoToDocument(/404) deve criar/atualizar meta[name="robots"]');
-    assert.equal(robots404.getAttribute("content"), "noindex, nofollow");
     assert.equal(
-      fakeDocument.querySelector('link[rel="canonical"]'),
-      null,
-      'applyRouteSeoToDocument(/404) deve remover link[rel="canonical"]',
+      elements.get('meta[name="robots"]')?.getAttribute("content"),
+      "noindex, nofollow",
+      'applyRouteSeoToDocument deve definir meta[name="robots"] = "noindex, nofollow" em 404',
     );
     assert.equal(
-      fakeDocument.querySelector('meta[property="og:url"]'),
-      null,
-      'applyRouteSeoToDocument(/404) deve remover meta[property="og:url"]',
+      elements.get('link[rel="canonical"]'),
+      undefined,
+      'applyRouteSeoToDocument deve remover link[rel="canonical"] em 404',
+    );
+    assert.equal(
+      elements.get('meta[property="og:url"]'),
+      undefined,
+      'applyRouteSeoToDocument deve remover meta[property="og:url"] em 404',
     );
 
-    // Navegar de 404 para /usf deve restaurar robots=index, follow e recriar canonical
     routeSeo.applyRouteSeoToDocument("/usf");
-    const robotsUsf = fakeDocument.querySelector('meta[name="robots"]');
-    assert.equal(robotsUsf?.getAttribute("content"), "index, follow");
-    const canonicalUsf = fakeDocument.querySelector('link[rel="canonical"]');
     assert.equal(
-      canonicalUsf?.getAttribute("href"),
-      "https://arkhe.computer/usf",
-      'applyRouteSeoToDocument(/usf) deve recriar link[rel="canonical"] após saída de 404',
+      elements.get('meta[name="robots"]')?.getAttribute("content"),
+      "index, follow",
+      'applyRouteSeoToDocument deve restaurar meta[name="robots"] = "index, follow" em /usf',
     );
-    const ogUrlUsf = fakeDocument.querySelector('meta[property="og:url"]');
-    assert.equal(ogUrlUsf?.getAttribute("content"), "https://arkhe.computer/usf");
+    assert.equal(
+      elements.get('link[rel="canonical"]')?.getAttribute("href"),
+      "https://arkhe.computer/usf",
+      'applyRouteSeoToDocument deve restaurar link[rel="canonical"] em /usf',
+    );
+    assert.equal(
+      elements.get('meta[property="og:url"]')?.getAttribute("content"),
+      "https://arkhe.computer/usf",
+      'applyRouteSeoToDocument deve restaurar meta[property="og:url"] em /usf',
+    );
   } finally {
-    if (previousDocument === undefined) {
+    if (prevDocument === undefined) {
       delete globalThis.document;
     } else {
-      globalThis.document = previousDocument;
+      globalThis.document = prevDocument;
     }
   }
 });
@@ -3951,6 +3990,151 @@ const CANONICAL_CAPABILITY_STATES = [
   "DEGRADED",
   "UNKNOWN",
 ];
+
+test("consumer-failing: GET /api/status retorna status degraded e verify_solana_devnet DEGRADED quando devnetRpc.reachable === false", async () => {
+  const { default: statusHandler } = await import("../api/status.js");
+  const { default: overviewHandler } = await import("../api/overview.js");
+  const { ARKHE_CAPABILITY_STATUSES, ARKHE_CAPABILITY_SURFACES } = await import(
+    "../lib/ecosystem.js"
+  );
+
+  // 1. Offline / skipLive=true -> devnetRpc.reachable === false -> status === "degraded"
+  const offlineRes = createMockRes();
+  await statusHandler(
+    createMockReq({
+      method: "GET",
+      url: "/api/status?skipLive=true",
+      query: { skipLive: "true" },
+    }),
+    offlineRes,
+  );
+  const offlineOut = offlineRes._dump();
+  assert.equal(offlineOut.statusCode, 200);
+  assert.equal(offlineOut.json.arkheChain.devnetRpc.reachable, false);
+  assert.equal(
+    offlineOut.json.status,
+    "degraded",
+    "GET /api/status nunca deve retornar 'ok' quando devnetRpc.reachable === false",
+  );
+  assert.equal(offlineOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
+  assert.equal(offlineOut.json.capabilities.creator_solana_devnet.status, "UNAVAILABLE");
+  assert.equal(offlineOut.json.capabilities.verify_blake3.status, "UNAVAILABLE");
+
+  for (const surface of ARKHE_CAPABILITY_SURFACES) {
+    const entry = offlineOut.json.capabilities[surface];
+    assert.ok(entry, `Capacidade '${surface}' ausente em /api/status`);
+    assert.ok(
+      ARKHE_CAPABILITY_STATUSES.includes(entry.status),
+      `Estado inválido '${entry.status}' para capacidade '${surface}'`,
+    );
+    assert.ok(
+      typeof entry.justification === "string" && entry.justification.length >= 16,
+      `Justificativa verificável ausente para '${surface}'`,
+    );
+  }
+
+  // 2. Simulação controlada de RPC Devnet alcançável vs erro de rede
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ jsonrpc: "2.0", result: "ok", id: 1 }),
+    });
+    const liveRes = createMockRes();
+    await statusHandler(createMockReq({ method: "GET", url: "/api/status" }), liveRes);
+    const liveOut = liveRes._dump();
+    assert.equal(liveOut.statusCode, 200);
+    assert.equal(liveOut.json.arkheChain.devnetRpc.reachable, true);
+    assert.equal(liveOut.json.status, "ok");
+    assert.equal(liveOut.json.capabilities.verify_solana_devnet.status, "AVAILABLE");
+    assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "PROPOSED");
+
+    globalThis.fetch = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    const failedRpcRes = createMockRes();
+    await statusHandler(createMockReq({ method: "GET", url: "/api/status" }), failedRpcRes);
+    const failedOut = failedRpcRes._dump();
+    assert.equal(failedOut.statusCode, 200);
+    assert.equal(failedOut.json.arkheChain.devnetRpc.reachable, false);
+    assert.equal(failedOut.json.status, "degraded");
+    assert.equal(failedOut.json.capabilities.verify_solana_devnet.status, "DEGRADED");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 3. GET /api/overview também expõe o registro canônico capabilities com as 8 superfícies
+  const overviewRes = createMockRes();
+  await overviewHandler(createMockReq({ method: "GET", url: "/api/overview" }), overviewRes);
+  const overviewOut = overviewRes._dump();
+  assert.equal(overviewOut.statusCode, 200);
+  assert.ok(overviewOut.json.capabilities, "GET /api/overview deve expor campo capabilities");
+  for (const surface of ARKHE_CAPABILITY_SURFACES) {
+    assert.ok(
+      overviewOut.json.capabilities[surface],
+      `GET /api/overview deve declarar capacidade '${surface}'`,
+    );
+  }
+});
+
+test("I-07 autoridade de backend: App.tsx, EcosystemPanel e VerificationPanel hidratam da API sem apresentar snapshot estático como estado vivo", () => {
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const ecoSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "EcosystemPanel.tsx"),
+    "utf8",
+  );
+  const verSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  for (const endpoint of ["/api/overview", "/api/architecture", "/api/chain", "/api/status"]) {
+    assert.ok(
+      appSource.includes(endpoint),
+      `src/App.tsx deve hidratar a UI a partir de ${endpoint}`,
+    );
+  }
+  assert.doesNotMatch(
+    ecoSource,
+    /CONNECTED_REPOSITORIES/,
+    "EcosystemPanel não deve importar CONNECTED_REPOSITORIES estáticos como estado vivo",
+  );
+  assert.doesNotMatch(
+    verSource,
+    /\bCHAIN_SPEC\b/,
+    "VerificationPanel não deve importar CHAIN_SPEC estático como estado vivo",
+  );
+  assert.match(appSource, /\/creator/, "App.tsx deve registrar a rota /creator");
+  assert.match(appSource, /CreatorPanel/, "App.tsx deve renderizar CreatorPanel em /creator");
+});
+
+test("README.md mantém paridade 100% com todos os endpoints em api/*.js e declara ID de projeto Vercel correto", () => {
+  const readme = fs.readFileSync(path.join(PROJECT_ROOT, "README.md"), "utf8");
+  const apiDir = path.join(PROJECT_ROOT, "api");
+  const apiFiles = fs
+    .readdirSync(apiDir)
+    .filter((file) => file.endsWith(".js"))
+    .sort();
+
+  assert.ok(apiFiles.length >= 10, `Esperados >= 10 endpoints em api/*.js (encontrados ${apiFiles.length})`);
+  for (const file of apiFiles) {
+    const endpointPath = `/api/${file.replace(/\.js$/, "")}`;
+    assert.ok(
+      readme.includes(endpointPath),
+      `README.md deve documentar o endpoint real ${endpointPath} (arquivo api/${file})`,
+    );
+  }
+
+  assert.ok(
+    readme.includes("prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3"),
+    "README.md deve declarar o ID de projeto Vercel correto (prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3)",
+  );
+  assert.ok(
+    !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
+    "README.md não deve mais conter o ID de projeto Vercel legado",
+  );
+});
 
 test("GET /api/status reflete degradação real quando devnetRpc.reachable === false e publica Registro de Capacidades com os 6 estados canônicos", async () => {
   const { default: handler } = await import("../api/status.js");
@@ -4052,8 +4236,8 @@ test("GET /api/status reflete degradação real quando devnetRpc.reachable === f
 });
 
 test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 nem controles mortos", async () => {
-  const ts = (await import("typescript")).default;
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import("../src/route-seo.ts");
 
   assert.match(appSource, /case\s+"\/creator"\s*:/, "App.tsx deve tratar a rota /creator");
   const creatorBranchMatch = appSource.match(
@@ -4068,36 +4252,7 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
     "Rota /creator não deve expor controles mortos ou botões desabilitados falsos",
   );
 
-  // Avalia resolveRouteSeoMetadata('/creator') para garantir que não cai em 404
-  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-  const neededNames = new Set([
-    "normalizePath",
-    "SITE_ORIGIN",
-    "ROUTE_SEO_METADATA",
-    "NOT_FOUND_SEO_METADATA",
-    "resolveRouteSeoMetadata",
-  ]);
-  const snippets = [];
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
-      snippets.push(appSource.slice(stmt.pos, stmt.end));
-    } else if (ts.isVariableStatement(stmt)) {
-      const hasNeeded = stmt.declarationList.declarations.some(
-        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
-      );
-      if (hasNeeded) {
-        snippets.push(appSource.slice(stmt.pos, stmt.end));
-      }
-    }
-  }
-  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
-  const compiled = ts.transpileModule(pureTs, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
-    `${compiled}\nreturn { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
-  )();
-
+  // Avalia resolveRouteSeoMetadata('/creator') da fonte única src/route-seo.ts para garantir que não cai em 404
   const creatorMeta = resolveRouteSeoMetadata("/creator");
   assert.notDeepEqual(
     creatorMeta,
@@ -4106,6 +4261,7 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
   );
   assert.match(creatorMeta.title, /PROPOSED/);
   assert.equal(creatorMeta.canonical, "https://arkhe.computer/creator");
+  assert.equal(creatorMeta.robots, "index, follow");
 });
 
 test("README.md lista todos os endpoints serverless reais de api/*.js e referencia o projeto Vercel correto", () => {
@@ -4128,5 +4284,99 @@ test("README.md lista todos os endpoints serverless reais de api/*.js e referenc
   assert.ok(
     !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
     "README.md não deve conter o ID antigo do projeto Vercel",
+  );
+});
+
+test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para triggerBlobDownload fail-closed e CreatorPanel trava formulário durante signing", () => {
+  const blobDownloadPath = path.join(PROJECT_ROOT, "src", "lib", "blob-download.ts");
+  assert.ok(
+    fs.existsSync(blobDownloadPath),
+    "src/lib/blob-download.ts deve existir para centralizar downloads de Blob em modo fail-closed",
+  );
+  const blobDownloadSource = fs.readFileSync(blobDownloadPath, "utf8");
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerBlobDownload\b/);
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerJsonBlobDownload\b/);
+
+  // 1. Contrato de ArkheVerifyWorkbench.tsx: delegação para triggerBlobDownload + setErrorAlert(result.error)
+  const workbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    workbenchSource,
+    /from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
+    "ArkheVerifyWorkbench.tsx deve importar o utilitário src/lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    workbenchSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "ArkheVerifyWorkbench.tsx não deve chamar URL.createObjectURL inline fora do utilitário fail-closed",
+  );
+  const exportFnMatch = workbenchSource.match(
+    /function\s+handleExportJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportJson deve existir em ArkheVerifyWorkbench.tsx");
+  const exportFnBody = exportFnMatch[0];
+  assert.match(
+    exportFnBody,
+    /\btriggerBlobDownload\s*\(/,
+    "handleExportJson deve delegar para triggerBlobDownload(...)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetErrorAlert\s*\(\s*result\.error\s*\)/,
+    "handleExportJson deve propagar result.error para setErrorAlert em caso de falha",
+  );
+
+  // 2. Contrato de CreatorPanel.tsx: campos e botões do formulário travados durante signing === true
+  const creatorSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx"),
+    "utf8",
+  );
+  const formMatch = creatorSource.match(/<form\b[\s\S]*?<\/form>/);
+  assert.ok(formMatch, "CreatorPanel.tsx deve conter o formulário pré-assinatura");
+  const formBlock = formMatch[0];
+
+  for (const fieldId of [
+    "creator-title-input",
+    "creator-digest-input",
+    "creator-memo-input",
+  ]) {
+    const fieldTagMatch = formBlock.match(
+      new RegExp(`<(?:input|textarea)\\b[^>]*id="${fieldId}"[^>]*>`, "s"),
+    );
+    assert.ok(fieldTagMatch, `Campo #${fieldId} deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      fieldTagMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Campo #${fieldId} deve declarar disabled={signing} para travar edição durante assinatura`,
+    );
+  }
+
+  for (const buttonLabel of [
+    "Preparar revisão pré-assinatura",
+    "Limpar rascunho",
+    "Assinar payload de revisão",
+  ]) {
+    const btnMatch = formBlock.match(
+      new RegExp(`<button\\b[^>]*>[\\s\\S]*?${buttonLabel}[\\s\\S]*?<\\/button>`),
+    );
+    assert.ok(btnMatch, `Botão "${buttonLabel}" deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      btnMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Botão "${buttonLabel}" deve declarar disabled={signing} durante assinatura`,
+    );
+  }
+
+  assert.match(
+    creatorSource,
+    /function\s+handlePrepareReview[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handlePrepareReview deve ignorar submissão quando signing === true",
+  );
+  assert.match(
+    creatorSource,
+    /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handleClearDraft deve ignorar limpeza quando signing === true",
   );
 });

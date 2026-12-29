@@ -79,6 +79,17 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
     priority: "0.8",
   },
   {
+    path: "/creator",
+    navLabel: "Creator",
+    title: "Arkhe Creator (PROPOSED · Devnet) | Arkhe Computer",
+    description:
+      "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
+    canonical: `${SITE_ORIGIN}/creator`,
+    robots: "index, follow",
+    changefreq: "weekly",
+    priority: "0.7",
+  },
+  {
     path: "/developers",
     navLabel: "Desenvolvedores",
     title: "Desenvolvedores e APIs Públicas | Arkhe Computer",
@@ -125,9 +136,31 @@ export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   priority: "0.1",
 };
 
+export interface RouteSeoMetadata {
+  readonly title: string;
+  readonly description: string;
+  readonly canonical: string | null;
+  readonly robots: "index, follow" | "noindex, nofollow";
+}
+
+function toRouteSeoMetadata(entry: RouteSeoEntry): RouteSeoMetadata {
+  return {
+    title: entry.title,
+    description: entry.description,
+    canonical: entry.canonical,
+    robots: entry.robots,
+  };
+}
+
 export const ROUTE_SEO_MAP: Readonly<Record<string, RouteSeoEntry>> = Object.fromEntries(
   ROUTE_SEO_ENTRIES.map((entry) => [entry.path, entry]),
 );
+
+export const ROUTE_SEO_METADATA: Readonly<Record<string, RouteSeoMetadata>> = Object.fromEntries(
+  ROUTE_SEO_ENTRIES.map((entry) => [entry.path, toRouteSeoMetadata(entry)]),
+);
+
+export const NOT_FOUND_SEO_METADATA: RouteSeoMetadata = toRouteSeoMetadata(NOT_FOUND_ROUTE_SEO);
 
 export function normalizeRoutePath(pathname: string): string {
   if (!pathname || pathname === "/") return "/";
@@ -140,6 +173,11 @@ export function normalizeRoutePath(pathname: string): string {
 export function getRouteSeo(pathname: string): RouteSeoEntry {
   const normalized = normalizeRoutePath(pathname);
   return ROUTE_SEO_MAP[normalized] ?? NOT_FOUND_ROUTE_SEO;
+}
+
+export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
+  const normalized = normalizeRoutePath(pathname);
+  return ROUTE_SEO_METADATA[normalized] ?? NOT_FOUND_SEO_METADATA;
 }
 
 function escapeHtml(value: string): string {
@@ -183,34 +221,29 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     'meta[name="description"]',
   );
 
+  const robotsTag = `<meta name="robots" content="${safeRobots}" />`;
   const robotsPattern = /<meta\b[^>]*\bname=["']robots["'][^>]*\/?>/i;
   if (robotsPattern.test(output)) {
-    output = output.replace(robotsPattern, () => `<meta name="robots" content="${safeRobots}" />`);
+    output = output.replace(robotsPattern, () => robotsTag);
   } else {
-    output = output.replace(
-      /<meta\b[^>]*\bname=["']description["'][^>]*\/?>/i,
-      (match) => `${match}\n    <meta name="robots" content="${safeRobots}" />`,
+    output = replaceRequiredTag(
+      output,
+      /(<meta\b[^>]*\bname=["']description["'][^>]*\/?>)/i,
+      `<meta name="description" content="${safeDescription}" />\n    ${robotsTag}`,
+      'meta[name="description"]',
     );
   }
 
-  const canonicalPattern = /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i;
-  const ogUrlPattern = /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i;
-  if (safeCanonical) {
+  const canonicalPattern = /[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*\/?>\r?\n?/i;
+  if (safeCanonical !== null) {
     output = replaceRequiredTag(
       output,
-      canonicalPattern,
+      /<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i,
       `<link rel="canonical" href="${safeCanonical}" />`,
       'link[rel="canonical"]',
     );
-    output = replaceRequiredTag(
-      output,
-      ogUrlPattern,
-      `<meta property="og:url" content="${safeCanonical}" />`,
-      'meta[property="og:url"]',
-    );
   } else {
-    output = output.replace(/\n?[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/i, "");
-    output = output.replace(/\n?[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i, "");
+    output = output.replace(canonicalPattern, "");
   }
 
   output = replaceRequiredTag(
@@ -225,6 +258,17 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     `<meta property="og:description" content="${safeDescription}" />`,
     'meta[property="og:description"]',
   );
+  const ogUrlPattern = /[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>\r?\n?/i;
+  if (safeCanonical !== null) {
+    output = replaceRequiredTag(
+      output,
+      /<meta\b[^>]*\bproperty=["']og:url["'][^>]*\/?>/i,
+      `<meta property="og:url" content="${safeCanonical}" />`,
+      'meta[property="og:url"]',
+    );
+  } else {
+    output = output.replace(ogUrlPattern, "");
+  }
   output = replaceRequiredTag(
     output,
     /<meta\b[^>]*\bname=["']twitter:title["'][^>]*\/?>/i,
@@ -255,7 +299,7 @@ export function renderRouteSeoHtml(templateHtml: string, seo: RouteSeoEntry): st
     inLanguage: "pt-BR",
     description: seo.description,
   };
-  if (seo.canonical) {
+  if (seo.canonical !== null) {
     updatedJsonLd.url = seo.canonical;
   } else {
     delete updatedJsonLd.url;
@@ -297,19 +341,29 @@ export function applyRouteSeoToDocument(pathname: string): RouteSeoEntry {
   upsertMetaContent('meta[name="description"]', "name", "description", seo.description);
   upsertMetaContent('meta[name="robots"]', "name", "robots", seo.robots);
   upsertMetaContent('meta[property="og:title"]', "property", "og:title", seo.title);
-  upsertMetaContent('meta[property="og:description"]', "property", "og:description", seo.description);
+  upsertMetaContent(
+    'meta[property="og:description"]',
+    "property",
+    "og:description",
+    seo.description,
+  );
   upsertMetaContent('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
-  upsertMetaContent('meta[name="twitter:description"]', "name", "twitter:description", seo.description);
+  upsertMetaContent(
+    'meta[name="twitter:description"]',
+    "name",
+    "twitter:description",
+    seo.description,
+  );
 
   const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
-  if (seo.canonical) {
+  if (seo.canonical !== null) {
     upsertMetaContent('meta[property="og:url"]', "property", "og:url", seo.canonical);
   } else if (ogUrlMeta) {
     ogUrlMeta.remove();
   }
 
   const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  if (seo.canonical) {
+  if (seo.canonical !== null) {
     if (canonicalLink) {
       canonicalLink.setAttribute("href", seo.canonical);
     } else if (document.head) {

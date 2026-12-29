@@ -343,6 +343,14 @@ export const PUBLIC_ENDPOINTS: ArkheEndpointSpec[] = [
     maxBytes: 12288,
     failClosed: true,
   },
+  {
+    path: "/api/csp-report",
+    method: "POST",
+    description:
+      "Coletor fail-closed de telemetria CSP/Trusted Types (report-uri e Reporting API v1) com redação LGPD.",
+    maxBytes: 16384,
+    failClosed: true,
+  },
 ];
 
 export const GATE_LABELS: Record<ArkheChainGate["status"], string> = {

@@ -14,6 +14,12 @@ import {
   USF_P7_SNAPSHOT,
 } from "../data/snapshot";
 
+import {
+  safeParseJsonResponse,
+  validateApiErrorResponse,
+  validateEndpointResponse,
+} from "../lib/api-schemas.ts";
+
 const EXPLORABLE_PATHS = [
   "/api/overview",
   "/api/architecture",
@@ -29,7 +35,7 @@ const EXPLORABLE_PATHS = [
 export type ExplorablePath = (typeof EXPLORABLE_PATHS)[number];
 
 export type RequestFeedback = {
-  kind: "ok" | "offline" | "validation_error" | "http_error";
+  kind: "ok" | "offline" | "validation_error" | "http_error" | "schema_error";
   message: string;
 };
 
@@ -127,11 +133,60 @@ function buildLocalFallback(path: ExplorablePath, ctx: FallbackContext): unknown
       return {
         schema: "arkhe.status.v2",
         status: "degraded",
+        offline: true,
+        epistemicStatus: "HOLD",
+        reason: "OFFLINE_UNVERIFIED",
         checkedAt,
         source: "static-preview-fallback",
-        architecture: {
-          layersCount: ARCHITECTURE_LAYERS.length,
-          repositoriesCount: CONNECTED_REPOSITORIES.length,
+        capabilities: {
+          home: {
+            status: "DEGRADED",
+            justification: "Prévia estática sem runtime serverless; backend indisponível.",
+            route: "/",
+            backendDependency: "/api/overview, /api/status",
+          },
+          verify_blake3: {
+            status: "UNAVAILABLE",
+            justification: "BLAKE3 WASM local pertence ao pacote @arkhe/ui.",
+            route: "/verify",
+            backendDependency: "@arkhe/ui (arkhe-verify-wasm externo)",
+          },
+          verify_solana_devnet: {
+            status: "DEGRADED",
+            justification: "Sem resposta ao vivo de /api/status; fail-closed.",
+            route: "/verify",
+            backendDependency: "/api/verify, /api/rpc",
+          },
+          creator_solana_devnet: {
+            status: "UNAVAILABLE",
+            justification: "Backend /api/status indisponível em prévia estática.",
+            route: "/creator",
+            backendDependency: "/api/status, carteira Solana compatível",
+          },
+          chain_workbench: {
+            status: "DEGRADED",
+            justification: "Endpoints /api/chain e /api/chain-inspect indisponíveis offline.",
+            route: "/chain",
+            backendDependency: "/api/chain, /api/chain-inspect",
+          },
+          usf_telemetry: {
+            status: "DEGRADED",
+            justification: "Endpoint /api/usf indisponível offline; degradado para HOLD.",
+            route: "/usf",
+            backendDependency: "/api/usf",
+          },
+          developer_portal: {
+            status: "DEGRADED",
+            justification: "Runtime serverless indisponível em prévia estática.",
+            route: "/developers",
+            backendDependency: "/api/spec",
+          },
+          docs: {
+            status: "AVAILABLE",
+            justification: "Documentação estática disponível; contratos ao vivo requerem /api/spec.",
+            route: "/docs",
+            backendDependency: "/api/spec",
+          },
         },
         arkheChain: {
           agiChecklist: CHAIN_SPEC.agiChecklist,
@@ -419,16 +474,94 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
         return;
       }
 
-      const data = await res.json();
-      setResponseText(JSON.stringify(data, null, 2));
-      if (!res.ok) {
+      const parsed = await safeParseJsonResponse(res, selectedPath);
+      if (!parsed.ok) {
+        setResponseText(
+          JSON.stringify(
+            {
+              verified: false,
+              valid: false,
+              status: parsed.status,
+              epistemicStatus: "HOLD",
+              checkedAt: new Date().toISOString(),
+              error: {
+                code: parsed.code,
+                message: parsed.message,
+                violations: parsed.violations,
+              },
+            },
+            null,
+            2,
+          ),
+        );
         setFeedback({
-          kind: "http_error",
-          message: `HTTP ${res.status}: erro retornado por ${selectedPath}.`,
+          kind: "schema_error",
+          message: `DEGRADED (${parsed.code}): ${parsed.message}`,
         });
         return;
       }
 
+      if (!res.ok) {
+        const errCheck = validateApiErrorResponse(parsed.data, selectedPath);
+        setResponseText(
+          JSON.stringify(
+            errCheck.ok
+              ? errCheck.data
+              : {
+                  verified: false,
+                  valid: false,
+                  status: errCheck.status,
+                  epistemicStatus: "HOLD",
+                  checkedAt: new Date().toISOString(),
+                  error: {
+                    code: errCheck.code,
+                    message: errCheck.message,
+                    violations: errCheck.violations,
+                  },
+                  rawPayload: parsed.data,
+                },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: errCheck.ok ? "http_error" : "schema_error",
+          message: errCheck.ok
+            ? `HTTP ${res.status}: erro retornado por ${selectedPath}.`
+            : `HTTP ${res.status} / DEGRADED: ${errCheck.message}`,
+        });
+        return;
+      }
+
+      const validated = validateEndpointResponse(selectedPath, parsed.data);
+      if (!validated.ok) {
+        setResponseText(
+          JSON.stringify(
+            {
+              verified: false,
+              valid: false,
+              status: validated.status,
+              epistemicStatus: "HOLD",
+              checkedAt: new Date().toISOString(),
+              error: {
+                code: validated.code,
+                message: validated.message,
+                violations: validated.violations,
+              },
+              rawPayload: parsed.data,
+            },
+            null,
+            2,
+          ),
+        );
+        setFeedback({
+          kind: "schema_error",
+          message: `DEGRADED (${validated.code}): ${validated.message}`,
+        });
+        return;
+      }
+
+      setResponseText(JSON.stringify(validated.data, null, 2));
       setFeedback({
         kind: "ok",
         message: `HTTP ${res.status}: resposta ao vivo de ${selectedPath}.`,
@@ -456,7 +589,9 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
   }
 
   const isAlert =
-    feedback.kind === "validation_error" || feedback.kind === "http_error";
+    feedback.kind === "validation_error" ||
+    feedback.kind === "http_error" ||
+    feedback.kind === "schema_error";
 
   return (
     <section className="section" aria-labelledby="explorer-heading">
@@ -609,7 +744,7 @@ export function ApiExplorer({ initialPath }: ApiExplorerProps = {}) {
             </p>
           )}
 
-          <pre className="code-panel">
+          <pre className="code-panel" tabIndex={0}>
             <code>{responseText}</code>
           </pre>
         </div>
