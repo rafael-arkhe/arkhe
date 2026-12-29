@@ -152,6 +152,8 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
   assert.ok(!csp.includes("unsafe-eval"), "CSP must not allow unsafe-eval");
   for (const directive of [
     "default-src 'self'",
+    "script-src 'self'",
+    "script-src-attr 'none'",
     "object-src 'none'",
     "base-uri 'self'",
     "frame-ancestors 'none'",
@@ -160,6 +162,16 @@ test("vercel.json enforces strict CSP, security headers, functions, and rewrites
   ]) {
     assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
   }
+  assert.ok(
+    !csp.includes("require-trusted-types-for"),
+    "CSP em enforcement não deve ativar require-trusted-types-for antes da validação em Report-Only",
+  );
+
+  const cspReportOnly = headerMap["Content-Security-Policy-Report-Only"] || "";
+  assert.ok(
+    cspReportOnly.includes("require-trusted-types-for 'script'"),
+    "Content-Security-Policy-Report-Only deve incluir \"require-trusted-types-for 'script'\"",
+  );
 
   assert.equal(headerMap["X-Content-Type-Options"], "nosniff");
   assert.equal(headerMap["Referrer-Policy"], "strict-origin-when-cross-origin");
@@ -1248,4 +1260,238 @@ test("verificationPanelRendersEmptyStateAndStatusCount", () => {
     /setGateFilter\("all"\)/,
     "VerificationPanel 'Limpar filtro' button must reset gateFilter to 'all'",
   );
+});
+
+test("isSameOriginAllowed bloqueia bypass por x-forwarded-host e downgrade HTTP (fail-closed)", async () => {
+  const { isSameOriginAllowed } = await import("../lib/backend.js");
+  const { default: chainInspectHandler } = await import("../api/chain-inspect.js");
+  const { default: rpcHandler } = await import("../api/rpc.js");
+
+  // Bypass via x-forwarded-host forjado deve falhar fechado mesmo sem ou com Host canônico
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        "x-forwarded-host": "evil.example",
+        origin: "https://evil.example",
+      },
+    }),
+    false,
+    "x-forwarded-host forjado não pode autorizar origem externa",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        "x-forwarded-host": "evil.example",
+        origin: "https://evil.example",
+      },
+    }),
+    false,
+    "x-forwarded-host isolado não pode autorizar origem externa",
+  );
+
+  // Downgrade HTTP em hosts canônicos e same-host não local deve falhar fechado
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://arkhe.computer",
+      },
+    }),
+    false,
+    "Downgrade http://arkhe.computer deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://www.arkhe.computer",
+      },
+    }),
+    false,
+    "Downgrade http://www.arkhe.computer deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "preview-arkhe.vercel.app",
+        origin: "http://preview-arkhe.vercel.app",
+      },
+    }),
+    false,
+    "Downgrade HTTP em host de preview não local deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "javascript://arkhe.computer",
+      },
+    }),
+    false,
+    "Esquema não-HTTPS javascript:// deve ser rejeitado",
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://localhost:4173",
+      },
+    }),
+    false,
+    "Origem local não pode acessar host canônico remoto",
+  );
+
+  // Origens válidas permanecem permitidas
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "https://arkhe.computer",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "arkhe.computer",
+        origin: "https://www.arkhe.computer",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "preview-arkhe.vercel.app",
+        origin: "https://preview-arkhe.vercel.app",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "localhost:4173",
+        origin: "http://localhost:4173",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    isSameOriginAllowed({
+      headers: {
+        host: "[::1]:4173",
+        origin: "http://[::1]:4173",
+      },
+    }),
+    true,
+  );
+
+  // Integração: endpoints bloqueiam x-forwarded-host e downgrade HTTP com HTTP 403
+  const xfhRes = createMockRes();
+  await chainInspectHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      headers: {
+        host: "arkhe.computer",
+        "x-forwarded-host": "evil.example",
+        origin: "https://evil.example",
+      },
+      body: { kind: "genesis", payload: { id: "g1" } },
+    }),
+    xfhRes,
+  );
+  assert.equal(xfhRes._dump().statusCode, 403);
+  assert.equal(xfhRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+
+  const downgradeRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      headers: {
+        host: "arkhe.computer",
+        origin: "http://arkhe.computer",
+      },
+      body: { jsonrpc: "2.0", id: 1, method: "getHealth" },
+    }),
+    downgradeRes,
+  );
+  assert.equal(downgradeRes._dump().statusCode, 403);
+  assert.equal(downgradeRes._dump().json.error.code, "CROSS_ORIGIN_FORBIDDEN");
+});
+
+test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicadas e proibidas (fail-closed)", async () => {
+  const { readJsonBody } = await import("../lib/backend.js");
+  const { default: chainInspectHandler } = await import("../api/chain-inspect.js");
+  const { default: rpcHandler } = await import("../api/rpc.js");
+
+  // Chave duplicada na raiz
+  const topDup = await readJsonBody({
+    body: '{"method":"getHealth","method":"sendTransaction"}',
+  });
+  assert.equal(topDup.ok, false);
+  assert.equal(topDup.status, 400);
+  assert.equal(topDup.code, "DUPLICATE_JSON_KEY");
+
+  // Chave duplicada em objeto aninhado
+  const nestedDup = await readJsonBody({
+    body: '{"kind":"genesis","payload":{"id":"a","id":"b"}}',
+  });
+  assert.equal(nestedDup.ok, false);
+  assert.equal(nestedDup.status, 400);
+  assert.equal(nestedDup.code, "DUPLICATE_JSON_KEY");
+
+  // Chave duplicada via escape Unicode (F0.1)
+  const unicodeDup = await readJsonBody({
+    body: '{"jsonrpc":"2.0","method":"getHealth","\\u006dethod":"sendTransaction"}',
+  });
+  assert.equal(unicodeDup.ok, false);
+  assert.equal(unicodeDup.status, 400);
+  assert.equal(unicodeDup.code, "DUPLICATE_JSON_KEY");
+
+  // Chave proibida de poluição de protótipo
+  for (const forbiddenKey of ["__proto__", "constructor", "prototype"]) {
+    const protoRes = await readJsonBody({
+      body: `{"kind":"genesis","payload":{"${forbiddenKey}":{"polluted":true}}}`,
+    });
+    assert.equal(protoRes.ok, false, `Chave proibida ${forbiddenKey} deve falhar fechado`);
+    assert.equal(protoRes.status, 400);
+    assert.equal(protoRes.code, "FORBIDDEN_JSON_KEY");
+  }
+
+  // Objetos irmãos distintos podem compartilhar o mesmo nome de chave
+  const validSiblings = await readJsonBody({
+    body: '{"kind":"bundle","payload":{"items":[{"id":"a"},{"id":"b"}],"extra":{"id":"c"}}}',
+  });
+  assert.equal(validSiblings.ok, true);
+
+  // Integração: POST /api/chain-inspect rejeita chave duplicada aninhada com HTTP 400
+  const inspectDupRes = createMockRes();
+  await chainInspectHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/chain-inspect",
+      body: '{"kind":"genesis","payload":{"id":"g1","id":"g2"}}',
+    }),
+    inspectDupRes,
+  );
+  assert.equal(inspectDupRes._dump().statusCode, 400);
+  assert.equal(inspectDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+
+  // Integração: POST /api/rpc rejeita chave duplicada com escape Unicode com HTTP 400
+  const rpcDupRes = createMockRes();
+  await rpcHandler(
+    createMockReq({
+      method: "POST",
+      url: "/api/rpc",
+      body: '{"jsonrpc":"2.0","id":1,"method":"getHealth","\\u006dethod":"sendTransaction"}',
+    }),
+    rpcDupRes,
+  );
+  assert.equal(rpcDupRes._dump().statusCode, 400);
+  assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
 });
