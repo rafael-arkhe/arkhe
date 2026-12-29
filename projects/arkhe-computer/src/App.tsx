@@ -13,6 +13,7 @@ import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
 import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
+import { ExperimentLabWorkbench } from "./components/ExperimentLabWorkbench";
 import { UsfPanel } from "./components/UsfPanel";
 import { VerificationPanel } from "./components/VerificationPanel";
 import { SNAPSHOT_UPDATED_AT, TRUST_BOUNDARIES } from "./data/snapshot";
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
   { path: "/system", label: "Sistema" },
   { path: "/chain", label: "Chain" },
   { path: "/usf", label: "USF P7" },
+  { path: "/lab", label: "Lab" },
   { path: "/verify", label: "Verificar" },
   { path: "/creator", label: "Creator" },
   { path: "/developers", label: "Desenvolvedores" },
@@ -142,6 +144,7 @@ export function App() {
     const needStatus =
       activeRoute === "/" ||
       activeRoute === "/status" ||
+      activeRoute === "/lab" ||
       activeRoute === "/creator" ||
       activeRoute === "/verify" ||
       activeRoute === "/chain";
@@ -312,6 +315,7 @@ export function App() {
                     "creator_solana_devnet",
                     "chain_workbench",
                     "usf_telemetry",
+                    "experiment_lab",
                     "developer_portal",
                     "docs",
                   ] as readonly ArkheCapabilitySurfaceId[]
@@ -627,6 +631,18 @@ export function App() {
               "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25, Checklist AGI Verificável 48/48 (100%, O-06: VERIFIED) e fronteira fail-closed somente leitura.",
             )}
             <UsfPanel />
+          </>
+        );
+
+      case "/lab":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · cognitive runtime & experiment lab",
+              "Cognitive Runtime, Experiment Lab e Data Foundry",
+              "Auditoria determinística fail-closed para protocolos ACAL multi-seed, traços ASM de working memory e linhagem Data Foundry com digest RFC 8785 JCS.",
+            )}
+            <ExperimentLabWorkbench />
           </>
         );
 
