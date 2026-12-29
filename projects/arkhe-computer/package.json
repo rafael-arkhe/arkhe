@@ -9,9 +9,11 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "check:types": "tsc --noEmit",
+    "slop:gate": "node ../../arkhe-ui/scripts/check-css-tokens.mjs --slop-gate --strict --target .",
     "test": "node --test tests/arkhe-computer.integration.test.mjs"
   },
   "dependencies": {
+    "@arkhe/tokens": "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

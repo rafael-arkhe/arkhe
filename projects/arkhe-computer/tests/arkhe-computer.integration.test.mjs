@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -1818,4 +1820,133 @@ test("readJsonBody e endpoints POST impõem F0.1 rejeitando chaves JSON duplicad
   );
   assert.equal(rpcDupRes._dump().statusCode, 400);
   assert.equal(rpcDupRes._dump().json.error.code, "DUPLICATE_JSON_KEY");
+});
+
+test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e acoplamento no CI bloqueiam regressões", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.equal(
+    pkg.dependencies?.["@arkhe/tokens"],
+    "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    "package.json deve consumir o tarball canônico @arkhe/tokens",
+  );
+  assert.match(
+    String(pkg.scripts?.["slop:gate"] ?? ""),
+    /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
+    "package.json deve declarar script slop:gate com --slop-gate --strict --target .",
+  );
+
+  const mainTsx = fs.readFileSync(path.join(PROJECT_ROOT, "src", "main.tsx"), "utf8");
+  const tokensImportIdx = mainTsx.indexOf("@arkhe/tokens/tokens.css");
+  const localStylesImportIdx = mainTsx.indexOf("./styles.css");
+  assert.ok(tokensImportIdx !== -1, "src/main.tsx deve importar @arkhe/tokens/tokens.css");
+  assert.ok(
+    tokensImportIdx < localStylesImportIdx,
+    "src/main.tsx deve importar @arkhe/tokens/tokens.css antes de ./styles.css",
+  );
+
+  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+  assert.match(
+    indexHtml,
+    /<html\b[^>]*\bdata-theme="dark"/,
+    'index.html deve declarar data-theme="dark" em <html>',
+  );
+
+  const workflow = fs.readFileSync(
+    path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml"),
+    "utf8",
+  );
+  const testStepIdx = workflow.indexOf("npm test");
+  const slopGateStepIdx = workflow.indexOf("npm run slop:gate");
+  assert.ok(
+    slopGateStepIdx !== -1,
+    ".github/workflows/arkhe-computer-ci.yml deve invocar npm run slop:gate",
+  );
+  assert.ok(
+    slopGateStepIdx > testStepIdx,
+    ".github/workflows/arkhe-computer-ci.yml deve executar npm run slop:gate após npm test",
+  );
+
+  const gateScript = path.join(REPO_ROOT, "arkhe-ui", "scripts", "check-css-tokens.mjs");
+  const passRun = spawnSync(
+    process.execPath,
+    [gateScript, "--slop-gate", "--strict", "--target", "."],
+    { cwd: PROJECT_ROOT, encoding: "utf8" },
+  );
+  assert.equal(
+    passRun.status,
+    0,
+    `slop:gate --strict deve passar em projects/arkhe-computer: ${passRun.stderr || passRun.stdout}`,
+  );
+  assert.match(passRun.stdout, /status=PASS/);
+  assert.match(passRun.stdout, /tell_score=0\b/);
+  assert.match(passRun.stdout, /"distinct_uncontracted_hex":0/);
+  assert.match(passRun.stdout, /"micro_text":0/);
+  assert.match(passRun.stdout, /"off_scale_spacing":0/);
+  assert.match(passRun.stdout, /"em_dashes":0/);
+
+  // Regressões sintéticas devem falhar fechado (exit code != 0)
+  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const baseStyles = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
+
+  const runSyntheticCase = (stylesCss, tsxContent) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arkhe-computer-slop-neg-"));
+    try {
+      fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({
+          name: "synthetic-arkhe-computer",
+          dependencies: {
+            "@arkhe/tokens": `file:${vendorTarball}`,
+          },
+        }),
+        "utf8",
+      );
+      fs.writeFileSync(path.join(tmpDir, "src", "styles.css"), stylesCss, "utf8");
+      fs.writeFileSync(path.join(tmpDir, "src", "App.tsx"), tsxContent, "utf8");
+      return spawnSync(
+        process.execPath,
+        [gateScript, "--slop-gate", "--strict", "--target", tmpDir],
+        { cwd: PROJECT_ROOT, encoding: "utf8" },
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  const hexRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { color: #123456; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(hexRegression.status, 0, "Hex não contratado deve falhar fechado no slop:gate");
+  assert.match(hexRegression.stdout, /"distinct_uncontracted_hex":1/);
+
+  const microTextRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { font-size: 0.75rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    microTextRegression.status,
+    0,
+    "Micro-texto < 13px (0.75rem) deve falhar fechado no slop:gate",
+  );
+  assert.match(microTextRegression.stdout, /"micro_text":1/);
+
+  const spacingRegression = runSyntheticCase(
+    `${baseStyles}\n.regression { padding: 0.35rem; }\n`,
+    "export function App() { return <main><h1>Ok</h1></main>; }\n",
+  );
+  assert.notEqual(
+    spacingRegression.status,
+    0,
+    "Espaçamento fora da grade de 4px deve falhar fechado no slop:gate",
+  );
+  assert.match(spacingRegression.stdout, /"off_scale_spacing":1/);
+
+  const emDashRegression = runSyntheticCase(
+    baseStyles,
+    'export function App() { return <main><h1>Título — subtítulo</h1></main>; }\n',
+  );
+  assert.notEqual(emDashRegression.status, 0, "Em-dash em copy de UI deve falhar fechado");
+  assert.match(emDashRegression.stdout, /"em_dashes":1/);
 });

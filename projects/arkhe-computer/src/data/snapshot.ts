@@ -182,7 +182,7 @@ export const CHAIN_SPEC: ArkheChainSpec = {
       id: "rattle-m1-a",
       name: "Rattle M1-A",
       status: "pending",
-      summary: "Estado explícito NOT_FROZEN / NOT_RUN — aguardando execução dedicada antes do congelamento.",
+      summary: "Estado explícito NOT_FROZEN / NOT_RUN: aguardando execução dedicada antes do congelamento.",
       evidenceRef: "rattle-m1-a:NOT_FROZEN/NOT_RUN",
     },
     {

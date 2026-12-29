@@ -235,7 +235,7 @@ export function ApiExplorer() {
       if (!res.ok) {
         setErrorAlert(`HTTP ${res.status} retornado por ${selectedPath}.`);
       }
-      setStatusNote(`HTTP ${res.status} — resposta ao vivo de ${selectedPath}.`);
+      setStatusNote(`HTTP ${res.status}: resposta ao vivo de ${selectedPath}.`);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         return;
@@ -292,7 +292,7 @@ export function ApiExplorer() {
                   <code>{epPath}</code>
                   <span className="badge badge-info">{spec?.method ?? "GET"}</span>
                 </div>
-                <p style={{ marginTop: "0.35rem", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+                <p className="endpoint-description">
                   {spec?.description}
                 </p>
               </button>
@@ -335,7 +335,7 @@ export function ApiExplorer() {
                   ))}
                 </select>
               </div>
-              <label htmlFor="inspect-payload-input" style={{ display: "block", marginBottom: "0.35rem" }}>
+              <label htmlFor="inspect-payload-input" className="field-label">
                 Payload JSON (máximo 64 KB):
               </label>
               <textarea
@@ -358,7 +358,7 @@ export function ApiExplorer() {
             </p>
           )}
 
-          <p role="status" aria-live="polite" style={{ fontSize: "0.84rem" }}>
+          <p role="status" aria-live="polite" className="status-note">
             {statusNote}
           </p>
 
