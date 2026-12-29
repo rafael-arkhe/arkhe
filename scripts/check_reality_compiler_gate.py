@@ -41,7 +41,21 @@ ACAL_EPISTEMIC_SOURCE = "lean-llm-agi/AcalEpistemic.lean"
 ACAL_VECTORS_SCHEMA_VERSION = "arkhe-acal-epistemic-vectors-v1"
 
 RC_AC21_VECTOR_EXPORTER_TARGET = ACAL_EPISTEMIC_SOURCE
-RC_AC21_VECTOR_EXPORTER_STATUS = "DEFERRED"
+RC_AC21_VECTOR_EXPORTER_STATUS = "ACTIVE"
+RC_AC21_VECTOR_EXPORTER_REQUIRED_KEYS: frozenset[str] = frozenset(
+    {
+        "criterion",
+        "status",
+        "target",
+        "rc_ac21_rule",
+        "acal_lean_parity_verified",
+        "acal_lean_vector_count",
+        "acal_lean_parity_mismatches",
+        "rc_ac21_separation_vector_count",
+        "rc_ac21_separation_verified",
+        "parity_verified",
+    }
+)
 
 RC_AC21_FORMAL_PROOF_LABEL = "FORMAL_SOFTWARE_PROOF_ONLY"
 RC_AC21_EMPIRICAL_VALIDITY_LABEL = "EMPIRICAL_VALIDITY"
