@@ -711,6 +711,49 @@ export const USF_LAB_ENTRIES = Object.freeze(
   ),
 );
 
+export function canonicalizeRfc8785Jcs(value) {
+  if (value === null) {
+    return "null";
+  }
+  const valueType = typeof value;
+  if (valueType === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (valueType === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("RFC 8785 JCS não permite números não-finitos (NaN/Infinity).");
+    }
+    return JSON.stringify(value);
+  }
+  if (valueType === "string") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) =>
+        item === undefined || typeof item === "function" || typeof item === "symbol"
+          ? "null"
+          : canonicalizeRfc8785Jcs(item),
+      )
+      .join(",")}]`;
+  }
+  if (valueType === "object") {
+    if (typeof value.toJSON === "function") {
+      return canonicalizeRfc8785Jcs(value.toJSON());
+    }
+    const keys = Object.keys(value)
+      .filter((key) => {
+        const entry = value[key];
+        return entry !== undefined && typeof entry !== "function" && typeof entry !== "symbol";
+      })
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${canonicalizeRfc8785Jcs(value[key])}`)
+      .join(",")}}`;
+  }
+  throw new TypeError(`Tipo não suportado na serialização RFC 8785 JCS: ${valueType}`);
+}
+
 const USF_TELEMETRY_BASE = Object.freeze({
   schema_version: USF_AC_MATRIX_TELEMETRY_SCHEMA,
   measured_at_utc: `${SNAPSHOT_DATE}T00:00:00.000Z`,
@@ -723,13 +766,55 @@ const USF_TELEMETRY_BASE = Object.freeze({
 
 export const USF_AC_MATRIX_TELEMETRY_V1 = Object.freeze({
   ...USF_TELEMETRY_BASE,
-  jcs_sha256: `sha256:${sha256Hex(JSON.stringify(USF_TELEMETRY_BASE))}`,
+  jcs_sha256: `sha256:${sha256Hex(canonicalizeRfc8785Jcs(USF_TELEMETRY_BASE))}`,
 });
+
+function resolveUsfFreshnessStatus(measuredAtUtc, maxAgeSeconds, nowMs) {
+  const measuredAtMs = Date.parse(measuredAtUtc);
+  if (
+    !Number.isFinite(measuredAtMs) ||
+    typeof nowMs !== "number" ||
+    !Number.isFinite(nowMs) ||
+    typeof maxAgeSeconds !== "number" ||
+    !Number.isFinite(maxAgeSeconds) ||
+    maxAgeSeconds < 0
+  ) {
+    return "FAIL_CLOSED_INVALID";
+  }
+
+  const ageMs = nowMs - measuredAtMs;
+  if (ageMs < 0) {
+    return "FAIL_CLOSED_INVALID";
+  }
+  if (ageMs > maxAgeSeconds * 1000) {
+    return "FAIL_CLOSED_EXPIRED";
+  }
+  return "VERIFIED";
+}
+
+function buildUsfTelemetry(nowMs) {
+  const status = resolveUsfFreshnessStatus(
+    USF_TELEMETRY_BASE.measured_at_utc,
+    USF_TELEMETRY_BASE.max_age_seconds,
+    nowMs,
+  );
+  if (status === USF_TELEMETRY_BASE.status) {
+    return USF_AC_MATRIX_TELEMETRY_V1;
+  }
+  const payload = Object.freeze({
+    ...USF_TELEMETRY_BASE,
+    status,
+  });
+  return Object.freeze({
+    ...payload,
+    jcs_sha256: `sha256:${sha256Hex(canonicalizeRfc8785Jcs(payload))}`,
+  });
+}
 
 const VALID_USF_GATE_IDS = new Set(USF_AC_MATRIX_GATES.map((g) => g.ac_id));
 const VALID_USF_LAB_IDS = new Set(USF_LAB_ENTRIES.map((l) => l.lab_id));
 
-export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
+export function buildUsfView({ gate = null, status = null, lab = null, nowMs = Date.now() } = {}) {
   const normalizedGate = gate ? String(gate).trim().toUpperCase() : null;
   if (normalizedGate && !VALID_USF_GATE_IDS.has(normalizedGate)) {
     return {
@@ -778,6 +863,11 @@ export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
   const declaredOrNotRunLabs = USF_LAB_ENTRIES.filter(
     (l) => !l.implemented || l.verdict === "NOT_RUN",
   ).length;
+  const telemetry = buildUsfTelemetry(nowMs);
+  const checkedAt =
+    typeof nowMs === "number" && Number.isFinite(nowMs)
+      ? new Date(nowMs).toISOString()
+      : new Date().toISOString();
 
   return {
     ok: true,
@@ -786,7 +876,7 @@ export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
       contractVersion: USF_P7_CONTRACT_VERSION,
       specId: USF_P7_SPEC_ID,
       phases: "F0-F12",
-      checkedAt: new Date().toISOString(),
+      checkedAt,
       authorityBanner: USF_AUTHORITY_BANNER,
       failClosedPolicy: USF_FAIL_CLOSED_POLICY,
       agiChecklist: {
@@ -809,7 +899,7 @@ export function buildUsfView({ gate = null, status = null, lab = null } = {}) {
         verified_labs: verifiedLabs,
         declared_or_not_run_labs: declaredOrNotRunLabs,
       },
-      telemetry: USF_AC_MATRIX_TELEMETRY_V1,
+      telemetry,
       filteredGates,
       filteredLabs,
     },
