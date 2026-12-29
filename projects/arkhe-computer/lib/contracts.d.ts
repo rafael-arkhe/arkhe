@@ -43,6 +43,7 @@ export interface ArkheCapabilityEntry {
   justification: string;
   route: string;
   backendDependency: string;
+  limitations?: readonly string[];
 }
 
 export interface ArkheCapabilityListEntry {
@@ -139,6 +140,7 @@ export interface ArkheEndpointCapabilityEntry {
   id: string;
   endpoint: string;
   status: ArkheCapabilityStatus;
+  accessMode?: "read_only";
   summary: string;
   persistence: "none" | "stateless" | "structured_log_only" | "external_rpc";
 }
@@ -151,6 +153,7 @@ export interface ArkheEndpointSpec {
   maxBytes?: number;
   failClosed: boolean;
   dataBoundary?: ArkheCapabilityStatus;
+  accessMode?: "read_only";
   persistenceNote?: string;
 }
 

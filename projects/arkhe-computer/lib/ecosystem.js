@@ -202,7 +202,7 @@ export function buildCapabilityRegistry({
       endpoint: null,
       state: "AVAILABLE",
       reason:
-        "Painel /network operacional com identidade Ed25519 (DID:key não-extraível em IndexedDB) e cliente P2P restrito aos relays P2 (WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local, sem túnel WireGuard local e sem listening TCP direto.",
+        "Painel /network operacional com identidade DID:key Ed25519 não-extraível (WebCrypto + IndexedDB) e cliente P2P restrito aos relays P2 (WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local (NO_LOCAL_TOR_DAEMON), sem túnel WireGuard local (NO_LOCAL_WIREGUARD) e sem listening TCP direto (NO_DIRECT_TCP_LISTENING).",
     }),
     Object.freeze({
       id: "chain-artifact-inspect",
@@ -323,10 +323,15 @@ export function buildCapabilityRegistry({
     network_browser_node: Object.freeze({
       status: "AVAILABLE",
       justification:
-        "Painel /network do Browser Node P6 operacional no navegador (DID:key Ed25519 não-extraível em IndexedDB, relays autenticados P2 via WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local, sem túnel WireGuard local e sem listening TCP direto.",
+        "Painel /network do Browser Node P6 operacional no navegador (DID:key Ed25519 não-extraível em IndexedDB, relays autenticados P2 via WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local (NO_LOCAL_TOR_DAEMON), sem túnel WireGuard local (NO_LOCAL_WIREGUARD) e sem listening TCP direto (NO_DIRECT_TCP_LISTENING).",
       route: "/network",
       backendDependency:
         "nenhuma no servidor (WebCrypto/IndexedDB local e relays P2 autenticados via WebTransport/WebRTC/Circuit Relay v2)",
+      limitations: Object.freeze([
+        "NO_LOCAL_TOR_DAEMON",
+        "NO_LOCAL_WIREGUARD",
+        "NO_DIRECT_TCP_LISTENING",
+      ]),
     }),
     developer_portal: Object.freeze({
       status: "AVAILABLE",
