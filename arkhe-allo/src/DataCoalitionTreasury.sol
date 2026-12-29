@@ -28,17 +28,13 @@ interface IAlloPool {
 ///            fail-closed, bloqueando novas aprovações e distribuições de royalties sobre o dataset.
 ///         3. Toda receita líquida de royalties é distribuída proporcionalmente com conservação exata
 ///            (`sum(shares) == netRevenue`, `sum(shares) + protocolFee == grossRevenue`, zero wei retido).
-contract DataCoalitionTreasury is
-    AccessControl,
-    ReentrancyGuard,
-    IPluralDeliberationVerifier,
-    IDataCoalitionTreasury
-{
+contract DataCoalitionTreasury is AccessControl, ReentrancyGuard, IPluralDeliberationVerifier, IDataCoalitionTreasury {
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
 
     bytes32 public constant ATTESTATION_DOMAIN = keccak256("ARKHE:P04:PLURAL_DELIBERATION:v2");
     bytes32 public constant PROPOSAL_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_PROPOSAL:v1");
+    bytes32 public constant DATASET_DOMAIN = keccak256("ARKHE:P06:DATA_COALITION_DATASET:v1");
     bytes32 public constant override DATASET_REGISTRAR_ROLE = keccak256("DATASET_REGISTRAR_ROLE");
     uint16 public constant BPS_SCALE = 10_000;
     uint16 public constant MAX_PROTOCOL_FEE_BPS = 1_000; // 10%
@@ -202,23 +198,35 @@ contract DataCoalitionTreasury is
         uint256 releaseAmount,
         bytes32 proposalSalt
     ) public pure override returns (bytes32) {
-        return
-            keccak256(abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt));
+        return keccak256(
+            abi.encode(PROPOSAL_DOMAIN, datasetId, licensee, treasuryRecipient, releaseAmount, proposalSalt)
+        );
     }
 
-    /// @notice Registra um dataset comunitário com partilha proporcional para distribuição de royalties.
-    function registerDataset(
-        bytes32 datasetId,
+    /// @notice Deriva deterministicamente o `datasetId` a partir de conteúdo, contribuidores, pesos e salt.
+    function computeDatasetId(
         bytes32 contentHash,
         address[] calldata contributors,
-        uint256[] calldata weights
-    ) external override onlyRole(DATASET_REGISTRAR_ROLE) {
-        require(datasetId != bytes32(0), "FAIL_CLOSED: zero dataset");
-        require(!datasets[datasetId].exists, "FAIL_CLOSED: dataset already registered");
+        uint256[] calldata weights,
+        bytes32 salt
+    ) public pure override returns (bytes32) {
+        return keccak256(abi.encode(DATASET_DOMAIN, contentHash, contributors, weights, salt));
+    }
+
+    /// @notice Registra um dataset comunitário com `datasetId` derivado deterministicamente e partilha proporcional de royalties.
+    function registerDataset(
+        bytes32 contentHash,
+        address[] calldata contributors,
+        uint256[] calldata weights,
+        bytes32 salt
+    ) external override onlyRole(DATASET_REGISTRAR_ROLE) returns (bytes32 datasetId) {
         require(contentHash != bytes32(0), "FAIL_CLOSED: zero content hash");
         uint256 len = contributors.length;
         require(len > 0, "FAIL_CLOSED: empty contributors");
         require(len == weights.length, "FAIL_CLOSED: contributors length mismatch");
+
+        datasetId = computeDatasetId(contentHash, contributors, weights, salt);
+        require(!datasets[datasetId].exists, "FAIL_CLOSED: dataset already registered");
 
         uint256 totalWeight = 0;
         for (uint256 i = 0; i < len; i++) {
@@ -374,6 +382,7 @@ contract DataCoalitionTreasury is
         require(datasets[datasetId].revokedConsentCount == 0, "FAIL_CLOSED: dataset consent revoked");
         require(licensee != address(0), "FAIL_CLOSED: zero licensee");
         require(minRoyalty > 0, "FAIL_CLOSED: zero min royalty");
+
         require(
             attestation.proposalId == computeProposalId(datasetId, licensee, address(0), minRoyalty, proposalSalt),
             "FAIL_CLOSED: proposal preimage mismatch"
