@@ -2,14 +2,14 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 85 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 96 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3,
-  incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL e extensões Seam S6).
+  incluindo OpenAC+ G0, alegações AEGIS, HTN, BitLLM G4, Seam S7/G_FAIL, extensões Seam S6 e EP-QUORUM).
 -/
 
 namespace AgievmSeams
 
-/-- Os 85 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6). -/
+/-- Os 96 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol` + extensão Seam S6 + EP-QUORUM). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -111,6 +111,18 @@ inductive ReasonCode where
   | REJECTED_SEAM_S6_UNAVAILABLE
   -- Código canônico de rejeição fail-closed da fronteira de agência (AgencyThreshold) para modelos open-weight
   | REASON_AGENCY_THRESHOLD_DENIED
+  -- Códigos canônicos da extensão EP-QUORUM (2-HIGH / 3-CRITICAL, janela 24h-72h, requires_order, R-I36..R-I37)
+  | REJECTED_EP_QUORUM_NOT_FOUND
+  | REJECTED_EP_QUORUM_REVOKED
+  | REJECTED_EP_QUORUM_INVALID_WINDOW
+  | REJECTED_EP_QUORUM_EXPIRED
+  | REJECTED_EP_QUORUM_INSUFFICIENT
+  | REJECTED_EP_QUORUM_OUT_OF_ORDER
+  | REJECTED_EP_QUORUM_RISK_MISMATCH
+  | REJECTED_EP_QUORUM_LEASH_REQUIRED
+  | REJECTED_EP_QUORUM_LEASH_INVALID
+  | REJECTED_EP_QUORUM_LEASH_EXPIRED
+  | REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION
   deriving Repr, DecidableEq, BEq
 
 /-- Retorna `true` se e somente se o código autoriza a execução de `IChatModel.chat`. -/
@@ -218,5 +230,16 @@ example : ReasonCode.REJECTED_WORKLOAD_ID_MISMATCH.isBlocking = true := by decid
 example : ReasonCode.REJECTED_MISSING_PREREG_REFUTATION.isBlocking = true := by decide
 example : ReasonCode.REJECTED_OPEN_WEIGHT_ADVISORY_ONLY.isBlocking = true := by decide
 example : ReasonCode.REASON_AGENCY_THRESHOLD_DENIED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_NOT_FOUND.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_REVOKED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_INVALID_WINDOW.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_EXPIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_INSUFFICIENT.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_OUT_OF_ORDER.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_RISK_MISMATCH.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_LEASH_REQUIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_LEASH_INVALID.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_LEASH_EXPIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_EP_QUORUM_ZOMBIE_BOUND_VIOLATION.isBlocking = true := by decide
 
 end AgievmSeams

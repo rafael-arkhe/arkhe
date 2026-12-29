@@ -3,11 +3,13 @@ import type {
   ArkheArchitectureResponse,
   ArkheCapabilityRegistry,
   ArkheCapabilityStatus,
+  ArkheCapabilitySurfaceId,
   ArkheChainResponse,
   ArkheOverviewResponse,
   ArkheStatusResponse,
 } from "../lib/contracts";
 import { ApiExplorer } from "./components/ApiExplorer";
+import { ArkheVerifyWorkbench } from "./components/ArkheVerifyWorkbench";
 import { CreatorPanel } from "./components/CreatorPanel";
 import { DevnetVerifyForm } from "./components/DevnetVerifyForm";
 import { EcosystemPanel, type BackendHydrationState } from "./components/EcosystemPanel";
@@ -35,7 +37,7 @@ export interface RouteSeoMetadata {
   readonly title: string;
   readonly description: string;
   readonly canonical: string | null;
-  readonly robots: "index, follow" | "noindex, nofollow";
+  readonly robots: "index, follow" | "noindex, follow" | "noindex, nofollow";
 }
 
 export const SITE_ORIGIN = "https://arkhe.computer";
@@ -84,7 +86,7 @@ export const ROUTE_SEO_METADATA: Record<PublicRoutePath, RouteSeoMetadata> = {
     robots: "index, follow",
   },
   "/creator": {
-    title: "Arkhe Creator (Solana Devnet) | Arkhe Computer",
+    title: "Arkhe Creator (PROPOSED · Devnet) | Arkhe Computer",
     description:
       "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
     canonical: `${SITE_ORIGIN}/creator`,
@@ -125,6 +127,15 @@ export function resolveRouteSeoMetadata(pathname: string): RouteSeoMetadata {
   const normalized = normalizePath(pathname);
   if (normalized in ROUTE_SEO_METADATA) {
     return ROUTE_SEO_METADATA[normalized as PublicRoutePath];
+  }
+  if (normalized === "/creator") {
+    return {
+      title: "Arkhe Creator (PROPOSED) | Arkhe Computer",
+      description:
+        "Rota /creator em estado explícito PROPOSED: fluxo de criação e assinatura em Solana Devnet ainda em especificação, sem controles mortos.",
+      canonical: `${SITE_ORIGIN}/creator`,
+      robots: "noindex, follow",
+    };
   }
   return NOT_FOUND_SEO_METADATA;
 }
@@ -446,26 +457,41 @@ export function App() {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(capabilities).map(([surfaceId, entry]) => (
-                  <tr key={surfaceId}>
-                    <td>
-                      <code>{surfaceId}</code>
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${capabilityBadgeClass(entry.status)}`}
-                        data-capability-surface={surfaceId}
-                        data-capability-status={entry.status}
-                      >
-                        {entry.status}
-                      </span>
-                    </td>
-                    <td>
-                      <code>{entry.route}</code>
-                    </td>
-                    <td>{entry.justification}</td>
-                  </tr>
-                ))}
+                {(
+                  [
+                    "home",
+                    "verify_blake3",
+                    "verify_solana_devnet",
+                    "creator_solana_devnet",
+                    "chain_workbench",
+                    "usf_telemetry",
+                    "developer_portal",
+                    "docs",
+                  ] as readonly ArkheCapabilitySurfaceId[]
+                ).map((surfaceId) => {
+                  const entry = capabilities[surfaceId];
+                  if (!entry) return null;
+                  return (
+                    <tr key={surfaceId}>
+                      <td>
+                        <code>{surfaceId}</code>
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${capabilityBadgeClass(entry.status)}`}
+                          data-capability-surface={surfaceId}
+                          data-capability-status={entry.status}
+                        >
+                          {entry.status}
+                        </span>
+                      </td>
+                      <td>
+                        <code>{entry.route}</code>
+                      </td>
+                      <td>{entry.justification}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -701,6 +727,40 @@ export function App() {
               "Consenso, AGIEVM, PQC & Gates de Release",
               "Checklist AGI Verificável 48/48 (100%), SignatureVerifierRouter/PqStarkVerifierAdapter, Firecracker/Landlock P0 e transparência total em Rattle M1-A.",
             )}
+            <section
+              className="usf-authority-banner"
+              aria-labelledby="chain-workbench-status-heading"
+            >
+              <div className="card-title-row">
+                <h2 id="chain-workbench-status-heading">
+                  Workbench Interativo de Inspeção: PROPOSED
+                </h2>
+                <span className="badge badge-warn">PROPOSED · UI EM ENTREGA</span>
+              </div>
+              <p>
+                A inspeção interativa de artefatos via navegador nesta rota{" "}
+                <code>/chain</code> encontra-se no estado <strong>PROPOSED</strong> até a
+                entrega dedicada da interface. O contrato de backend fail-closed{" "}
+                <code>POST /api/chain-inspect</code> (com validação obrigatória por{" "}
+                <code>kind</code> e digest RFC 8785 JCS) está{" "}
+                <strong>AVAILABLE</strong> via{" "}
+                <a
+                  href="/developers"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/developers");
+                  }}
+                >
+                  Developer Portal
+                </a>
+                .
+              </p>
+              <div className="meta-row usf-authority-meta">
+                <span>workbench (/chain): PROPOSED</span>
+                <span>POST /api/chain-inspect: AVAILABLE</span>
+                <span>portal: /developers</span>
+              </div>
+            </section>
             <VerificationPanel
               chainData={chainRes.data}
               statusData={statusRes.data}
@@ -729,27 +789,11 @@ export function App() {
             {renderHero(
               "arkhe.computer · verificação fail-closed",
               "Inspeção de Artefatos e Verificação Solana Devnet",
-              "Validação determinística via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
+              "Hashing local BLAKE3 com recibos persistentes, separação explícita de camadas criptográficas e verificação somente leitura na Solana Devnet via /api/verify e /api/rpc.",
             )}
+            <ArkheVerifyWorkbench />
             <DevnetVerifyForm />
             <ApiExplorer initialPath="/api/verify" />
-          </>
-        );
-
-      case "/creator":
-        return (
-          <>
-            {renderHero(
-              "arkhe.computer · creator (solana devnet)",
-              "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
-              "Fluxo explícito e auditável para preparação pré-assinatura na Solana Devnet com carteira externa compatível, sem custódia server-side e zero transações simuladas.",
-            )}
-            <CreatorPanel
-              statusData={statusRes.data}
-              backendState={statusRes.state}
-              backendError={statusRes.error}
-              onRetryBackend={() => void hydrateBackend(route)}
-            />
           </>
         );
 
@@ -799,6 +843,39 @@ export function App() {
               sourceState={statusRes.state}
               errorMessage={statusRes.error ?? chainRes.error}
               onRetry={() => void hydrateBackend(route)}
+            />
+          </>
+        );
+
+      case "/creator":
+        return (
+          <>
+            {renderHero(
+              "arkhe.computer · creator (PROPOSED · solana devnet)",
+              "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
+              "Estado da capacidade: PROPOSED. Fluxo explícito e auditável para preparação pré-assinatura na Solana Devnet com carteira externa compatível, sem custódia server-side e zero transações simuladas.",
+            )}
+            <div className="not-found-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => navigate("/verify")}
+              >
+                Ir para Verificação Devnet
+              </button>{" "}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => navigate("/status")}
+              >
+                Ver Status e Capacidades
+              </button>
+            </div>
+            <CreatorPanel
+              statusData={statusRes.data}
+              backendState={statusRes.state}
+              backendError={statusRes.error}
+              onRetryBackend={() => void hydrateBackend(route)}
             />
           </>
         );

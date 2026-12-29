@@ -15,13 +15,13 @@ Portal web oficial e APIs serverless de [`https://arkhe.computer/`](https://arkh
 - `GET /api/overview` (`arkhe.overview.v2`, incluindo registro `capabilities`)
 - `GET /api/architecture` (`?layer=`, `?repo=`, `?view=summary|full`)
 - `GET /api/chain` (`?gate=logged|pending|partial|open|scaffold`, `?skipLive=true`)
-- `GET /api/usf` (`?gate=AC-01..AC-16`, `?status=PASS|FAIL|INCONCLUSIVE|NOT_RUN|BLOCKED|INVALID`, `?lab=LAB-01..LAB-25`)
+- `GET /api/usf` (`arkhe.usf.v1`; `?gate=AC-01..AC-16`, `?status=PASS|FAIL|INCONCLUSIVE|NOT_RUN|BLOCKED|INVALID`, `?lab=LAB-01..LAB-25`)
 - `GET /api/spec` (`Cache-Control: public, max-age=300, s-maxage=3600`)
-- `GET /api/status` (`?skipLive=true`, fail-closed: `status: "ok" | "degraded"` + registro `capabilities`)
+- `GET /api/status` (`arkhe.status.v2`; `?skipLive=true`, fail-closed: retorna `status: "ok" | "degraded"` quando `devnetRpc.reachable === false` e publica o Registro de Capacidades `capabilities` com os 6 estados canônicos)
 - `POST /api/chain-inspect` (`maxBytes: 65536`; `kind`: `genesis`, `anchor`, `bundle`, `status`, `packet`, `lease`)
-- `GET / POST /api/verify` (Solana Devnet fail-closed; aceita query string ou corpo JSON até `4096` bytes)
+- `GET / POST /api/verify` (Solana Devnet fail-closed; aceita query string ou corpo JSON, `maxBytes: 4096`)
 - `POST /api/rpc` (JSON-RPC 2.0 somente leitura restrito à Solana Devnet, máximo 12 KB)
-- `POST /api/csp-report` (coletor fail-closed de telemetria CSP/Trusted Types com redação LGPD, máximo 16 KB, HTTP 204)
+- `POST /api/csp-report` (coletor fail-closed de telemetria CSP/Trusted Types com redação LGPD, `maxBytes: 16384`, HTTP 204)
 
 ## Comandos Locais
 

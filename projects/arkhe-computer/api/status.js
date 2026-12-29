@@ -55,6 +55,7 @@ export default async function handler(req, res) {
   const devnetRpc = await probeDevnetRpc(skipLive);
   const capabilities = buildCapabilityRegistry({
     devnetRpcReachable: devnetRpc.reachable,
+    devnetReachable: devnetRpc.reachable,
   });
 
   sendJson(res, 200, {

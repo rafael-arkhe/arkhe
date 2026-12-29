@@ -104,7 +104,7 @@ export function CreatorPanel({
   const [signatureProofHex, setSignatureProofHex] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>(
-    "Preencha o rascunho de atestação para revisão pré-assinatura na Solana Devnet.",
+    "Estado da capacidade: PROPOSED. Preencha o rascunho de atestação para revisão pré-assinatura na Solana Devnet.",
   );
 
   useEffect(() => {
