@@ -487,7 +487,7 @@ dependencies = [
  "clap",
  "hex",
  "rand 0.8.8",
- "secp256k1 0.30.0",
+ "secp256k1 0.29.100",
  "serde",
  "serde_json",
  "sha2 0.11.3",
