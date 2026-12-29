@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type {
+  EpistemicTauLabelPtBr,
   GovernanceCatalogPayload,
   GovernanceDomainKind,
   GovernanceInspectResult,
@@ -18,13 +19,21 @@ interface DomainPresetConfig {
   readonly adversarialPayload: Record<string, unknown>;
 }
 
+const CANONICAL_TAU_LABELS_PT_BR = new Set<EpistemicTauLabelPtBr>([
+  "CONFIRMADO",
+  "REPORTADO",
+  "DERIVADO",
+  "HIPÓTESE",
+  "NÃO ENCONTRADO",
+]);
+
 const DOMAIN_PRESETS: readonly DomainPresetConfig[] = [
   {
     kind: "aaca_claim",
     tabLabel: "AACA & Claims",
     repoAnchorPath: "lean-llm-agi/AacaFormalVerification.lean",
     summary:
-      "Disciplina epistêmica tau (taxonomia canônica pt-BR): afirmações CONFIRMADO exigem proofArtifactUri e digestSha256 SHA-256 não-placeholder; validação estrutural stateless projeta no máximo REPORTADO.",
+      "Disciplina epistêmica tau (taxonomia canônica pt-BR): afirmações CONFIRMADO exigem proofArtifactUri e digestSha256 SHA-256 não-placeholder; em modo stateless PROPOSED o teto epistêmico é DERIVADO (sem promoção a CONFIRMADO).",
     validPayload: {
       claimId: "AACA-CLAIM-01",
       tau: "CONFIRMADO",
@@ -267,7 +276,9 @@ export function GovernanceWorkbench() {
         data?.schema !== "arkhe.governance-inspect.v1" ||
         typeof data.jcsSha256 !== "string" ||
         !Array.isArray(data.errors) ||
-        (data.verdict !== "PASS" && data.verdict !== "HOLD" && data.verdict !== "REJECT")
+        (data.verdict !== "PASS" && data.verdict !== "HOLD" && data.verdict !== "REJECT") ||
+        typeof data.epistemicTauLabelPtBr !== "string" ||
+        !CANONICAL_TAU_LABELS_PT_BR.has(data.epistemicTauLabelPtBr)
       ) {
         setResult(null);
         setErrorAlert(
@@ -500,7 +511,9 @@ export function GovernanceWorkbench() {
                   </span>
                 </div>
                 <div className="meta-row">
-                  <span>disciplina tau: {result.epistemicTauLabelPtBr}</span>
+                  <span data-governance-tau={result.epistemicTauLabelPtBr}>
+                    disciplina tau: {result.epistemicTauLabelPtBr}
+                  </span>
                   <span>
                     escopo: validação estrutural stateless (cluster:{" "}
                     {result.summary.clusterExecutionState})

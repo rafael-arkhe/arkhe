@@ -90,6 +90,7 @@ export const ARKHE_CAPABILITY_SURFACES = Object.freeze([
   "usf_telemetry",
   "governance_workbench",
   "experiment_lab",
+  "network_browser_node",
   "developer_portal",
   "docs",
 ]);
@@ -193,6 +194,15 @@ export function buildCapabilityRegistry({
       state: "AVAILABLE",
       reason:
         "Auditoria determinística fail-closed de protocolos ACAL multi-seed, traços ASM e linhagem Data Foundry com RFC 8785 JCS (execução GPU/treino UNAVAILABLE no deploy stateless).",
+    }),
+    Object.freeze({
+      id: "network-browser-node",
+      name: "Browser Node P6 e Painel de Rede P2P",
+      route: "/network",
+      endpoint: null,
+      state: "AVAILABLE",
+      reason:
+        "Painel /network operacional com identidade Ed25519 (DID:key não-extraível em IndexedDB) e cliente P2P restrito aos relays P2 (WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local, sem túnel WireGuard local e sem listening TCP direto.",
     }),
     Object.freeze({
       id: "chain-artifact-inspect",
@@ -309,6 +319,14 @@ export function buildCapabilityRegistry({
         "Auditoria determinística fail-closed via GET/POST /api/lab com digest RFC 8785 JCS; execução de treino/GPU declarada explicitamente como UNAVAILABLE neste deploy stateless.",
       route: "/lab",
       backendDependency: "/api/lab",
+    }),
+    network_browser_node: Object.freeze({
+      status: "AVAILABLE",
+      justification:
+        "Painel /network do Browser Node P6 operacional no navegador (DID:key Ed25519 não-extraível em IndexedDB, relays autenticados P2 via WebRTC/WebTransport/Circuit Relay v2); limitações permanentes P2P-AC07: sem daemon Tor local, sem túnel WireGuard local e sem listening TCP direto.",
+      route: "/network",
+      backendDependency:
+        "nenhuma no servidor (WebCrypto/IndexedDB local e relays P2 autenticados via WebTransport/WebRTC/Circuit Relay v2)",
     }),
     developer_portal: Object.freeze({
       status: "AVAILABLE",
@@ -1725,34 +1743,37 @@ const LEGACY_AACA_TAU_ALIASES = Object.freeze(["PROVADO", "HOLD"]);
 const ALLOWED_AACA_TAU = new Set([...CANONICAL_AACA_TAU, ...LEGACY_AACA_TAU_ALIASES]);
 const ALLOWED_EXPRESSIVITY_CLASSES = new Set(["TC0", "NC1", "HYBRID"]);
 
-function projectGovernanceEpistemicTau(kind, verdict, rawTau, clusterExecutionState) {
-  const isClusterProposed = clusterExecutionState === "PROPOSED";
+function resolveGovernanceEpistemicTauPtBr({ kind, verdict, rawTau, clusterExecutionState }) {
+  if (verdict === "REJECT") {
+    return "HIPÓTESE";
+  }
 
   if (kind === "aaca_claim") {
     if (rawTau === "NÃO ENCONTRADO") {
       return "NÃO ENCONTRADO";
     }
-    if (rawTau === "HIPÓTESE" || rawTau === "HOLD") {
+    if (verdict === "HOLD") {
       return "HIPÓTESE";
-    }
-    if (verdict !== "PASS") {
-      return "HIPÓTESE";
-    }
-    if (rawTau === "DERIVADO") {
-      return "DERIVADO";
     }
     if (rawTau === "REPORTADO") {
       return "REPORTADO";
     }
-    if (rawTau === "CONFIRMADO" || rawTau === "PROVADO") {
-      // Validação estrutural stateless (cluster PROPOSED) nunca pode promover para CONFIRMADO
-      return isClusterProposed ? "REPORTADO" : "CONFIRMADO";
+    if (rawTau === "DERIVADO") {
+      return "DERIVADO";
+    }
+    if (rawTau === "PROVADO" || rawTau === "CONFIRMADO") {
+      // Runtime serverless stateless (clusterExecutionState === "PROPOSED") valida apenas o contrato estrutural.
+      return clusterExecutionState === "PROPOSED" ? "DERIVADO" : "CONFIRMADO";
     }
     return "HIPÓTESE";
   }
 
-  // red_arkhe_probe e model_promotion: evidência auto-declarada estruturalmente válida (não verificada em cluster)
-  return verdict === "PASS" ? "REPORTADO" : "HIPÓTESE";
+  if (verdict === "PASS") {
+    // Sondas RED-ARKHE e promoções L2 sem execução em cluster (PROPOSED) nunca são promovidas para CONFIRMADO.
+    return clusterExecutionState === "PROPOSED" ? "DERIVADO" : "CONFIRMADO";
+  }
+
+  return "HIPÓTESE";
 }
 
 function projectLabEpistemicTau(verdict) {
@@ -2031,12 +2052,12 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
       ? new Date(nowMs).toISOString()
       : new Date().toISOString();
   const clusterExecutionState = domainMeta.clusterExecutionState;
-  const epistemicTauLabelPtBr = projectGovernanceEpistemicTau(
+  const epistemicTauLabelPtBr = resolveGovernanceEpistemicTauPtBr({
     kind,
     verdict,
     rawTau,
     clusterExecutionState,
-  );
+  });
 
   return {
     ok: true,
