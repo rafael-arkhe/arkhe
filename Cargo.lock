@@ -1714,7 +1714,7 @@ name = "arkhe-vss"
 version = "0.1.0"
 dependencies = [
  "curve25519-dalek 5.1.0",
- "rand 0.8.8",
+ "getrandom 0.4.4",
 ]
 
 [[package]]
