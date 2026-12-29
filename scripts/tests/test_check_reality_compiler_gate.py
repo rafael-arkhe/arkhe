@@ -363,6 +363,8 @@ def test_freeze_remains_not_authorized_on_incomplete_matrix() -> None:
     assert report["rc_ac21_vector_exporter"]["criterion"] == "RC-AC21"
     assert report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
     assert report["rc_ac21_vector_exporter"]["target"] == "lean-llm-agi/AcalEpistemic.lean"
+    assert report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is True
+    assert report["rc_ac21_vector_exporter"]["acal_lean_vector_count"] == 175
     assert report["rc_ac21_vector_exporter"]["parity_verified"] is True
     assert any("matriz incompleta" in reason.lower() for reason in report["blocking_reasons"])
 
@@ -421,6 +423,9 @@ def test_complete_matrix_still_emits_freeze_not_authorized_without_external_revi
     assert report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
     assert report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
     assert report["rc_ac21_vector_exporter"]["target"] == "lean-llm-agi/AcalEpistemic.lean"
+    assert (
+        report["rc_ac21_vector_exporter"]["schema_version"] == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
+    )
     assert report["rc_ac21_vector_exporter"]["parity_verified"] is True
     assert any("revisão externa" in reason.lower() for reason in report["blocking_reasons"])
 
@@ -437,6 +442,7 @@ def test_matrix_mode_runs_active_rc_ac21_parity_vectors(tmp_path: Path) -> None:
     assert exporter["criterion"] == "RC-AC21"
     assert exporter["status"] == "ACTIVE"
     assert exporter["target"] == "lean-llm-agi/AcalEpistemic.lean"
+    assert exporter["schema_version"] == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
     assert exporter["rc_ac21_rule"] == "FORMAL_SOFTWARE_PROOF_ONLY != EMPIRICAL_VALIDITY"
     assert exporter["acal_lean_parity_verified"] is True
     assert exporter["acal_lean_vector_count"] == 175
@@ -453,6 +459,7 @@ def test_matrix_mode_runs_active_rc_ac21_parity_vectors(tmp_path: Path) -> None:
     )
     failed_exporter = failed_report["rc_ac21_vector_exporter"]
     assert failed_exporter["status"] == "ACTIVE"
+    assert failed_exporter["schema_version"] == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
     assert failed_exporter["acal_lean_parity_verified"] is False
     assert failed_exporter["acal_lean_vector_count"] == 0
     assert failed_exporter["parity_verified"] is False
@@ -497,6 +504,10 @@ def test_matrix_mode_runs_active_rc_ac21_parity_vectors(tmp_path: Path) -> None:
     cli_report = json.loads(proc.stdout)
     assert cli_report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
     assert cli_report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
+    assert (
+        cli_report["rc_ac21_vector_exporter"]["schema_version"]
+        == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
+    )
     assert cli_report["rc_ac21_vector_exporter"]["acal_lean_vector_count"] == 175
     assert cli_report["rc_ac21_vector_exporter"]["rc_ac21_separation_vector_count"] == 5
     assert cli_report["rc_ac21_vector_exporter"]["parity_verified"] is True

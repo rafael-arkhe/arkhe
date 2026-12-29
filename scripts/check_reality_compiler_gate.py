@@ -47,6 +47,7 @@ RC_AC21_VECTOR_EXPORTER_REQUIRED_KEYS: frozenset[str] = frozenset(
         "criterion",
         "status",
         "target",
+        "schema_version",
         "rc_ac21_rule",
         "acal_lean_parity_verified",
         "acal_lean_vector_count",
@@ -895,6 +896,7 @@ def evaluate_reality_compiler_matrix(
     except (OSError, ValueError) as exc:
         parity_error = str(exc)
         parity_vectors = {
+            "schema_version": PARITY_VECTORS_SCHEMA_VERSION,
             "acal_lean_parity_verified": False,
             "acal_lean_vector_count": 0,
             "acal_lean_parity_mismatches": [f"erro ao carregar vetores Lean: {parity_error}"],
@@ -942,6 +944,7 @@ def evaluate_reality_compiler_matrix(
             "criterion": "RC-AC21",
             "status": RC_AC21_VECTOR_EXPORTER_STATUS,
             "target": RC_AC21_VECTOR_EXPORTER_TARGET,
+            "schema_version": parity_vectors["schema_version"],
             "rc_ac21_rule": RC_AC21_RULE,
             "acal_lean_parity_verified": lean_parity_ok,
             "acal_lean_vector_count": lean_vector_count,
@@ -997,8 +1000,11 @@ def format_human_report(report: Mapping[str, Any]) -> str:
         ),
         "Motivos de bloqueio:",
     ]
-    for reason in report["blocking_reasons"]:
-        lines.append(f"  - {reason}")
+    if report["blocking_reasons"]:
+        for reason in report["blocking_reasons"]:
+            lines.append(f"  - {reason}")
+    else:
+        lines.append("  - Nenhum.")
     return "\n".join(lines)
 
 
