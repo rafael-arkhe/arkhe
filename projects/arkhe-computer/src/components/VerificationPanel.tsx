@@ -62,31 +62,12 @@ export function VerificationPanel({
         <h2 id="verification-heading">Estado de Verificação &amp; Gates de Release</h2>
         <p className="section-subtitle">
           {sourceState === "live"
-            ? "Reportagem autoritativa hidratada do backend sem maquiagem de gates pendentes."
+            ? "Reportagem autoritativa hidratada do backend."
             : sourceState === "loading"
-              ? "Consultando /api/chain e /api/status no backend..."
-              : "Backend degradado ou indisponível: dados estáticos não são exibidos como estado vivo."}
+              ? "Consultando /api/chain e /api/status..."
+              : "Backend indisponível (fail-closed I-07)."}
         </p>
       </div>
-
-      {isDegradedOrUnavailable && (
-        <div className="usf-degraded-alert" role="alert">
-          <div className="usf-degraded-alert-body">
-            <strong>
-              {sourceState === "unavailable" ? "Backend UNAVAILABLE:" : "Estado DEGRADED:"}
-            </strong>{" "}
-            {errorMessage ??
-              (statusData?.status === "degraded"
-                ? "GET /api/status reportou status: degraded (RPC Solana Devnet inacessível ou modo skipLive)."
-                : "Não foi possível obter resposta JSON autoritativa de /api/chain ou /api/status.")}
-          </div>
-          {onRetry && (
-            <button type="button" className="btn" onClick={onRetry}>
-              Tentar novamente
-            </button>
-          )}
-        </div>
-      )}
 
       <div className="card-grid section-block">
         <article className="card">
@@ -189,6 +170,25 @@ export function VerificationPanel({
           )}
         </article>
       </div>
+
+      {isDegradedOrUnavailable && (
+        <div className="usf-degraded-alert" role="alert">
+          <div className="usf-degraded-alert-body">
+            <strong>
+              {sourceState === "unavailable" ? "Backend UNAVAILABLE:" : "Estado DEGRADED:"}
+            </strong>{" "}
+            {errorMessage ??
+              (statusData?.status === "degraded"
+                ? "GET /api/status reportou status: degraded (RPC Solana Devnet inacessível ou modo skipLive)."
+                : "Não foi possível obter resposta JSON autoritativa de /api/chain ou /api/status.")}
+          </div>
+          {onRetry && (
+            <button type="button" className="btn" onClick={onRetry}>
+              Tentar novamente
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="filter-bar" role="group" aria-label="Filtrar gates por estado">
         {FILTER_OPTIONS.map((option) => (

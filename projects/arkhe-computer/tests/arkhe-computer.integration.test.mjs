@@ -4402,3 +4402,38 @@ test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para trigg
     "handleClearDraft deve ignorar limpeza quando signing === true",
   );
 });
+
+test("estabilidade de layout (CLS <= 0.1): EcosystemPanel reserva altura estável e alertas degradados não empurram conteúdo acima da dobra", () => {
+  const stylesSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
+  const ecoSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "EcosystemPanel.tsx"),
+    "utf8",
+  );
+  const verSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "VerificationPanel.tsx"),
+    "utf8",
+  );
+
+  assert.match(
+    stylesSource,
+    /\.panel-body-stable\s*\{[^}]*min-height:\s*[1-9]\d*(?:\.\d+)?rem\s*;/,
+    "src/styles.css deve definir .panel-body-stable com min-height em rem para evitar CLS na hidratação",
+  );
+  assert.ok(
+    ecoSource.includes('className="panel-body-stable"'),
+    "EcosystemPanel.tsx deve envolver o corpo dinâmico em .panel-body-stable",
+  );
+  const ecoCardIndex = ecoSource.indexOf("Nenhum dado vivo de repositório disponível");
+  const ecoAlertIndex = ecoSource.indexOf('role="alert"');
+  assert.ok(
+    ecoCardIndex > 0 && ecoAlertIndex > ecoCardIndex,
+    "EcosystemPanel.tsx deve renderizar o alerta degradado após o card de estado para não deslocar o card",
+  );
+
+  const verGridIndex = verSource.indexOf('className="card-grid section-block"');
+  const verAlertIndex = verSource.indexOf('role="alert"');
+  assert.ok(
+    verGridIndex > 0 && verAlertIndex > verGridIndex,
+    "VerificationPanel.tsx deve renderizar o alerta degradado após .card-grid para não deslocar os cards de resumo",
+  );
+});

@@ -405,6 +405,10 @@
     font-size: 0.925rem;
   }
 
+  .panel-body-stable {
+    min-height: 16rem;
+  }
+
   .card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));

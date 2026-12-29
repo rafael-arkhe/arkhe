@@ -432,4 +432,49 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(pageErrors, "Nenhum erro não tratado de página deve ocorrer em /creator").toEqual([]);
     expect(consoleErrors, "Nenhum erro de console deve ocorrer em /creator").toEqual([]);
   });
+
+  test("mantém CLS <= 0.1 em / durante hidratação fail-closed sem endpoints /api/*", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1350, height: 940 } });
+    const page = await context.newPage();
+
+    await page.addInitScript(() => {
+      const win = window as Window & { __arkheClsScore?: number };
+      win.__arkheClsScore = 0;
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as Array<
+          PerformanceEntry & { hadRecentInput?: boolean; value?: number }
+        >) {
+          if (!entry.hadRecentInput && typeof entry.value === "number") {
+            win.__arkheClsScore = (win.__arkheClsScore ?? 0) + entry.value;
+          }
+        }
+      });
+      observer.observe({ type: "layout-shift", buffered: true });
+    });
+
+    await page.route("**/api/**", async (route) => {
+      await route.fulfill({
+        status: 404,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><title>404</title>",
+      });
+    });
+
+    const response = await page.goto("/", { waitUntil: "domcontentloaded" });
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("h1")).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
+
+    const clsScore = await page.evaluate(
+      () => (window as Window & { __arkheClsScore?: number }).__arkheClsScore ?? 0,
+    );
+    expect(
+      clsScore,
+      `CLS em / sob hidratação estática excedeu o orçamento de 0.1 (obtido: ${clsScore.toFixed(4)})`,
+    ).toBeLessThanOrEqual(0.1);
+
+    await context.close();
+  });
 });
