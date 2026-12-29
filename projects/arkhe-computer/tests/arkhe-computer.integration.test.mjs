@@ -2508,57 +2508,49 @@ test("public/sitemap.xml covers all 9 canonical public routes from NAV_ITEMS wit
   );
 });
 
-test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and syncs document head on route changes", async () => {
-  const ts = (await import("typescript")).default;
+test("App.tsx delegates SEO metadata and document head sync directly to src/route-seo.ts without duplication", async () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const routeSeoSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "route-seo.ts"), "utf8");
+  const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import(
+    "../src/route-seo.ts"
+  );
 
-  assert.match(appSource, /export\s+interface\s+RouteSeoMetadata/, "App.tsx must export RouteSeoMetadata");
-  assert.match(appSource, /export\s+const\s+ROUTE_SEO_METADATA/, "App.tsx must export ROUTE_SEO_METADATA");
+  // App.tsx deve re-exportar os contratos de SEO a partir da fonte única ./route-seo
   assert.match(
     appSource,
-    /export\s+const\s+NOT_FOUND_SEO_METADATA/,
-    "App.tsx must export NOT_FOUND_SEO_METADATA",
+    /export\s*\{[\s\S]*?\btype\s+RouteSeoMetadata\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export RouteSeoMetadata from ./route-seo",
   );
   assert.match(
     appSource,
-    /export\s+function\s+resolveRouteSeoMetadata\s*\(/,
-    "App.tsx must export resolveRouteSeoMetadata",
+    /export\s*\{[\s\S]*?\bROUTE_SEO_METADATA\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export ROUTE_SEO_METADATA from ./route-seo",
   );
-
-  // Avalia as constantes puras de metadados SEO transpilando o bloco puro de App.tsx
-  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-  const neededNames = new Set([
-    "normalizePath",
-    "SITE_ORIGIN",
-    "ROUTE_SEO_METADATA",
-    "NOT_FOUND_SEO_METADATA",
-    "resolveRouteSeoMetadata",
-  ]);
-  const snippets = [];
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
-      snippets.push(appSource.slice(stmt.pos, stmt.end));
-    } else if (ts.isVariableStatement(stmt)) {
-      const hasNeeded = stmt.declarationList.declarations.some(
-        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
-      );
-      if (hasNeeded) {
-        snippets.push(appSource.slice(stmt.pos, stmt.end));
-      }
-    }
-  }
-  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
-  const compiled = ts.transpileModule(pureTs, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  const { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
-    `${compiled}\nreturn { ROUTE_SEO_METADATA, NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
-  )();
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bNOT_FOUND_SEO_METADATA\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export NOT_FOUND_SEO_METADATA from ./route-seo",
+  );
+  assert.match(
+    appSource,
+    /export\s*\{[\s\S]*?\bresolveRouteSeoMetadata\b[\s\S]*?\}\s*from\s*"\.\/route-seo"/,
+    "App.tsx must re-export resolveRouteSeoMetadata from ./route-seo",
+  );
+  assert.doesNotMatch(
+    appSource,
+    /export\s+const\s+ROUTE_SEO_METADATA\s*:/,
+    "App.tsx must not duplicate ROUTE_SEO_METADATA locally",
+  );
+  assert.doesNotMatch(
+    appSource,
+    /function\s+syncDocumentHead\s*\(/,
+    "App.tsx must not duplicate syncDocumentHead locally",
+  );
 
   assert.deepEqual(
     Object.keys(ROUTE_SEO_METADATA),
     CANONICAL_PUBLIC_ROUTES,
-    "ROUTE_SEO_METADATA must define metadata for all 9 canonical routes",
+    "ROUTE_SEO_METADATA must define metadata for all canonical routes",
   );
 
   for (const route of CANONICAL_PUBLIC_ROUTES) {
@@ -2601,32 +2593,31 @@ test("App.tsx defines valid RouteSeoMetadata for all 9 routes + 404 noindex and 
   assert.equal(notFoundMeta.robots, "noindex, nofollow");
   assert.equal(notFoundMeta.canonical, null);
 
-  // Verifica sincronização real de <head> em useEffect([route])
+  // Verifica delegação única de <head> em useEffect([route]) sem mutação dupla
   assert.match(
     appSource,
-    /function\s+syncDocumentHead\s*\(/,
-    "App.tsx must implement syncDocumentHead to update document head tags",
+    /useEffect\(\s*\(\)\s*=>\s*\{\s*applyRouteSeoToDocument\(route\);\s*\},\s*\[route\]\s*\)/,
+    "App.tsx must delegate document head sync exclusively to applyRouteSeoToDocument(route) inside useEffect([route])",
   );
   assert.match(
-    appSource,
-    /useEffect\(\s*\(\)\s*=>\s*\{[\s\S]*?syncDocumentHead\(\s*resolveRouteSeoMetadata\(route\)\s*\)[\s\S]*?\},\s*\[route\]\s*\)/,
-    "App.tsx must sync document head inside useEffect([route])",
+    routeSeoSource,
+    /document\.title\s*=/,
+    "applyRouteSeoToDocument must update document.title",
   );
-  assert.match(appSource, /document\.title\s*=/, "syncDocumentHead must update document.title");
   assert.match(
-    appSource,
+    routeSeoSource,
     /meta\[name="description"\]/,
-    "syncDocumentHead must update <meta name='description'>",
+    "applyRouteSeoToDocument must update <meta name='description'>",
   );
   assert.match(
-    appSource,
+    routeSeoSource,
     /link\[rel="canonical"\]/,
-    "syncDocumentHead must synchronize <link rel='canonical'>",
+    "applyRouteSeoToDocument must synchronize <link rel='canonical'>",
   );
   assert.match(
-    appSource,
+    routeSeoSource,
     /meta\[name="robots"\]/,
-    "syncDocumentHead must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
+    "applyRouteSeoToDocument must synchronize <meta name='robots'> (including noindex, nofollow on 404)",
   );
 });
 
@@ -4218,8 +4209,8 @@ test("GET /api/status reflete degradação real quando devnetRpc.reachable === f
 });
 
 test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 nem controles mortos", async () => {
-  const ts = (await import("typescript")).default;
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
+  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import("../src/route-seo.ts");
 
   assert.match(appSource, /case\s+"\/creator"\s*:/, "App.tsx deve tratar a rota /creator");
   const creatorBranchMatch = appSource.match(
@@ -4234,36 +4225,7 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
     "Rota /creator não deve expor controles mortos ou botões desabilitados falsos",
   );
 
-  // Avalia resolveRouteSeoMetadata('/creator') para garantir que não cai em 404
-  const sf = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-  const neededNames = new Set([
-    "normalizePath",
-    "SITE_ORIGIN",
-    "ROUTE_SEO_METADATA",
-    "NOT_FOUND_SEO_METADATA",
-    "resolveRouteSeoMetadata",
-  ]);
-  const snippets = [];
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && neededNames.has(stmt.name.text)) {
-      snippets.push(appSource.slice(stmt.pos, stmt.end));
-    } else if (ts.isVariableStatement(stmt)) {
-      const hasNeeded = stmt.declarationList.declarations.some(
-        (d) => ts.isIdentifier(d.name) && neededNames.has(d.name.text),
-      );
-      if (hasNeeded) {
-        snippets.push(appSource.slice(stmt.pos, stmt.end));
-      }
-    }
-  }
-  const pureTs = snippets.join("\n").replace(/\bexport\s+/g, "");
-  const compiled = ts.transpileModule(pureTs, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = new Function(
-    `${compiled}\nreturn { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata };`,
-  )();
-
+  // Avalia resolveRouteSeoMetadata('/creator') da fonte única src/route-seo.ts para garantir que não cai em 404
   const creatorMeta = resolveRouteSeoMetadata("/creator");
   assert.notDeepEqual(
     creatorMeta,
@@ -4272,6 +4234,7 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
   );
   assert.match(creatorMeta.title, /PROPOSED/);
   assert.equal(creatorMeta.canonical, "https://arkhe.computer/creator");
+  assert.equal(creatorMeta.robots, "index, follow");
 });
 
 test("README.md lista todos os endpoints serverless reais de api/*.js e referencia o projeto Vercel correto", () => {
@@ -4294,5 +4257,99 @@ test("README.md lista todos os endpoints serverless reais de api/*.js e referenc
   assert.ok(
     !readme.includes("prj_4akUHndHaq67VlAEXveud8QUNQfX"),
     "README.md não deve conter o ID antigo do projeto Vercel",
+  );
+});
+
+test("consumer-failing: ArkheVerifyWorkbench delega exportação JSON para triggerBlobDownload fail-closed e CreatorPanel trava formulário durante signing", () => {
+  const blobDownloadPath = path.join(PROJECT_ROOT, "src", "lib", "blob-download.ts");
+  assert.ok(
+    fs.existsSync(blobDownloadPath),
+    "src/lib/blob-download.ts deve existir para centralizar downloads de Blob em modo fail-closed",
+  );
+  const blobDownloadSource = fs.readFileSync(blobDownloadPath, "utf8");
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerBlobDownload\b/);
+  assert.match(blobDownloadSource, /\bexport\s+function\s+triggerJsonBlobDownload\b/);
+
+  // 1. Contrato de ArkheVerifyWorkbench.tsx: delegação para triggerBlobDownload + setErrorAlert(result.error)
+  const workbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    workbenchSource,
+    /from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
+    "ArkheVerifyWorkbench.tsx deve importar o utilitário src/lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    workbenchSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "ArkheVerifyWorkbench.tsx não deve chamar URL.createObjectURL inline fora do utilitário fail-closed",
+  );
+  const exportFnMatch = workbenchSource.match(
+    /function\s+handleExportJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportJson deve existir em ArkheVerifyWorkbench.tsx");
+  const exportFnBody = exportFnMatch[0];
+  assert.match(
+    exportFnBody,
+    /\btriggerBlobDownload\s*\(/,
+    "handleExportJson deve delegar para triggerBlobDownload(...)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetErrorAlert\s*\(\s*result\.error\s*\)/,
+    "handleExportJson deve propagar result.error para setErrorAlert em caso de falha",
+  );
+
+  // 2. Contrato de CreatorPanel.tsx: campos e botões do formulário travados durante signing === true
+  const creatorSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx"),
+    "utf8",
+  );
+  const formMatch = creatorSource.match(/<form\b[\s\S]*?<\/form>/);
+  assert.ok(formMatch, "CreatorPanel.tsx deve conter o formulário pré-assinatura");
+  const formBlock = formMatch[0];
+
+  for (const fieldId of [
+    "creator-title-input",
+    "creator-digest-input",
+    "creator-memo-input",
+  ]) {
+    const fieldTagMatch = formBlock.match(
+      new RegExp(`<(?:input|textarea)\\b[^>]*id="${fieldId}"[^>]*>`, "s"),
+    );
+    assert.ok(fieldTagMatch, `Campo #${fieldId} deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      fieldTagMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Campo #${fieldId} deve declarar disabled={signing} para travar edição durante assinatura`,
+    );
+  }
+
+  for (const buttonLabel of [
+    "Preparar revisão pré-assinatura",
+    "Limpar rascunho",
+    "Assinar payload de revisão",
+  ]) {
+    const btnMatch = formBlock.match(
+      new RegExp(`<button\\b[^>]*>[\\s\\S]*?${buttonLabel}[\\s\\S]*?<\\/button>`),
+    );
+    assert.ok(btnMatch, `Botão "${buttonLabel}" deve existir no formulário de CreatorPanel.tsx`);
+    assert.match(
+      btnMatch[0],
+      /\bdisabled=\{signing\}/,
+      `Botão "${buttonLabel}" deve declarar disabled={signing} durante assinatura`,
+    );
+  }
+
+  assert.match(
+    creatorSource,
+    /function\s+handlePrepareReview[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handlePrepareReview deve ignorar submissão quando signing === true",
+  );
+  assert.match(
+    creatorSource,
+    /function\s+handleClearDraft[\s\S]*?if\s*\(\s*signing\s*\)\s*return;/,
+    "handleClearDraft deve ignorar limpeza quando signing === true",
   );
 });
