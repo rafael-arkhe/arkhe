@@ -14,7 +14,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/",
     navLabel: "Início",
-    title: "Arkhe Computer — Portal Verificável do Ecossistema Arkhe",
+    title: "Arkhe Computer | Portal Verificável do Ecossistema Arkhe",
     description:
       "Portal oficial arkhe.computer: arquitetura verificável dos 5 repositórios do ecossistema Arkhe (USF P7, Checklist AGI 48/48, AGIEVM, PQC, Arkhe-OS e RBB).",
     canonical: `${SITE_ORIGIN}/`,
@@ -24,7 +24,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/platform",
     navLabel: "Plataforma",
-    title: "Plataforma e Camadas Arquiteturais — Arkhe Computer",
+    title: "Plataforma e Camadas Arquiteturais | Arkhe Computer",
     description:
       "Visão estrutural das 5 camadas arquiteturais do ecossistema Arkhe, de provas formais Lean 4 até interoperabilidade institucional na RBB.",
     canonical: `${SITE_ORIGIN}/platform`,
@@ -34,7 +34,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/system",
     navLabel: "Sistema",
-    title: "Substrato Soberano e Sistema — Arkhe Computer",
+    title: "Substrato Soberano e Sistema | Arkhe Computer",
     description:
       "Integração entre o núcleo constitucional rafael-arkhe/arkhe, o sistema operacional soberano arkhe-os e a pesquisa empírica em quadratic-agi.",
     canonical: `${SITE_ORIGIN}/system`,
@@ -44,7 +44,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/chain",
     navLabel: "Chain",
-    title: "Arkhe-Chain, AGIEVM e PQC — Arkhe Computer",
+    title: "Arkhe-Chain, AGIEVM e PQC | Arkhe Computer",
     description:
       "Consenso, AGIEVM, criptografia pós-quântica (PQC), Checklist AGI Verificável 48/48 (100%) e transparência operacional em Rattle M1-A.",
     canonical: `${SITE_ORIGIN}/chain`,
@@ -54,7 +54,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/usf",
     navLabel: "USF P7",
-    title: "Painel Verificável USF P7 (F0–F12) — Arkhe Computer",
+    title: "Painel Verificável USF P7 (F0–F12) | Arkhe Computer",
     description:
       "Matriz normativa AC-01..AC-16 (UsfAcMatrixTelemetryV1), 25/25 laboratórios reais LAB-01..LAB-25 e fronteira fail-closed somente leitura.",
     canonical: `${SITE_ORIGIN}/usf`,
@@ -64,7 +64,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/verify",
     navLabel: "Verificar",
-    title: "Verificação Fail-Closed Devnet — Arkhe Computer",
+    title: "Verificação Fail-Closed Devnet | Arkhe Computer",
     description:
       "Inspeção determinística de artefatos via /api/chain-inspect e verificação somente leitura restrita à Solana Devnet via /api/verify e /api/rpc.",
     canonical: `${SITE_ORIGIN}/verify`,
@@ -74,7 +74,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/developers",
     navLabel: "Desenvolvedores",
-    title: "Desenvolvedores e APIs Públicas — Arkhe Computer",
+    title: "Desenvolvedores e APIs Públicas | Arkhe Computer",
     description:
       "Contratos públicos de API serverless v2 do portal arkhe.computer com política fail-closed, limites de confiança e cabeçalhos de segurança estritos.",
     canonical: `${SITE_ORIGIN}/developers`,
@@ -84,7 +84,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/docs",
     navLabel: "Documentação",
-    title: "Documentação e Limites de Confiança — Arkhe Computer",
+    title: "Documentação e Limites de Confiança | Arkhe Computer",
     description:
       "Documentação técnica dos limites de confiança, contratos de API v2 e garantias fail-closed do ecossistema verificável Arkhe Computer.",
     canonical: `${SITE_ORIGIN}/docs`,
@@ -94,7 +94,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/status",
     navLabel: "Status",
-    title: "Status Operacional e Gates — Arkhe Computer",
+    title: "Status Operacional e Gates | Arkhe Computer",
     description:
       "Saúde operacional da plataforma arkhe.computer, estado dos 5 repositórios conectados e situação atual dos gates de release.",
     canonical: `${SITE_ORIGIN}/status`,
@@ -106,7 +106,7 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
 export const NOT_FOUND_ROUTE_SEO: RouteSeoEntry = {
   path: "/404",
   navLabel: "Não encontrada",
-  title: "Página não encontrada — Arkhe Computer",
+  title: "Página não encontrada | Arkhe Computer",
   description:
     "A rota solicitada não faz parte do portal verificável arkhe.computer. Retorne à página inicial para explorar os repositórios e APIs.",
   canonical: `${SITE_ORIGIN}/`,
