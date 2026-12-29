@@ -339,6 +339,14 @@ export const ARKHE_API_ENDPOINTS = Object.freeze([
     maxBytes: 12288,
     failClosed: true,
   }),
+  Object.freeze({
+    path: "/api/csp-report",
+    method: "POST",
+    description:
+      "Coletor fail-closed de telemetria CSP/Trusted Types Report-Only (report-uri e Reporting API v1) com redação LGPD e classificação determinística de ruído.",
+    maxBytes: 16384,
+    failClosed: true,
+  }),
 ]);
 
 export const ARKHE_API_SPEC = Object.freeze({
