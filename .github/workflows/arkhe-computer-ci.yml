@@ -4,14 +4,18 @@ on:
   pull_request:
     paths:
       - "projects/arkhe-computer/**"
+      - "arkhe-ui/scripts/check-css-tokens.mjs"
       - "arkhe-ui/scripts/check-seo-onpage.mjs"
+      - "arkhe-ui/src/tokens/craft.ts"
       - ".github/workflows/arkhe-computer-ci.yml"
   push:
     branches:
       - main
     paths:
       - "projects/arkhe-computer/**"
+      - "arkhe-ui/scripts/check-css-tokens.mjs"
       - "arkhe-ui/scripts/check-seo-onpage.mjs"
+      - "arkhe-ui/src/tokens/craft.ts"
       - ".github/workflows/arkhe-computer-ci.yml"
   workflow_dispatch:
 
@@ -24,7 +28,7 @@ permissions:
 
 jobs:
   verify:
-    name: testes · typecheck · build · Lighthouse CI
+    name: testes · slop:gate · typecheck · build · Lighthouse CI
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -50,6 +54,9 @@ jobs:
 
       - name: Executar testes de integração e contrato de SEO/CI
         run: npm test
+
+      - name: Verificar portão anti-slop (ratchet)
+        run: npm run slop:gate
 
       - name: Verificar tipos TypeScript
         run: npm run check:types

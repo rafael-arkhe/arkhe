@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "check:types": "tsc --noEmit",
+    "slop:gate": "node scripts/check-slop-gate.mjs",
     "test": "node --test tests/arkhe-computer.integration.test.mjs"
   },
   "dependencies": {
