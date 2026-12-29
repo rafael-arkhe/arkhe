@@ -489,7 +489,7 @@
     width: 100%;
     padding: 0.75rem 1rem;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     background-color: var(--bg-surface);
     color: var(--text-primary);
     cursor: pointer;
@@ -756,5 +756,13 @@
 
   .status-count {
     margin-block-end: 0.75rem;
+  }
+
+  .section-block {
+    margin-block-end: 1.5rem;
+  }
+
+  .not-found-actions {
+    margin-block-start: 1.25rem;
   }
 }
