@@ -119,15 +119,16 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     }
 
     // 2. Interage com o Explorador Interativo de APIs (seleção e execução determinística)
-    const explorerGroup = page.getByRole("group", { name: "Selecionar endpoint da API" });
+    const explorerSection = page.locator('section[aria-labelledby="explorer-heading"]');
+    const explorerGroup = explorerSection.getByRole("group", { name: "Selecionar endpoint da API" });
     await explorerGroup.getByRole("button", { name: /\/api\/spec/ }).click();
-    await expect(page.getByRole("status")).toContainText("Contrato selecionado: /api/spec");
-    await expect(page.locator("pre.code-panel")).toContainText('"schema": "arkhe.spec.v2"');
+    await expect(explorerSection.getByRole("status")).toContainText("Contrato selecionado: /api/spec");
+    await expect(explorerSection.locator("pre.code-panel")).toContainText('"schema": "arkhe.spec.v2"');
 
     await explorerGroup.getByRole("button", { name: /\/api\/chain-inspect/ }).click();
     await expect(page.getByLabel("Tipo de artefato (kind):")).toBeVisible();
     await page.getByRole("button", { name: "Executar requisição" }).click();
-    await expect(page.locator("pre.code-panel")).toContainText('"schema": "arkhe.chain-inspect.v2"');
+    await expect(explorerSection.locator("pre.code-panel")).toContainText('"schema": "arkhe.chain-inspect.v2"');
 
     // 3. Navegação SPA para /usf
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "USF P7" }).click();
@@ -148,9 +149,11 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     // Filtra portão AC-06 e laboratório LAB-06
     await page.getByLabel("Portão AC:").selectOption("AC-06");
     await page.getByLabel("Filtrar laboratório (ID ou domínio):").fill("LAB-06");
-    await expect(page.getByRole("status")).toContainText(
-      "Exibindo 1 de 16 portões normativos e 1 de 25 laboratórios.",
-    );
+    await expect(
+      page.getByRole("status").filter({
+        hasText: "Exibindo 1 de 16 portões normativos e 1 de 25 laboratórios.",
+      }),
+    ).toBeVisible();
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
       await page.screenshot({ path: "/tmp/e2e-arkhe-computer-usf.png", fullPage: true });
