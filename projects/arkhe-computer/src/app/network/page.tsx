@@ -145,14 +145,14 @@ export function NetworkPage() {
     <>
       <section className="hero" aria-labelledby="network-page-heading">
         <p className="hero-eyebrow">arkhe.computer · browser node p6 · rede p2p</p>
-        <h1 id="network-page-heading">Network &amp; Connectivity</h1>
+        <h1 id="network-page-heading">Rede e Conectividade</h1>
         <p>
           Painel verificável do Browser Node P6 com identidade <code>DID:key</code> (Ed25519
           não-extraível em IndexedDB), cliente P2P restrito aos relays autenticados do Domínio B
           (P2) e telemetria estritamente real sem métricas fabricadas.
         </p>
 
-        <div className="kpi-grid" aria-label="Resumo operacional de conectividade">
+        <div className="kpi-grid" role="group" aria-label="Resumo operacional de conectividade">
           <div className="kpi-card">
             <p className="kpi-label">Modo do Nó</p>
             <p className="kpi-value" data-testid="browser-node-mode">
@@ -361,22 +361,32 @@ export function NetworkPage() {
               </tr>
             </thead>
             <tbody>
-              {ALLOWED_P2_RELAYS.map((relay) => (
-                <tr key={relay.id}>
-                  <td>
-                    <strong>{relay.label}</strong>
-                  </td>
-                  <td>
-                    <code>{relay.region}</code>
-                  </td>
-                  <td>
-                    <code>{relay.wssUrl}</code>
-                  </td>
-                  <td>
-                    <code>{relay.relayPeerId}</code>
+              {ALLOWED_P2_RELAYS.length === 0 ? (
+                <tr>
+                  <td colSpan={4}>
+                    Nenhum relay P2 configurado em <code>VITE_ARKHE_P2_RELAYS</code> (modo
+                    fail-closed: configure endpoints <code>wss://.../p2p/browser-handshake</code>{" "}
+                    com PeerID Ed25519 real).
                   </td>
                 </tr>
-              ))}
+              ) : (
+                ALLOWED_P2_RELAYS.map((relay) => (
+                  <tr key={relay.id}>
+                    <td>
+                      <strong>{relay.label}</strong>
+                    </td>
+                    <td>
+                      <code>{relay.region}</code>
+                    </td>
+                    <td>
+                      <code>{relay.wssUrl}</code>
+                    </td>
+                    <td>
+                      <code>{relay.relayPeerId}</code>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
