@@ -155,10 +155,11 @@ function buildMockCapabilities(devnetReachable: boolean) {
       backendDependency: "/api/overview",
     },
     verify_blake3: {
-      status: "UNAVAILABLE",
-      justification: "BLAKE3 WASM local pertence ao pacote @arkhe/ui.",
+      status: "AVAILABLE",
+      justification:
+        "Cálculo local BLAKE3-256 no navegador operacional em /verify via @noble/hashes/blake3.",
       route: "/verify",
-      backendDependency: "@arkhe/ui",
+      backendDependency: "nenhuma (execução local no navegador via @noble/hashes/blake3)",
     },
     verify_solana_devnet: {
       status: devnetReachable ? "AVAILABLE" : "DEGRADED",
@@ -178,7 +179,8 @@ function buildMockCapabilities(devnetReachable: boolean) {
     },
     chain_workbench: {
       status: "AVAILABLE",
-      justification: "GET /api/chain e POST /api/chain-inspect operacionais.",
+      justification:
+        "Chain Workbench interativo operacional em /chain com validação estrita por kind (POST /api/chain-inspect, RFC 8785 JCS) e consulta de gates de release (GET /api/chain).",
       route: "/chain",
       backendDependency: "/api/chain, /api/chain-inspect",
     },
@@ -415,7 +417,10 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
       "UNAVAILABLE",
     );
     await expect(page.locator('[data-capability-surface="verify_blake3"]')).toHaveText(
-      "UNAVAILABLE",
+      "AVAILABLE",
+    );
+    await expect(page.locator('[data-capability-surface="chain_workbench"]')).toHaveText(
+      "AVAILABLE",
     );
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
@@ -423,9 +428,12 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
       await page.screenshot({ path: "/tmp/e2e-functional-truth-status.png", fullPage: true });
     }
 
-    // 3. /chain hidrata gates do backend e filtra por estado
+    // 3. /chain monta ChainWorkbench AVAILABLE coerente com /status, hidrata gates do backend e filtra por estado
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Chain" }).click();
     await expect(page).toHaveURL(/\/chain$/);
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Chain Workbench (Inspeção Estrita de Artefatos)" }),
+    ).toBeVisible();
     await expect(page.getByText("Exibindo 2 de 2 gates de release.")).toBeVisible();
     await page.getByRole("group", { name: "Filtrar gates por estado" }).getByRole("button", { name: "Pendente" }).click();
     await expect(page.getByText("Exibindo 1 de 2 gates de release.")).toBeVisible();

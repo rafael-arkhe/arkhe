@@ -145,3 +145,7 @@ arkhe-rsi-jax/*_metadata.json
 arkhe-rsi-jax/rsi_evidence_*.json
 arkhe-rsi-jax/ablation_*.json
 
+# --- relatórios gerados do Lighthouse CI (não versionar) ---
+.lighthouseci/
+
+

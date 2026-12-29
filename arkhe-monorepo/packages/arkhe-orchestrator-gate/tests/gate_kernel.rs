@@ -23,6 +23,7 @@ fn nucleus_path() -> PathBuf {
 }
 
 #[test]
+#[ignore = "requer binário lean no PATH ou ARKHE_LEAN_BIN"]
 fn kernel_elaborates_orchestrator_gate_nucleus_without_sorry() {
     let kernel = LeanKernel::from_env();
     let source = ProofSource::new("OrchestratorGateNucleus", nucleus_path())
