@@ -58,8 +58,7 @@ type EditorMode =
   | { kind: 'edit'; profileId: string; profileName: string };
 
 type EditorErrorState =
-  | { kind: 'message'; message: string }
-  | { kind: 'diagnostic'; rawError: string | null };
+  { kind: 'message'; message: string } | { kind: 'diagnostic'; rawError: string | null };
 
 function parseFallbackKeyFingerprints(json: string): string[] {
   try {
