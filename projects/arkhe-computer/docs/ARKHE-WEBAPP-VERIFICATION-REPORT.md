@@ -1,66 +1,60 @@
-# Relatório Final de Verificação e Portão Anti-Slop (`ARKHE-WEBAPP-VERIFICATION-REPORT`)
+# Relatório Final de Verificação do Webapp Arkhe (`ARKHE-WEBAPP-VERIFICATION-REPORT`)
 
-Documento normativo de encerramento da **Fase 5 (Verificação)** e **Fase 6 (Preparação de Preview)** do portal `arkhe.computer` (`projects/arkhe-computer`), consolidando a matriz executável de critérios **AC01 a AC20**, os resultados reais dos portões automatizados, o teste de remoção de consumidor e as condições de promoção de deploy.
+Evidência executável de fechamento da Fase 5 (verificação automatizada e critérios `AC01–AC20`) e preparação da Fase 6 (deploy preview + smoke pós-deploy) do portal `arkhe.computer` (`projects/arkhe-computer`).
 
-## 1. Matriz de Critérios de Aceitação (`AC01–AC20`)
+## 1. Critério de Conclusão e Portões Executáveis
 
-> Critério de conclusão: `Specified & Implemented & Integrated & Tested & Observable`. Nenhum build isolado ou teste mockado sem verificação real é contado como concluído.
+Critério aplicado: `Specified & Implemented & Integrated & Tested & Observable`. Nenhum item é marcado como verificado com base apenas em build ou screenshot.
 
-| ID | Critério de Verificação | Status Honesto | Evidência Executável (Comando / Arquivo de Teste) |
-| :--- | :--- | :--- | :--- |
-| **AC01** | Navegação global 100% funcional, links válidos e rota 404 real com recuperação para `/` | `VERIFIED_IN_SCOPE` | `npm run test:e2e` -> `e2e/functional-truth.spec.ts` (navegação `/`, `/status`, `/chain`, `/verify`, `/creator`, `/developers`, `/docs` e `/rota-inexistente-ac01` -> 404 -> `/`) e `e2e/smoke.spec.ts`. |
-| **AC02** | Zero dados fabricados, zero contadores inventados e hidratação autoritativa de backend (`I-02`, `I-07`) | `VERIFIED_IN_SCOPE` | `npm test` + `npm run test:e2e` -> `e2e/functional-truth.spec.ts` ("degrada fail-closed para UNAVAILABLE sem exibir números estáticos quando o backend retorna erro"). |
-| **AC03** | Registro de Capacidades com 6 estados canônicos (`AVAILABLE`, `LOCAL_BUILD`, `PROPOSED`, `UNAVAILABLE`, `DEGRADED`, `UNKNOWN`) consistente entre API e UI (`I-01`) | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-computer.integration.test.mjs` (`consumer-failing (I-01)`) e `e2e/functional-truth.spec.ts` (`/status` exibe `data-capability-surface`). |
-| **AC04** | Arkhe Verify: hashing local BLAKE3-256 em chunks no navegador com vetores oficiais e limite fail-closed de 50 MiB (`I-05`) | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-verify.unit.test.mjs`, `tests/blake3-and-schema-validation.test.mjs` e `e2e/verify.spec.ts`. |
-| **AC05** | Arkhe Verify: comparação determinística `MATCH`/`MISMATCH`, separação das 5 camadas criptográficas (`blake3_local`, `digest_comparison`, `solana_devnet_signature`, `c2pa_manifest`, `mmr_inclusion_proof`), recibo `ARK-VRF-*` persistente e exportação JSON | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-verify.unit.test.mjs` + `npm run test:e2e` -> `e2e/verify.spec.ts` (upload `"abc"`, `MATCH`, `MISMATCH`, exportação JSON e `page.reload()`). |
-| **AC06** | Arkhe Creator (`/creator`): detecção passiva de `window.solana`, preparação pré-assinatura, prova off-chain `signMessage`, emissão de recibo verificável (`OperationID + Status + Evidence`, `I-10`), persistência não-secreta em `localStorage` e exportação JSON fail-closed via `triggerJsonBlobDownload` | `VERIFIED_IN_SCOPE` (off-chain `signMessage` + recibo `I-10`) / `PROPOSED` (envio on-chain fora do escopo stateless) | `npm test` -> `tests/arkhe-computer.integration.test.mjs` (guarda `CreatorPanel.tsx` + `triggerJsonBlobDownload`) e `npm run test:e2e` -> `e2e/functional-truth.spec.ts` (teste hermético com `window.solana` injetado: conexão, revisão, rejeição de assinatura, `signMessage`, exportação JSON e reload). Envio on-chain Solana registrado formalmente como `PROPOSED` / fora do escopo stateless do portal web. |
-| **AC07** | Chain Workbench (`/chain` + `POST /api/chain-inspect`): validação estrita por `kind` (`genesis`, `anchor`, `bundle`, `status`, `packet`, `lease`), canonicalização RFC 8785 JCS e rejeição de `PLACEHOLDER_DIGEST` com HTTP 422 | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-computer.integration.test.mjs` (testes positivos/negativos e `PLACEHOLDER_DIGEST`) e `e2e/functional-truth.spec.ts`. |
-| **AC08** | Painel USF P7 (`/usf` + `GET /api/usf`): contrato `UsfAcMatrixTelemetryV1`, `jcs_sha256`, TTL fail-closed, rejeição de digests placeholder e banner `FREEZE_GATE: NOT_AUTHORIZED` | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-computer.integration.test.mjs` (`validateUsfSignedArtifact` / `buildUsfView`) e `e2e/smoke.spec.ts`. |
-| **AC09** | Governance Workbench (`/governance` + `GET/POST /api/governance`): validação determinística AACA / RED-ARKHE / L2 com RFC 8785 JCS e execução em cluster externo declarada `PROPOSED` | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-computer.integration.test.mjs` (`GET/POST /api/governance` e exportação `triggerJsonBlobDownload`). |
-| **AC10** | Experiment Lab (`/lab` + `GET/POST /api/lab`): auditoria determinística ACAL/ASM/Foundry e treino/GPU explicitamente declarado `UNAVAILABLE` (`I-08`) | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-computer.integration.test.mjs` (`GET/POST /api/lab`). |
-| **AC11** | Browser Node P6 (`/network`): identidade DID:key Ed25519 não-extraível (`extractable: false` em `IndexedDB`), relays autenticados e limitações permanentes `P2P-AC07` explícitas | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/browser-p2p-client.test.ts` + `npm run test:e2e` -> `tests/p2p-network-panel.spec.ts`. |
-| **AC12** | Developer Portal (`/developers`) e Docs (`/docs`): contratos reais servidos por `GET /api/spec`, limites de confiança e validação runtime de JSON malformado | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-computer.integration.test.mjs` + `npm run test:e2e` -> `e2e/functional-truth.spec.ts` (`ApiExplorer` rejeita `{invalido` com `role="alert"`). |
-| **AC13** | Cobertura de fluxos negativos fail-closed (Base58 inválido, SHA-256 inválido, JSON malformado, payload oversized HTTP 413, método proibido HTTP 405, cross-origin HTTP 403, rejeição de `signMessage`, schema corrompido) (`I-04`, `I-06`, `I-09`) | `VERIFIED_IN_SCOPE` | `npm test` (`tests/arkhe-computer.integration.test.mjs`, `tests/arkhe-verify.unit.test.mjs`, `tests/blake3-and-schema-validation.test.mjs`) + `npm run test:e2e` (`e2e/functional-truth.spec.ts`, `e2e/verify.spec.ts`). |
-| **AC14** | Exportação JSON fail-closed centralizada em `src/lib/blob-download.ts` (`triggerBlobDownload` / `triggerJsonBlobDownload`) sem chamadas diretas a `URL.createObjectURL(` fora do utilitário | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-verify.unit.test.mjs` e `tests/arkhe-computer.integration.test.mjs` (guarda estrutural de repositório + consumidores `ArkheVerifyWorkbench`, `DevnetVerifyForm`, `GovernanceWorkbench`, `ExperimentLabWorkbench`, `CreatorPanel`). |
-| **AC15** | CSP Enforce estrito (`script-src 'self'`, `trusted-types 'none'`, sem `unsafe-eval`), cabeçalhos de segurança HTTP e zero violações de CSP em runtime | `VERIFIED_IN_SCOPE` | `npm test` -> validação de `vercel.json` e `POST /api/csp-report`; `npm run test:e2e` -> coletores `securitypolicyviolation` com `expect(cspViolations).toEqual([])` em todas as suítes. |
-| **AC16** | Responsividade sem overflow horizontal em viewports mobile, tablet e desktop (`360px`, `768px`, `1280px`, `1920px`) | `VERIFIED_IN_SCOPE` | `npm run test:e2e` -> `e2e/functional-truth.spec.ts` ("preserva layout responsivo sem overflow horizontal em 360px, 768px, 1280px e 1920px"). |
-| **AC17** | Acessibilidade WCAG 2.2 AA e conformidade ARIA 1.2 (incluindo bloqueio de `aria-prohibited-attr` e navegação por teclado) | `VERIFIED_IN_SCOPE` | `npm test` -> `consumer-failing (ARIA 1.2 / WCAG 2.2 AA)`; `npm run slop:gate` (`aria_prohibited_attr: 0`); `npm run test:e2e` -> auditoria `@axe-core/playwright` em `e2e/smoke.spec.ts`. |
-| **AC18** | Portão anti-slop (`slop:gate --strict`), design tokens canônicos (`@arkhe/tokens`) e SEO on-page / PWA em `pt-BR` | `VERIFIED_IN_SCOPE` | `npm run slop:gate` (`status=PASS`, `tell_score=0`, `hard_gates_failed=[]`) e `npm test` (`checkHtmlApp` em `tests/arkhe-computer.integration.test.mjs`). |
-| **AC19** | Paridade diferencial Rust->TS 100% (`177/177` testes Rust inventariados em `docs/RUST-TEST-INVENTORY.json`) e determinismo E2E sem `networkidle`/`waitForTimeout`/`test.skip`/`test.fixme` | `VERIFIED_IN_SCOPE` | `npm test` -> `tests/arkhe-verify.unit.test.mjs` (`177/177` Rust->TS) e `npm run test:e2e:lint` -> `tests/playwright-determinism.test.mjs`. |
-| **AC20** | Higiene de build de produção, tipagem estrita (`tsc --noEmit`), zero segredos no bundle/storage e workflow CI acoplado com ações SHA-pinned e deploy `--prebuilt` | `VERIFIED_IN_SCOPE` | `npm run check:types`, `npm run build`, `npm test` (auditoria de `.github/workflows/arkhe-computer-ci.yml` e `vercel.json`) e inspeção de bundle sem serialização on-chain Solana. |
-
----
-
-## 2. Evidência de Portões Técnicos Executados
-
-Todos os portões locais obrigatórios da Fase 5 executados em `projects/arkhe-computer`:
-
-| Portão | Comando Executado | Resultado |
+| Portão / Comando Real | Escopo Verificado | Resultado Esperado |
 | :--- | :--- | :--- |
-| Unitários + Integração + Contratos | `npm test` | **PASS** (100% dos testes aprovados, incluindo guarda `consumer-failing` de `CreatorPanel.tsx` e relatórios `AC01–AC20`) |
-| Portão Anti-Slop Estrito | `npm run slop:gate` | **PASS** (`modo=strict status=PASS tell_score=0 hard_gates_failed=[]`) |
-| Verificação de Tipos | `npm run check:types` | **PASS** (`tsc --noEmit` sem erros) |
-| Build de Produção | `npm run build` | **PASS** (`vite build` limpo, sem dependências de serialização on-chain Solana) |
-| Determinismo Playwright | `npm run test:e2e:lint` | **PASS** (`0` violações de `networkidle`/`waitForTimeout`/`test.skip`/`test.fixme`) |
-| E2E Hermético + WCAG + CSP | `npm run test:e2e` | **PASS** (todas as suítes `smoke.spec.ts`, `verify.spec.ts`, `functional-truth.spec.ts` e `p2p-network-panel.spec.ts` com zero violações de CSP e zero requisições externas) |
+| `npm test` | Testes unitários, integração API, contratos de capacidade, guarda `URL.createObjectURL`, paridade Rust `177/177` e guarda de relatórios `AC01–AC20` | `PASS` (0 falhas) |
+| `npm run slop:gate` | `check-css-tokens.mjs --slop-gate --strict --target .` (tokens `@arkhe/tokens`, contraste, zero `em_dashes`, zero `aria_prohibited_attr`) | `PASS` (`tell_score=0`, `hard_gates_failed=[]`) |
+| `npm run check:types` | Verificação estrita TypeScript (`tsc --noEmit`) cobrindo `lib/contracts.d.ts`, `src/**` e `e2e/**` | `PASS` (0 erros) |
+| `npm run build` | Compilação de produção Vite 6 (`dist/`) sem segredos embutidos | `PASS` |
+| `npm run test:e2e:lint` | Determinismo Playwright (`tests/playwright-determinism.test.mjs`: zero `networkidle`, `waitForTimeout`, `test.skip`, `test.fixme`) | `PASS` |
+| `npm run test:e2e` | Suíte Playwright hermética (`e2e/smoke.spec.ts`, `e2e/verify.spec.ts`, `e2e/functional-truth.spec.ts`, `tests/p2p-network-panel.spec.ts`) com `axe-core` WCAG 2.2 AA, CSP e zero requisições externas | `PASS` |
+| `npm run check:lhci` | Lighthouse CI (`lighthouserc.json`): `LCP <= 2500ms`, `CLS <= 0.1`, `SEO >= 0.90`, `Accessibility >= 0.95` | `PASS` |
+| `npm run smoke:post-deploy` | `node scripts/post-deploy-smoke.mjs --url <PREVIEW_URL>` validando `/api/usf`, `/api/governance`, `/api/lab` e `/api/status` em preview Vercel | `PASS` em deploy preview (`deploy-preview` job em `.github/workflows/arkhe-computer-ci.yml`) |
 
----
+## 2. Matriz Completa de Critérios de Aceitação (`AC01–AC20`)
 
-## 3. Matriz de Teste de Remoção de Consumidor (`I-11`)
+| Critério | Descrição Normativa | Comando Executável | Evidência / Teste Consumer-Failing | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **AC01** | Verdade funcional (`DisplayedCapability = AvailableCapability`, `I-01`) com estados canônicos e zero claims inventados | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` (registro de capacidades + `creator_solana_devnet` live vs offline) + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC02** | Navegação global resolve 100% das 13 rotas públicas (`ROUTE_SEO_ENTRIES`) sem links quebrados | `npm run test:e2e` | `e2e/smoke.spec.ts` (auditoria das 13 rotas públicas + menu disclosure desktop/mobile) | `VERIFIED_IN_SCOPE` |
+| **AC03** | Rota 404 real com `noindex, nofollow`, sem `canonical` e ações de recuperação | `npm run test:e2e` | `e2e/smoke.spec.ts` + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC04** | Zero dados fabricados em produção (`I-02`) e autoridade de backend (`I-07`) com degradação fail-closed para `UNAVAILABLE` | `npm test` + `npm run test:e2e` | `e2e/functional-truth.spec.ts` (cenário `failAllApis: true` -> `Backend UNAVAILABLE`) | `VERIFIED_IN_SCOPE` |
+| **AC05** | Arkhe Verify calcula BLAKE3-256 real no navegador com vetores oficiais e limite fail-closed de 50 MiB | `npm test` + `npm run test:e2e` | `tests/arkhe-verify.unit.test.mjs` + `tests/blake3-and-schema-validation.test.mjs` + `e2e/verify.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC06** | Comparação determinística `MATCH` / `MISMATCH` / `INVALID_EXPECTED` com feedback visível | `npm test` + `npm run test:e2e` | `tests/blake3-and-schema-validation.test.mjs` + `e2e/verify.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC07** | Separação explícita das 5 camadas criptográficas em `/verify`, mantendo C2PA e MMR explicitamente `UNAVAILABLE` | `npm test` + `npm run test:e2e` | `tests/arkhe-verify.unit.test.mjs` (`createVerifyReceipt`) + `e2e/verify.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC08** | Persistência verificável de recibos após reload (`I-03`) sem armazenamento de segredos | `npm test` + `npm run test:e2e` | `tests/arkhe-verify.unit.test.mjs` + `e2e/verify.spec.ts` (`arkhe.computer.verify.receipts.v1`) + `e2e/functional-truth.spec.ts` (`arkhe.creator.receipts.v1`) | `VERIFIED_IN_SCOPE` |
+| **AC09** | Exportação JSON fail-closed centralizada em `src/lib/blob-download.ts` (`triggerJsonBlobDownload`), bloqueando `URL.createObjectURL(` direto | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` (guarda estrutural de repositório) + `tests/arkhe-verify.unit.test.mjs` | `VERIFIED_IN_SCOPE` |
+| **AC10** | Verificação Solana Devnet somente leitura (`POST /api/verify`, `POST /api/rpc`) com fallback offline `verified: false` (`HOLD`) | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC11** | Arkhe Creator (`/creator`) promovido para `AVAILABLE` quando Devnet RPC está acessível e `UNAVAILABLE` (fail-closed) quando offline, sem custódia server-side | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` (`creator_solana_devnet` + `arkhe-creator`) + `e2e/smoke.spec.ts` + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC12** | Fluxo completo `/creator` em Solana Devnet: revisão pré-assinatura, trava `disabled={signing}`, Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) via `getLatestBlockhash` + `window.solana` + confirmação obrigatória em `POST /api/verify` + recibo `OperationID + Status + Evidence` | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` (contrato `CreatorPanel.tsx`) + `e2e/functional-truth.spec.ts` (fluxo hermético completo + reload + exportação + rejeição fail-closed) | `VERIFIED_IN_SCOPE` |
+| **AC13** | Chain Workbench (`/chain`) operacional para os 6 tipos de artefato (`POST /api/chain-inspect` RFC 8785 JCS + SHA-256) com rejeição de digests placeholder e `Rattle M1-A` honesto (`UNKNOWN`) | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` + `e2e/smoke.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC14** | Painel USF P7 (`/usf`), Governance (`/governance`), Experiment Lab (`/lab`) e Browser Node (`/network`) com disciplina epistêmica `tau` e limites explícitos (`PROPOSED` para cluster, `UNAVAILABLE` para treino GPU, `P2P-AC07`) | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` + `e2e/smoke.spec.ts` + `tests/p2p-network-panel.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC15** | Validação de schema em runtime (`src/lib/api-schemas.ts`) sem falhas silenciosas (`I-09`) para JSON malformado, HTTP 4xx/5xx e payloads fora do contrato | `npm test` + `npm run check:types` | `tests/arkhe-verify.unit.test.mjs` + `tests/blake3-and-schema-validation.test.mjs` | `VERIFIED_IN_SCOPE` |
+| **AC16** | Fronteiras de segurança: same-origin HTTP 403, CSP estrita (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), 0 violações de CSP, 0 requisições externas e bloqueio de Mainnet (`UNAVAILABLE`) | `npm test` + `npm run test:e2e` | `tests/arkhe-computer.integration.test.mjs` + `e2e/smoke.spec.ts` + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC17** | Responsividade sem overflow horizontal (`scrollWidth <= innerWidth`) em `360px`, `390px`, `768px`, `1280px` e `1920px` | `npm run test:e2e` | `e2e/smoke.spec.ts` + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
+| **AC18** | Acessibilidade WCAG 2.2 AA (`axe-core` com 0 violações nas 13 rotas, contraste `>= 4.5:1` em light e dark, navegação por teclado e guarda ARIA 1.2) | `npm test` + `npm run test:e2e` + `npm run check:lhci` | `tests/arkhe-computer.integration.test.mjs` (guarda ARIA) + `e2e/smoke.spec.ts` + `lighthouserc.json` | `VERIFIED_IN_SCOPE` |
+| **AC19** | Portão anti-slop (`slop:gate --strict`), verificação de tipos, build de produção e determinismo Playwright (`test:e2e:lint`) | `npm run slop:gate` + `npm run check:types` + `npm run build` + `npm run test:e2e:lint` | `arkhe-ui/scripts/check-css-tokens.mjs` + `tests/playwright-determinism.test.mjs` | `VERIFIED_IN_SCOPE` |
+| **AC20** | Paridade semântica Rust para TypeScript (`177/177` testes Rust em `arkhe-verify-wasm` `149` + `arkhe-ui/src-tauri` `28`) e prontidão de preview com `smoke:post-deploy` | `npm test` + `npm run smoke:post-deploy` | `docs/RUST-TEST-INVENTORY.json` + `tests/arkhe-verify.unit.test.mjs` + `scripts/post-deploy-smoke.mjs` | `VERIFIED_IN_SCOPE` |
 
-| Módulo de Produção | Consumidor / Fluxo Real | Teste que Falha Imediatamente se Removido ou Enfraquecido |
+## 3. Fronteiras Explicitamente Não Promovidas (Transparência Epistêmica)
+
+| Capacidade | Status Declarado | Justificativa Normativa |
 | :--- | :--- | :--- |
-| `src/components/CreatorPanel.tsx` | Rota `/creator` (conexão `window.solana`, `signMessage`, recibo `I-10`, `localStorage`, exportação JSON) | `tests/arkhe-computer.integration.test.mjs` (`consumer-failing: CreatorPanel ... triggerJsonBlobDownload`) e `e2e/functional-truth.spec.ts` (teste hermético `window.solana`) |
-| `src/lib/blob-download.ts` | Exportação JSON em `CreatorPanel`, `ArkheVerifyWorkbench`, `DevnetVerifyForm`, `GovernanceWorkbench`, `ExperimentLabWorkbench` | `tests/arkhe-verify.unit.test.mjs` (`triggerBlobDownload e triggerJsonBlobDownload falham fechado`) e guarda global em `tests/arkhe-computer.integration.test.mjs` |
-| `src/lib/blake3.ts` | Hashing local em chunks em `ArkheVerifyWorkbench.tsx` | `tests/arkhe-verify.unit.test.mjs` (paridade diferencial `hash.rs` <-> `blake3.ts`) e `e2e/verify.spec.ts` |
-| `src/lib/verify-receipts.ts` | Persistência e separação das 5 camadas em `ArkheVerifyWorkbench.tsx` | `tests/arkhe-verify.unit.test.mjs` e `e2e/verify.spec.ts` |
-| `src/lib/api-schemas.ts` | Parsing runtime fail-closed em `ApiExplorer`, `ArkheVerifyWorkbench`, `DevnetVerifyForm` | `tests/arkhe-verify.unit.test.mjs` (`runtime schema guards reject malformed JSON`) |
-| `lib/ecosystem.js` | Registro de Capacidades, `/api/overview`, `/api/status`, `/api/chain-inspect`, `/api/usf` | `tests/arkhe-computer.integration.test.mjs` (`consumer-failing (I-01)`, `PLACEHOLDER_DIGEST`, contratos HTTP) |
+| Manifestos C2PA (`c2pa_manifest`) | `UNAVAILABLE` | Validação C2PA/OCSP completa não executada no browser serverless; declarada explicitamente como `UNAVAILABLE` em `/verify`. |
+| Provas de inclusão MMR (`mmr_inclusion_proof`) | `UNAVAILABLE` | Verificação de prova MMR completa pertence aos kernels Rust/WASM (`LOCAL_BUILD`), declarada como `UNAVAILABLE` no portal web. |
+| Escrita em Mainnet / Custódia de chaves (`mainnet-write-rpc`) | `UNAVAILABLE` | Bloqueado por política fail-closed: o portal aceita somente leitura em Solana Devnet em `POST /api/rpc`. |
+| Execução de treino / GPU em `/lab` | `UNAVAILABLE` | Deploy stateless sem aceleradores; apenas auditoria determinística de contratos está `AVAILABLE`. |
+| Execução em cluster externo em `/governance` | `PROPOSED` | Validação estrutural RFC 8785 JCS está `AVAILABLE`; execução remota em cluster permanece `PROPOSED`. |
+| Portão empírico `Rattle M1-A` | `UNKNOWN` | Reportado explicitamente como `NOT_FROZEN` / `NOT_RUN` até execução empírica dedicada. |
 
----
+## 4. Prontidão de Fase 6 (Deploy Preview e Smoke)
 
-## 4. Guarda de Deploy Preview e Promoção (Fase 6 / G7)
-
-- O deploy automatizado via `.github/workflows/arkhe-computer-ci.yml` publica primeiro no ambiente **`arkhe-computer-preview`** (`--prebuilt` + `node scripts/post-deploy-smoke.mjs`) mediante rótulo `deploy-preview` ou `workflow_dispatch(preview)`.
-- Promoção para produção (`arkhe-computer-production-g7`) exige disparo explícito autorizado em `main` após validação do preview contra `AC01–AC20`.
-- O envio de transações on-chain em `/creator` permanece formalmente registrado como **`PROPOSED`** / fora do escopo stateless do portal web até decisão arquitetural dedicada.
+- **Workflow CI/CD:** `.github/workflows/arkhe-computer-ci.yml` executa o job `verify` (`npm test`, `npm run slop:gate`, `npm run check:types`, `npm run build`, `npm run test:e2e:lint`, `npm run test:e2e`, `npm run check:lhci`) antes de liberar `deploy-preview`.
+- **Smoke pós-deploy:** `npm run smoke:post-deploy -- --url <PREVIEW_URL>` (`scripts/post-deploy-smoke.mjs`) valida `GET /api/usf`, `GET /api/governance`, `GET /api/lab` e `GET /api/status` em modo fail-closed.
+- **Política de promoção:** Nenhuma promoção para produção ocorre automaticamente neste PR; a promoção exige aprovação explícita via `workflow_dispatch` com `deploy_target=production` no ambiente `arkhe-computer-production-g7`.

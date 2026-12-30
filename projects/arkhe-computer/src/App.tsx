@@ -1022,13 +1022,16 @@ export function App() {
       case "/network":
         return <NetworkPage />;
 
-      case "/creator":
+      case "/creator": {
+        const creatorCapStatus =
+          statusRes.data?.capabilities?.creator_solana_devnet?.status ??
+          (statusRes.state === "loading" ? "UNKNOWN" : "UNAVAILABLE");
         return (
           <>
             {renderHero(
-              "arkhe.computer · creator (PROPOSED · solana devnet)",
+              "arkhe.computer · creator · solana devnet",
               "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
-              "Estado da capacidade: PROPOSED. Fluxo explícito e auditável para preparação pré-assinatura na Solana Devnet com carteira externa compatível, sem custódia server-side e zero transações simuladas.",
+              `Estado da capacidade: ${creatorCapStatus}. Fluxo real na Solana Devnet (Memo v2) com revisão pré-assinatura obrigatória, assinatura exclusiva na carteira externa, verificação via POST /api/verify e zero custódia server-side.`,
             )}
             <div className="not-found-actions">
               <button
@@ -1054,6 +1057,7 @@ export function App() {
             />
           </>
         );
+      }
 
       default:
         return (
