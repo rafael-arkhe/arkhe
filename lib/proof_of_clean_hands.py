@@ -1,15 +1,39 @@
 """
 Proof of Clean Hands — Substrato 989.x.1
-Verificacao AML/Sanctions/PEP para operadores de no AGI-Telcom (957).
+Verificação AML/Sanctions/PEP para operadores de nó AGI-Telcom (957).
 Deities: Nemesis, Themis, Athena
 """
 
 import hashlib
 import json
+import math
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
+
+_ISO_ALPHA2_PATTERN = re.compile(r"^[A-Z]{2}$")
+
+
+def _normalize_address(address: str) -> str:
+    """Normaliza endereço EVM em caixa baixa, falhando fechado se vazio ou inválido."""
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError("Endereço inválido para triagem de sanções")
+    return address.strip().lower()
+
+
+def _normalize_jurisdiction(jurisdiction: str | None) -> str | None:
+    """Normaliza código ISO-3166-1 alpha-2 (strip().upper()), falhando fechado se inválido."""
+    if jurisdiction is None:
+        return None
+    if not isinstance(jurisdiction, str):
+        raise ValueError("Código de jurisdição ISO-3166-1 alpha-2 inválido")
+    normalized = jurisdiction.strip().upper()
+    if not _ISO_ALPHA2_PATTERN.fullmatch(normalized):
+        raise ValueError("Código de jurisdição ISO-3166-1 alpha-2 inválido")
+    return normalized
 
 
 class RiskLevel(Enum):
@@ -36,15 +60,22 @@ class SanctionsCheck:
     seal: str = ""
 
     def compute_seal(self) -> str:
+        if (
+            isinstance(self.score, bool)
+            or not isinstance(self.score, (int, float))
+            or not math.isfinite(self.score)
+        ):
+            raise ValueError("Score de sanções deve ser numérico finito")
         p = {
             "address": self.address,
             "risk": self.risk_level.value,
-            "score": round(self.score, 4),
+            "score": round(float(self.score), 4),
             "sanctioned": self.is_sanctioned,
             "pep": self.is_pep,
             "timestamp": self.timestamp,
         }
-        self.seal = f"POC-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
+        payload = json.dumps(p, sort_keys=True, allow_nan=False).encode()
+        self.seal = f"POC-{hashlib.sha3_256(payload).hexdigest()[:16].upper()}"
         return self.seal
 
 
@@ -53,52 +84,86 @@ class ProofOfCleanHands:
     SEAL = "989.x.1-PROOF-OF-CLEAN-HANDS-8D92EAF4B3CB68C0"
     HIGH_RISK_JURISDICTIONS = {"KP", "IR", "MM", "AF", "SY", "BY", "RU"}
 
-    def __init__(self):
-        self.checks = {}
+    def __init__(self, sanctioned_addresses: Iterable[str] | None = None) -> None:
+        self.checks: dict[str, SanctionsCheck] = {}
+        self.sanctioned_addresses: set[str] | None
+        if sanctioned_addresses is None:
+            self.sanctioned_addresses = None
+        else:
+            if isinstance(sanctioned_addresses, (str, bytes)):
+                raise TypeError(
+                    "sanctioned_addresses deve ser um iterável de endereços, não str/bytes"
+                )
+            self.sanctioned_addresses = {_normalize_address(addr) for addr in sanctioned_addresses}
 
     async def check_address(self, address: str, jurisdiction: str | None = None) -> SanctionsCheck:
-        h = int(hashlib.sha3_256(address.encode()).hexdigest(), 16)
-        if h % 100 < 5:
-            risk, score, _sanctioned = RiskLevel.HIGH, 0.85, False
-        elif h % 100 < 15:
-            risk, score, _sanctioned = RiskLevel.MEDIUM, 0.45, False
-        elif h % 100 < 35:
-            risk, score, _sanctioned = RiskLevel.LOW, 0.15, False
+        if self.sanctioned_addresses is None:
+            raise RuntimeError(
+                "FAIL_CLOSED: lista de endereços sancionados não inicializada em ProofOfCleanHands"
+            )
+        normalized_address = _normalize_address(address)
+        normalized_jurisdiction = _normalize_jurisdiction(jurisdiction)
+
+        is_sanctioned = normalized_address in self.sanctioned_addresses
+        is_high_risk_jurisdiction = bool(
+            normalized_jurisdiction is not None
+            and normalized_jurisdiction in self.HIGH_RISK_JURISDICTIONS
+        )
+
+        if is_sanctioned:
+            risk = RiskLevel.SANCTIONED
+            score = 1.0
+            sanctions_lists = ["EXPLICIT_SANCTIONS_LIST"]
+        elif is_high_risk_jurisdiction:
+            risk = RiskLevel.HIGH
+            score = 0.75
+            sanctions_lists = []
         else:
-            risk, score, _sanctioned = RiskLevel.CLEAR, 0.0, False
-        if (
-            jurisdiction
-            and jurisdiction in self.HIGH_RISK_JURISDICTIONS
-            and risk.value not in ("sanctioned", "high")
-        ):
-            risk, score = RiskLevel.HIGH, max(score, 0.75)
+            risk = RiskLevel.CLEAR
+            score = 0.0
+            sanctions_lists = []
+
         c = SanctionsCheck(
-            address=address,
+            address=normalized_address,
             risk_level=risk,
             score=score,
-            is_sanctioned=bool(h % 1000 == 0),
-            is_pep=bool(h % 500 == 0),
-            is_adverse_media=bool(h % 200 == 0),
-            is_high_risk_jurisdiction=bool(
-                jurisdiction in self.HIGH_RISK_JURISDICTIONS if jurisdiction else False
-            ),
-            sanctions_lists=["OFAC", "UN"] if (h % 1000 == 0) else [],
-            pep_countries=["US"] if (h % 500 == 0) else [],
-            adverse_media_mentions=3 if (h % 200 == 0) else 0,
+            is_sanctioned=is_sanctioned,
+            is_pep=False,
+            is_adverse_media=False,
+            is_high_risk_jurisdiction=is_high_risk_jurisdiction,
+            sanctions_lists=sanctions_lists,
+            pep_countries=[],
+            adverse_media_mentions=0,
         )
         c.compute_seal()
-        self.checks[address] = c
+        self.checks[normalized_address] = c
         return c
 
     def can_operate_node(self, address: str) -> bool:
-        if address not in self.checks:
+        if self.sanctioned_addresses is None:
             return False
-        return self.checks[address].risk_level in {RiskLevel.CLEAR, RiskLevel.LOW}
+        if not isinstance(address, str) or not address.strip():
+            return False
+        normalized = address.strip().lower()
+        if normalized not in self.checks:
+            return False
+        check = self.checks[normalized]
+        if check.is_sanctioned:
+            return False
+        return check.risk_level in {RiskLevel.CLEAR, RiskLevel.LOW}
 
     def can_vote_dao(self, address: str) -> bool:
-        if address not in self.checks:
+        if self.sanctioned_addresses is None:
             return False
-        return self.checks[address].risk_level in {RiskLevel.CLEAR, RiskLevel.LOW, RiskLevel.MEDIUM}
+        if not isinstance(address, str) or not address.strip():
+            return False
+        normalized = address.strip().lower()
+        if normalized not in self.checks:
+            return False
+        check = self.checks[normalized]
+        if check.is_sanctioned:
+            return False
+        return check.risk_level in {RiskLevel.CLEAR, RiskLevel.LOW, RiskLevel.MEDIUM}
 
     def get_risk_summary(self) -> dict[str, Any]:
         t = len(self.checks)

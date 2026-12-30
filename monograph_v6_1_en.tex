@@ -1064,11 +1064,12 @@ The statistical analysis assumes i.i.d. shadows, which is appropriate for the em
 \section{Reproducibility}
 \label{sec:disc_reproducibility}
 
-All code used in this study is available in the supplementary materials. The scripts include:
+All code used in this study is available in the supplementary materials. The FPGA script remains in \texttt{rafael-arkhe/arkhe}, while the governed quantum QEC/shadow modules reside in \texttt{rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator} (package \texttt{arkhe\_quantum\_validator}, validated against \texttt{schemas/quantum-execution-envelope.schema.json}):
 \begin{itemize}[itemsep=2pt]
-    \item \texttt{lensing\_threshold\_detector\_v5\_1.py}: FPGA threshold measurement.
-    \item \texttt{emulator\_s2\_validation.py}: QPU emulator validation.
-    \item \texttt{estimator\_s2\_brydges\_elben.py}: TRACE\_CACHE estimator.
+    \item \texttt{lensing\_threshold\_detector\_v5\_1.py}: FPGA threshold measurement (\texttt{rafael-arkhe/arkhe}).
+    \item \texttt{arkhe\_quantum\_validator.circuit\_513\_encoding}: $[[5,1,3]]$ Clifford encoding and stabilizer verification (\texttt{rafael-arkhe/arkhe-chain}).
+    \item \texttt{arkhe\_quantum\_validator.emulator\_s2\_validation}: QPU emulator validation (\texttt{rafael-arkhe/arkhe-chain}).
+    \item \texttt{arkhe\_quantum\_validator.estimator\_s2\_brydges\_elben}: TRACE\_CACHE / unbiased two-body $S_2$ estimator (\texttt{rafael-arkhe/arkhe-chain}).
 \end{itemize}
 
 All PRNG seeds are fixed for reproducibility, as described in \cref{sec:statistical}. The Qiskit version used for the emulator is recorded in the supplementary materials to guard against simulator version drift.
