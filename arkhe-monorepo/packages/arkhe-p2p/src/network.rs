@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use libp2p::autonat;
@@ -14,6 +15,7 @@ use libp2p::{Multiaddr, PeerId, Swarm, SwarmBuilder};
 
 use crate::behaviour::{Behaviour, BehaviourEvent};
 use crate::identity::Identity;
+use crate::kad_store::PersistentKadStoreConfig;
 use crate::policy::{
     ActiveTransportRoute, BootstrapManifest, BrowserTransportError, BrowserTransportPolicy,
     CriticalQuorum, ExplicitNatRelayRecord, NatReachability, P2pPolicyError, PeerScorePolicy,
@@ -27,6 +29,10 @@ pub struct NetworkConfig {
     pub critical_quorum: CriticalQuorum,
     pub peer_score_policy: PeerScorePolicy,
     pub transport_policy: TransportDowngradePolicy,
+    /// Caminho explícito do banco SQLite WAL do DHT para Full Nodes (`P2P-AC06`).
+    pub kad_store_path: Option<PathBuf>,
+    /// Parâmetros de capacidade e TTL do armazenamento Kademlia persistente.
+    pub kad_store_config: PersistentKadStoreConfig,
 }
 
 impl NetworkConfig {
@@ -37,7 +43,19 @@ impl NetworkConfig {
             critical_quorum: CriticalQuorum::default_quorum(),
             peer_score_policy: PeerScorePolicy::default(),
             transport_policy: TransportDowngradePolicy::strict_default(),
+            kad_store_path: None,
+            kad_store_config: PersistentKadStoreConfig::default(),
         }
+    }
+
+    pub fn with_kad_store_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.kad_store_path = Some(path.into());
+        self
+    }
+
+    pub fn with_kad_store_config(mut self, config: PersistentKadStoreConfig) -> Self {
+        self.kad_store_config = config;
+        self
     }
 
     pub fn with_critical_quorum(mut self, critical_quorum: CriticalQuorum) -> Self {
@@ -84,6 +102,8 @@ impl Network {
 
         let keypair = config.identity.keypair().clone();
         let score_policy = config.peer_score_policy.clone();
+        let kad_store_path = config.kad_store_path.clone();
+        let kad_store_config = config.kad_store_config.clone();
         let builder = SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
             .with_tcp(
@@ -108,7 +128,13 @@ impl Network {
             .map_err(|e| e.to_string())?;
         let mut swarm = builder
             .with_behaviour(move |key, relay_client| {
-                Behaviour::with_score_policy_and_relay(key, &score_policy, relay_client)
+                Behaviour::with_persistent_store(
+                    key,
+                    &score_policy,
+                    relay_client,
+                    kad_store_path.as_deref(),
+                    kad_store_config.clone(),
+                )
             })
             .map_err(|e| e.to_string())?
             .build();
