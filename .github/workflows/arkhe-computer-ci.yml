@@ -221,10 +221,9 @@ jobs:
     needs: [verify]
     if: >-
       github.ref == 'refs/heads/main' &&
-      needs.verify.outputs.arkhe_computer_changed == 'true' && (
-        github.event_name == 'push' ||
-        (github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production')
-      )
+      needs.verify.outputs.arkhe_computer_changed == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.deploy_target == 'production'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
