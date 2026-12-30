@@ -1,6 +1,6 @@
 """
 Proof of Clean Hands — Substrato 989.x.1
-Verificacao AML/Sanctions/PEP para operadores de no AGI-Telcom (957).
+Verificação AML/Sanctions/PEP para operadores de nó AGI-Telcom (957).
 Deities: Nemesis, Themis, Athena
 """
 
@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
@@ -47,6 +48,35 @@ class StaticSanctionsFeed:
     sanctions_lists: tuple[str, ...] = ("OFAC", "UN")
 
 
+def _normalize_address(address: str) -> str:
+    """Normaliza endereço em caixa baixa, falhando fechado se vazio ou inválido."""
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError("Endereço inválido para triagem de sanções")
+    return address.strip().lower()
+
+
+def _normalize_evm_address(address: Any) -> str | None:
+    """Normaliza endereço EVM para minúsculas e valida formato canônico `^0x[0-9a-f]{40}$`."""
+    if not isinstance(address, str):
+        return None
+    normalized = address.strip().lower()
+    if not _EVM_ADDRESS_RE.fullmatch(normalized):
+        return None
+    return normalized
+
+
+def _normalize_jurisdiction(jurisdiction: str | None) -> str | None:
+    """Normaliza código ISO-3166-1 alpha-2 (strip().upper()), falhando fechado se inválido."""
+    if jurisdiction is None:
+        return None
+    if not isinstance(jurisdiction, str):
+        raise ValueError("Código de jurisdição ISO-3166-1 alpha-2 inválido")
+    normalized = jurisdiction.strip().upper()
+    if not _ISO_ALPHA2_RE.fullmatch(normalized):
+        raise ValueError("Código de jurisdição ISO-3166-1 alpha-2 inválido")
+    return normalized
+
+
 class RiskLevel(Enum):
     CLEAR = "clear"
     LOW = "low"
@@ -72,11 +102,11 @@ class SanctionsCheck:
 
     def compute_seal(self) -> str:
         if (
-            not isinstance(self.score, (int, float))
-            or isinstance(self.score, bool)
+            isinstance(self.score, bool)
+            or not isinstance(self.score, (int, float))
             or not math.isfinite(self.score)
         ):
-            raise ValueError("Score de sanções deve ser float finito")
+            raise ValueError("Score de sanções deve ser numérico finito")
         p = {
             "address": self.address,
             "risk": self.risk_level.value,
@@ -92,24 +122,29 @@ class SanctionsCheck:
         return self.seal
 
 
-def _normalize_evm_address(address: Any) -> str | None:
-    """Normaliza endereço EVM para minúsculas e valida formato canônico `^0x[0-9a-f]{40}$`."""
-    if not isinstance(address, str):
-        return None
-    normalized = address.strip().lower()
-    if not _EVM_ADDRESS_RE.fullmatch(normalized):
-        return None
-    return normalized
-
-
 class ProofOfCleanHands:
     SUBSTRATE_ID = "989.x.1"
     SEAL = "989.x.1-PROOF-OF-CLEAN-HANDS-8D92EAF4B3CB68C0"
     HIGH_RISK_JURISDICTIONS = frozenset({"KP", "IR", "MM", "AF", "SY", "BY", "RU"})
 
-    def __init__(self, sanctions_feed: SanctionsFeed | None = None) -> None:
+    def __init__(
+        self,
+        sanctions_feed: SanctionsFeed | None = None,
+        sanctioned_addresses: Iterable[str] | None = None,
+    ) -> None:
+        if sanctions_feed is not None and sanctioned_addresses is not None:
+            raise ValueError("Configure apenas sanctions_feed ou sanctioned_addresses, não ambos")
         self.sanctions_feed: SanctionsFeed | None = sanctions_feed
         self.checks: dict[str, SanctionsCheck] = {}
+        self.sanctioned_addresses: set[str] | None
+        if sanctioned_addresses is None:
+            self.sanctioned_addresses = None
+        else:
+            if isinstance(sanctioned_addresses, (str, bytes)):
+                raise TypeError(
+                    "sanctioned_addresses deve ser um iterável de endereços, não str/bytes"
+                )
+            self.sanctioned_addresses = {_normalize_address(addr) for addr in sanctioned_addresses}
 
     @classmethod
     def _parse_jurisdiction(cls, jurisdiction: str | None) -> tuple[bool, bool]:
@@ -170,37 +205,62 @@ class ProofOfCleanHands:
         return frozenset(normalized_addresses), sanctions_lists
 
     async def check_address(self, address: str, jurisdiction: str | None = None) -> SanctionsCheck:
-        norm_addr = _normalize_evm_address(address)
-        jurisdiction_valid, is_high_risk_jurisdiction = self._parse_jurisdiction(jurisdiction)
-        resolved_feed = self._resolve_sanctions_feed()
-        stored_addr = (
-            norm_addr
-            if norm_addr is not None
-            else (address.strip().lower() if isinstance(address, str) else "")
-        )
+        if self.sanctions_feed is None and self.sanctioned_addresses is None:
+            raise RuntimeError(
+                "FAIL_CLOSED: lista/feed de endereços sancionados não inicializado em ProofOfCleanHands"
+            )
 
-        if resolved_feed is None or norm_addr is None:
-            risk = RiskLevel.HIGH
-            score = 0.85
-            is_sanctioned = False
-            sanctions_lists: list[str] = []
-        else:
-            sanctioned_set, feed_lists = resolved_feed
-            if norm_addr in sanctioned_set:
+        if self.sanctioned_addresses is not None:
+            stored_addr = _normalize_address(address)
+            normalized_jurisdiction = _normalize_jurisdiction(jurisdiction)
+            is_sanctioned = stored_addr in self.sanctioned_addresses
+            is_high_risk_jurisdiction = bool(
+                normalized_jurisdiction is not None
+                and normalized_jurisdiction in self.HIGH_RISK_JURISDICTIONS
+            )
+            if is_sanctioned:
                 risk = RiskLevel.SANCTIONED
                 score = 1.0
-                is_sanctioned = True
-                sanctions_lists = list(feed_lists)
-            elif not jurisdiction_valid or is_high_risk_jurisdiction:
+                sanctions_lists = ["EXPLICIT_SANCTIONS_LIST"]
+            elif is_high_risk_jurisdiction:
+                risk = RiskLevel.HIGH
+                score = 0.75
+                sanctions_lists = []
+            else:
+                risk = RiskLevel.CLEAR
+                score = 0.0
+                sanctions_lists = []
+        else:
+            norm_addr = _normalize_evm_address(address)
+            jurisdiction_valid, is_high_risk_jurisdiction = self._parse_jurisdiction(jurisdiction)
+            resolved_feed = self._resolve_sanctions_feed()
+            stored_addr = (
+                norm_addr
+                if norm_addr is not None
+                else (address.strip().lower() if isinstance(address, str) else "")
+            )
+            if resolved_feed is None or norm_addr is None:
                 risk = RiskLevel.HIGH
                 score = 0.85
                 is_sanctioned = False
                 sanctions_lists = []
             else:
-                risk = RiskLevel.CLEAR
-                score = 0.0
-                is_sanctioned = False
-                sanctions_lists = []
+                sanctioned_set, feed_lists = resolved_feed
+                if norm_addr in sanctioned_set:
+                    risk = RiskLevel.SANCTIONED
+                    score = 1.0
+                    is_sanctioned = True
+                    sanctions_lists = list(feed_lists)
+                elif not jurisdiction_valid or is_high_risk_jurisdiction:
+                    risk = RiskLevel.HIGH
+                    score = 0.85
+                    is_sanctioned = False
+                    sanctions_lists = []
+                else:
+                    risk = RiskLevel.CLEAR
+                    score = 0.0
+                    is_sanctioned = False
+                    sanctions_lists = []
 
         c = SanctionsCheck(
             address=stored_addr,
@@ -218,21 +278,28 @@ class ProofOfCleanHands:
         self.checks[stored_addr] = c
         return c
 
+    def _lookup_checked(self, address: str) -> SanctionsCheck | None:
+        if self.sanctions_feed is None and self.sanctioned_addresses is None:
+            return None
+        if self.sanctions_feed is not None:
+            normalized = _normalize_evm_address(address)
+        else:
+            if not isinstance(address, str) or not address.strip():
+                return None
+            normalized = address.strip().lower()
+        if normalized is None or normalized not in self.checks:
+            return None
+        return self.checks[normalized]
+
     def can_operate_node(self, address: str) -> bool:
-        norm_addr = _normalize_evm_address(address)
-        if norm_addr is None or norm_addr not in self.checks:
-            return False
-        check = self.checks[norm_addr]
-        if check.is_sanctioned or check.is_high_risk_jurisdiction:
+        check = self._lookup_checked(address)
+        if check is None or check.is_sanctioned or check.is_high_risk_jurisdiction:
             return False
         return check.risk_level in {RiskLevel.CLEAR, RiskLevel.LOW}
 
     def can_vote_dao(self, address: str) -> bool:
-        norm_addr = _normalize_evm_address(address)
-        if norm_addr is None or norm_addr not in self.checks:
-            return False
-        check = self.checks[norm_addr]
-        if check.is_sanctioned or check.is_high_risk_jurisdiction:
+        check = self._lookup_checked(address)
+        if check is None or check.is_sanctioned or check.is_high_risk_jurisdiction:
             return False
         return check.risk_level in {RiskLevel.CLEAR, RiskLevel.LOW, RiskLevel.MEDIUM}
 

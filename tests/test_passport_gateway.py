@@ -27,7 +27,11 @@ from passport_gateway import (
 
 @pytest.fixture
 def gateway():
-    return PassportGateway(api_key="test-key", scorer_id="42")
+    return PassportGateway(
+        api_key="test-key",
+        scorer_id="42",
+        clean_hands=ProofOfCleanHands(sanctioned_addresses=set()),
+    )
 
 
 # ── Data class tests ──────────────────────────────────────────────
@@ -1111,7 +1115,7 @@ from proof_of_clean_hands import (  # noqa: E402
 
 @pytest.fixture
 def clean_hands():
-    return ProofOfCleanHands()
+    return ProofOfCleanHands(sanctioned_addresses=set())
 
 
 @pytest.mark.asyncio
@@ -1157,6 +1161,126 @@ async def test_risk_summary_populated(clean_hands):
     s = clean_hands.get_risk_summary()
     assert s["total"] == 10
     assert 0 <= s["risk_score"] <= 1
+
+
+@pytest.mark.asyncio
+async def test_clean_hands_uninitialized_fails_closed():
+    uninitialized = ProofOfCleanHands()
+    with pytest.raises(RuntimeError, match="FAIL_CLOSED"):
+        await uninitialized.check_address(VALID_ADDR_ALICE)
+    assert uninitialized.can_operate_node(VALID_ADDR_ALICE) is False
+    assert uninitialized.can_vote_dao(VALID_ADDR_ALICE) is False
+
+    # PassportGateway sem lista de sanções carregada deve falhar fechado
+    gw_default = PassportGateway(api_key="test-key", scorer_id="1")
+    with (
+        patch.object(gw_default, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw_default, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        proof = await gw_default.is_human(VALID_ADDR_ALICE)
+        assert proof.is_human is True
+        assert proof.sanctions_clear is False
+        assert await gw_default.verify_dao_voter(VALID_ADDR_ALICE) is False
+        assert await gw_default.verify_node_access(VALID_ADDR_ALICE) is False
+        treasury = await gw_default.axiarchy_validate(VALID_ADDR_ALICE, "treasury")
+        assert treasury["approved"] is False
+        assert treasury["sanctions_clear"] is False
+
+
+@pytest.mark.asyncio
+async def test_sanctioned_address_blocked_case_insensitive_in_gateway():
+    sanctioned_mixed = "0xDeAdBeEf00000000000000000000000000000001"
+    screener = ProofOfCleanHands(sanctioned_addresses={f" {sanctioned_mixed} "})
+    gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
+
+    with (
+        patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        for variant in (
+            sanctioned_mixed.lower(),
+            sanctioned_mixed.upper(),
+            f"  {sanctioned_mixed}  ",
+        ):
+            check = await screener.check_address(variant)
+            assert check.is_sanctioned is True
+            assert check.risk_level == RiskLevel.SANCTIONED
+            assert check.score == 1.0
+            assert screener.can_operate_node(variant) is False
+            assert screener.can_vote_dao(variant) is False
+            assert await gw.verify_dao_voter(variant) is False
+            assert await gw.verify_node_access(variant) is False
+            treasury = await gw.axiarchy_validate(variant, "treasury")
+            assert treasury["approved"] is False
+            assert treasury["sanctions_clear"] is False
+
+        # Endereço limpo fora da lista explícita deve ser aprovado
+        assert await gw.verify_dao_voter(VALID_ADDR_ALICE) is True
+        treasury_clean = await gw.axiarchy_validate(VALID_ADDR_ALICE, "treasury")
+        assert treasury_clean["approved"] is True
+        assert treasury_clean["sanctions_clear"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked_jurisdiction", ["kp", " KP ", "ir", " ru "])
+async def test_high_risk_jurisdiction_blocked_case_insensitive_in_gateway(blocked_jurisdiction):
+    screener = ProofOfCleanHands(sanctioned_addresses=set())
+    gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
+
+    with (
+        patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        assert (
+            await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=blocked_jurisdiction) is False
+        )
+        assert (
+            await gw.verify_node_access(VALID_ADDR_ALICE, jurisdiction=blocked_jurisdiction)
+            is False
+        )
+        treasury = await gw.axiarchy_validate(
+            VALID_ADDR_ALICE, "treasury", jurisdiction=blocked_jurisdiction
+        )
+        assert treasury["approved"] is False
+        assert treasury["sanctions_clear"] is False
+
+
+@pytest.mark.asyncio
+async def test_jurisdiction_normalization_allows_clean_and_rejects_invalid():
+    screener = ProofOfCleanHands(sanctioned_addresses=set())
+    gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
+
+    with (
+        patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        # Jurisdição limpa normalizada (minúsculas/espaços) deve passar
+        assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=" br ") is True
+        treasury_ok = await gw.axiarchy_validate(VALID_ADDR_ALICE, "treasury", jurisdiction="us")
+        assert treasury_ok["approved"] is True
+        assert treasury_ok["sanctions_clear"] is True
+
+        # Código ISO-3166-1 alpha-2 inválido deve falhar fechado
+        for invalid_code in ("", "   ", "KPR", "12"):
+            with pytest.raises(ValueError):
+                await screener.check_address(VALID_ADDR_ALICE, jurisdiction=invalid_code)
+            assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=invalid_code) is False
+            treasury_bad = await gw.axiarchy_validate(
+                VALID_ADDR_ALICE, "treasury", jurisdiction=invalid_code
+            )
+            assert treasury_bad["approved"] is False
+            assert treasury_bad["sanctions_clear"] is False
+
+
+def test_sanctions_check_compute_seal_rejects_non_finite_score():
+    for bad_score in (float("nan"), float("inf"), float("-inf")):
+        bad_check = SanctionsCheck(
+            address=VALID_ADDR_ALICE,
+            risk_level=RiskLevel.CLEAR,
+            score=bad_score,
+        )
+        with pytest.raises(ValueError):
+            bad_check.compute_seal()
 
 
 @pytest.mark.asyncio
@@ -1273,11 +1397,11 @@ async def test_high_risk_jurisdiction_normalized_and_propagated_fail_closed():
 
 @pytest.mark.asyncio
 async def test_unconfigured_sanctions_feed_fails_closed_without_hash_heuristic():
-    # Sem feed configurado: nunca aprova via heurística h % 1000
+    # Sem feed nem lista configurados: falha fechado explicitamente (nunca aprova via heurística h % 1000)
     unconfigured = ProofOfCleanHands()
     for addr in (VALID_ADDR_ALICE, VALID_ADDR_UNKNOWN, VALID_ADDR_EMPTY):
-        check = await unconfigured.check_address(addr)
-        assert check.risk_level == RiskLevel.HIGH
+        with pytest.raises(RuntimeError, match="FAIL_CLOSED"):
+            await unconfigured.check_address(addr)
         assert unconfigured.can_operate_node(addr) is False
         assert unconfigured.can_vote_dao(addr) is False
 

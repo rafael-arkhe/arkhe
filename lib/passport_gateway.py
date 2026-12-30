@@ -428,7 +428,10 @@ class PassportGateway:
         if self._clean_hands is None:
             return False
         try:
-            check = await self._clean_hands.check_address(address, jurisdiction=jurisdiction)
+            if jurisdiction is None:
+                check = await self._clean_hands.check_address(address)
+            else:
+                check = await self._clean_hands.check_address(address, jurisdiction=jurisdiction)
         except Exception:
             return False
         if check is None:
@@ -545,7 +548,7 @@ class PassportGateway:
         jurisdiction: str | None = None,
     ) -> bool:
         """Operador de nó deve ser humano verificado ou ter ORCID."""
-        return await self.verify_dao_voter(address, orcid_id, jurisdiction=jurisdiction)
+        return await self.verify_dao_voter(address, orcid_id=orcid_id, jurisdiction=jurisdiction)
 
     # ───────────────────────────────────────────────────────────────
     # Integração Axiarchy (954) — validação ética
