@@ -149,3 +149,64 @@ def test_validate_rejects_invalid_inputs_fail_closed() -> None:
         validator.validate(target="011001", shots=0)
     with pytest.raises(ValueError):
         validator.validate(target="011001", iters=0)
+
+
+def test_validate_emits_quantum_execution_envelope_ideal_and_noisy() -> None:
+    """Teste consumidor: validate() emite envelope versionado com authority_eligible=False."""
+    from arkhe_quantum_validator.validator_v3 import validate_quantum_execution_envelope
+    from qiskit_aer.noise import NoiseModel, depolarizing_error
+
+    validator = QuantumResilienceValidatorV3(use_ancilla=False)
+    ideal = validator.validate(target="011001", shots=1024, iters=6, seed=42)
+    assert ideal["execution_regime"] == "local_aer_ideal"
+    assert ideal["authority_eligible"] is False
+    assert isinstance(ideal["sdk_version"], str) and ideal["sdk_version"].startswith("qiskit==")
+    env_ideal = ideal["quantum_execution_envelope"]
+    validate_quantum_execution_envelope(env_ideal)
+    assert env_ideal["execution_regime"] == "local_aer_ideal"
+    assert env_ideal["noise_model_applied"] is False
+    assert env_ideal["authority_eligible"] is False
+    assert env_ideal["circuit_ir_format"] == "openqasm3"
+    assert len(env_ideal["circuit_hash"]) == 64
+
+    noise_model = NoiseModel()
+    noise_model.add_all_qubit_quantum_error(depolarizing_error(0.01, 1), ["h", "x", "rz", "p"])
+    noisy = validator.validate(
+        target="011001",
+        shots=1024,
+        iters=6,
+        seed=42,
+        noise_model=noise_model,
+        calibration_timestamp="2026-12-29T00:00:00Z",
+    )
+    assert noisy["execution_regime"] == "local_aer_noisy"
+    assert noisy["authority_eligible"] is False
+    env_noisy = noisy["quantum_execution_envelope"]
+    validate_quantum_execution_envelope(env_noisy)
+    assert env_noisy["noise_model_applied"] is True
+    assert env_noisy["calibration_timestamp"] == "2026-12-29T00:00:00Z"
+
+
+def test_envelope_validator_rejects_missing_regime_or_authority_true_fail_closed() -> None:
+    """Guardrail mecânico: envelopes sem execution_regime ou com authority_eligible=True falham fechado."""
+    from arkhe_quantum_validator.validator_v3 import validate_quantum_execution_envelope
+
+    validator = QuantumResilienceValidatorV3(use_ancilla=False)
+    valid_env = validator.validate(target="011001", shots=512, iters=6, seed=42)[
+        "quantum_execution_envelope"
+    ]
+
+    missing_regime = dict(valid_env)
+    del missing_regime["execution_regime"]
+    with pytest.raises(ValueError):
+        validate_quantum_execution_envelope(missing_regime)
+
+    invalid_regime = dict(valid_env)
+    invalid_regime["execution_regime"] = "unverified_simulator"
+    with pytest.raises(ValueError):
+        validate_quantum_execution_envelope(invalid_regime)
+
+    authority_true = dict(valid_env)
+    authority_true["authority_eligible"] = True
+    with pytest.raises(ValueError):
+        validate_quantum_execution_envelope(authority_true)
