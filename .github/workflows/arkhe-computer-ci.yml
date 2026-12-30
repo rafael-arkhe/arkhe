@@ -17,6 +17,8 @@ on:
       - main
     paths:
       - 'projects/arkhe-computer/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+      - 'arkhe-ui/src-tauri/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
       - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
@@ -30,6 +32,8 @@ on:
       - labeled
     paths:
       - 'projects/arkhe-computer/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+      - 'arkhe-ui/src-tauri/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
       - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
