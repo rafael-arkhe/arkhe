@@ -451,7 +451,7 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !VALID_TAU_LABELS.has(cycle.tau) ||
       !isCanonicalNonPlaceholderSha256Digest(cycle.receipt_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, com τ fora do domínio ou sem digest SHA-256 canônico.';
+      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, com τ fora do domínio ou sem digest SHA-256 canônico não-placeholder.';
     }
   }
 
@@ -478,7 +478,7 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !VALID_TAU_LABELS.has(item.tau) ||
       !isCanonicalNonPlaceholderSha256Digest(item.jcs_receipt_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: evidência ACAL inválida ou sem digest SHA-256 canônico.';
+      return 'INDISPONIVEL_FAIL_CLOSED: evidência ACAL inválida ou sem digest SHA-256 canônico não-placeholder.';
     }
   }
 
@@ -549,7 +549,7 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       inv.sorry_count < 0 ||
       !isCanonicalNonPlaceholderSha256Digest(inv.proof_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: invariante formal INV-ARKHE-* malformado.';
+      return 'INDISPONIVEL_FAIL_CLOSED: invariante formal INV-ARKHE-* malformado ou com proof_digest SHA-256 inválido/placeholder.';
     }
     if (inv.wasm_parity === 'VERIFIED' && inv.sorry_count > 0) {
       return `INDISPONIVEL_FAIL_CLOSED: violação formal em '${String(inv.inv_id)}' — Lean 4 com sorry_count=${inv.sorry_count} não pode declarar paridade VERIFIED.`;

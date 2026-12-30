@@ -168,3 +168,6 @@ ed25519-dalek = "2.2"
 sha2 = "0.11"
 
 # Perfil de release consolidado no Cargo.toml da raiz do workspace.
+
+[lints]
+workspace = true

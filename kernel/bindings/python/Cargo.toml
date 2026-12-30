@@ -8,3 +8,6 @@ description = "ARKHE Python bindings (PyO3)"
 crate-type = ["cdylib"]
 
 [dependencies]
+
+[lints]
+workspace = true
