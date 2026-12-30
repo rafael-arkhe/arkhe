@@ -51,6 +51,26 @@ on:
         type: boolean
         required: false
         default: false
+      require_default_branch:
+        description: "Exigir que o commit da release seja ancestral da branch permitida (fail-closed)"
+        type: boolean
+        required: false
+        default: true
+      allowed_branch:
+        description: "Branch padrao/permitida cujo historico deve conter o commit da release"
+        type: string
+        required: false
+        default: "main"
+      require_changelog_entry:
+        description: "Exigir entrada correspondente a versao da release no arquivo de changelog"
+        type: boolean
+        required: false
+        default: false
+      changelog_path:
+        description: "Caminho relativo do arquivo de changelog no repositorio"
+        type: string
+        required: false
+        default: "CHANGELOG.md"
 
 concurrency:
   group: reusable-release-publish-${{ github.ref }}
@@ -77,6 +97,10 @@ jobs:
           OCI_IMAGE_NAME: ${{ inputs.oci_image_name }}
           OCI_IMAGE_DIGEST: ${{ inputs.oci_image_digest }}
           CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          REQUIRE_DEFAULT_BRANCH: ${{ inputs.require_default_branch }}
+          ALLOWED_BRANCH: ${{ inputs.allowed_branch }}
+          REQUIRE_CHANGELOG_ENTRY: ${{ inputs.require_changelog_entry }}
+          CHANGELOG_PATH: ${{ inputs.changelog_path }}
         run: |
           set -euo pipefail
 
@@ -95,6 +119,16 @@ jobs:
             exit 1
           fi
 
+          if [[ -z "$ALLOWED_BRANCH" || "$ALLOWED_BRANCH" == /* || "$ALLOWED_BRANCH" == -* || "$ALLOWED_BRANCH" == */ || "$ALLOWED_BRANCH" == *".."* || "$ALLOWED_BRANCH" == *"//"* || "$ALLOWED_BRANCH" == *.lock || ! "$ALLOWED_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::FAIL_CLOSED: allowed_branch invalido."
+            exit 1
+          fi
+
+          if [[ -z "$CHANGELOG_PATH" || "$CHANGELOG_PATH" == /* || "$CHANGELOG_PATH" == -* || "$CHANGELOG_PATH" == */ || "$CHANGELOG_PATH" == *".."* || "$CHANGELOG_PATH" == *"//"* || ! "$CHANGELOG_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::FAIL_CLOSED: changelog_path invalido."
+            exit 1
+          fi
+
           if [[ -n "$OCI_IMAGE_NAME" || -n "$OCI_IMAGE_DIGEST" ]]; then
             if [[ -z "$OCI_IMAGE_NAME" || -z "$OCI_IMAGE_DIGEST" ]]; then
               echo "::error::oci_image_name e oci_image_digest devem ser informados juntos."
@@ -106,6 +140,70 @@ jobs:
             fi
             if [[ ! "$OCI_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::oci_image_digest invalido (esperado sha256:<64-hex>)."
+              exit 1
+            fi
+          fi
+
+      - name: Checkout repository for release guards
+        if: inputs.require_default_branch || inputs.require_changelog_entry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enforce default branch ancestry and changelog guards (fail-closed)
+        if: inputs.require_default_branch || inputs.require_changelog_entry
+        shell: bash
+        env:
+          REQUIRE_DEFAULT_BRANCH: ${{ inputs.require_default_branch }}
+          ALLOWED_BRANCH: ${{ inputs.allowed_branch }}
+          REQUIRE_CHANGELOG_ENTRY: ${{ inputs.require_changelog_entry }}
+          CHANGELOG_PATH: ${{ inputs.changelog_path }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$REQUIRE_DEFAULT_BRANCH" == "true" ]]; then
+            if [[ -z "${GITHUB_SHA:-}" ]]; then
+              echo "::error::FAIL_CLOSED: GITHUB_SHA ausente para verificacao de ancestralidade."
+              exit 1
+            fi
+
+            if ! git rev-parse --verify "refs/remotes/origin/${ALLOWED_BRANCH}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags origin "refs/heads/${ALLOWED_BRANCH}:refs/remotes/origin/${ALLOWED_BRANCH}"
+            fi
+
+            if ! git rev-parse --verify "refs/remotes/origin/${ALLOWED_BRANCH}^{commit}" >/dev/null 2>&1; then
+              echo "::error::FAIL_CLOSED: branch remota origin/${ALLOWED_BRANCH} nao encontrada."
+              exit 1
+            fi
+
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/${ALLOWED_BRANCH}"; then
+              echo "::error::FAIL_CLOSED: commit ${GITHUB_SHA} nao e ancestral de origin/${ALLOWED_BRANCH}."
+              exit 1
+            fi
+          fi
+
+          if [[ "$REQUIRE_CHANGELOG_ENTRY" == "true" ]]; then
+            if [[ ! -f "$CHANGELOG_PATH" || -L "$CHANGELOG_PATH" ]]; then
+              echo "::error::FAIL_CLOSED: arquivo de changelog ausente ou invalido: ${CHANGELOG_PATH}"
+              exit 1
+            fi
+
+            if [[ "$RELEASE_TAG" =~ (^|[-/])v?([0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z._-]+)?)$ ]]; then
+              RELEASE_VERSION="${BASH_REMATCH[2]}"
+            else
+              RELEASE_VERSION="${RELEASE_TAG#v}"
+            fi
+
+            if [[ -z "$RELEASE_VERSION" ]]; then
+              echo "::error::FAIL_CLOSED: nao foi possivel extrair versao de release_tag=${RELEASE_TAG}."
+              exit 1
+            fi
+
+            ESCAPED_VERSION="$(printf '%s' "$RELEASE_VERSION" | sed 's/[.[*^$()+?{|\\]/\\&/g')"
+            if ! grep -Eq "^#{1,6}[[:space:]]+(\[v?${ESCAPED_VERSION}\]|v?${ESCAPED_VERSION})([[:space:]]|$)" "$CHANGELOG_PATH"; then
+              echo "::error::FAIL_CLOSED: entrada da versao ${RELEASE_VERSION} (tag ${RELEASE_TAG}) ausente em ${CHANGELOG_PATH}."
               exit 1
             fi
           fi
