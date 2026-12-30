@@ -1,19 +1,79 @@
-//! Absorption spectrum of the dual-band sensor.
+//! Envelope espectral de parâmetros S, métricas de polarização (PCR) e proveniência epistêmica.
 
-/// Absorption spectrum computed by the analytical model.
+/// Proveniência epistêmica dos dados espectrais THz.
+///
+/// Apenas medições físicas de hardware ([`EpistemicOrigin::HardwareMeasurement`]) são
+/// elegíveis para autoridade operacional. Substitutos analíticos e simulações full-wave
+/// permanecem permanentemente marcados como `authority_eligible = false` (fail-closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum EpistemicOrigin {
+    /// Substituto analítico determinístico (Lorentziana + Drude).
+    AnalyticalSurrogate,
+    /// Tabela de simulação eletromagnética full-wave (CST / FEM).
+    FullWaveSimulation,
+    /// Medição física em bancada (VNA / THz-TDS).
+    HardwareMeasurement,
+}
+
+/// Amplitude complexa (`re + j·im`) para parâmetros de espalhamento S e coeficientes de reflexão.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ComplexAmp {
+    /// Parte real da amplitude complexa.
+    pub re: f64,
+    /// Parte imaginária da amplitude complexa.
+    pub im: f64,
+}
+
+/// Ponto espectral com parâmetros de espalhamento (`S11`, `S21`) e reflexão polarizada (`r_xx`, `r_xy`).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SParameterPoint {
+    /// Frequência da amostra em THz.
+    pub freq_thz: f64,
+    /// Coeficiente de reflexão complexo `S11`.
+    pub s11: ComplexAmp,
+    /// Coeficiente de transmissão complexo `S21`.
+    pub s21: ComplexAmp,
+    /// Coeficiente de reflexão co-polarizado `r_xx`.
+    pub r_xx: ComplexAmp,
+    /// Coeficiente de reflexão cross-polarizado `r_xy`.
+    pub r_xy: ComplexAmp,
+}
+
+/// Métricas de conversão de polarização (PCR) derivadas de `r_xx` e `r_xy`.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct PolarizationMetrics {
+    /// Razão de conversão de polarização `PCR(ω) = |r_xy|² / (|r_xx|² + |r_xy|²)` em cada frequência, `[0, 1]`.
+    pub pcr: Vec<f64>,
+    /// Frequência (THz) correspondente ao pico de PCR.
+    pub peak_pcr_freq: f64,
+    /// Valor máximo de PCR no espectro, `[0, 1]`.
+    pub peak_pcr: f64,
+    /// Largura de banda acumulada (THz) com `PCR >= 0.90`.
+    pub high_pcr_bandwidth_thz: f64,
+}
+
+/// Envelope espectral completo com parâmetros S, métricas PCR e proveniência epistêmica.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AbsorptionSpectrum {
-    /// Sampled frequencies (THz).
+    /// Proveniência epistêmica dos dados espectrais.
+    pub origin: EpistemicOrigin,
+    /// Elegibilidade para autoridade operacional (`false` para simulações e substitutos analíticos).
+    pub authority_eligible: bool,
+    /// Pontos de parâmetros S e coeficientes de reflexão co-/cross-polarizados.
+    pub s_parameters: Vec<SParameterPoint>,
+    /// Métricas de conversão de polarização (PCR).
+    pub polarization: PolarizationMetrics,
+    /// Frequências amostradas (THz).
     pub frequencies: Vec<f64>,
-    /// Absorptivity at each sample, `[0, 1]`.
+    /// Absortividade determinística `A(ω) = 1 - |S11|² - |S21|²` em cada amostra, `[0, 1]`.
     pub absorption: Vec<f64>,
-    /// Interpolated peak of band 1.
+    /// Pico interpolado da banda 1.
     pub peak1_freq: f64,
-    /// Interpolated peak absorption of band 1.
+    /// Absorção de pico interpolada da banda 1.
     pub peak1_abs: f64,
-    /// Interpolated peak of band 2.
+    /// Pico interpolado da banda 2.
     pub peak2_freq: f64,
-    /// Interpolated peak absorption of band 2.
+    /// Absorção de pico interpolada da banda 2.
     pub peak2_abs: f64,
 }
 
@@ -91,6 +151,10 @@ mod tests {
     #[test]
     fn peak_shift_is_in_ghz() {
         let mut a = AbsorptionSpectrum {
+            origin: EpistemicOrigin::AnalyticalSurrogate,
+            authority_eligible: false,
+            s_parameters: Vec::new(),
+            polarization: PolarizationMetrics::default(),
             frequencies: vec![0.0],
             absorption: vec![0.0],
             peak1_freq: 2.9215,

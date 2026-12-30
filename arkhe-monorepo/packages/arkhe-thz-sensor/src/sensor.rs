@@ -12,11 +12,15 @@ use tracing::{debug, warn};
 use crate::analyte::Analyte;
 use crate::error::ThzSensorError;
 use crate::geometry::UnitCellGeometry;
-use crate::spectrum::{find_peak, AbsorptionSpectrum};
+use crate::spectrum::{find_peak, AbsorptionSpectrum, EpistemicOrigin, PolarizationMetrics};
 
 /// A measured spectrum reduced to a sensor-side anomaly verdict.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ThzMeasurement {
+    /// Proveniência epistêmica dos dados que originaram esta medição.
+    pub origin: EpistemicOrigin,
+    /// Elegibilidade para autoridade operacional (`false` para substitutos analíticos e simulações).
+    pub authority_eligible: bool,
     /// Spectrum of the current analyte.
     pub spectrum: AbsorptionSpectrum,
     /// Spectrum of the baseline reference.
@@ -184,6 +188,10 @@ impl ThzMetamaterialSensor {
         let (peak1_freq, peak1_abs) = find_peak(&freqs, &absorption, 2.0, 4.0, STEP);
         let (peak2_freq, peak2_abs) = find_peak(&freqs, &absorption, 8.0, 10.0, STEP);
         AbsorptionSpectrum {
+            origin: EpistemicOrigin::AnalyticalSurrogate,
+            authority_eligible: false,
+            s_parameters: Vec::new(),
+            polarization: PolarizationMetrics::default(),
             frequencies: freqs,
             absorption,
             peak1_freq,
@@ -229,6 +237,8 @@ impl ThzMetamaterialSensor {
         ];
 
         ThzMeasurement {
+            origin: EpistemicOrigin::AnalyticalSurrogate,
+            authority_eligible: false,
             spectrum,
             baseline_spectrum,
             shift_ghz,

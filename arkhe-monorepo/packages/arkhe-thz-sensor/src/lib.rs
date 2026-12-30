@@ -35,7 +35,9 @@ pub use analyte::Analyte;
 pub use error::ThzSensorError;
 pub use geometry::UnitCellGeometry;
 pub use sensor::{ThzDetectResult, ThzMeasurement, ThzMetamaterialSensor};
-pub use spectrum::AbsorptionSpectrum;
+pub use spectrum::{
+    AbsorptionSpectrum, ComplexAmp, EpistemicOrigin, PolarizationMetrics, SParameterPoint,
+};
 
 /// Number of spectral features reduced from the measured spectrum. Must match
 /// the `n` of the `PerceptionLoop` the sensor is driven through.
