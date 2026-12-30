@@ -8,21 +8,222 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 try:
     import qiskit
     import qiskit.qasm2 as qasm2
+    import qiskit_aer
     from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
     from qiskit.circuit.library import MCXGate, grover_operator
     from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
     from qiskit_aer import AerSimulator
+    from qiskit_aer.noise import NoiseModel, ReadoutError, depolarizing_error
 except ImportError as exc:  # pragma: no cover
     raise RuntimeError("validator_v3 requires qiskit + qiskit-aer") from exc
 
 _BASIS_GATES = ["cx", "t", "tdg", "p", "h", "rz", "x", "ccx", "measure"]
+_ONE_QUBIT_NOISE_GATES = ["h", "x", "rz", "p", "t", "tdg"]
+_TWO_QUBIT_NOISE_GATES = ["cx"]
+_THREE_QUBIT_NOISE_GATES = ["ccx"]
+
+ExecutionRegime = Literal["ideal_simulator", "noisy_simulator", "qpu_hardware"]
+ALLOWED_EXECUTION_REGIMES: tuple[str, ...] = (
+    "ideal_simulator",
+    "noisy_simulator",
+    "qpu_hardware",
+)
+_ENVELOPE_REQUIRED_KEYS: frozenset[str] = frozenset(
+    {
+        "execution_regime",
+        "backend",
+        "sdk_version",
+        "seed",
+        "shots",
+        "noise_model",
+        "authority_eligible",
+    }
+)
+
+
+class QuantumExecutionEnvelope(TypedDict):
+    """Contrato leve e verificável de proveniência para execuções quânticas.
+
+    Não confere autoridade de decisão (`authority_eligible` é fixamente `False`).
+    """
+
+    execution_regime: ExecutionRegime
+    backend: str
+    sdk_version: str
+    seed: int | None
+    shots: int | None
+    noise_model: str
+    authority_eligible: Literal[False]
+
+
+def _quantum_sdk_version() -> str:
+    """Retorna as versões instaladas de Qiskit e Qiskit Aer."""
+    qiskit_ver = getattr(qiskit, "__version__", "unknown")
+    aer_ver = getattr(qiskit_aer, "__version__", "unknown")
+    return f"qiskit=={qiskit_ver};qiskit-aer=={aer_ver}"
+
+
+def assert_non_authority_envelope(envelope: Mapping[str, Any]) -> QuantumExecutionEnvelope:
+    """Valida de forma fail-closed um `QuantumExecutionEnvelope`.
+
+    Qualquer tentativa de promover `authority_eligible=True`, omitir campos
+    obrigatórios ou declarar regime/ruído incoerente falha com `ValueError`.
+    """
+    if not isinstance(envelope, Mapping):
+        raise ValueError("FAIL_CLOSED: QuantumExecutionEnvelope deve ser um mapeamento válido.")
+
+    missing = sorted(_ENVELOPE_REQUIRED_KEYS - set(envelope.keys()))
+    if missing:
+        raise ValueError(
+            f"FAIL_CLOSED: QuantumExecutionEnvelope incompleto; campos ausentes: {missing}."
+        )
+
+    authority_eligible = envelope["authority_eligible"]
+    if authority_eligible is not False:
+        raise ValueError(
+            "FAIL_CLOSED: authority_eligible deve ser estritamente False; "
+            "execução quântica não confere autoridade de decisão."
+        )
+
+    execution_regime = envelope["execution_regime"]
+    if not isinstance(execution_regime, str) or execution_regime not in ALLOWED_EXECUTION_REGIMES:
+        raise ValueError(
+            "FAIL_CLOSED: execution_regime inválido: "
+            f"{execution_regime!r} (esperado um de {ALLOWED_EXECUTION_REGIMES})."
+        )
+
+    backend = envelope["backend"]
+    if not isinstance(backend, str) or not backend.strip():
+        raise ValueError("FAIL_CLOSED: backend deve ser string não vazia.")
+
+    sdk_version = envelope["sdk_version"]
+    if not isinstance(sdk_version, str) or not sdk_version.strip():
+        raise ValueError("FAIL_CLOSED: sdk_version deve ser string não vazia.")
+
+    seed = envelope["seed"]
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+        raise ValueError(f"FAIL_CLOSED: seed deve ser int ou None, obtido {seed!r}.")
+
+    shots = envelope["shots"]
+    if shots is not None and (isinstance(shots, bool) or not isinstance(shots, int) or shots <= 0):
+        raise ValueError(f"FAIL_CLOSED: shots deve ser inteiro positivo ou None, obtido {shots!r}.")
+
+    noise_model = envelope["noise_model"]
+    if not isinstance(noise_model, str) or not noise_model.strip():
+        raise ValueError("FAIL_CLOSED: noise_model deve ser string não vazia.")
+
+    normalized_noise = noise_model.strip().lower()
+    if execution_regime == "ideal_simulator" and normalized_noise != "none":
+        raise ValueError(
+            "FAIL_CLOSED: execution_regime='ideal_simulator' exige noise_model='none', "
+            f"obtido {noise_model!r}."
+        )
+    if execution_regime == "noisy_simulator" and normalized_noise == "none":
+        raise ValueError(
+            "FAIL_CLOSED: execution_regime='noisy_simulator' exige descrição explícita "
+            "de noise_model (não 'none')."
+        )
+
+    validated: QuantumExecutionEnvelope = {
+        "execution_regime": execution_regime,  # type: ignore[typeddict-item]
+        "backend": backend.strip(),
+        "sdk_version": sdk_version.strip(),
+        "seed": seed,
+        "shots": shots,
+        "noise_model": noise_model.strip(),
+        "authority_eligible": False,
+    }
+    return validated
+
+
+def build_quantum_execution_envelope(
+    *,
+    execution_regime: ExecutionRegime,
+    backend: str,
+    sdk_version: str | None = None,
+    seed: int | None = None,
+    shots: int | None = None,
+    noise_model: str = "none",
+    authority_eligible: bool = False,
+) -> QuantumExecutionEnvelope:
+    """Constrói e valida de forma fail-closed um `QuantumExecutionEnvelope`."""
+    return assert_non_authority_envelope(
+        {
+            "execution_regime": execution_regime,
+            "backend": backend,
+            "sdk_version": sdk_version if sdk_version is not None else _quantum_sdk_version(),
+            "seed": seed,
+            "shots": shots,
+            "noise_model": noise_model,
+            "authority_eligible": authority_eligible,
+        }
+    )
+
+
+def build_depolarizing_readout_noise_model(
+    *,
+    depolarizing_1q: float = 0.002,
+    depolarizing_2q: float = 0.02,
+    depolarizing_3q: float = 0.05,
+    readout_error: float = 0.02,
+) -> tuple[NoiseModel, str]:
+    """Constrói um `NoiseModel` configurável com ruído depolarizing (1q/2q/3q) e readout."""
+    params = {
+        "depolarizing_1q": depolarizing_1q,
+        "depolarizing_2q": depolarizing_2q,
+        "depolarizing_3q": depolarizing_3q,
+        "readout_error": readout_error,
+    }
+    for name, value in params.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{name} deve ser número finito em [0.0, 1.0], obtido {value!r}.")
+        if value < 0.0 or value > 1.0:
+            raise ValueError(f"{name} fora do intervalo [0.0, 1.0]: {value!r}.")
+    if readout_error >= 0.5:
+        raise ValueError(f"readout_error deve ser < 0.5, obtido {readout_error!r}.")
+    if all(float(v) == 0.0 for v in params.values()):
+        raise ValueError(
+            "build_depolarizing_readout_noise_model exige ao menos uma taxa de ruído > 0."
+        )
+
+    nm = NoiseModel()
+    if depolarizing_1q > 0.0:
+        nm.add_all_qubit_quantum_error(
+            depolarizing_error(float(depolarizing_1q), 1), _ONE_QUBIT_NOISE_GATES
+        )
+    if depolarizing_2q > 0.0:
+        nm.add_all_qubit_quantum_error(
+            depolarizing_error(float(depolarizing_2q), 2), _TWO_QUBIT_NOISE_GATES
+        )
+    if depolarizing_3q > 0.0:
+        nm.add_all_qubit_quantum_error(
+            depolarizing_error(float(depolarizing_3q), 3), _THREE_QUBIT_NOISE_GATES
+        )
+    if readout_error > 0.0:
+        r = float(readout_error)
+        nm.add_all_qubit_readout_error(ReadoutError([[1.0 - r, r], [r, 1.0 - r]]))
+
+    label = (
+        f"depolarizing_readout("
+        f"p1q={float(depolarizing_1q):g},"
+        f"p2q={float(depolarizing_2q):g},"
+        f"p3q={float(depolarizing_3q):g},"
+        f"readout={float(readout_error):g})"
+    )
+    return nm, label
+
 
 QUANTUM_ENVELOPE_SCHEMA_VERSION = "1.0.0"
 VALID_EXECUTION_REGIMES = frozenset(
@@ -311,7 +512,8 @@ class QuantumResilienceValidatorV3:
         iters: int = 6,
         seed: int | None = 42,
         target: str | None = None,
-        noise_model: Any | None = None,
+        noise_model: NoiseModel | None = None,
+        noise_model_name: str | None = None,
         calibration_timestamp: str | None = None,
         signed_at: str | None = None,
     ) -> dict:
@@ -325,14 +527,26 @@ class QuantumResilienceValidatorV3:
           decomposição ``v-chain`` para o ``target`` arbitrário (sem arquivo QASM estático nem
           sobrescrita fixa de ``target``).
         - Quando ``use_ancilla=False``, propaga ``marked=target`` para o circuito corrigido.
-        - ``noise_model`` opcional alterna o regime para ``local_aer_noisy`` (exigindo
-          ``calibration_timestamp`` RFC 3339).
-        - Emite sempre ``quantum_execution_envelope`` validado com ``authority_eligible=False``.
+        - ``seed`` (padrão ``42``; quando informado) garante determinismo na transpilação e na
+          simulação.
+        - ``noise_model`` (opcional, ``qiskit_aer.noise.NoiseModel``) alterna explicitamente
+          o regime para ``noisy_simulator`` / ``local_aer_noisy`` (exigindo
+          ``calibration_timestamp`` RFC 3339), qualificando a resiliência via ``ideal_resilient``
+          vs ``noisy_resilient`` (nunca ``qpu_resilient``) e emitindo ``execution_envelope`` e
+          ``quantum_execution_envelope`` validados com ``authority_eligible=False``.
         """
         if shots <= 0:
             raise ValueError(f"shots deve ser positivo, obtido {shots}.")
         if iters <= 0:
             raise ValueError(f"iters deve ser positivo, obtido {iters}.")
+        if noise_model is not None and not isinstance(noise_model, NoiseModel):
+            raise ValueError(
+                "FAIL_CLOSED: noise_model inválido; esperado qiskit_aer.noise.NoiseModel ou None."
+            )
+        if noise_model is None and noise_model_name is not None:
+            raise ValueError(
+                "FAIL_CLOSED: noise_model_name não pode ser informado quando noise_model é None."
+            )
         if noise_model is not None and (
             not isinstance(calibration_timestamp, str)
             or not _RFC3339_RE.fullmatch(calibration_timestamp)
@@ -356,15 +570,20 @@ class QuantumResilienceValidatorV3:
             seed_transpiler=seed,
         )
         qc_t = pm.run(qc)
-        sim_kwargs: dict[str, Any] = {"seed_simulator": seed}
-        if noise_model is not None:
-            sim_kwargs["noise_model"] = noise_model
-        counts = (
-            AerSimulator(**sim_kwargs)
-            .run(qc_t, shots=shots, seed_simulator=seed)
-            .result()
-            .get_counts()
-        )
+        if noise_model is None:
+            resilience_regime: ExecutionRegime = "ideal_simulator"
+            resolved_noise_name = "none"
+            simulator = AerSimulator(seed_simulator=seed)
+        else:
+            resilience_regime = "noisy_simulator"
+            if isinstance(noise_model_name, str) and noise_model_name.strip():
+                resolved_noise_name = noise_model_name.strip()
+            else:
+                gates = ",".join(sorted(noise_model.noise_instructions)) or "custom"
+                resolved_noise_name = f"qiskit_aer.NoiseModel(gates={gates})"
+            simulator = AerSimulator(noise_model=noise_model, seed_simulator=seed)
+
+        counts = simulator.run(qc_t, shots=shots, seed_simulator=seed).result().get_counts()
         fidelity = counts.get(resolved_target, 0) / shots
         qasm_src = qasm2.dumps(qc_t)
         qasm3_src = _export_openqasm3(qc_t)
@@ -380,7 +599,7 @@ class QuantumResilienceValidatorV3:
                 else "1970-01-01T00:00:00Z"
             )
         )
-        envelope: dict[str, Any] = {
+        quantum_envelope: dict[str, Any] = {
             "schema_version": QUANTUM_ENVELOPE_SCHEMA_VERSION,
             "execution_regime": execution_regime,
             "provider": "qiskit_aer_simulator",
@@ -408,15 +627,34 @@ class QuantumResilienceValidatorV3:
                 "counts_total": len(counts),
             },
         }
-        digest = _compute_provenance_payload_sha256(envelope)
-        envelope["provenance_signature"]["payload_sha256"] = digest
-        envelope["provenance_signature"]["signature_hex"] = digest
-        validate_quantum_execution_envelope(envelope)
+        digest = _compute_provenance_payload_sha256(quantum_envelope)
+        quantum_envelope["provenance_signature"]["payload_sha256"] = digest
+        quantum_envelope["provenance_signature"]["signature_hex"] = digest
+        validate_quantum_execution_envelope(quantum_envelope)
+
+        execution_envelope = build_quantum_execution_envelope(
+            execution_regime=resilience_regime,
+            backend="aer_simulator",
+            seed=seed,
+            shots=shots,
+            noise_model=resolved_noise_name,
+        )
+
+        ideal_resilient = resilience_regime == "ideal_simulator" and fidelity > 0.9
+        noisy_resilient = resilience_regime == "noisy_simulator" and fidelity > 0.9
+        qpu_resilient: Literal[False] = False
+        is_resilient = (
+            ideal_resilient if resilience_regime == "ideal_simulator" else noisy_resilient
+        )
 
         return {
             "marked_state": resolved_target,
             "fidelity": fidelity,
-            "is_resilient": fidelity > 0.9,
+            "is_resilient": is_resilient,
+            "ideal_resilient": ideal_resilient,
+            "noisy_resilient": noisy_resilient,
+            "qpu_resilient": qpu_resilient,
+            "resilience_regime": resilience_regime,
             "circuit_hash": hashlib.sha3_256(qasm_src.encode()).hexdigest()[:16],
             "backend": "aer_simulator",
             "decomposition": "ancilla" if self.use_ancilla else "qiskit",
@@ -425,7 +663,8 @@ class QuantumResilienceValidatorV3:
             "execution_regime": execution_regime,
             "sdk_version": sdk_version,
             "authority_eligible": False,
-            "quantum_execution_envelope": envelope,
+            "execution_envelope": execution_envelope,
+            "quantum_execution_envelope": quantum_envelope,
         }
 
 

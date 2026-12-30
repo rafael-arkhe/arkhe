@@ -21,7 +21,12 @@ for _path in (_SRC_DIR, _GROVER_SRC_DIR, _MONOREPO_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from arkhe_quantum_validator.validator_v3 import QuantumResilienceValidatorV3  # noqa: E402
+from arkhe_quantum_validator.validator_v3 import (  # noqa: E402
+    QuantumResilienceValidatorV3,
+    assert_non_authority_envelope,
+    build_depolarizing_readout_noise_model,
+    build_quantum_execution_envelope,
+)
 
 
 def _vector_from_bitstring(bitstring: str) -> list[float]:
@@ -306,6 +311,96 @@ def test_emulator_s2_small_budget_smoke(tmp_path: Path) -> None:
     assert data1 == data2
     assert data1["all_ok"] is True
     assert [row["k"] for row in data1["rows"]] == [1, 2, 3, 4]
+
+
+def test_validator_v3_envelope_contract_fail_closed() -> None:
+    """Contrato fail-closed bloqueia authority_eligible=True, regimes inválidos e ruído incoerente."""
+    valid = build_quantum_execution_envelope(
+        execution_regime="ideal_simulator",
+        backend="aer_simulator",
+        seed=42,
+        shots=1024,
+        noise_model="none",
+    )
+    assert valid["authority_eligible"] is False
+    assert "qiskit==" in valid["sdk_version"]
+    assert "qiskit-aer==" in valid["sdk_version"]
+
+    with pytest.raises(ValueError, match="authority_eligible"):
+        assert_non_authority_envelope({**valid, "authority_eligible": True})
+    with pytest.raises(ValueError, match="authority_eligible"):
+        build_quantum_execution_envelope(
+            execution_regime="noisy_simulator",
+            backend="aer_simulator",
+            noise_model="depolarizing_readout",
+            authority_eligible=True,
+        )
+    with pytest.raises(ValueError, match="execution_regime"):
+        assert_non_authority_envelope({**valid, "execution_regime": "unknown_regime"})
+    with pytest.raises(ValueError, match="noise_model"):
+        assert_non_authority_envelope({**valid, "noise_model": "depolarizing"})
+    with pytest.raises(ValueError, match="noise_model"):
+        assert_non_authority_envelope(
+            {**valid, "execution_regime": "noisy_simulator", "noise_model": "none"}
+        )
+
+
+def test_validator_v3_distinguishes_ideal_vs_noisy_regime_and_blocks_authority() -> None:
+    """Teste consumidor: distingue regime ideal vs ruidoso sob NoiseModel e bloqueia autoridade."""
+    validator = QuantumResilienceValidatorV3(use_ancilla=True)
+    assert not hasattr(validator, "script_path")
+
+    ideal = validator.validate(target="1010", shots=2048, iters=3, seed=42)
+    assert "execution_envelope" in ideal
+    ideal_env = assert_non_authority_envelope(ideal["execution_envelope"])
+    assert ideal_env["execution_regime"] == "ideal_simulator"
+    assert ideal_env["backend"] == "aer_simulator"
+    assert "qiskit==" in ideal_env["sdk_version"]
+    assert ideal_env["seed"] == 42
+    assert ideal_env["shots"] == 2048
+    assert ideal_env["noise_model"] == "none"
+    assert ideal_env["authority_eligible"] is False
+    assert ideal["resilience_regime"] == "ideal_simulator"
+    assert ideal["ideal_resilient"] is True
+    assert ideal["noisy_resilient"] is False
+    assert ideal["qpu_resilient"] is False
+    assert ideal["is_resilient"] is True
+
+    noise_model, noise_label = build_depolarizing_readout_noise_model(
+        depolarizing_1q=0.01,
+        depolarizing_2q=0.05,
+        depolarizing_3q=0.08,
+        readout_error=0.05,
+    )
+    noisy = validator.validate(
+        target="1010",
+        shots=2048,
+        iters=3,
+        seed=42,
+        noise_model=noise_model,
+        noise_model_name=noise_label,
+        calibration_timestamp="2026-12-29T00:00:00Z",
+    )
+    assert "execution_envelope" in noisy
+    noisy_env = assert_non_authority_envelope(noisy["execution_envelope"])
+    assert noisy_env["execution_regime"] == "noisy_simulator"
+    assert noisy_env["backend"] == "aer_simulator"
+    assert noisy_env["seed"] == 42
+    assert noisy_env["shots"] == 2048
+    assert noisy_env["noise_model"] == noise_label
+    assert noisy_env["authority_eligible"] is False
+    assert noisy["resilience_regime"] == "noisy_simulator"
+    assert noisy["ideal_resilient"] is False
+    assert noisy["qpu_resilient"] is False
+    assert noisy["fidelity"] < ideal["fidelity"]
+    assert noisy["noisy_resilient"] is False
+    assert noisy["is_resilient"] is False
+
+    # Tentativa de elevar authority_eligible ou passar noise_model inválido falha com ValueError.
+    with pytest.raises(ValueError, match="authority_eligible"):
+        assert_non_authority_envelope({**noisy_env, "authority_eligible": True})
+    with pytest.raises(ValueError):
+        validator.validate(target="1010", shots=256, iters=2, noise_model="not_a_noise_model")  # type: ignore[arg-type]
 
 
 def test_validate_emits_quantum_execution_envelope_ideal_and_noisy() -> None:
