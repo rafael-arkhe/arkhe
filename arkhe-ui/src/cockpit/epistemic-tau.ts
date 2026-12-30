@@ -164,6 +164,34 @@ export const EPISTEMIC_TAU_DESCRIPTORS_PT_BR: Readonly<
   }),
 });
 
+const CANONICAL_SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const PLACEHOLDER_SHA256_HEX_RE = /^([0-9a-f])\1{63}$/;
+
+/**
+ * Detecta digests SHA-256 placeholder formados pela repetição de um único dígito
+ * hexadecimal nos 64 caracteres (ex.: `sha256:0000...`, `sha256:aaaa...`, `sha256:ffff...`).
+ */
+export function isPlaceholderSha256Digest(value: unknown): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.toLowerCase();
+  const hex = normalized.startsWith('sha256:') ? normalized.slice(7) : normalized;
+  return PLACEHOLDER_SHA256_HEX_RE.test(hex);
+}
+
+/**
+ * Valida em modo fail-closed que `value` é um digest SHA-256 canônico
+ * (`sha256:<64 hex minúsculos>`) e não representa um placeholder repetitivo.
+ */
+export function isCanonicalNonPlaceholderSha256Digest(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    CANONICAL_SHA256_DIGEST_RE.test(value) &&
+    !isPlaceholderSha256Digest(value)
+  );
+}
+
 export function isEpistemicTauState(value: unknown): value is EpistemicTauState {
   return typeof value === 'string' && (EPISTEMIC_TAU_STATES as readonly string[]).includes(value);
 }

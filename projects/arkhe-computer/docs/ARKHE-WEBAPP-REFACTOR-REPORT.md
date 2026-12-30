@@ -1,80 +1,62 @@
 # Relatório Final de Refatoração do Webapp Arkhe (`ARKHE-WEBAPP-REFACTOR-REPORT`)
 
-Documento de consolidação das Fases 0 a 6 da refatoração do portal web `arkhe.computer` (`projects/arkhe-computer` no repositório canônico `rafael-arkhe/arkhe`), registrando o estado final verificado, o fechamento dos invariantes `I-01` a `I-12`, o mapa de capacidades e os limites formais de escopo do portal stateless.
+Relatório normativo consolidado das Fases 0 a 6 do portal `arkhe.computer` (`projects/arkhe-computer`, repositório `rafael-arkhe/arkhe`), registrando a promoção de `/creator` para `AVAILABLE` (com degradação fail-closed para `UNAVAILABLE` quando o RPC Solana Devnet estiver offline), o fechamento dos critérios `AC01–AC20` e a paridade semântica Rust para TypeScript (`177/177`).
 
-## 1. Resumo Executivo e Identidade do Deploy
+## 1. Resumo Executivo e Métricas Finais
 
-| Campo | Valor Verificado |
-| :--- | :--- |
-| Repositório canônico | `rafael-arkhe/arkhe` |
-| Diretório do webapp | `projects/arkhe-computer` |
-| Contrato de baseline (G0–G2) | `projects/arkhe-computer/docs/ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md` |
-| Projeto Vercel | `arkhe-computer` (`prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3`), deploy `--prebuilt` via GitHub Actions |
-| Stack real | Vite 6 + React 19 + TypeScript 5.7 + `@arkhe/tokens` + `@noble/hashes` (BLAKE3 puro) + 12 funções serverless ESM em `api/*.js` |
-| Workflow CI / Gates | `.github/workflows/arkhe-computer-ci.yml` (`npm test`, `slop:gate --strict`, `check:types`, `build`, `test:e2e:lint`, `test:e2e`, `check:lhci`) |
-| Paridade Semântica Rust->TS (G2) | `100%` (`177/177` testes Rust inventariados em `docs/RUST-TEST-INVENTORY.json`) |
-
-### 1.1 Declaração Formal de `NOT_APPLICABLE_IN_REPO`
-
-Mantém-se formalmente registrado como **`NOT_APPLICABLE_IN_REPO`**:
-
-- **Next.js** (App Router / Pages Router / SSR / ISR): o portal é uma SPA estática Vite 6 + React 19 com rewrite SPA em `vercel.json`.
-- **Prisma** (`prisma/schema.prisma`, `@prisma/client`, migrações SQL): o portal opera de forma stateless no servidor, sem banco relacional acoplado.
-- **Rotas `/api/v12/*`**: inexistentes; os contratos públicos reais são os 12 endpoints versionados em `projects/arkhe-computer/api/*.js`.
-
----
-
-## 2. Fechamento dos Invariantes Obrigatórios (`I-01` a `I-12`)
-
-| Invariante | Regra Normativa | Estado Final | Evidência Verificável no Código e Testes |
+| Métrica | Valor Anterior | Valor Final Verificado | Evidência Executável |
 | :--- | :--- | :--- | :--- |
-| **I-01** | Verdade funcional (`DisplayedCapability = AvailableCapability`) | `VERIFIED_IN_SCOPE` | `lib/ecosystem.js#buildCapabilityRegistry` (6 estados canônicos), `/status` e teste `consumer-failing (I-01)` em `tests/arkhe-computer.integration.test.mjs`. |
-| **I-02** | Zero dados fabricados em produção | `VERIFIED_IN_SCOPE` | Hidratação autoritativa via `/api/overview`, `/api/status`, `/api/chain`, `/api/usf`; zero contadores inventados; varredura de marcadores de dívida = 0. |
-| **I-03** | Persistência verificável sem segredos em `localStorage` | `VERIFIED_IN_SCOPE` | Recibos BLAKE3 (`arkhe.computer.verify.receipts.v1`), rascunho (`arkhe.creator.draft.v1`) e recibos off-chain Creator (`arkhe.creator.receipts.v1`) persistidos sem segredos; identidade P2P Ed25519 não-extraível restrita a `IndexedDB` (`extractable: false`). |
-| **I-04** | Autorização e fronteira server-side fail-closed | `VERIFIED_IN_SCOPE` | Política same-origin (HTTP 403 cross-origin), restrição de métodos (HTTP 405), limites de tamanho (HTTP 413), rejeição de chaves proibidas (`__proto__`, `constructor`, `prototype`) e `/api/rpc` estritamente somente leitura. |
-| **I-05** | Integridade criptográfica com vetores positivos e negativos | `VERIFIED_IN_SCOPE` | `@noble/hashes/blake3` (`src/lib/blake3.ts`) validado contra vetores oficiais e 177/177 paridade Rust->TS (`tests/arkhe-verify.unit.test.mjs`, `tests/blake3-and-schema-validation.test.mjs`); bloqueio de `PLACEHOLDER_DIGEST` em `/api/usf` e `/api/chain-inspect`. |
-| **I-06** | Fail-closed (`Unknown \| Invalid \| MissingEvidence => NOT_VERIFIED`) | `VERIFIED_IN_SCOPE` | Degradação offline/erro para `UNAVAILABLE`/`DEGRADED`/`HOLD`, validação runtime em `src/lib/api-schemas.ts` e rejeição explícita em formulários (`/verify`, `/creator`, `/chain`, `/developers`). |
-| **I-07** | Autoridade de backend | `VERIFIED_IN_SCOPE` | `src/data/snapshot.ts` nunca é promovido a estado vivo; falha de backend renderiza `Backend UNAVAILABLE` em `e2e/functional-truth.spec.ts`. |
-| **I-08** | Zero capacidades de IA fictícias | `VERIFIED_IN_SCOPE` | `/lab` declara treino/GPU explicitamente como `UNAVAILABLE` no deploy stateless; `/governance` declara execução em cluster externo como `PROPOSED`. |
-| **I-09** | Zero falhas silenciosas | `VERIFIED_IN_SCOPE` | Estados visíveis `role="alert"` e `role="status"` em todas as falhas de rede, validação, assinatura rejeitada e exportação JSON (`triggerJsonBlobDownload`). |
-| **I-10** | Rastreabilidade (`OperationID + Status + Evidence`) | `VERIFIED_IN_SCOPE` | Recibos `ARK-VRF-*` em `ArkheVerifyWorkbench.tsx`, `operationId` em `POST /api/chain-inspect`, e recibos `ARK-CRT-*` (`SIGNED_OFFCHAIN_PRECHECK` + `evidence` Ed25519 + exportação JSON via `triggerJsonBlobDownload` + histórico `localStorage`) em `CreatorPanel.tsx`. |
-| **I-11** | Requisito de consumidor real | `VERIFIED_IN_SCOPE` | Testes `consumer-failing` acoplam todos os módulos produtivos (`blob-download.ts`, `blake3.ts`, `verify-receipts.ts`, `api-schemas.ts`, `CreatorPanel.tsx`, `ecosystem.js`, `p2p-contract.ts`). |
-| **I-12** | Preservação do baseline | `VERIFIED_IN_SCOPE` | 100% dos testes unitários, de integração, E2E e `slop:gate --strict` permanecem verdes sem regressão. |
+| `arkhe-webapp-real-workflows-e2e-pct` | `83,33%` (`5/6`) | **`100%` (`6/6`)** | `npm run test:e2e` (`e2e/smoke.spec.ts`, `e2e/verify.spec.ts`, `e2e/functional-truth.spec.ts`) |
+| `arkhe-webapp-ac-verified-pct` | `90%` (`18/20`) | **`100%` (`20/20`)** | `npm test`, `npm run slop:gate`, `npm run check:types`, `npm run build`, `npm run test:e2e:lint`, `npm run test:e2e`, `npm run check:lhci`, `npm run smoke:post-deploy` |
+| `arkhe-webapp-rust-ts-parity-pct` | `100%` (`177/177`) | **`100%` (`177/177`)** | `docs/RUST-TEST-INVENTORY.json` (`149` em `arkhe-verify-wasm` + `28` em `arkhe-ui/src-tauri`) + `tests/arkhe-verify.unit.test.mjs` |
+| Violações `slop:gate --strict` | `0` | **`0`** (`tell_score=0`) | `npm run slop:gate` |
+| Violações WCAG 2.2 AA (`axe-core`) | `0` | **`0`** nas 13 rotas públicas | `npm run test:e2e` |
 
----
+## 2. Escopo Real e Declaração de `NOT_APPLICABLE_IN_REPO`
 
-## 3. Registro Formal de Escopo de `/creator` (Solana Devnet)
+- **Stack verificada:** Vite `^6.1.0` + React `^19.0.0` + TypeScript `^5.7.3` + `@arkhe/tokens` + `@noble/hashes` + 12 Vercel Serverless Functions ESM em `projects/arkhe-computer/api/*.js`.
+- **Itens declarados `NOT_APPLICABLE_IN_REPO`:** Next.js (`next.config.*`, App Router), Prisma (`prisma/schema.prisma`) e rotas `/api/v12/*`, conforme `docs/ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md`.
+- **Zero custódia server-side:** `POST /api/rpc` permanece estritamente somente leitura (permitindo `getLatestBlockhash`, `getHealth`, `getSignatureStatuses` e leituras correlatas exclusivamente em `devnet`). Toda assinatura e transmissão de transação em `/creator` ocorre exclusivamente na carteira externa do navegador (`window.solana`).
 
-O fluxo `/creator` (`src/components/CreatorPanel.tsx`) foi consolidado com fronteira estrita e transparente:
+## 3. Matriz Funcional Honesta por Superfície
 
-- **Escopo implementado e verificado (`VERIFIED_IN_SCOPE`):**
-  1. Detecção passiva de carteira Solana externa injetada (`window.solana`), sem simulação e sem custódia de chaves privadas.
-  2. Preparação, validação fail-closed (título >= 3 chars e SHA-256 de 64 hex) e revisão explícita do payload canônico (`arkhe.creator.presign.v1`) com aviso de que Devnet não confere propriedade legal.
-  3. Prova de assinatura criptográfica off-chain via `walletProvider.signMessage(...)`.
-  4. Fechamento do invariante **I-10**: emissão de recibo verificável (`schema: "arkhe.creator.receipt.v1"`) contendo `operationId` (`ARK-CRT-*`), `status: "SIGNED_OFFCHAIN_PRECHECK"`, `onchainSubmission: "PROPOSED_OUT_OF_SCOPE"`, `legalOwnershipClaim: false` e `evidence` (chave pública assinante, título, digest SHA-256, nota, payload canônico e assinatura Ed25519 em hexadecimal).
-  5. Persistência local não-secreta do histórico de recibos em `localStorage` (`arkhe.creator.receipts.v1`, validação fail-closed de schema na leitura) e exportação JSON determinística fail-closed via `triggerJsonBlobDownload` (`src/lib/blob-download.ts`).
-- **Fora do escopo stateless do portal web (`PROPOSED`):**
-  - A serialização, construção e envio de transações on-chain Solana (ex.: `@solana/web3.js`, instrução Memo/Anchor ou broadcast `sendTransaction`) permanecem formalmente registrados como **`PROPOSED`** e **fora do escopo stateless do portal web `arkhe.computer`**.
-  - Decisão arquitetural intencional: evitar incorporação de serialização de transações on-chain Solana e dependências pesadas no bundle web, preservando `POST /api/rpc` estritamente somente leitura e o orçamento de performance/CSP do portal.
+| Superfície | Rota | Estado de Capacidade | Status de Entrega | Fronteira Honesta / Limitações Explícitas |
+| :--- | :--- | :--- | :--- | :--- |
+| Home e Ecossistema | `/` | `AVAILABLE` | `VERIFIED_IN_SCOPE` | Hidratação autoritativa via `GET /api/overview` e `GET /api/status` (zero contadores fabricados; degrada para `UNAVAILABLE` se backend falhar). |
+| Plataforma e Arquitetura | `/platform`, `/system` | `AVAILABLE` (`LOCAL_BUILD` para Lean/WASM/Tauri) | `VERIFIED_IN_SCOPE` | Compilação Lean 4, WASM e Tauri declarada explicitamente como `LOCAL_BUILD`. |
+| Arkhe Verify (BLAKE3 local) | `/verify` | `AVAILABLE` | `VERIFIED_IN_SCOPE` | Hashing BLAKE3-256 puro no navegador até 50 MiB, comparação determinística, persistência em `localStorage` e exportação JSON via `triggerJsonBlobDownload`. |
+| Arkhe Verify (Solana Devnet) | `/verify` | `AVAILABLE` (`DEGRADED` offline) | `VERIFIED_IN_SCOPE` | Somente leitura via `POST /api/verify` e `POST /api/rpc`. Degrada fail-closed para `verified: false` (`HOLD`). |
+| Arkhe Verify (C2PA / MMR) | `/verify` | **`UNAVAILABLE`** | `NOT_IMPLEMENTED` (declarado honestamente) | Manifestos C2PA (`c2pa_manifest`) e provas de inclusão MMR (`mmr_inclusion_proof`) exibidos explicitamente como `UNAVAILABLE`, nunca colapsados em badge verde. |
+| Arkhe Creator (Solana Devnet) | `/creator` | **`AVAILABLE`** (`UNAVAILABLE` quando Devnet RPC offline) | `VERIFIED_IN_SCOPE` | Fluxo ponta a ponta com revisão pré-assinatura, aviso legal de que Devnet não confere propriedade legal, `getLatestBlockhash` via `/api/rpc`, instrução Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) via `window.solana.signAndSendTransaction` (ou fallback auditável `signMessage`), confirmação obrigatória via `POST /api/verify`, recibo `OperationID + Status + Evidence` persistido em `arkhe.creator.receipts.v1` e exportação JSON via `triggerJsonBlobDownload`. |
+| Chain Workbench | `/chain` | `AVAILABLE` (`UNKNOWN` para Rattle M1-A) | `VERIFIED_IN_SCOPE` | Inspeção estrita de 6 tipos de artefato via `POST /api/chain-inspect` (RFC 8785 JCS + SHA-256) e gates em `GET /api/chain`. `Rattle M1-A` permanece `NOT_FROZEN` / `NOT_RUN` (`UNKNOWN`). |
+| Painel USF P7 | `/usf` | `AVAILABLE` | `VERIFIED_IN_SCOPE` | Somente leitura fail-closed com `FREEZE_GATE: NOT_AUTHORIZED` e disciplina epistêmica `tau` sem promoção indevida. |
+| Governance Workbench | `/governance` | `AVAILABLE` (validação) / `PROPOSED` (cluster) | `VERIFIED_IN_SCOPE` | Validação estrutural determinística RFC 8785 JCS operacional; execução em cluster externo declarada explicitamente como `PROPOSED`. |
+| Experiment Lab | `/lab` | `AVAILABLE` (auditoria) / `UNAVAILABLE` (GPU) | `VERIFIED_IN_SCOPE` | Auditoria determinística ACAL/ASM/Foundry operacional; execução de treino/GPU declarada explicitamente como `UNAVAILABLE` no deploy stateless. |
+| Browser Node P6 | `/network` | `AVAILABLE` | `VERIFIED_IN_SCOPE` | Identidade DID:key Ed25519 não-extraível em IndexedDB com limitações permanentes `P2P-AC07` (`NO_LOCAL_TOR_DAEMON`, `NO_LOCAL_WIREGUARD`, `NO_DIRECT_TCP_LISTENING`). |
+| Developer Portal, Docs e Status | `/developers`, `/docs`, `/status` | `AVAILABLE` (`UNAVAILABLE` para Mainnet) | `VERIFIED_IN_SCOPE` | Escrita em Mainnet e custódia de chaves permanecem bloqueadas (`UNAVAILABLE`). |
+| Recuperação 404 | `/*` | `AVAILABLE` | `VERIFIED_IN_SCOPE` | Aplica `noindex, nofollow`, omite `canonical` e oferece navegação de recuperação. |
 
----
+## 4. Promoção de `/creator` (`PROPOSED` -> `AVAILABLE`)
 
-## 4. Matriz Funcional Final (Status Honesto)
+1. **Registro de Capacidades (`lib/ecosystem.js`, `lib/contracts.d.ts`):** `creator_solana_devnet` e o item `arkhe-creator` agora refletem `AVAILABLE` quando `devnetRpc.reachable === true` e degradam fail-closed para `UNAVAILABLE` quando o RPC Solana Devnet estiver inacessível ou em `skipLive`.
+2. **Fluxo `CreatorPanel.tsx` (`OperationID + Status + Evidence`):**
+   - Preserva revisão pré-assinatura obrigatória, trava de formulário durante `signing` (`disabled={signing}`) e aviso explícito de que Solana Devnet não confere propriedade legal.
+   - Monta de forma determinística a instrução Memo v2 (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) após consultar `getLatestBlockhash` via `POST /api/rpc` (validado em runtime por `safeParseJsonResponse` + `validateRpcApiResponse`).
+   - Assina e transmite exclusivamente pela carteira do navegador (`window.solana.signAndSendTransaction`, com fallback auditável `signMessage` que mantém `epistemicStatus: "HOLD"`).
+   - Consulta obrigatoriamente `POST /api/verify` antes de emitir status `CONFIRMED_DEVNET`; qualquer falha de RPC, rejeição da carteira ou resposta não confirmada resulta em estado fail-closed (`UNCONFIRMED_HOLD` ou erro explícito).
+   - Persiste recibos sem segredos em `localStorage` (`arkhe.creator.receipts.v1`) e delega a exportação JSON a `triggerJsonBlobDownload` (`src/lib/blob-download.ts`).
 
-| Feature ID | Rota | Componente(s) | Status Honesto | Registro de Capacidade | Observações / Limites |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `FEAT-HOME-01` | `/` | `App.tsx`, `EcosystemPanel.tsx`, `VerificationPanel.tsx`, `ApiExplorer.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Hidratação ao vivo de `/api/overview` e `/api/status`; degrada fail-closed para `UNAVAILABLE`. |
-| `FEAT-PLAT-02` | `/platform` | `App.tsx`, `EcosystemPanel.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Filtros por camada e repositório via `GET /api/architecture`. |
-| `FEAT-SYS-03` | `/system` | `App.tsx`, `EcosystemPanel.tsx` | `VERIFIED_IN_SCOPE` | `LOCAL_BUILD` / `AVAILABLE` | Documenta compilação local Rust/WASM/Tauri/Lean 4 sem execução serverless. |
-| `FEAT-CHAIN-04` | `/chain` | `App.tsx`, `VerificationPanel.tsx`, `ChainWorkbench.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Validação estrutural estrita RFC 8785 JCS para 6 tipos (`POST /api/chain-inspect`) e gates (`GET /api/chain`). |
-| `FEAT-USF-05` | `/usf` | `UsfPanel.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Contrato `UsfAcMatrixTelemetryV1` + bloqueio de `PLACEHOLDER_DIGEST` + política `FREEZE_GATE: NOT_AUTHORIZED`. |
-| `FEAT-LAB-06` | `/lab` | `ExperimentLabWorkbench.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` (auditoria) / `UNAVAILABLE` (treino/GPU) | Auditoria determinística ACAL/ASM/Foundry; execução GPU/treino declarada `UNAVAILABLE`. |
-| `FEAT-VERIFY-07` | `/verify` | `ArkheVerifyWorkbench.tsx`, `DigestCopyButton.tsx`, `DevnetVerifyForm.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` (BLAKE3) / `DEGRADED` (RPC offline) / `UNAVAILABLE` (C2PA, MMR) | 5 camadas criptográficas separadas, recibo `ARK-VRF-*` persistente e exportável. |
-| `FEAT-CREATOR-08` | `/creator` | `CreatorPanel.tsx` | `VERIFIED_IN_SCOPE` (pré-assinatura + `signMessage` + recibo `I-10`) / `PROPOSED` (envio on-chain) | `PROPOSED` (`UNAVAILABLE` se Devnet RPC offline) | Recibo `ARK-CRT-*` persistente e exportável via `triggerJsonBlobDownload`; envio on-chain formalmente `PROPOSED` / fora do escopo stateless. |
-| `FEAT-DEV-09` | `/developers` | `App.tsx`, `ApiExplorer.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Validação runtime de JSON e tratamento fail-closed de payloads malformados. |
-| `FEAT-DOCS-10` | `/docs` | `App.tsx`, `ApiExplorer.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Contratos públicos de API e limites de confiança sem claims fictícios. |
-| `FEAT-STATUS-11` | `/status` | `App.tsx`, `VerificationPanel.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` / `DEGRADED` | Registro de Capacidades autoritativo servido por `GET /api/status`. |
-| `FEAT-404-12` | `/*` | `App.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` | Página 404 real com `noindex, nofollow` e botão de recuperação para `/`. |
-| `FEAT-CSP-13` | `POST /api/csp-report` | `vercel.json`, `api/csp-report.js` | `VERIFIED_IN_SCOPE` | `DEGRADED` (`structured_log_only`) | CSP Enforce com `trusted-types 'none'`, `script-src 'self'` e redação LGPD. |
-| `FEAT-GOV-14` | `/governance` | `GovernanceWorkbench.tsx` | `VERIFIED_IN_SCOPE` (validação) / `PROPOSED` (execução em cluster) | `AVAILABLE` / `PROPOSED` | Validação estrutural AACA / RED-ARKHE / L2 com RFC 8785 JCS e exportação JSON. |
-| `FEAT-NET-15` | `/network` | `src/app/network/page.tsx` | `VERIFIED_IN_SCOPE` | `AVAILABLE` (com limites `P2P-AC07`) | Identidade DID:key Ed25519 não-extraível (`IndexedDB`); limitações explícitas: `NO_LOCAL_TOR_DAEMON`, `NO_LOCAL_WIREGUARD`, `NO_DIRECT_TCP_LISTENING`. |
+## 5. Resumo da Matriz `AC01–AC20`
+
+Todos os 20 critérios de aceitação (`AC01` a `AC20`) estão mapeados em detalhe com comandos executáveis e evidências verificadas em [`docs/ARKHE-WEBAPP-VERIFICATION-REPORT.md`](./ARKHE-WEBAPP-VERIFICATION-REPORT.md):
+
+- **AC01–AC05 (Verdade funcional, navegação, 404, zero mocks e capacidades):** `VERIFIED_IN_SCOPE` via `npm test` + `npm run test:e2e`.
+- **AC06–AC10 (Arkhe Verify BLAKE3, recibos de 5 camadas, C2PA/MMR `UNAVAILABLE`, persistência e exportação segura):** `VERIFIED_IN_SCOPE` via `npm test` + `e2e/verify.spec.ts`.
+- **AC11–AC13 (Arkhe Creator Solana Devnet não-custodial, Memo v2, `/api/verify`, persistência e `OperationID + Status + Evidence`):** `VERIFIED_IN_SCOPE` via `npm test` + `e2e/functional-truth.spec.ts` + `e2e/smoke.spec.ts`.
+- **AC14–AC16 (Chain Workbench, USF P7, Governance/Lab/Network e validação de schema em runtime):** `VERIFIED_IN_SCOPE` via `npm test` + `e2e/smoke.spec.ts` + `tests/p2p-network-panel.spec.ts`.
+- **AC17–AC20 (Segurança/CSP, responsividade 360px–1920px, WCAG 2.2 AA, Lighthouse CI, `slop:gate --strict`, paridade Rust `177/177` e `smoke:post-deploy`):** `VERIFIED_IN_SCOPE` via `npm run slop:gate`, `npm run check:types`, `npm run build`, `npm run test:e2e:lint`, `npm run test:e2e`, `npm run check:lhci` e `npm run smoke:post-deploy`.
+
+## 6. Paridade Semântica Rust para TypeScript (`177/177`)
+
+- Inventário único e verificável em `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json`: **177/177** testes Rust contabilizados (`149` em `safe-core-monorepo/crates/arkhe-verify-wasm` e `28` em `arkhe-ui/src-tauri`).
+- Matriz normativa em `projects/arkhe-computer/docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md` acoplada a teste consumer-failing em `tests/arkhe-verify.unit.test.mjs` que falha imediatamente se houver divergência de digest BLAKE3 ou novo `#[test]` Rust sem cobertura.

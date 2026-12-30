@@ -7,7 +7,11 @@
  * mantendo `Sem autoridade de segurança` e `Freeze Gate: NOT_AUTHORIZED`.
  */
 
-import { createUsfStudioEpistemicRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
+import {
+  createUsfStudioEpistemicRecord,
+  type EpistemicTauRecord,
+  isCanonicalNonPlaceholderSha256Digest,
+} from '../cockpit/epistemic-tau';
 import { sha256Hex } from './ovb-export';
 import { parseStrictJsonF01 } from './strict-json';
 
@@ -3433,7 +3437,6 @@ export const USF_JCS_EXPORTER: UsfJcsExporter = Object.freeze({
   exportCanonicalJson: exportUsfBundleRfc8785Jcs,
 });
 
-const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const ISO_UTC_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
 
 const VALID_TELEMETRY_STATUSES: ReadonlySet<string> = new Set<UsfTelemetryFreshnessStatus>([
@@ -3514,10 +3517,6 @@ function hasOnlyAllowedKeys(
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-function isValidSha256Digest(value: unknown): value is string {
-  return typeof value === 'string' && SHA256_DIGEST_RE.test(value);
 }
 
 /**
@@ -3723,10 +3722,10 @@ export function validateUsfAcMatrixTelemetryV1(
         reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: veredito inválido em '${expectedId}' ('${String(entry.verdict)}').`,
       };
     }
-    if (!isValidSha256Digest(entry.evidence_digest)) {
+    if (!isCanonicalNonPlaceholderSha256Digest(entry.evidence_digest)) {
       return {
         ok: false,
-        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: evidence_digest inválido em '${expectedId}'.`,
+        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: evidence_digest inválido ou placeholder em '${expectedId}'.`,
       };
     }
     validatedAcGates.push({
@@ -3785,10 +3784,10 @@ export function validateUsfAcMatrixTelemetryV1(
         reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: verdict inválido para '${expected.lab_id}'.`,
       };
     }
-    if (!isValidSha256Digest(lab.probe_digest)) {
+    if (!isCanonicalNonPlaceholderSha256Digest(lab.probe_digest)) {
       return {
         ok: false,
-        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: probe_digest inválido para '${expected.lab_id}'.`,
+        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: probe_digest inválido ou placeholder para '${expected.lab_id}'.`,
       };
     }
     if (!isNonEmptyString(lab.summary_pt_br)) {
@@ -3832,11 +3831,11 @@ export function validateUsfAcMatrixTelemetryV1(
     };
   }
 
-  if (!isValidSha256Digest(candidate.jcs_sha256)) {
+  if (!isCanonicalNonPlaceholderSha256Digest(candidate.jcs_sha256)) {
     return {
       ok: false,
       reasonPtBr:
-        'INDISPONIVEL_FAIL_CLOSED: campo jcs_sha256 em formato inválido (esperado sha256:<64 hex>).',
+        'INDISPONIVEL_FAIL_CLOSED: campo jcs_sha256 inválido ou placeholder (esperado sha256:<64 hex>).',
     };
   }
 
@@ -4173,9 +4172,9 @@ export function validateUsfAtomicPublishForm(
   if (name.length === 0) {
     fieldErrors.name = 'Informe o nome do artefato.';
   }
-  if (digest.length === 0 || !/^sha256:\S+/.test(digest)) {
+  if (!isCanonicalNonPlaceholderSha256Digest(digest)) {
     fieldErrors.digest =
-      'Informe um digest SHA-256 válido no formato sha256:<valor> antes de publicar.';
+      'Informe um digest SHA-256 canônico não-placeholder no formato sha256:<64 hex> antes de publicar.';
   }
 
   const missingCount = Object.keys(fieldErrors).length;

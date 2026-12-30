@@ -317,6 +317,17 @@ def validate_cargo_metadata(
         ], 0
 
     stderr_text = proc.stderr or ""
+    if (
+        "{{project-name}}" in stderr_text
+        or "invalid character `{` in package name" in stderr_text
+        or "invalid character '{' in package name" in stderr_text
+    ):
+        detail = stderr_text.strip()
+        return [
+            f"::error file={rel_ws},line=1::cargo metadata reported forbidden diagnostic "
+            f"(invalid template package name) in stderr: {detail}"
+        ], 0
+
     stderr_errors = [
         f"::error file={rel_ws},line=1::cargo metadata emitted forbidden diagnostic {marker!r}: {stderr_text.strip()}"
         for marker in CARGO_FORBIDDEN_STDERR_MARKERS
