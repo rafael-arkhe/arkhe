@@ -498,7 +498,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
     expect(externalRequests).toEqual([]);
   });
 
-  test("renderiza /creator sem 404 exibindo estado explícito PROPOSED e sem erros de console ou CSP", async ({
+  test("renderiza /creator sem 404 exibindo estado explícito fail-closed UNAVAILABLE em modo offline e sem erros de console ou CSP", async ({
     page,
     browserName,
   }) => {
@@ -527,7 +527,7 @@ test.describe("Portal arkhe.computer — fumaça SPA, Explorador de API e integr
         name: "Arkhe Creator: Preparação e Revisão Pré-Assinatura",
       }),
     ).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "PROPOSED" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "UNAVAILABLE" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Página não encontrada" })).toHaveCount(0);
 
     if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {

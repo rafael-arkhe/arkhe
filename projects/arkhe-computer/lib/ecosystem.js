@@ -128,21 +128,29 @@ export function buildCapabilityRegistry({
           });
 
   const creatorSolanaDevnet =
-    resolvedReachable === false
+    resolvedReachable === true
       ? Object.freeze({
-          status: "UNAVAILABLE",
+          status: "AVAILABLE",
           justification:
-            "RPC Solana Devnet inacessível e portal sem custódia server-side (/api/rpc somente leitura); preparação on-chain indisponível.",
+            "Rota /creator operacional para Solana Devnet via Memo v2 (MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr) com revisão pré-assinatura, getLatestBlockhash somente leitura (/api/rpc), assinatura exclusiva na carteira do navegador (window.solana) e verificação fail-closed via POST /api/verify.",
           route: "/creator",
-          backendDependency: "/api/status, carteira Solana compatível no navegador",
+          backendDependency: "/api/status, /api/rpc, /api/verify, carteira Solana compatível no navegador",
         })
-      : Object.freeze({
-          status: "PROPOSED",
-          justification:
-            "Rota /creator oferece preparação e revisão pré-assinatura para Solana Devnet com carteira externa compatível; envio on-chain não é custodiado pelo backend (/api/rpc somente leitura).",
-          route: "/creator",
-          backendDependency: "/api/status, carteira Solana compatível no navegador",
-        });
+      : resolvedReachable === false
+        ? Object.freeze({
+            status: "UNAVAILABLE",
+            justification:
+              "RPC Solana Devnet inacessível e portal sem custódia server-side (/api/rpc somente leitura); envio on-chain indisponível em modo fail-closed.",
+            route: "/creator",
+            backendDependency: "/api/status, /api/rpc, /api/verify, carteira Solana compatível no navegador",
+          })
+        : Object.freeze({
+            status: "UNKNOWN",
+            justification:
+              "Disponibilidade ao vivo do RPC Solana Devnet não sondada nesta rota; consulte GET /api/status para confirmar /creator.",
+            route: "/creator",
+            backendDependency: "/api/status, /api/rpc, /api/verify, carteira Solana compatível no navegador",
+          });
 
   const registry = [
     Object.freeze({
@@ -227,9 +235,12 @@ export function buildCapabilityRegistry({
       id: "arkhe-creator",
       name: "Arkhe Creator",
       route: "/creator",
-      endpoint: null,
-      state: "PROPOSED",
-      reason: "Fluxo de criação e assinatura em Solana Devnet em especificação; rota publicada sem controles mortos.",
+      endpoint: "/api/verify",
+      state: resolvedReachable === true ? "AVAILABLE" : "UNAVAILABLE",
+      reason:
+        resolvedReachable === true
+          ? "Fluxo Solana Devnet Memo v2 operacional com assinatura exclusiva na carteira externa, /api/rpc somente leitura e verificação via POST /api/verify."
+          : "RPC Solana Devnet inacessível ou em modo skipLive; criação on-chain bloqueada em modo fail-closed (UNAVAILABLE).",
     }),
     Object.freeze({
       id: "local-formal-and-wasm-build",

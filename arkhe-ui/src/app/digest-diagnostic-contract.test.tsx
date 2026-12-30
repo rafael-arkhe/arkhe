@@ -1,6 +1,8 @@
 import {
   DEFAULT_DIGEST_FEEDBACK_MS,
   Digest,
+  isCanonicalNonPlaceholderSha256Digest,
+  isPlaceholderSha256Digest,
   LiveAnnouncerProvider,
   LocaleProvider,
 } from '@arkhe/ui';
@@ -958,5 +960,52 @@ describe('Digest clipboard error handling and feedback timer cleanup contract', 
     act(() => {
       vi.advanceTimersByTime(2000);
     });
+  });
+});
+
+describe('SHA-256 canonical non-placeholder digest guard contract', () => {
+  const PLACEHOLDER_DIGESTS = [
+    `sha256:${'0'.repeat(64)}`,
+    `sha256:${'a'.repeat(64)}`,
+    `sha256:${'f'.repeat(64)}`,
+    `sha256:${'A'.repeat(64)}`,
+    '0'.repeat(64),
+  ] as const;
+
+  const NON_HEX_OR_MALFORMED = [
+    `sha256:${'g'.repeat(64)}`,
+    'sha256:0000...',
+    'sha256:aaaa...',
+    'sha256:ffff...',
+    'sha256:4a91f0c2e8b1...90aa',
+    'sha256:1234',
+    '4a91f0c2e8b173d495a6e2c1840f3b7d9a2c5e8f1b4d6a9c0e3f7b2a5d8c90aa',
+    'sha256:4A91F0C2E8B173D495A6E2C1840F3B7D9A2C5E8F1B4D6A9C0E3F7B2A5D8C90AA',
+    '',
+    null,
+    undefined,
+    42,
+  ] as const;
+
+  it.each(PLACEHOLDER_DIGESTS)(
+    'detects and rejects repetitive placeholder SHA-256 digest: %s',
+    (digest) => {
+      expect(isPlaceholderSha256Digest(digest)).toBe(true);
+      expect(isCanonicalNonPlaceholderSha256Digest(digest)).toBe(false);
+    },
+  );
+
+  it.each(NON_HEX_OR_MALFORMED)(
+    'rejects non-hex, uppercase, truncated, or non-string SHA-256 input: %s',
+    (candidate) => {
+      expect(isPlaceholderSha256Digest(candidate)).toBe(false);
+      expect(isCanonicalNonPlaceholderSha256Digest(candidate)).toBe(false);
+    },
+  );
+
+  it('accepts canonical lowercase 64-hex non-placeholder SHA-256 digests', () => {
+    const valid = 'sha256:4a91f0c2e8b173d495a6e2c1840f3b7d9a2c5e8f1b4d6a9c0e3f7b2a5d8c90aa';
+    expect(isPlaceholderSha256Digest(valid)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(valid)).toBe(true);
   });
 });
