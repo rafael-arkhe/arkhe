@@ -469,7 +469,7 @@ class TestCheckRepoHygiene(unittest.TestCase):
             self.assertEqual(hygiene.main(["--root", str(root)]), 0)
 
         tracked = hygiene.list_tracked_files(hygiene.ROOT)
-        _, _, _, _, unpinned_allow = hygiene.load_allowlist(
+        _, _, _, _, unpinned_allow, _ = hygiene.load_allowlist(
             hygiene.ROOT / hygiene.DEFAULT_ALLOWLIST_FILE
         )
         self.assertEqual(unpinned_allow, frozenset())
@@ -524,6 +524,75 @@ class TestCheckRepoHygiene(unittest.TestCase):
                 case_patterns,
                 f"monorepo-ci.yml root_python path filter must include {script_path}",
             )
+
+    def test_go_mod_requires_sibling_go_sum(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            mod_dir = root / "svc"
+            mod_dir.mkdir()
+            (mod_dir / "go.mod").write_text(
+                "module example.invalid/svc\n\ngo 1.24\n", encoding="utf-8"
+            )
+            _git_add(root, "svc/go.mod")
+
+            self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+            (mod_dir / "go.sum").write_text("", encoding="utf-8")
+            _git_add(root, "svc/go.sum")
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_go_mod_with_external_require_rejects_empty_go_sum(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            mod_dir = root / "svc"
+            mod_dir.mkdir()
+            (mod_dir / "go.mod").write_text(
+                "module example.invalid/svc\n\ngo 1.24\n\nrequire (\n\tgolang.org/x/sys v0.30.0\n)\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "go.sum").write_text("", encoding="utf-8")
+            _git_add(root, "svc/go.mod", "svc/go.sum")
+
+            self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+            (mod_dir / "go.sum").write_text(
+                "golang.org/x/sys v0.30.0 h1:abc=\n",
+                encoding="utf-8",
+            )
+            _git_add(root, "svc/go.sum")
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_polyglot_lang_001_015_inventory_blocks_uninventoried_kt_and_stale_allowlist(
+        self,
+    ) -> None:
+        self.assertEqual(len(hygiene.CANONICAL_LANGUAGE_INVENTORY), 15)
+        self.assertTrue(
+            hygiene.CANONICAL_LANGUAGE_EXTENSIONS.isdisjoint(
+                hygiene.MONITORED_OUT_OF_INVENTORY_EXTENSIONS
+            )
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            kt_file = root / "mobile" / "App.kt"
+            kt_file.parent.mkdir(parents=True)
+            kt_file.write_text("package mobile\n", encoding="utf-8")
+            _git_add(root, "mobile/App.kt")
+
+            self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+            allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+            allowlist.parent.mkdir(parents=True)
+            allowlist.write_text("lang-inventory:mobile/App.kt\n", encoding="utf-8")
+            self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+            allowlist.write_text(
+                "lang-inventory:mobile/App.kt\nlang-inventory:mobile/Deleted.kt\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(hygiene.main(["--root", str(root)]), 1)
 
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
