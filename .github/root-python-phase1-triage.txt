@@ -46,7 +46,6 @@ tests/test_substrate_248_registry.py
 tests/test_substrate_249_advanced.py
 tests/test_substrate_251_polaritonic.py
 tests/test_substrate_252_global_pillars.py
-tests/test_substrate_256_hardware_interop.py
 tests/test_substrate_257.py
 tests/test_substrate_266_ci_cd.py
 tests/test_substrate_282_retro.py
