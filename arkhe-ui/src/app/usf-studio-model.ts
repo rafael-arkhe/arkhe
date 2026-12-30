@@ -3530,10 +3530,6 @@ export function isCanonicalNonPlaceholderSha256Digest(value: unknown): value is 
   );
 }
 
-function isValidSha256Digest(value: unknown): value is string {
-  return typeof value === 'string' && SHA256_DIGEST_RE.test(value);
-}
-
 /**
  * Analisa um timestamp ISO-8601 estritamente em UTC (`...Z`) com precisão de nanossegundos
  * em BigInt, rejeitando datas de calendário inválidas (ex.: 2026-02-30).
@@ -3737,10 +3733,10 @@ export function validateUsfAcMatrixTelemetryV1(
         reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: veredito inválido em '${expectedId}' ('${String(entry.verdict)}').`,
       };
     }
-    if (!isValidSha256Digest(entry.evidence_digest)) {
+    if (!isCanonicalNonPlaceholderSha256Digest(entry.evidence_digest)) {
       return {
         ok: false,
-        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: evidence_digest inválido em '${expectedId}'.`,
+        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: evidence_digest inválido ou placeholder em '${expectedId}'.`,
       };
     }
     validatedAcGates.push({
@@ -3799,10 +3795,10 @@ export function validateUsfAcMatrixTelemetryV1(
         reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: verdict inválido para '${expected.lab_id}'.`,
       };
     }
-    if (!isValidSha256Digest(lab.probe_digest)) {
+    if (!isCanonicalNonPlaceholderSha256Digest(lab.probe_digest)) {
       return {
         ok: false,
-        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: probe_digest inválido para '${expected.lab_id}'.`,
+        reasonPtBr: `INDISPONIVEL_FAIL_CLOSED: probe_digest inválido ou placeholder para '${expected.lab_id}'.`,
       };
     }
     if (!isNonEmptyString(lab.summary_pt_br)) {
@@ -3846,11 +3842,11 @@ export function validateUsfAcMatrixTelemetryV1(
     };
   }
 
-  if (!isValidSha256Digest(candidate.jcs_sha256)) {
+  if (!isCanonicalNonPlaceholderSha256Digest(candidate.jcs_sha256)) {
     return {
       ok: false,
       reasonPtBr:
-        'INDISPONIVEL_FAIL_CLOSED: campo jcs_sha256 em formato inválido (esperado sha256:<64 hex>).',
+        'INDISPONIVEL_FAIL_CLOSED: campo jcs_sha256 em formato inválido ou placeholder (esperado sha256:<64 hex>).',
     };
   }
 
@@ -4188,9 +4184,9 @@ export function validateUsfAtomicPublishForm(
   if (name.length === 0) {
     fieldErrors.name = 'Informe o nome do artefato.';
   }
-  if (digest.length === 0 || !/^sha256:\S+/.test(digest)) {
+  if (!isCanonicalNonPlaceholderSha256Digest(digest)) {
     fieldErrors.digest =
-      'Informe um digest SHA-256 válido no formato sha256:<valor> antes de publicar.';
+      'Informe um digest SHA-256 canônico de 64 dígitos hexadecimais minúsculos não-placeholder (sha256:<64 hex>) antes de publicar.';
   }
 
   const missingCount = Object.keys(fieldErrors).length;

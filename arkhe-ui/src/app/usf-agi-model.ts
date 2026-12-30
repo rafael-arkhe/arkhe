@@ -15,6 +15,7 @@ import { sha256Hex } from './ovb-export';
 import { parseStrictJsonF01 } from './strict-json';
 import {
   canonicalizeRfc8785Jcs,
+  isCanonicalNonPlaceholderSha256Digest,
   USF_AUTHORITY_BANNER,
   USF_JCS_SPEC_ID,
   USF_TELEMETRY_FREEZE_GATE_STATUS,
@@ -304,7 +305,6 @@ export interface UsfAgiModelPromotionValidation {
   readonly summaryPtBr: string;
 }
 
-const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const ISO_UTC_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
 
 const ROOT_KEYS: ReadonlySet<string> = new Set([
@@ -348,10 +348,6 @@ function hasExactKeys(record: Record<string, unknown>, allowed: ReadonlySet<stri
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-function isValidSha256Digest(value: unknown): value is string {
-  return typeof value === 'string' && SHA256_DIGEST_RE.test(value);
 }
 
 function parseStrictUtcTimestampNanos(raw: unknown): bigint | null {
@@ -437,15 +433,25 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de cognition incompleta.';
   }
 
+  for (const asm of cognition.asm_invariants) {
+    if (
+      !isPlainRecord(asm) ||
+      !isNonEmptyString(asm.id) ||
+      !isCanonicalNonPlaceholderSha256Digest(asm.evidence_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: invariante ASM malformado ou com evidence_digest SHA-256 inválido/placeholder em cognition.asm_invariants.';
+    }
+  }
+
   for (const cycle of cognition.dream_rsi_cycles) {
     if (
       !isPlainRecord(cycle) ||
       !isNonEmptyString(cycle.cycle_id) ||
       typeof cycle.tau !== 'string' ||
       !VALID_TAU_LABELS.has(cycle.tau) ||
-      !isValidSha256Digest(cycle.receipt_digest)
+      !isCanonicalNonPlaceholderSha256Digest(cycle.receipt_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, com τ fora do domínio ou sem digest SHA-256 canônico.';
+      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, com τ fora do domínio ou sem digest SHA-256 canônico não-placeholder.';
     }
   }
 
@@ -470,9 +476,9 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !isNonEmptyString(item.evidence_id) ||
       typeof item.tau !== 'string' ||
       !VALID_TAU_LABELS.has(item.tau) ||
-      !isValidSha256Digest(item.jcs_receipt_digest)
+      !isCanonicalNonPlaceholderSha256Digest(item.jcs_receipt_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: evidência ACAL inválida ou sem digest SHA-256 canônico.';
+      return 'INDISPONIVEL_FAIL_CLOSED: evidência ACAL inválida ou sem digest SHA-256 canônico não-placeholder.';
     }
   }
 
@@ -496,6 +502,16 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     sp.budget_limit_cents < 0
   ) {
     return 'INDISPONIVEL_FAIL_CLOSED: orçamento do SafetyPlane inválido.';
+  }
+
+  for (const ctl of execution.containment_controls) {
+    if (
+      !isPlainRecord(ctl) ||
+      !isNonEmptyString(ctl.control_id) ||
+      !isCanonicalNonPlaceholderSha256Digest(ctl.evidence_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: controle de contenção malformado ou com evidence_digest SHA-256 inválido/placeholder em execution.containment_controls.';
+    }
   }
 
   if (
@@ -531,9 +547,9 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       typeof inv.sorry_count !== 'number' ||
       !Number.isInteger(inv.sorry_count) ||
       inv.sorry_count < 0 ||
-      !isValidSha256Digest(inv.proof_digest)
+      !isCanonicalNonPlaceholderSha256Digest(inv.proof_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: invariante formal INV-ARKHE-* malformado.';
+      return 'INDISPONIVEL_FAIL_CLOSED: invariante formal INV-ARKHE-* malformado ou com proof_digest SHA-256 inválido/placeholder.';
     }
     if (inv.wasm_parity === 'VERIFIED' && inv.sorry_count > 0) {
       return `INDISPONIVEL_FAIL_CLOSED: violação formal em '${String(inv.inv_id)}' — Lean 4 com sorry_count=${inv.sorry_count} não pode declarar paridade VERIFIED.`;
@@ -547,6 +563,27 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     !Array.isArray(governance.juno_anchors)
   ) {
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de governance incompleta.';
+  }
+
+  for (const entry of governance.model_registry) {
+    if (
+      !isPlainRecord(entry) ||
+      !isNonEmptyString(entry.model_id) ||
+      !isCanonicalNonPlaceholderSha256Digest(entry.pinned_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: entrada de model_registry malformada ou com pinned_digest SHA-256 inválido/placeholder em governance.model_registry.';
+    }
+  }
+
+  for (const replay of governance.agievm_replays) {
+    if (
+      !isPlainRecord(replay) ||
+      !isNonEmptyString(replay.replay_id) ||
+      !isCanonicalNonPlaceholderSha256Digest(replay.wormgraph_root) ||
+      !isCanonicalNonPlaceholderSha256Digest(replay.receipt_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: registro de replay AGIEVM malformado ou com digest SHA-256 inválido/placeholder em governance.agievm_replays.';
+    }
   }
 
   for (const anchor of governance.juno_anchors) {
@@ -707,14 +744,14 @@ export function evaluateUsfAgiSnapshot(
     };
   }
 
-  if (!isValidSha256Digest(candidate.jcs_sha256)) {
+  if (!isCanonicalNonPlaceholderSha256Digest(candidate.jcs_sha256)) {
     return {
       status: 'INVALID',
       evaluatedAtUtc,
       ageSeconds: null,
       ageNanos: null,
       reasonPtBr:
-        'INDISPONIVEL_FAIL_CLOSED (INVALID): campo jcs_sha256 inválido (esperado sha256:<64 hex>).',
+        'INDISPONIVEL_FAIL_CLOSED (INVALID): campo jcs_sha256 inválido ou placeholder (esperado sha256:<64 hex>).',
       snapshot: null,
     };
   }

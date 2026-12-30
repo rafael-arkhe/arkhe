@@ -41,6 +41,7 @@ import {
   filterXcfFindings,
   INITIAL_CONFORMANCE_TESTS,
   INITIAL_NEGATIVE_VECTORS,
+  isCanonicalNonPlaceholderSha256Digest,
   parseStrictUsfJson,
   parseUsfViewParam,
   resolveNegativeVectorDetail,
@@ -64,6 +65,7 @@ import {
   type UsfAcMatrixTelemetryV1,
   type UsfLabTelemetryEntry,
   type UsfStudioAuditBundle,
+  validateUsfAtomicPublishForm,
 } from '../usf-studio-model';
 
 const AGI_MEASURED_UTC = '2026-12-27T12:00:00Z';
@@ -3751,5 +3753,222 @@ describe('parseStrictJsonF01 — contrato JSON estrito AACA-F0.1 (UTF-8 NFC, cha
     expect(evaluateUsfAgiSnapshot(`${validRaw}{"extra":true}`, AGI_FRESH_NOW_UTC).status).toBe(
       'INVALID',
     );
+  });
+});
+
+describe('USF Studio — endurecimento fail-closed de validação SHA-256 canônico não-placeholder', () => {
+  const PLACEHOLDER_ZEROS = `sha256:${'0'.repeat(64)}`;
+  const PLACEHOLDER_AS = `sha256:${'a'.repeat(64)}`;
+  const PLACEHOLDER_FS = `sha256:${'f'.repeat(64)}`;
+  const CANONICAL_DIGEST = `sha256:${sha256Hex('usf-canonical-non-placeholder-artifact')}`;
+
+  it('isCanonicalNonPlaceholderSha256Digest aceita digest canônico real e rejeita malformados e placeholders repetidos', () => {
+    expect(isCanonicalNonPlaceholderSha256Digest(CANONICAL_DIGEST)).toBe(true);
+    expect(isCanonicalNonPlaceholderSha256Digest('sha256:fake')).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'A'.repeat(64)}`)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'1'.repeat(63)}`)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(PLACEHOLDER_ZEROS)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(PLACEHOLDER_AS)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(PLACEHOLDER_FS)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'5'.repeat(64)}`)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(null)).toBe(false);
+  });
+
+  it('evaluateUsfAcMatrixTelemetry retorna FAIL_CLOSED_INVALID quando evidence_digest ou probe_digest é placeholder 0000...', () => {
+    const base = makeValidAcMatrixTelemetry();
+    expect(evaluateUsfAcMatrixTelemetry(base, TELEMETRY_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    const withPlaceholderEvidenceBase: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
+      schema_version: base.schema_version,
+      measured_at_utc: base.measured_at_utc,
+      max_age_seconds: base.max_age_seconds,
+      status: base.status,
+      normative_gates: base.normative_gates,
+      ac_gates: base.ac_gates.map((gate, idx) =>
+        idx === 0 ? { ...gate, evidence_digest: PLACEHOLDER_ZEROS } : gate,
+      ),
+      labs: base.labs,
+    };
+    const withPlaceholderEvidence: UsfAcMatrixTelemetryV1 = {
+      ...withPlaceholderEvidenceBase,
+      jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(withPlaceholderEvidenceBase),
+    };
+    const evidenceEval = evaluateUsfAcMatrixTelemetry(
+      withPlaceholderEvidence,
+      TELEMETRY_FRESH_NOW_UTC,
+    );
+    expect(evidenceEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(evidenceEval.snapshot).toBeNull();
+
+    const withPlaceholderProbeBase: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
+      schema_version: base.schema_version,
+      measured_at_utc: base.measured_at_utc,
+      max_age_seconds: base.max_age_seconds,
+      status: base.status,
+      normative_gates: base.normative_gates,
+      ac_gates: base.ac_gates,
+      labs: base.labs.map((lab, idx) =>
+        idx === 0 ? { ...lab, probe_digest: PLACEHOLDER_ZEROS } : lab,
+      ),
+    };
+    const withPlaceholderProbe: UsfAcMatrixTelemetryV1 = {
+      ...withPlaceholderProbeBase,
+      jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(withPlaceholderProbeBase),
+    };
+    const probeEval = evaluateUsfAcMatrixTelemetry(withPlaceholderProbe, TELEMETRY_FRESH_NOW_UTC);
+    expect(probeEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(probeEval.snapshot).toBeNull();
+  });
+
+  it('evaluateUsfAgiSnapshot retorna INVALID para digests placeholder (aaaa.../ffff...) em todos os campos de domínio', () => {
+    const resign = (
+      mutator: (
+        draft: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>,
+      ) => Omit<UsfAgiSnapshotV1, 'jcs_sha256'>,
+    ): UsfAgiSnapshotV1 => {
+      const { jcs_sha256: _ignored, ...validBase } = makeValidAgiSnapshot();
+      const mutated = mutator(validBase);
+      return {
+        ...mutated,
+        jcs_sha256: computeUsfAgiSnapshotJcsSha256(mutated),
+      };
+    };
+
+    const cases: ReadonlyArray<{ readonly name: string; readonly snapshot: UsfAgiSnapshotV1 }> = [
+      {
+        name: 'dream_rsi_cycles[].receipt_digest (aaaa...)',
+        snapshot: resign((base) => ({
+          ...base,
+          cognition: {
+            ...base.cognition,
+            dream_rsi_cycles: base.cognition.dream_rsi_cycles.map((c, i) =>
+              i === 0 ? { ...c, receipt_digest: PLACEHOLDER_AS } : c,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'acal_evidence[].jcs_receipt_digest (ffff...)',
+        snapshot: resign((base) => ({
+          ...base,
+          cognition: {
+            ...base.cognition,
+            acal_evidence: base.cognition.acal_evidence.map((e, i) =>
+              i === 0 ? { ...e, jcs_receipt_digest: PLACEHOLDER_FS } : e,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'formal_invariants[].proof_digest (aaaa...)',
+        snapshot: resign((base) => ({
+          ...base,
+          evaluation: {
+            ...base.evaluation,
+            formal_invariants: base.evaluation.formal_invariants.map((inv, i) =>
+              i === 0 ? { ...inv, proof_digest: PLACEHOLDER_AS } : inv,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'asm_invariants[].evidence_digest (ffff...)',
+        snapshot: resign((base) => ({
+          ...base,
+          cognition: {
+            ...base.cognition,
+            asm_invariants: base.cognition.asm_invariants.map((asm, i) =>
+              i === 0 ? { ...asm, evidence_digest: PLACEHOLDER_FS } : asm,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'containment_controls[].evidence_digest (aaaa...)',
+        snapshot: resign((base) => ({
+          ...base,
+          execution: {
+            ...base.execution,
+            containment_controls: base.execution.containment_controls.map((ctl, i) =>
+              i === 0 ? { ...ctl, evidence_digest: PLACEHOLDER_AS } : ctl,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'model_registry[].pinned_digest (ffff...)',
+        snapshot: resign((base) => ({
+          ...base,
+          governance: {
+            ...base.governance,
+            model_registry: base.governance.model_registry.map((entry, i) =>
+              i === 0 ? { ...entry, pinned_digest: PLACEHOLDER_FS } : entry,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'agievm_replays[].wormgraph_root (aaaa...)',
+        snapshot: resign((base) => ({
+          ...base,
+          governance: {
+            ...base.governance,
+            agievm_replays: base.governance.agievm_replays.map((r, i) =>
+              i === 0 ? { ...r, wormgraph_root: PLACEHOLDER_AS } : r,
+            ),
+          },
+        })),
+      },
+      {
+        name: 'agievm_replays[].receipt_digest (ffff...)',
+        snapshot: resign((base) => ({
+          ...base,
+          governance: {
+            ...base.governance,
+            agievm_replays: base.governance.agievm_replays.map((r, i) =>
+              i === 0 ? { ...r, receipt_digest: PLACEHOLDER_FS } : r,
+            ),
+          },
+        })),
+      },
+    ];
+
+    for (const testCase of cases) {
+      const evaluated = evaluateUsfAgiSnapshot(testCase.snapshot, AGI_FRESH_NOW_UTC);
+      expect(evaluated.status, testCase.name).toBe('INVALID');
+      expect(evaluated.snapshot, testCase.name).toBeNull();
+    }
+  });
+
+  it('validateUsfAtomicPublishForm retorna ok:false para sha256:fake e placeholder 0000... e ok:true para digest canônico real', () => {
+    const fakeRes = validateUsfAtomicPublishForm({
+      name: 'artefato-teste.bin',
+      digest: 'sha256:fake',
+    });
+    expect(fakeRes.ok).toBe(false);
+    if (!fakeRes.ok) {
+      expect(fakeRes.fieldErrors.digest).toContain('64');
+    }
+
+    const zeroRes = validateUsfAtomicPublishForm({
+      name: 'artefato-teste.bin',
+      digest: PLACEHOLDER_ZEROS,
+    });
+    expect(zeroRes.ok).toBe(false);
+    if (!zeroRes.ok) {
+      expect(zeroRes.fieldErrors.digest).toContain('não-placeholder');
+    }
+
+    const okRes = validateUsfAtomicPublishForm({
+      name: 'artefato-teste.bin',
+      digest: CANONICAL_DIGEST,
+    });
+    expect(okRes).toEqual({
+      ok: true,
+      values: {
+        name: 'artefato-teste.bin',
+        digest: CANONICAL_DIGEST,
+      },
+    });
   });
 });
