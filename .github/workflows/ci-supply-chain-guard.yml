@@ -6,6 +6,12 @@ on:
       - ".github/workflows/**"
       - ".github/actions/**"
       - "tools/scripts/ci_supply_chain_guard.py"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/requirements*.txt"
+      - "**/*.kt"
+      - "pyproject.toml"
+      - "uv.lock"
   push:
     branches:
       - main
@@ -13,6 +19,12 @@ on:
       - ".github/workflows/**"
       - ".github/actions/**"
       - "tools/scripts/ci_supply_chain_guard.py"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/requirements*.txt"
+      - "**/*.kt"
+      - "pyproject.toml"
+      - "uv.lock"
   workflow_dispatch:
 
 concurrency:

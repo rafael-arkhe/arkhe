@@ -25,3 +25,6 @@ zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-
 
 # Audited torch.load(..., map_location="cpu", weights_only=True) fallback when checkpoint is not .safetensors
 unsafe-pickle:lib/verify_zkagi.py
+
+# Stdlib-only Go module (zero external dependencies; versioned go.sum required by LANG-I06)
+zero-byte:arkhe-monorepo/arkhe-lcs/go.sum

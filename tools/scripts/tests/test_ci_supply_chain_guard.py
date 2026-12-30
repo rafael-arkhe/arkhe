@@ -847,5 +847,74 @@ TestCiSupplyChainGuard.test_reusable_trivy_scan_workflow_and_sha40_pinning = lam
 )
 
 
+def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
+    """Falha fechado para .kt não registrado, go.mod sem go.sum e requirements.txt sem hash."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        # 1. .kt não registrado falha em repositório padrão
+        kt_file = root / "mobile" / "Rogue.kt"
+        kt_file.parent.mkdir(parents=True)
+        kt_file.write_text("package rogue\n", encoding="utf-8")
+        findings_kt = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(f.rule == GUARD.RULE_LANG_UNREGISTERED_KT for f in findings_kt), findings_kt
+        assert GUARD.main(["--repo-root", str(root), "--repository-name", "rafael-arkhe/arkhe"]) == 1
+        kt_file.unlink()
+
+        # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
+        go_dir = root / "svc"
+        go_dir.mkdir(parents=True)
+        go_mod = go_dir / "go.mod"
+        go_mod.write_text("module example.com/svc\n\ngo 1.24\n", encoding="utf-8")
+        findings_go = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(f.rule == GUARD.RULE_LANG_I06_MISSING_GO_SUM for f in findings_go), findings_go
+
+        go_sum = go_dir / "go.sum"
+        go_sum.write_text("", encoding="utf-8")
+        assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe") == []
+
+        go_mod.write_text(
+            "module example.com/svc\n\ngo 1.24\n\nrequire golang.org/x/sys v0.30.0\n",
+            encoding="utf-8",
+        )
+        findings_empty_sum = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(
+            f.rule == GUARD.RULE_LANG_I06_EMPTY_GO_SUM for f in findings_empty_sum
+        ), findings_empty_sum
+
+        go_sum.write_text(
+            "golang.org/x/sys v0.30.0 h1:abc123=\n",
+            encoding="utf-8",
+        )
+        assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe") == []
+
+        # 3. requirements.txt sem --hash=sha256: falha; com hash SHA-256 válido passa
+        req = root / "requirements.txt"
+        req.write_text("requests>=2.31\n", encoding="utf-8")
+        findings_req = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(
+            f.rule == GUARD.RULE_LANG_I06_UNHASHED_PYTHON_REQ for f in findings_req
+        ), findings_req
+
+        req.write_text(
+            "requests==2.32.5 \\\n"
+            "    --hash=sha256:" + ("a" * 64) + "\n",
+            encoding="utf-8",
+        )
+        assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe") == []
+
+        # 4. pyproject.toml raiz sem uv.lock falha; com uv.lock passa
+        (root / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8")
+        findings_uv = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(f.rule == GUARD.RULE_LANG_I06_MISSING_UV_LOCK for f in findings_uv), findings_uv
+        (root / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+        assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe") == []
+
+
+TestCiSupplyChainGuard.test_lang_inventory_and_lockfile_provenance_fail_closed = lambda self: (
+    test_lang_inventory_and_lockfile_provenance_fail_closed()
+)
+
+
 if __name__ == "__main__":
     unittest.main()
