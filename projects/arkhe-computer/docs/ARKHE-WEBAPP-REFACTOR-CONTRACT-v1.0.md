@@ -43,7 +43,7 @@ Varredura em `projects/arkhe-computer/src/`, `projects/arkhe-computer/api/` e `p
 | `FEAT-HOME-01` | `/` | `App.tsx`, `EcosystemPanel.tsx`, `VerificationPanel.tsx`, `ApiExplorer.tsx` | `GET /api/overview`, `GET /api/chain`, `GET /api/status` | Nenhuma (hidratação ao vivo fail-closed) | Visitante / operador | `AVAILABLE` | `tests/arkhe-computer.integration.test.mjs`, `e2e/smoke.spec.ts` | `Preserve` |
 | `FEAT-PLAT-02` | `/platform` | `App.tsx`, `EcosystemPanel.tsx` | `GET /api/architecture?view=full` | Nenhuma | Arquiteto / auditor | `AVAILABLE` | `api/architecture.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-SYS-03` | `/system` | `App.tsx`, `EcosystemPanel.tsx` | `GET /api/architecture?view=full` | Nenhuma | Engenheiro de sistemas | `AVAILABLE` | `api/architecture.js`, `e2e/smoke.spec.ts` | `Preserve` |
-| `FEAT-CHAIN-04` | `/chain` | `App.tsx`, `VerificationPanel.tsx` | `GET /api/chain`, `GET /api/status`, `POST /api/chain-inspect` | Nenhuma | Auditor `arkhe-chain` | `AVAILABLE` (gates e API) / `PROPOSED` (UI interativa dedicada em `/chain`) | `api/chain.js`, `api/chain-inspect.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
+| `FEAT-CHAIN-04` | `/chain` | `App.tsx`, `VerificationPanel.tsx`, `ChainWorkbench.tsx` | `GET /api/chain`, `GET /api/status`, `POST /api/chain-inspect` | Nenhuma | Auditor `arkhe-chain` | `AVAILABLE` (gates, API e UI interativa dedicada em `/chain`) | `api/chain.js`, `api/chain-inspect.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-USF-05` | `/usf` | `UsfPanel.tsx` | `GET /api/usf` | Parâmetros de filtro na URL (`parseUsfUrlFilters`) | Auditor USF P7 | `AVAILABLE` | `api/usf.js`, `tests/arkhe-computer.integration.test.mjs`, `e2e/smoke.spec.ts` | `Preserve` |
 | `FEAT-LAB-06` | `/lab` | `ExperimentLabWorkbench.tsx` | `GET /api/lab`, `POST /api/lab` | Nenhuma (stateless com digest RFC 8785 JCS) | Pesquisador / auditor ACAL e ASM | `AVAILABLE` (auditoria determinística; treino/GPU `UNAVAILABLE`) | `api/lab.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-VERIFY-07` | `/verify` | `ArkheVerifyWorkbench.tsx`, `DigestCopyButton.tsx`, `DevnetVerifyForm.tsx`, `ApiExplorer.tsx` | BLAKE3 local (`src/lib/blake3.ts`), `GET/POST /api/verify`, `POST /api/rpc`, `GET /api/status` | `localStorage` (`arkhe.verify.receipts.v1`) + exportação JSON fail-closed (`blob-download.ts`) | Verificador de artefatos e recibos | `AVAILABLE` (BLAKE3 local) / `DEGRADED` quando Devnet RPC offline / `UNAVAILABLE` (C2PA, MMR) | `tests/arkhe-verify.unit.test.mjs`, `tests/blake3-and-schema-validation.test.mjs`, `e2e/verify.spec.ts` | `Preserve` |
@@ -70,8 +70,8 @@ Routes (App.tsx + vercel.json rewrite + src/route-seo.ts)
        - src/app/network/page.tsx (Browser Node P6)
     -> Client Libs (src/lib/*):
        - blake3.ts (@noble/hashes/blake3.js) -> hashing local e comparação em tempo constante
-       - api-schemas.ts & response-validators.ts -> validação runtime fail-closed de respostas JSON
-       - verify-receipts.ts & verify-receipt.ts -> separação das 5 camadas criptográficas + persistência localStorage
+       - api-schemas.ts -> validação runtime fail-closed de respostas JSON
+       - verify-receipts.ts -> separação das 5 camadas criptográficas + persistência localStorage
        - blob-download.ts -> exportação determinística fail-closed de recibos JSON
        - p2p-contract.ts & browser-p2p-client.ts -> identidade DID:key Ed25519 não-extraível em IndexedDB e métricas reais sem mocks
        - src/data/snapshot.ts -> metadados de fallback estritamente sinalizados (nunca promovidos a estado vivo; I-07)

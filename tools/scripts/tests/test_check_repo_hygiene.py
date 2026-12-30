@@ -471,6 +471,7 @@ class TestCheckRepoHygiene(unittest.TestCase):
         _, _, _, _, unpinned_allow = hygiene.load_allowlist(
             hygiene.ROOT / hygiene.DEFAULT_ALLOWLIST_FILE
         )
+        self.assertEqual(unpinned_allow, frozenset())
         self.assertEqual(
             hygiene.find_unpinned_backtest_scripts(hygiene.ROOT, tracked, unpinned_allow),
             [],

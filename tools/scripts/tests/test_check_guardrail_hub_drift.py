@@ -2880,6 +2880,179 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 sat_stale_wf.read_text(encoding="utf-8"),
             )
 
+    def test_optional_reusable_release_publish_audit_and_sync_local(self) -> None:
+        canonical = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        optional_entries = canonical.get("optional_reusable_workflows")
+        self.assertIsInstance(optional_entries, list)
+        release_reusable = "rafael-arkhe/arkhe/.github/workflows/reusable-release-publish.yml"
+        release_entries = [
+            entry
+            for entry in optional_entries
+            if isinstance(entry, dict) and entry.get("reusable_workflow") == release_reusable
+        ]
+        self.assertEqual(
+            release_entries,
+            [
+                {
+                    "reusable_workflow": release_reusable,
+                    "ref_input": "",
+                    "hub_paths": [".github/workflows/reusable-release-publish.yml"],
+                }
+            ],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(
+                hub / ".github" / "workflows" / "reusable-guardrail-audit.yml",
+                "name: guardrail v1\n",
+            )
+            _write(hub / "tools" / "scripts" / "audit_guardrails.py", "# v1\n")
+            _write(
+                hub / ".github" / "workflows" / "reusable-release-publish.yml",
+                "name: release-publish v1\n",
+            )
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "initial release-publish")
+            older_release_sha = _git(hub, "rev-parse", "HEAD")
+
+            _write(
+                hub / ".github" / "workflows" / "reusable-release-publish.yml",
+                "name: release-publish v2\n",
+            )
+            _git(hub, "add", ".github/workflows/reusable-release-publish.yml")
+            _git(hub, "commit", "-m", "update reusable-release-publish")
+            latest_release_sha = _git(hub, "rev-parse", "HEAD")
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hub_repo": "rafael-arkhe/arkhe",
+                        "max_lag_commits": 0,
+                        "workflows": [
+                            {
+                                "workflow_path": ".github/workflows/guardrail-audit.yml",
+                                "reusable_workflow": (
+                                    "rafael-arkhe/arkhe/.github/workflows/"
+                                    "reusable-guardrail-audit.yml"
+                                ),
+                                "ref_input": "hub_ref",
+                                "check_ci_parity": True,
+                                "hub_paths": [
+                                    ".github/workflows/reusable-guardrail-audit.yml",
+                                    "tools/scripts/audit_guardrails.py",
+                                ],
+                            }
+                        ],
+                        "optional_reusable_workflows": [
+                            {
+                                "reusable_workflow": release_reusable,
+                                "ref_input": "",
+                                "hub_paths": [".github/workflows/reusable-release-publish.yml"],
+                            }
+                        ],
+                        "repositories": [
+                            {"repo": "rafael-arkhe/sat-no-release", "branch": "main"},
+                            {"repo": "rafael-arkhe/sat-aligned", "branch": "main"},
+                            {"repo": "rafael-arkhe/sat-stale", "branch": "main"},
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            guardrail_wf = _workflow_text(
+                older_release_sha, hub_ref=older_release_sha, validate_ci_parity="true"
+            )
+            for repo_name in ("sat-no-release", "sat-aligned", "sat-stale"):
+                _write(
+                    ws / repo_name / ".github" / "workflows" / "guardrail-audit.yml",
+                    guardrail_wf,
+                )
+
+            _write(
+                ws / "sat-aligned" / ".github" / "workflows" / "release.yml",
+                f"jobs:\n  publish:\n    uses: {release_reusable}@{latest_release_sha}\n",
+            )
+            stale_wf = ws / "sat-stale" / ".github" / "workflows" / "release.yml"
+            _write(
+                stale_wf,
+                f"jobs:\n  publish:\n    uses: {release_reusable}@{older_release_sha}\n",
+            )
+
+            rc_ok = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "sat-no-release,sat-aligned",
+                    "--max-lag-commits",
+                    "0",
+                ]
+            )
+            self.assertEqual(rc_ok, 0)
+
+            report_fail = ws / "report-release-fail.json"
+            rc_fail = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "sat-stale",
+                    "--max-lag-commits",
+                    "0",
+                    "--report-out",
+                    str(report_fail),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            fail_data = json.loads(report_fail.read_text(encoding="utf-8"))
+            self.assertEqual(fail_data["violation_count"], 1)
+            self.assertEqual(fail_data["findings"][0]["category"], "hub-sha-drift")
+            self.assertEqual(fail_data["findings"][0]["file"], ".github/workflows/release.yml")
+
+            rc_sync = drift.main(
+                [
+                    "--repo-root",
+                    str(hub),
+                    "--workspace-root",
+                    str(ws),
+                    "--manifest",
+                    str(manifest),
+                    "--source",
+                    "local",
+                    "--repos",
+                    "sat-stale",
+                    "--max-lag-commits",
+                    "0",
+                    "--sync-local",
+                ]
+            )
+            self.assertEqual(rc_sync, 0)
+            self.assertIn(f"{release_reusable}@{latest_release_sha}", stale_wf.read_text("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

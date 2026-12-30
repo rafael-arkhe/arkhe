@@ -17,6 +17,8 @@ on:
       - main
     paths:
       - 'projects/arkhe-computer/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+      - 'arkhe-ui/src-tauri/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
       - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
@@ -30,6 +32,8 @@ on:
       - labeled
     paths:
       - 'projects/arkhe-computer/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
+      - 'arkhe-ui/src-tauri/**'
       - 'arkhe-ui/scripts/check-css-tokens.mjs'
       - 'arkhe-ui/scripts/check-seo-onpage.mjs'
       - 'arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'
@@ -221,10 +225,9 @@ jobs:
     needs: [verify]
     if: >-
       github.ref == 'refs/heads/main' &&
-      needs.verify.outputs.arkhe_computer_changed == 'true' && (
-        github.event_name == 'push' ||
-        (github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production')
-      )
+      needs.verify.outputs.arkhe_computer_changed == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.deploy_target == 'production'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:

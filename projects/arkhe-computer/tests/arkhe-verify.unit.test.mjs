@@ -758,17 +758,43 @@ test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem dupli
   const actualTauriTests = scanRustTestsUnder(RUST_TAURI_DIR);
   const actualAll = [...actualWasmTests, ...actualTauriTests];
 
+  assert.ok(
+    Array.isArray(inventory.sources) && inventory.sources.length === 2,
+    "RUST-TEST-INVENTORY.json deve declarar exatamente 2 fontes em inventory.sources",
+  );
+  const wasmSource = inventory.sources.find((s) => s.crate === "arkhe-verify-wasm");
+  const tauriSource = inventory.sources.find((s) => s.crate === "arkhe-ui-tauri");
+  assert.ok(
+    wasmSource &&
+      wasmSource.path === "safe-core-monorepo/crates/arkhe-verify-wasm" &&
+      Number.isInteger(wasmSource.expectedCount) &&
+      wasmSource.expectedCount > 0,
+    "inventory.sources deve declarar arkhe-verify-wasm com path canônico e expectedCount > 0",
+  );
+  assert.ok(
+    tauriSource &&
+      tauriSource.path === "arkhe-ui/src-tauri" &&
+      Number.isInteger(tauriSource.expectedCount) &&
+      tauriSource.expectedCount > 0,
+    "inventory.sources deve declarar arkhe-ui-tauri com path canônico e expectedCount > 0",
+  );
+  const expectedTotal = wasmSource.expectedCount + tauriSource.expectedCount;
+
   assert.equal(
     actualWasmTests.length,
-    149,
-    `Esperados 149 testes em arkhe-verify-wasm, encontrados ${actualWasmTests.length}`,
+    wasmSource.expectedCount,
+    `Esperados ${wasmSource.expectedCount} testes em arkhe-verify-wasm (inventory.sources), encontrados ${actualWasmTests.length}`,
   );
   assert.equal(
     actualTauriTests.length,
-    28,
-    `Esperados 28 testes em arkhe-ui/src-tauri, encontrados ${actualTauriTests.length}`,
+    tauriSource.expectedCount,
+    `Esperados ${tauriSource.expectedCount} testes em arkhe-ui/src-tauri (inventory.sources), encontrados ${actualTauriTests.length}`,
   );
-  assert.equal(actualAll.length, 177);
+  assert.equal(
+    actualAll.length,
+    expectedTotal,
+    `Esperados ${expectedTotal} testes Rust no total (inventory.sources), encontrados ${actualAll.length}`,
+  );
 
   // Valida métricas declaradas no inventário
   assert.equal(inventory.schema, "arkhe.rust-test-inventory.v1");
@@ -828,5 +854,8 @@ test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem dupli
   assert.match(contractMd, /\/api\/v12\/\*/);
   assert.match(contractMd, /arkhe-webapp-rust-ts-parity-pct = 100%/);
   assert.match(matrixMd, /arkhe-webapp-rust-ts-parity-pct/);
-  assert.match(matrixMd, /177\/177/);
+  assert.ok(
+    matrixMd.includes(`${expectedTotal}/${expectedTotal}`),
+    `RUST-TS-SEMANTIC-PARITY-MATRIX.md deve registrar paridade integral ${expectedTotal}/${expectedTotal}`,
+  );
 });
