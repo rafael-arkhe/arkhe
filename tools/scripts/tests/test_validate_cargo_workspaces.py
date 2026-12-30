@@ -296,6 +296,197 @@ class ValidateCargoWorkspacesTest(unittest.TestCase):
                     f"{rel_dir}/build.rs não deve chamar tonic_build::configure()",
                 )
 
+    def test_workspace_lints_missing_inheritance_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_files(
+                root,
+                {
+                    "Cargo.toml": (
+                        '[workspace]\nmembers = ["crates/a", "crates/b", "crates/c"]\n'
+                        '[workspace.lints.rust]\nunsafe_code = "warn"\n'
+                    ),
+                    "crates/a/Cargo.toml": (
+                        '[package]\nname = "crate-a"\nversion = "0.1.0"\n'
+                        "[lints]\nworkspace = true\n"
+                    ),
+                    "crates/b/Cargo.toml": (
+                        '[package]\nname = "crate-b"\nversion = "0.1.0"\n'
+                        '[lints.rust]\nunsafe_code = "deny"\n'
+                    ),
+                    "crates/c/Cargo.toml": '[package]\nname = "crate-c"\nversion = "0.1.0"\n',
+                },
+            )
+            errors, _, _ = validator.validate_repository(root, run_cargo_metadata=False)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing_lints_inheritance", errors[0])
+            self.assertIn("crates/c/Cargo.toml", errors[0])
+
+    def test_cargo_metadata_rejects_forbidden_stderr_diagnostics(self) -> None:
+        for marker in (
+            "error: invalid character '{' in package name: '{{project-name}}'",
+            "warning: missing `[lints]` to inherit `[workspace.lints]` (cargo::missing_lints_inheritance)",
+        ):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self._write_files(
+                    root,
+                    {
+                        "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n',
+                        "crates/a/Cargo.toml": '[package]\nname = "crate-a"\nversion = "0.1.0"\n',
+                    },
+                )
+                fake_proc = mock.Mock(
+                    returncode=0,
+                    stdout=json.dumps({"packages": [{"name": "crate-a"}]}),
+                    stderr=marker,
+                )
+                with mock.patch.object(validator.subprocess, "run", return_value=fake_proc):
+                    errors, _, _ = validator.validate_repository(
+                        root,
+                        run_cargo_metadata=True,
+                        locked=True,
+                    )
+                self.assertTrue(errors)
+                self.assertIn("forbidden diagnostic", errors[0])
+
+    def test_repo_workspace_lints_and_arkhe_chain_pin_contract(self) -> None:
+        import re
+        import shutil
+        import subprocess
+
+        import tomllib
+
+        repo_root = Path(__file__).resolve().parents[3]
+        obsolete_arkhe_chain_rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
+        sha40_re = re.compile(r"^[0-9a-f]{40}$")
+
+        # (a) Nenhum membro do workspace raiz pode omitir [lints] quando [workspace.lints] está ativo,
+        # e os 7 manifestos alvo devem herdar explicitamente `[lints] workspace = true`.
+        root_data = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn(
+            "lints",
+            root_data.get("workspace", {}),
+            "Cargo.toml raiz deve definir [workspace.lints]",
+        )
+        errors, _, _ = validator.validate_repository(
+            repo_root,
+            workspaces=["Cargo.toml"],
+            run_cargo_metadata=False,
+            check_lockfile=True,
+        )
+        lint_errors = [err for err in errors if "missing_lints_inheritance" in err]
+        self.assertEqual(
+            lint_errors,
+            [],
+            msg="Membros do workspace omitindo [lints]:\n" + "\n".join(lint_errors),
+        )
+
+        required_inherited_manifests = (
+            "kernel/bindings/wasm/Cargo.toml",
+            "arkhe-ui/src-tauri/Cargo.toml",
+            "arkhe-soc-tlm/Cargo.toml",
+            "kernel/bindings/python/Cargo.toml",
+            "kernel/Cargo.toml",
+            "arkhe-potts/Cargo.toml",
+            "arkhe-saturon/Cargo.toml",
+        )
+        for rel_manifest in required_inherited_manifests:
+            member_data = tomllib.loads((repo_root / rel_manifest).read_text(encoding="utf-8"))
+            lints = member_data.get("lints")
+            self.assertIsInstance(
+                lints,
+                dict,
+                f"{rel_manifest} deve declarar tabela [lints]",
+            )
+            self.assertTrue(
+                lints.get("workspace") is True,
+                f"{rel_manifest} deve declarar `[lints] workspace = true`",
+            )
+
+        # (b) Pins git de rafael-arkhe/arkhe-chain em Cargo.toml, verifier-workspace e Cargo.lock
+        # devem apontar para um único SHA de 40 caracteres posterior ao pin obsoleto pré-0b2ebaa37.
+        ws_deps = root_data["workspace"]["dependencies"]
+        observed_revs: dict[str, str] = {}
+        for dep_name in ("arkhe-federation-proto", "arkhe-l10n", "arkhe-runtime-client"):
+            spec = ws_deps.get(dep_name)
+            self.assertIsInstance(spec, dict, f"Cargo.toml: {dep_name} deve ser tabela git")
+            rev = spec.get("rev", "")
+            self.assertRegex(
+                rev,
+                sha40_re,
+                f"Cargo.toml: {dep_name} deve fixar SHA de 40 caracteres (obtido: {rev!r})",
+            )
+            self.assertNotEqual(
+                rev,
+                obsolete_arkhe_chain_rev,
+                f"Cargo.toml: {dep_name} ainda aponta para o SHA obsoleto pré-0b2ebaa37",
+            )
+            observed_revs[f"Cargo.toml:{dep_name}"] = rev
+
+        verifier_manifest = tomllib.loads(
+            (repo_root / "safe-core-monorepo/verifier-workspace/Cargo.toml").read_text(
+                encoding="utf-8"
+            )
+        )
+        verifier_l10n = verifier_manifest.get("dependencies", {}).get("arkhe-l10n")
+        self.assertIsInstance(verifier_l10n, dict)
+        verifier_rev = verifier_l10n.get("rev", "")
+        self.assertRegex(verifier_rev, sha40_re)
+        self.assertNotEqual(
+            verifier_rev,
+            obsolete_arkhe_chain_rev,
+            "verifier-workspace/Cargo.toml: arkhe-l10n ainda aponta para o SHA obsoleto pré-0b2ebaa37",
+        )
+        observed_revs["verifier-workspace:arkhe-l10n"] = verifier_rev
+
+        self.assertEqual(
+            len(set(observed_revs.values())),
+            1,
+            f"Pins de arkhe-chain devem ser unificados em um único SHA: {observed_revs}",
+        )
+        pinned_rev = next(iter(observed_revs.values()))
+
+        lock_data = tomllib.loads((repo_root / "Cargo.lock").read_text(encoding="utf-8"))
+        lock_chain_sources = [
+            pkg.get("source", "")
+            for pkg in lock_data.get("package", [])
+            if isinstance(pkg, dict) and "rafael-arkhe/arkhe-chain" in str(pkg.get("source", ""))
+        ]
+        self.assertTrue(lock_chain_sources, "Cargo.lock deve conter pacotes de arkhe-chain")
+        for src in lock_chain_sources:
+            self.assertNotIn(obsolete_arkhe_chain_rev, src)
+            self.assertIn(
+                f"rev={pinned_rev}#{pinned_rev}",
+                src,
+                f"Cargo.lock desincronizado do pin {pinned_rev}: {src}",
+            )
+
+        if shutil.which("cargo"):
+            proc = subprocess.run(
+                [
+                    "cargo",
+                    "metadata",
+                    "--no-deps",
+                    "--locked",
+                    "--format-version",
+                    "1",
+                    "--manifest-path",
+                    str(repo_root / "Cargo.toml"),
+                ],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"cargo metadata --no-deps --locked falhou: {proc.stderr}",
+            )
+            self.assertNotIn("invalid character '{' in package name", proc.stderr)
+            self.assertNotIn("missing_lints_inheritance", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

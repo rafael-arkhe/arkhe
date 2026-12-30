@@ -277,6 +277,12 @@ def resolve_workspace_manifest(repo_root: Path, spec: str) -> Path:
     return candidate
 
 
+CARGO_FORBIDDEN_STDERR_MARKERS = (
+    "invalid character '{' in package name",
+    "missing_lints_inheritance",
+)
+
+
 def validate_cargo_metadata(
     ws_manifest: Path,
     repo_root: Path,
@@ -309,6 +315,15 @@ def validate_cargo_metadata(
         return [
             f"::error file={rel_ws},line=1::cargo metadata failed (exit {proc.returncode}): {detail}"
         ], 0
+
+    stderr_text = proc.stderr or ""
+    stderr_errors = [
+        f"::error file={rel_ws},line=1::cargo metadata emitted forbidden diagnostic {marker!r}: {stderr_text.strip()}"
+        for marker in CARGO_FORBIDDEN_STDERR_MARKERS
+        if marker in stderr_text
+    ]
+    if stderr_errors:
+        return stderr_errors, 0
 
     try:
         data = json.loads(proc.stdout)
@@ -415,6 +430,10 @@ def validate_repository(
         if isinstance(root_pkg, dict) and isinstance(root_pkg.get("name"), str):
             pkg_owners[root_pkg["name"]] = rel_ws
 
+        has_workspace_lints = (
+            isinstance(workspace_tbl, dict) and isinstance(workspace_tbl.get("lints"), dict)
+        )
+
         for member_manifest in member_manifests:
             rel_member = member_manifest.relative_to(repo_root).as_posix()
             member_data = parsed.get(member_manifest.resolve())
@@ -438,6 +457,12 @@ def validate_repository(
                 )
             else:
                 pkg_owners[pkg_name] = rel_member
+
+            if has_workspace_lints and not isinstance(member_data.get("lints"), dict):
+                ws_errors.append(
+                    f"::error file={rel_member},line=1::missing_lints_inheritance: "
+                    f"workspace member {rel_member} omits [lints] while {rel_ws} defines [workspace.lints]"
+                )
 
         if check_lockfile:
             ws_errors.extend(validate_lockfile(ws_manifest.parent / "Cargo.lock", repo_root))
