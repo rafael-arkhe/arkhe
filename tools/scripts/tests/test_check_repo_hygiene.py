@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -476,6 +477,53 @@ class TestCheckRepoHygiene(unittest.TestCase):
             hygiene.find_unpinned_backtest_scripts(hygiene.ROOT, tracked, unpinned_allow),
             [],
         )
+
+    def test_reproducibility_suites_wired_to_ci_workflows(self) -> None:
+        root_py_workflow = (
+            hygiene.ROOT / ".github" / "workflows" / "root-python-tests.yml"
+        ).read_text(encoding="utf-8")
+        job_match = re.search(
+            r"(?ms)^  analytics-reproducibility-tests:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
+            root_py_workflow,
+        )
+        self.assertIsNotNone(
+            job_match,
+            "root-python-tests.yml must define the analytics-reproducibility-tests job",
+        )
+        assert job_match is not None
+        job_body = job_match.group(1)
+        for suite in (
+            "tests/test_arkhe_core_reproducibility.py",
+            "tests/test_arkhe_trader_reproducibility.py",
+        ):
+            self.assertIn(
+                suite,
+                job_body,
+                f"analytics-reproducibility-tests job must execute {suite}",
+            )
+
+        monorepo_ci = (hygiene.ROOT / ".github" / "workflows" / "monorepo-ci.yml").read_text(
+            encoding="utf-8"
+        )
+        root_python_case = re.search(
+            r'(?ms)case "\$file" in\n((?:(?!\besac\b).)*?)\n\s+root_python=true\n\s+;;\n\s+esac',
+            monorepo_ci,
+        )
+        self.assertIsNotNone(
+            root_python_case,
+            "monorepo-ci.yml must define the root_python path-filter case block",
+        )
+        assert root_python_case is not None
+        case_patterns = root_python_case.group(1)
+        for script_path in (
+            "arkhe-monorepo/arkhe_core.py",
+            "arkhe-monorepo/arkhe_v52.py",
+        ):
+            self.assertIn(
+                script_path,
+                case_patterns,
+                f"monorepo-ci.yml root_python path filter must include {script_path}",
+            )
 
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
