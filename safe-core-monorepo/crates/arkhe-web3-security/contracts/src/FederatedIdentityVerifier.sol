@@ -243,27 +243,28 @@ contract FederatedIdentityVerifier {
             revert ExpiredPayload();
         }
 
-        bytes32 digest = computeEasAttestationDigest(
-            uid, schemaUid, easContract, attester, recipient, subjectDidHash, dataHash, issuedAt, expirationTime
-        );
-        address recovered = _recoverCanonical(digest, v, r, s);
-        if (recovered == address(0) || recovered != authorizedOracle) {
-            revert OracleSignatureInvalid();
+        {
+            bytes32 digest = computeEasAttestationDigest(
+                uid, schemaUid, easContract, attester, recipient, subjectDidHash, dataHash, issuedAt, expirationTime
+            );
+            address recovered = _recoverCanonical(digest, v, r, s);
+            if (recovered == address(0) || recovered != authorizedOracle) {
+                revert OracleSignatureInvalid();
+            }
         }
 
-        easAttestations[uid] = EasAttestationRecord({
-            schemaUid: schemaUid,
-            easContract: easContract,
-            attester: attester,
-            recipient: recipient,
-            subjectDidHash: subjectDidHash,
-            dataHash: dataHash,
-            issuedAt: issuedAt,
-            expirationTime: expirationTime,
-            revocable: revocable,
-            revoked: false,
-            recorded: true
-        });
+        EasAttestationRecord storage record = easAttestations[uid];
+        record.schemaUid = schemaUid;
+        record.easContract = easContract;
+        record.attester = attester;
+        record.recipient = recipient;
+        record.subjectDidHash = subjectDidHash;
+        record.dataHash = dataHash;
+        record.issuedAt = issuedAt;
+        record.expirationTime = expirationTime;
+        record.revocable = revocable;
+        record.revoked = false;
+        record.recorded = true;
 
         emit EasAttestationVerified(uid, schemaUid, attester, recipient, subjectDidHash);
     }

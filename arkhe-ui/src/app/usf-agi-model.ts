@@ -12,9 +12,9 @@
 
 import type { CanonicalTauLabel } from '@arkhe/ui';
 import { sha256Hex } from './ovb-export';
+import { parseStrictJsonF01 } from './strict-json';
 import {
   canonicalizeRfc8785Jcs,
-  parseStrictUsfJson,
   USF_AUTHORITY_BANNER,
   USF_JCS_SPEC_ID,
   USF_TELEMETRY_FREEZE_GATE_STATUS,
@@ -617,7 +617,7 @@ export function evaluateUsfAgiSnapshot(
   let candidate: unknown = rawSnapshot;
   if (typeof rawSnapshot === 'string') {
     try {
-      candidate = parseStrictUsfJson(rawSnapshot);
+      candidate = parseStrictJsonF01(rawSnapshot);
     } catch {
       return {
         status: 'INVALID',

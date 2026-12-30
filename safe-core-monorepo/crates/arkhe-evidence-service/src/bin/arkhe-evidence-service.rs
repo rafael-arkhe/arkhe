@@ -225,6 +225,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let attestation: TeeAttestationEvidence = serde_json::from_slice(&att_bytes)
         .map_err(|e| format!("JSON de atestação KMS inválido: {e}"))?;
 
+    // Configuração obrigatória do quórum remoto de testemunhas mTLS (validada antes da atestação KMS).
+    let witnesses_path = required_env("ARKHE_EVIDENCE_WITNESSES_JSON")?;
+    let witnesses_raw = read_file_bounded(
+        Path::new(&witnesses_path),
+        MAX_CONFIG_JSON_BYTES,
+        "lista de testemunhas",
+    )
+    .map_err(|e| format!("falha ao ler lista de testemunhas '{witnesses_path}': {e}"))?;
+    let witness_entries: Vec<RemoteWitnessEntry> = serde_json::from_slice(&witnesses_raw)
+        .map_err(|e| format!("JSON de testemunhas inválido: {e}"))?;
+
     let signer = Arc::new(
         KmsEnclaveSigner::with_session_config(
             KmsSignerConfig {
@@ -247,16 +258,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("falha ao inicializar assinador KMS/HSM: {e}"))?,
     );
 
-    // Configuração obrigatória do quórum remoto de testemunhas mTLS.
-    let witnesses_path = required_env("ARKHE_EVIDENCE_WITNESSES_JSON")?;
-    let witnesses_raw = read_file_bounded(
-        Path::new(&witnesses_path),
-        MAX_CONFIG_JSON_BYTES,
-        "lista de testemunhas",
-    )
-    .map_err(|e| format!("falha ao ler lista de testemunhas '{witnesses_path}': {e}"))?;
-    let witness_entries: Vec<RemoteWitnessEntry> = serde_json::from_slice(&witnesses_raw)
-        .map_err(|e| format!("JSON de testemunhas inválido: {e}"))?;
     if witness_entries.is_empty() {
         return Err("ARKHE_EVIDENCE_WITNESSES_JSON deve declarar ao menos uma testemunha".into());
     }

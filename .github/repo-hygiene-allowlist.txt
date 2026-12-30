@@ -25,6 +25,3 @@ zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-
 
 # Audited torch.load(..., map_location="cpu", weights_only=True) fallback when checkpoint is not .safetensors
 unsafe-pickle:lib/verify_zkagi.py
-
-# Grandfathered root script in arkhe-monorepo/ pending snapshot-contract migration
-unpinned-backtest:arkhe-monorepo/arkhe_core.py
