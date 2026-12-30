@@ -9,6 +9,7 @@
 
 import { createUsfStudioEpistemicRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
 import { sha256Hex } from './ovb-export';
+import { parseStrictJsonF01 } from './strict-json';
 
 export const USF_STUDIO_CONTRACT_VERSION = 'usf-p7-contract/v1' as const;
 export const USF_AUDIT_BUNDLE_SCHEMA = 'USF-P7-AUDIT-BUNDLE-v1' as const;
@@ -3917,7 +3918,7 @@ export function evaluateUsfAcMatrixTelemetry(
   let parsedCandidate: unknown = snapshot;
   if (typeof snapshot === 'string') {
     try {
-      parsedCandidate = JSON.parse(snapshot) as unknown;
+      parsedCandidate = parseStrictJsonF01(snapshot);
     } catch {
       return {
         status: 'FAIL_CLOSED_INVALID',

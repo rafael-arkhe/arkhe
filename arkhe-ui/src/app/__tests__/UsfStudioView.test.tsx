@@ -3640,4 +3640,56 @@ describe('parseStrictJsonF01 — contrato JSON estrito AACA-F0.1 (UTF-8 NFC, cha
       nested: [null, false, 0],
     });
   });
+
+  it('evaluateUsfAcMatrixTelemetry rejeita fail-closed (FAIL_CLOSED_INVALID) chave duplicada sombreada, colisão NFC/NFD e conteúdo excedente', () => {
+    const validTelemetry = makeValidAcMatrixTelemetry();
+    const validRaw = JSON.stringify(validTelemetry);
+    expect(evaluateUsfAcMatrixTelemetry(validRaw, TELEMETRY_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    const shadowedFreezeGateRaw = validRaw.replace(
+      `"freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+      `"freeze_gate":"AUTHORIZED","freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+    );
+    expect(shadowedFreezeGateRaw).not.toBe(validRaw);
+    const dupEval = evaluateUsfAcMatrixTelemetry(shadowedFreezeGateRaw, TELEMETRY_FRESH_NOW_UTC);
+    expect(dupEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(dupEval.snapshot).toBeNull();
+
+    const nfcCollisionRaw = validRaw.replace(
+      '"schema_version":',
+      '"caf\u00e9":1,"cafe\u0301":2,"schema_version":',
+    );
+    expect(evaluateUsfAcMatrixTelemetry(nfcCollisionRaw, TELEMETRY_FRESH_NOW_UTC).status).toBe(
+      'FAIL_CLOSED_INVALID',
+    );
+
+    expect(
+      evaluateUsfAcMatrixTelemetry(`${validRaw}{"extra":true}`, TELEMETRY_FRESH_NOW_UTC).status,
+    ).toBe('FAIL_CLOSED_INVALID');
+  });
+
+  it('evaluateUsfAgiSnapshot rejeita fail-closed (INVALID) chave duplicada sombreada, colisão NFC/NFD e conteúdo excedente', () => {
+    const validAgi = makeValidAgiSnapshot();
+    const validRaw = JSON.stringify(validAgi);
+    expect(evaluateUsfAgiSnapshot(validRaw, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    const shadowedFreezeGateRaw = validRaw.replace(
+      `"freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+      `"freeze_gate":"AUTHORIZED","freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+    );
+    expect(shadowedFreezeGateRaw).not.toBe(validRaw);
+    const dupEval = evaluateUsfAgiSnapshot(shadowedFreezeGateRaw, AGI_FRESH_NOW_UTC);
+    expect(dupEval.status).toBe('INVALID');
+    expect(dupEval.snapshot).toBeNull();
+
+    const nfcCollisionRaw = validRaw.replace(
+      '"schema_version":',
+      '"caf\u00e9":1,"cafe\u0301":2,"schema_version":',
+    );
+    expect(evaluateUsfAgiSnapshot(nfcCollisionRaw, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    expect(evaluateUsfAgiSnapshot(`${validRaw}{"extra":true}`, AGI_FRESH_NOW_UTC).status).toBe(
+      'INVALID',
+    );
+  });
 });
