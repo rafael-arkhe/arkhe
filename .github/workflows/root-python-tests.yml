@@ -175,10 +175,15 @@ jobs:
       - name: Execute quantum Python suite (fail-closed, zero skips, zero DeprecationWarnings)
         run: |
           set -euo pipefail
-          uv run --no-project --with 'arkhe-monorepo/packages/arkhe-quantum-validator[dev]' \
+          uv run --no-project \
+            --with 'qiskit==2.6.3' \
+            --with 'qiskit-aer==0.18.4' \
+            --with 'numpy>=1.26,<3.0' \
+            --with 'scipy>=1.11,<2.0' \
+            --with 'pytest>=8.0' \
             pytest --noconftest -W error::DeprecationWarning -v \
             --junitxml=/tmp/quantum-pytest.xml \
-            arkhe-monorepo/packages/arkhe-quantum-validator/tests/test_validator_v3.py
+            tests/test_quantum_scripts_determinism.py
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 

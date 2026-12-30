@@ -41,9 +41,7 @@ não aplicado.
   sem Mathlib, sem `sorry`; 10/10 elaboradas, `lean` exit 0) + crate
   `packages/arkhe-lean-bridge` (`cargo test` 7/7, clippy `-D warnings` exit 0,
   `unsafe_code = deny`, única dep `sha3`).
-- **Quântico (Python/qiskit):** `packages/arkhe-quantum-validator/…/validator_v3.py`
-  (validador Grover, QASM+Aer; NÃO é crate Rust nem member do workspace) — a
-  camada quântica da Catedral é venv Python/Qiskit/QuTiP (453/557/569).
+- **Quântico (Python/qiskit):** migrado para `rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator` (`validator_v3.py`, governado em `uv.lock` com `qiskit==2.6.3` e CI `arkhe-rf-ml-quantum-tests`; removido de `arkhe-monorepo/packages/`).
 - **Coerência:** `packages/arkhe-field-stability` (Φ canônico, CoherenceLedger,
   validators/loopseal — I511–I523).
 
