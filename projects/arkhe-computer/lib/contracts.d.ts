@@ -648,6 +648,7 @@ export interface ArkheCreatorReceipt {
   operationId: string;
   status: ArkheCreatorReceiptStatus;
   epistemicStatus: "VERIFIED" | "HOLD";
+  epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
   createdAtUtc: string;
   network: "devnet";
   custody: "client-wallet-only";

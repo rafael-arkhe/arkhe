@@ -7469,6 +7469,92 @@ test("consumer-failing: CreatorPanel implementa fluxo Solana Devnet Memo v2, /ap
   );
 });
 
+test("consumer-failing: CreatorPanel rejeita digests SHA-256 placeholder triviais e projeta/renderiza epistemicTauLabelPtBr canônico (CONFIRMADO/HIPÓTESE)", () => {
+  const contractsPath = path.join(PROJECT_ROOT, "lib", "contracts.d.ts");
+  const contractsSource = fs.readFileSync(contractsPath, "utf8");
+  const creatorReceiptBlockMatch = contractsSource.match(
+    /export interface ArkheCreatorReceipt\s*\{([\s\S]*?)\}/,
+  );
+  assert.ok(
+    creatorReceiptBlockMatch,
+    "lib/contracts.d.ts deve declarar a interface ArkheCreatorReceipt",
+  );
+  assert.match(
+    creatorReceiptBlockMatch[1],
+    /\bepistemicTauLabelPtBr\s*:\s*EpistemicTauLabelPtBr\s*;/,
+    "ArkheCreatorReceipt deve declarar epistemicTauLabelPtBr: EpistemicTauLabelPtBr",
+  );
+
+  const creatorPath = path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx");
+  const creatorSource = fs.readFileSync(creatorPath, "utf8");
+
+  assert.match(
+    creatorSource,
+    /\/\^\(\[0-9a-f\]\)\\1\{63\}\$\/i/,
+    "CreatorPanel.tsx deve definir a regex de rejeição de digest SHA-256 placeholder trivial (/^([0-9a-f])\\1{63}$/i)",
+  );
+
+  const prepareReviewMatch = creatorSource.match(
+    /function handlePrepareReview\([\s\S]*?\n  \}/,
+  );
+  assert.ok(
+    prepareReviewMatch,
+    "CreatorPanel.tsx deve definir handlePrepareReview()",
+  );
+  assert.match(
+    prepareReviewMatch[0],
+    /PLACEHOLDER_SHA256_RE\.test\(\s*trimmedDigest\s*\)/,
+    "handlePrepareReview() deve rejeitar digests SHA-256 placeholder triviais (ex.: 0000..., aaaa..., ffff...)",
+  );
+  assert.match(
+    prepareReviewMatch[0],
+    /placeholder trivial/i,
+    "handlePrepareReview() deve exibir mensagem explícita em pt-BR ao rejeitar digest placeholder trivial",
+  );
+
+  assert.match(
+    creatorSource,
+    /export function projectCreatorEpistemicTauPtBr\s*\(/,
+    "CreatorPanel.tsx deve exportar a função pura projectCreatorEpistemicTauPtBr(status)",
+  );
+  const projectFnMatch = creatorSource.match(
+    /export function projectCreatorEpistemicTauPtBr\s*\([\s\S]*?\n\}/,
+  );
+  assert.ok(
+    projectFnMatch,
+    "projectCreatorEpistemicTauPtBr deve ter corpo explícito no escopo de módulo",
+  );
+  assert.match(
+    projectFnMatch[0],
+    /CONFIRMED_DEVNET/,
+    "projectCreatorEpistemicTauPtBr deve verificar explicitamente CONFIRMED_DEVNET",
+  );
+  assert.match(
+    projectFnMatch[0],
+    /"CONFIRMADO"/,
+    'projectCreatorEpistemicTauPtBr deve projetar "CONFIRMADO" apenas para CONFIRMED_DEVNET',
+  );
+  assert.match(
+    projectFnMatch[0],
+    /"HIPÓTESE"/,
+    'projectCreatorEpistemicTauPtBr deve degradar fail-closed para "HIPÓTESE" nos demais estados',
+  );
+
+  const receiptEpistemicAssignments = creatorSource.match(
+    /epistemicTauLabelPtBr\s*:\s*projectCreatorEpistemicTauPtBr\(/g,
+  );
+  assert.ok(
+    receiptEpistemicAssignments && receiptEpistemicAssignments.length >= 3,
+    "CreatorPanel.tsx deve projetar epistemicTauLabelPtBr via projectCreatorEpistemicTauPtBr() na emissão de recibos (Devnet e fallback) e na normalização de recibos legados do localStorage",
+  );
+
+  assert.match(
+    creatorSource,
+    /disciplina tau:\s*\{latestReceipt\.epistemicTauLabelPtBr\}/,
+    "CreatorPanel.tsx deve renderizar disciplina tau: {latestReceipt.epistemicTauLabelPtBr} no recibo",
+  );
+});
+
 test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenciam AC01..AC20, contagem real de testes Rust (177/177) e fronteiras UNAVAILABLE", () => {
   const refactorReportPath = path.join(PROJECT_ROOT, "docs", "ARKHE-WEBAPP-REFACTOR-REPORT.md");
   const verificationReportPath = path.join(
