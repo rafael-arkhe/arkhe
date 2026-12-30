@@ -227,6 +227,71 @@ def _is_git_ancestor(repo_root: Path, ancestor_sha: str, descendant_sha: str) ->
     return proc.returncode == 0
 
 
+def _resolve_canonical_main_ref(repo_root: Path) -> tuple[str, str] | None:
+    """Resolve the canonical main branch ref and SHA (`origin/main` preferred)."""
+    for label, full_ref in (
+        ("origin/main", "refs/remotes/origin/main"),
+        ("main", "refs/heads/main"),
+        ("master", "refs/heads/master"),
+    ):
+        proc = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", full_ref],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            sha = proc.stdout.strip()
+            if SHA40_RE.match(sha):
+                return label, sha
+    return None
+
+
+def _format_orphan_recovery_command(workflow_path: str | None = None) -> str:
+    cmd = "python3 tools/scripts/check_guardrail_hub_drift.py --hub-ref origin/main --sync-local"
+    if workflow_path:
+        return f"{cmd} --workflow {workflow_path}"
+    return cmd
+
+
+def _validate_target_sha_ancestry(
+    hub_repo_root: Path | None,
+    hub_sha: str,
+    *,
+    require_ancestry: bool,
+    sync_local: bool,
+    workflow_path: str | None = None,
+) -> str | None:
+    """Fail closed when a target SHA/ref is not an ancestor of canonical `origin/main`."""
+    if not require_ancestry:
+        return None
+    recovery_cmd = _format_orphan_recovery_command(workflow_path)
+    if hub_repo_root is None:
+        if not sync_local:
+            return None
+        return (
+            f"SHA órfão pós-squash ou histórico git indisponível: não foi possível validar "
+            f"se '{hub_sha}' é ancestral de 'origin/main'. Recupere via: `{recovery_cmd}`."
+        )
+    canonical = _resolve_canonical_main_ref(hub_repo_root)
+    if canonical is None:
+        return (
+            f"SHA órfão pós-squash ou ref canônica ausente: não foi possível resolver "
+            f"'origin/main' (ou 'main'/'master') para validar '{hub_sha}'. "
+            f"Recupere via: `{recovery_cmd}`."
+        )
+    canonical_label, canonical_sha = canonical
+    if _is_git_ancestor(hub_repo_root, hub_sha, canonical_sha):
+        return None
+    return (
+        f"SHA órfão pós-squash ou commit fora de '{canonical_label}': o alvo '{hub_sha}' "
+        f"não é ancestral de '{canonical_label}' ({canonical_sha[:12]}). "
+        f"Nenhuma alteração foi gravada nos repositórios consumidores. "
+        f"Recupere via: `{recovery_cmd}`."
+    )
+
+
 def _audit_min_supported_sha(
     pins_by_repo: dict[str, str],
     min_supported_sha: str,
@@ -684,7 +749,12 @@ def inspect_workflow_text(
             lag = 0 if uses_sha == target_sha else None
         if lag is None or lag > max_lag_commits:
             if lag is None:
-                lag_desc = "not an ancestor of hub HEAD (or unavailable in local git history)"
+                recovery_cmd = _format_orphan_recovery_command(workflow_path)
+                lag_desc = (
+                    "not an ancestor of hub HEAD — possível SHA órfão pós-squash "
+                    "(or unavailable in local git history); "
+                    f"recupere via `{recovery_cmd}`"
+                )
             elif active_hub_paths:
                 lag_desc = f"{lag} hub-path commit(s) behind {target_sha[:12]}"
             else:
@@ -791,8 +861,11 @@ def inspect_optional_reusable_workflow(
                     lag = 0 if uses_sha == target_sha else None
                 if lag is None or lag > max_lag_commits:
                     if lag is None:
+                        recovery_cmd = _format_orphan_recovery_command()
                         lag_desc = (
-                            "not an ancestor of hub HEAD (or unavailable in local git history)"
+                            "not an ancestor of hub HEAD — possível SHA órfão pós-squash "
+                            "(or unavailable in local git history); "
+                            f"recupere via `{recovery_cmd}`"
                         )
                     elif active_hub_paths:
                         lag_desc = f"{lag} hub-path commit(s) behind {target_sha[:12]}"
@@ -1018,8 +1091,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--hub-sha",
+        "--target-sha",
+        dest="hub_sha",
         default=None,
-        help="Explicit 40-char hub SHA override (skips git rev-parse).",
+        help="Explicit 40-char hub SHA override (skips git rev-parse; alias: --target-sha).",
     )
     parser.add_argument(
         "--hub-paths",
@@ -1149,6 +1224,18 @@ def main(argv: list[str] | None = None) -> int:
         hub_sha = _resolve_hub_sha(repo_root, args.hub_ref)
 
     hub_repo_root = repo_root if (repo_root / ".git").exists() else None
+    single_workflow_path = workflow_specs[0].workflow_path if len(workflow_specs) == 1 else None
+    require_main_ancestry = args.sync_local or args.hub_sha is not None or args.hub_ref != "HEAD"
+    ancestry_err = _validate_target_sha_ancestry(
+        hub_repo_root,
+        hub_sha,
+        require_ancestry=require_main_ancestry,
+        sync_local=args.sync_local,
+        workflow_path=single_workflow_path,
+    )
+    if ancestry_err is not None:
+        print(f"::error::{ancestry_err}")
+        return 1
     resolved_specs: list[tuple[WorkflowSpec, str, bool]] = []
     combined_hub_paths: list[str] = []
     for spec in workflow_specs:
