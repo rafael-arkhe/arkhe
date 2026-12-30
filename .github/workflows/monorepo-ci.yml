@@ -156,6 +156,8 @@ jobs:
 
               case "$file" in
                 arkhe-monorepo/*|\
+                Cargo.toml|\
+                Cargo.lock|\
                 .github/workflows/arkhe-monorepo-tests.yml)
                   arkhe_monorepo_tests=true
                   ;;

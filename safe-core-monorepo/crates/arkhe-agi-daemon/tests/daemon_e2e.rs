@@ -425,52 +425,64 @@ impl Drop for EvidenceProcessGuard {
     }
 }
 
-fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let safe_core_root = manifest_dir
+fn find_cargo_workspace_root(start: &Path) -> PathBuf {
+    for ancestor in start.ancestors() {
+        let manifest = ancestor.join("Cargo.toml");
+        if let Ok(contents) = std::fs::read_to_string(&manifest) {
+            if contents.contains("[workspace]") {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    start
         .parent()
         .and_then(Path::parent)
-        .expect("safe-core-monorepo root");
-    let workspace_root = safe_core_root
-        .parent()
-        .filter(|p| p.join("Cargo.toml").is_file())
-        .unwrap_or(safe_core_root);
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root.join("target"));
-    let evidence_bin = target_dir.join("debug").join("arkhe-evidence-service");
-    let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
-    if evidence_bin.is_file() && witness_bin.is_file() {
-        return (evidence_bin, witness_bin);
-    }
+        .expect("workspace root")
+        .to_path_buf()
+}
 
-    let status = Command::new("cargo")
-        .current_dir(workspace_root)
-        .args([
-            "build",
-            "--quiet",
-            "-p",
-            "arkhe-evidence-service",
-            "--features",
-            "local-dev-simulator",
-            "--bin",
-            "arkhe-evidence-service",
-            "--bin",
-            "arkhe-witness-node",
-        ])
-        .status()
-        .expect("build arkhe-evidence-service and arkhe-witness-node binaries");
-    assert!(
-        status.success(),
-        "falha ao compilar binários isolados arkhe-evidence-service / arkhe-witness-node"
-    );
-    assert!(
-        evidence_bin.is_file() && witness_bin.is_file(),
-        "binários não encontrados em {:?} / {:?}",
-        evidence_bin,
-        witness_bin
-    );
-    (evidence_bin, witness_bin)
+fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
+    static BINARIES: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    BINARIES
+        .get_or_init(|| {
+            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let workspace_root = find_cargo_workspace_root(&manifest_dir);
+            let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| workspace_root.join("target"));
+            let evidence_bin = target_dir.join("debug").join("arkhe-evidence-service");
+            let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
+
+            let status = Command::new("cargo")
+                .current_dir(&workspace_root)
+                .args([
+                    "build",
+                    "--quiet",
+                    "--locked",
+                    "-p",
+                    "arkhe-evidence-service",
+                    "--features",
+                    "local-dev-simulator",
+                    "--bin",
+                    "arkhe-evidence-service",
+                    "--bin",
+                    "arkhe-witness-node",
+                ])
+                .status()
+                .expect("build arkhe-evidence-service and arkhe-witness-node binaries");
+            assert!(
+                status.success(),
+                "falha ao compilar binários isolados arkhe-evidence-service / arkhe-witness-node"
+            );
+            assert!(
+                evidence_bin.is_file() && witness_bin.is_file(),
+                "binários não encontrados em {:?} / {:?}",
+                evidence_bin,
+                witness_bin
+            );
+            (evidence_bin, witness_bin)
+        })
+        .clone()
 }
 
 async fn wait_for_ready_file(path: &Path, timeout: Duration) -> Vec<u8> {
