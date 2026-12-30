@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from pathlib import Path
 
 try:
     import qiskit.qasm2 as qasm2
     from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
-    from qiskit.circuit.library import GroverOperator
+    from qiskit.circuit.library import MCXGate, grover_operator
     from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
     from qiskit_aer import AerSimulator
 except ImportError as exc:  # pragma: no cover
@@ -80,10 +79,6 @@ def _apply_vchain_mcx(
 class QuantumResilienceValidatorV3:
     def __init__(self, use_ancilla: bool = False):
         self.use_ancilla = use_ancilla
-        here = Path(__file__).parent
-        self.script_path = (
-            here.parent.parent.parent / "arkhe-grover" / "src" / "grover_corrected.py"
-        )
 
     @staticmethod
     def _resolve_target(
@@ -116,12 +111,12 @@ class QuantumResilienceValidatorV3:
             if bit == "0":
                 oracle.x(i)
         oracle.h(n - 1)
-        oracle.mcx(list(range(n - 1)), n - 1)
+        oracle.append(MCXGate(n - 1), list(range(n)))
         oracle.h(n - 1)
         for i, bit in enumerate(marked[::-1]):
             if bit == "0":
                 oracle.x(i)
-        grover = GroverOperator(oracle)
+        grover = grover_operator(oracle)
         qc = QuantumCircuit(n, n)
         qc.h(range(n))
         for _ in range(iters):

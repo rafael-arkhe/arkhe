@@ -47,6 +47,9 @@ def build_513_encoding_verified():
     return qc
 
 
+build_513_encoder = build_513_encoding_verified
+
+
 def build_513_logical_state(logical_bit=0):
     """
     Prepara |0_L> ou |1_L> do codigo [[5,1,3]].
@@ -125,6 +128,16 @@ def build_513_smoke_test_stabilizers():
 # VERIFICACAO DO CIRCUITO
 # ============================================================
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Verificação do circuito de encoding [[5,1,3]].")
+    parser.add_argument(
+        "--write-qasm",
+        default=None,
+        help="caminho opcional para exportar o arquivo OPENQASM 2.0",
+    )
+    args = parser.parse_args()
+
     print("=" * 60)
     print("VERIFICACAO DO CIRCUITO [[5,1,3]] (v2.2)")
     print("=" * 60)
@@ -153,10 +166,11 @@ if __name__ == "__main__":
         )
     )
 
-    qasm_str = qasm2_dumps(qc)
-    with open("circuit_513_encoding.qasm", "w", encoding="utf-8") as f:
-        f.write(qasm_str)
-    print("\nArquivo 'circuit_513_encoding.qasm' gerado.")
+    if args.write_qasm:
+        qasm_str = qasm2_dumps(qc)
+        with open(args.write_qasm, "w", encoding="utf-8") as f:
+            f.write(qasm_str)
+        print(f"\nArquivo '{args.write_qasm}' gerado.")
 
     print("\n--- Estado |1_L> (aplicando X_L) ---")
     qc1 = build_513_logical_state(logical_bit=1)

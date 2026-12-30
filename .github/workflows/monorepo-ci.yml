@@ -200,6 +200,11 @@ jobs:
                 tools/ledger_v0616/*|\
                 arkhe-monorepo/arkhe_core.py|\
                 arkhe-monorepo/arkhe_v52.py|\
+                arkhe-monorepo/circuit_513_encoding.py|\
+                arkhe-monorepo/estimator_s2_brydges_elben.py|\
+                arkhe-monorepo/emulator_s2_validation.py|\
+                arkhe-monorepo/packages/arkhe-grover/*|\
+                arkhe-monorepo/packages/arkhe-quantum-validator/*|\
                 *docker-compose*.yml|\
                 *docker-compose*.yaml|\
                 *Dockerfile*|\
