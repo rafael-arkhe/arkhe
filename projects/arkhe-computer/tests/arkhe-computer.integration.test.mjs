@@ -7364,3 +7364,51 @@ test("consumer-failing: POST /api/chain-inspect rejeita anchor.rootHash, bundle.
     );
   }
 });
+
+test("consumer-failing: arkhe-computer-ci.yml inclui paths de arkhe-verify-wasm e arkhe-ui/src-tauri em push/pull_request sem abrir path_guard para deploy", () => {
+  const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+
+  const pushBlockMatch = workflow.match(/^  push:\n([\s\S]*?)^  pull_request:/m);
+  assert.ok(pushBlockMatch, "Workflow deve declarar bloco on.push antes de on.pull_request");
+  const pushBlock = pushBlockMatch[1];
+
+  const prBlockMatch = workflow.match(/^  pull_request:\n([\s\S]*?)^concurrency:/m);
+  assert.ok(prBlockMatch, "Workflow deve declarar bloco on.pull_request antes de concurrency");
+  const prBlock = prBlockMatch[1];
+
+  const requiredRustPaths = [
+    "safe-core-monorepo/crates/arkhe-verify-wasm/**",
+    "arkhe-ui/src-tauri/**",
+  ];
+
+  for (const rustPath of requiredRustPaths) {
+    const escaped = rustPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pathPattern = new RegExp(`^\\s+-\\s+['"]?${escaped}['"]?\\s*$`, "m");
+    assert.match(
+      pushBlock,
+      pathPattern,
+      `on.push.paths em arkhe-computer-ci.yml deve incluir '${rustPath}' para pegar drift de RUST-TEST-INVENTORY.json`,
+    );
+    assert.match(
+      prBlock,
+      pathPattern,
+      `on.pull_request.paths em arkhe-computer-ci.yml deve incluir '${rustPath}' para pegar drift de RUST-TEST-INVENTORY.json antes do merge`,
+    );
+  }
+
+  const pathGuardMatch = workflow.match(/id:\s*path_guard\n([\s\S]*?)id:\s*manifest/);
+  assert.ok(pathGuardMatch, "Workflow deve declarar step path_guard antes de manifest");
+  const pathGuardBlock = pathGuardMatch[1];
+
+  assert.match(
+    pathGuardBlock,
+    /grep -q '\^projects\/arkhe-computer\/'/,
+    "steps.path_guard deve restringir arkhe_computer_changed exclusivamente a ^projects/arkhe-computer/",
+  );
+  assert.ok(
+    !pathGuardBlock.includes("arkhe-verify-wasm") && !pathGuardBlock.includes("arkhe-ui/src-tauri"),
+    "steps.path_guard não deve marcar arkhe_computer_changed=true para alterações exclusivas de crates Rust",
+  );
+});
+
