@@ -2109,7 +2109,7 @@
       "portalCapabilityState": "LOCAL_BUILD",
       "tsTarget": null,
       "testTarget": null,
-      "justification": "Leitor ZIP mínimo em Rust/WASM (flate2/miniz_oxide) com verificação CRC e limite contra zip-bomb para envelopes OVB é verificado em cargo test no kernel local (LOCAL_BUILD)."
+      "justification": "Leitor ZIP compacto com verificação CRC-32 e DEFLATE pertence ao kernel Rust/WASM local (LOCAL_BUILD)."
     },
     {
       "id": "WASM-149",
@@ -2123,7 +2123,7 @@
       "portalCapabilityState": "LOCAL_BUILD",
       "tsTarget": null,
       "testTarget": null,
-      "justification": "Leitor ZIP mínimo em Rust/WASM (flate2/miniz_oxide) com rejeição fail-closed de CRC corrompido e entrada truncada para envelopes OVB é verificado em cargo test no kernel local (LOCAL_BUILD)."
+      "justification": "Rejeição fail-closed de CRC corrompido e arquivo ZIP truncado pertence ao kernel Rust/WASM local (LOCAL_BUILD)."
     },
     {
       "id": "TAURI-001",

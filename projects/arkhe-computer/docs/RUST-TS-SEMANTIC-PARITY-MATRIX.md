@@ -57,7 +57,7 @@ Os demais **166 testes** (`138` em `arkhe-verify-wasm` e `28` em `arkhe-ui/src-t
 | `arkhe-verify-wasm` | `src/gguf.rs` | 4 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Parser streaming de cabeçalhos/metadados GGUF para modelos locais em disco. |
 | `arkhe-verify-wasm` | `src/l10n.rs` | 3 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Catálogo localizado de diagnósticos do kernel WASM. |
 | `arkhe-verify-wasm` | `src/merkle.rs` | 20 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Árvore de Merkle binária e provas de inclusão do crate `arkhe-verify-wasm`. |
-| `arkhe-verify-wasm` | `src/ovb_zip.rs` | 2 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Leitor ZIP mínimo (`flate2`/`miniz_oxide`, verificação CRC e guarda contra zip-bomb) para envelopes OVB no kernel Rust/WASM. |
+| `arkhe-verify-wasm` | `src/ovb_zip.rs` | 2 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Leitor ZIP compacto com CRC-32 e rejeição fail-closed de entradas truncadas no kernel Rust/WASM. |
 | `arkhe-verify-wasm` | `src/policy.rs` | 2 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Avaliação de políticas de trust-store em Rust. |
 | `arkhe-verify-wasm` | `src/set.rs` | 4 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Verificação de Rekor SET v1 clássico e v2 PQC no kernel Rust/WASM. |
 | `arkhe-verify-wasm` | `src/wasm.rs` | 13 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Wrappers `wasm-bindgen` específicos do empacotamento WASM de `@arkhe/ui`. |

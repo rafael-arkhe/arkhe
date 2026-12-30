@@ -21,6 +21,20 @@ updates:
       - dependency-name: "curve25519-dalek"
         update-types:
           - "version-update:semver-major"
+      # tonic 0.12, tonic-build 0.12 e prost 0.13 formam um conjunto acoplado: bumps parciais
+      # (como tonic-build 0.14, que moveu configure() para tonic-prost-build) quebram build.rs.
+      - dependency-name: "tonic"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "tonic-build"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      - dependency-name: "prost"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
     groups:
       tonic-prost:
         patterns:
