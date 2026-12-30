@@ -10,3 +10,6 @@ description = "Event-driven physics-verification orchestrator: a single-consumer
 [dependencies]
 tokio = { version = "1.40", features = ["rt", "rt-multi-thread", "macros", "sync", "process", "time", "io-util"] }
 async-trait = "0.1"
+
+[lints]
+workspace = true
