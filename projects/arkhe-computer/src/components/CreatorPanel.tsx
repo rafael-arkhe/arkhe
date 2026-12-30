@@ -12,6 +12,12 @@ import {
   validateVerifyApiResponse,
 } from "../lib/api-schemas";
 import { triggerJsonBlobDownload } from "../lib/blob-download";
+import {
+  isCanonicalNonPlaceholderSha256Hex,
+  isCanonicalTauLabelPtBr,
+  isPlaceholderSha256Hex,
+  mapEpistemicStatusToCanonicalTauPtBr,
+} from "../lib/epistemic-tau.ts";
 
 export const SOLANA_MEMO_V2_PROGRAM_ID =
   "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" as const;
@@ -21,7 +27,6 @@ const CREATOR_RECEIPT_STORE_SCHEMA = "arkhe.creator.receipt-store.v1" as const;
 const CREATOR_RECEIPT_SCHEMA = "arkhe.creator.receipt.v1" as const;
 const MAX_STORED_RECEIPTS = 20;
 
-const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 const BASE58_HASH_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BASE58_ALPHABET =
@@ -238,16 +243,19 @@ function loadPersistedDraft(): CreatorDraft {
     const raw = window.localStorage.getItem(CREATOR_DRAFT_STORAGE_KEY);
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw) as Partial<CreatorDraft>;
+    const contentDigestSha256 =
+      typeof parsed.contentDigestSha256 === "string"
+        ? parsed.contentDigestSha256.slice(0, 64)
+        : "";
     return {
       assetTitle:
         typeof parsed.assetTitle === "string" ? parsed.assetTitle.slice(0, 120) : "",
-      contentDigestSha256:
-        typeof parsed.contentDigestSha256 === "string"
-          ? parsed.contentDigestSha256.slice(0, 64)
-          : "",
+      contentDigestSha256,
       memoNote:
         typeof parsed.memoNote === "string" ? parsed.memoNote.slice(0, 240) : "",
-      reviewed: Boolean(parsed.reviewed),
+      reviewed:
+        Boolean(parsed.reviewed) &&
+        isCanonicalNonPlaceholderSha256Hex(contentDigestSha256),
     };
   } catch {
     return EMPTY_DRAFT;
@@ -274,6 +282,10 @@ function isValidStoredReceipt(value: unknown): value is ArkheCreatorReceipt {
     typeof candidate.operationId === "string" &&
     candidate.operationId.length > 0 &&
     typeof candidate.status === "string" &&
+    (candidate.epistemicStatus === "VERIFIED" ||
+      candidate.epistemicStatus === "HOLD") &&
+    (candidate.epistemicTauLabelPtBr === undefined ||
+      isCanonicalTauLabelPtBr(candidate.epistemicTauLabelPtBr)) &&
     candidate.network === "devnet" &&
     candidate.custody === "client-wallet-only" &&
     candidate.legalOwnershipClaim === false &&
@@ -296,7 +308,15 @@ function loadPersistedReceipts(): ArkheCreatorReceipt[] {
     ) {
       return [];
     }
-    return parsed.receipts.filter(isValidStoredReceipt).slice(0, MAX_STORED_RECEIPTS);
+    return parsed.receipts
+      .filter(isValidStoredReceipt)
+      .slice(0, MAX_STORED_RECEIPTS)
+      .map((item) => ({
+        ...item,
+        epistemicTauLabelPtBr: isCanonicalTauLabelPtBr(item.epistemicTauLabelPtBr)
+          ? item.epistemicTauLabelPtBr
+          : mapEpistemicStatusToCanonicalTauPtBr(item.epistemicStatus),
+      }));
   } catch {
     return [];
   }
@@ -501,7 +521,14 @@ export function CreatorPanel({
       setDraft((prev) => ({ ...prev, reviewed: false }));
       return;
     }
-    if (!SHA256_HEX_RE.test(trimmedDigest)) {
+    if (isPlaceholderSha256Hex(trimmedDigest)) {
+      setValidationError(
+        "Digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos) rejeitado em modo fail-closed. Informe o hash real do artefato.",
+      );
+      setDraft((prev) => ({ ...prev, reviewed: false }));
+      return;
+    }
+    if (!isCanonicalNonPlaceholderSha256Hex(trimmedDigest)) {
       setValidationError(
         "Informe um digest SHA-256 hexadecimal válido com exatamente 64 caracteres (0-9, a-f).",
       );
@@ -541,10 +568,11 @@ export function CreatorPanel({
     if (
       !canSubmitDevnetMemo ||
       !walletProvider?.signAndSendTransaction ||
-      !walletAddress
+      !walletAddress ||
+      !isCanonicalNonPlaceholderSha256Hex(draft.contentDigestSha256)
     ) {
       setValidationError(
-        "Envio Memo v2 requer carteira Solana com signAndSendTransaction, RPC Devnet acessível e revisão pré-assinatura confirmada.",
+        "Envio Memo v2 requer carteira Solana com signAndSendTransaction, RPC Devnet acessível, digest SHA-256 real não-placeholder e revisão pré-assinatura confirmada.",
       );
       return;
     }
@@ -668,11 +696,15 @@ export function CreatorPanel({
         }
       }
 
+      const epistemicStatus: ArkheCreatorReceipt["epistemicStatus"] =
+        verifyConfirmed ? "VERIFIED" : "HOLD";
       const receipt: ArkheCreatorReceipt = {
         schema: CREATOR_RECEIPT_SCHEMA,
         operationId,
         status: verifyConfirmed ? "CONFIRMED_DEVNET" : "UNCONFIRMED_HOLD",
-        epistemicStatus: verifyConfirmed ? "VERIFIED" : "HOLD",
+        epistemicStatus,
+        epistemicTauLabelPtBr:
+          mapEpistemicStatusToCanonicalTauPtBr(epistemicStatus),
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
@@ -731,10 +763,11 @@ export function CreatorPanel({
     if (
       !canSignOffchainPreCheck ||
       !walletProvider?.signMessage ||
-      !walletAddress
+      !walletAddress ||
+      !isCanonicalNonPlaceholderSha256Hex(draft.contentDigestSha256)
     ) {
       setValidationError(
-        "Assinatura pré-envio requer carteira Solana conectada, RPC Devnet acessível e revisão confirmada.",
+        "Assinatura pré-envio requer carteira Solana conectada, RPC Devnet acessível, digest SHA-256 real não-placeholder e revisão confirmada.",
       );
       return;
     }
@@ -753,6 +786,7 @@ export function CreatorPanel({
         operationId,
         status: "SIGNED_OFFCHAIN_UNVERIFIED",
         epistemicStatus: "HOLD",
+        epistemicTauLabelPtBr: mapEpistemicStatusToCanonicalTauPtBr("HOLD"),
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
@@ -1143,6 +1177,9 @@ export function CreatorPanel({
                   OperationID: {latestReceipt.operationId}
                 </span>
                 <span>epistemicStatus: {latestReceipt.epistemicStatus}</span>
+                <span data-testid="creator-receipt-tau">
+                  disciplina tau: {latestReceipt.epistemicTauLabelPtBr}
+                </span>
                 <span>modo: {latestReceipt.submissionMode}</span>
               </div>
               <p>{latestReceipt.evidence.verifyReason}</p>

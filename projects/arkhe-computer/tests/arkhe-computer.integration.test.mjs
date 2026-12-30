@@ -7546,4 +7546,189 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
   }
 });
 
+test("consumer-failing: src/lib/epistemic-tau.ts é puro browser/Node (sem node:crypto) e mantém paridade com lib/ecosystem.js", async () => {
+  const libPath = path.join(PROJECT_ROOT, "src", "lib", "epistemic-tau.ts");
+  const libSource = fs.readFileSync(libPath, "utf8");
+
+  assert.doesNotMatch(
+    libSource,
+    /from\s+["']node:/,
+    "src/lib/epistemic-tau.ts não deve importar módulos Node (ex.: node:crypto)",
+  );
+
+  const [epistemicTau, ecosystem] = await Promise.all([
+    import("../src/lib/epistemic-tau.ts"),
+    import("../lib/ecosystem.js"),
+  ]);
+
+  const {
+    CANONICAL_TAU_LABELS_PT_BR,
+    isCanonicalTauLabelPtBr,
+    isPlaceholderSha256Hex,
+    isCanonicalNonPlaceholderSha256Hex,
+    mapEpistemicStatusToCanonicalTauPtBr,
+  } = epistemicTau;
+
+  // 1. Paridade de isPlaceholderSha256Hex com lib/ecosystem.js
+  const placeholderProbeInputs = [
+    "0".repeat(64),
+    "a".repeat(64),
+    "F".repeat(64),
+    `sha256:${"0".repeat(64)}`,
+    `SHA256:${"f".repeat(64)}`,
+    `  ${"9".repeat(64)}  `,
+    VALID_TEST_ANCHOR_ROOT_HASH,
+    `sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`,
+    "nao-e-sha256",
+    "0".repeat(63),
+    "0".repeat(65),
+    "",
+    null,
+    undefined,
+    42,
+  ];
+  for (const input of placeholderProbeInputs) {
+    assert.equal(
+      isPlaceholderSha256Hex(input),
+      ecosystem.isPlaceholderSha256Hex(input),
+      `Paridade isPlaceholderSha256Hex falhou para entrada ${JSON.stringify(input)}`,
+    );
+  }
+
+  // 2. isCanonicalNonPlaceholderSha256Hex valida 64 hex não-placeholder e opção allowPrefix
+  assert.equal(isCanonicalNonPlaceholderSha256Hex(VALID_TEST_ANCHOR_ROOT_HASH), true);
+  assert.equal(
+    isCanonicalNonPlaceholderSha256Hex(VALID_TEST_ANCHOR_ROOT_HASH.toUpperCase()),
+    true,
+  );
+  assert.equal(isCanonicalNonPlaceholderSha256Hex("0".repeat(64)), false);
+  assert.equal(isCanonicalNonPlaceholderSha256Hex("a".repeat(64)), false);
+  assert.equal(isCanonicalNonPlaceholderSha256Hex(`sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`), false);
+  assert.equal(
+    isCanonicalNonPlaceholderSha256Hex(`sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`, {
+      allowPrefix: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isCanonicalNonPlaceholderSha256Hex(`sha256:${"0".repeat(64)}`, { allowPrefix: true }),
+    false,
+  );
+  assert.equal(isCanonicalNonPlaceholderSha256Hex("nao-e-sha256"), false);
+  assert.equal(isCanonicalNonPlaceholderSha256Hex(null), false);
+
+  // 3. Paridade de mapEpistemicStatusToCanonicalTauPtBr com lib/ecosystem.js e rótulos canônicos pt-BR
+  const parityStatuses = [
+    "FRESH",
+    "VERIFIED",
+    "IMPLEMENTED",
+    "DECLARED",
+    "FAIL_CLOSED_MISSING",
+    "UNAVAILABLE",
+    "MISSING",
+    "",
+    "STALE_UNVERIFIED",
+    "FAIL_CLOSED_EXPIRED",
+    "FAIL_CLOSED_INVALID",
+    "EXPIRED",
+    "HYPOTHESIS",
+    "HOLD",
+    "STATUS_DESCONHECIDO_FAIL_CLOSED",
+  ];
+  for (const status of parityStatuses) {
+    const mapped = mapEpistemicStatusToCanonicalTauPtBr(status);
+    assert.equal(
+      mapped,
+      ecosystem.mapUsfStatusToCanonicalTauPtBr(status),
+      `Paridade mapEpistemicStatusToCanonicalTauPtBr falhou para status '${status}'`,
+    );
+    assert.equal(isCanonicalTauLabelPtBr(mapped), true);
+    assert.ok(CANONICAL_TAU_LABELS_PT_BR.has(mapped));
+  }
+
+  // Estados específicos do fluxo Creator degradam fail-closed para HIPÓTESE
+  assert.equal(mapEpistemicStatusToCanonicalTauPtBr("UNCONFIRMED_HOLD"), "HIPÓTESE");
+  assert.equal(mapEpistemicStatusToCanonicalTauPtBr("SIGNED_OFFCHAIN_UNVERIFIED"), "HIPÓTESE");
+  assert.equal(mapEpistemicStatusToCanonicalTauPtBr("FAILED_CLOSED"), "HIPÓTESE");
+  assert.equal(isCanonicalTauLabelPtBr("PROVADO"), false);
+  assert.equal(isCanonicalTauLabelPtBr("VERIFIED"), false);
+});
+
+test("consumer-failing: CreatorPanel, GovernanceWorkbench e contracts.d.ts consomem src/lib/epistemic-tau.ts sem duplicação local", () => {
+  const creatorSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx"),
+    "utf8",
+  );
+  const governanceSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "GovernanceWorkbench.tsx"),
+    "utf8",
+  );
+  const contractsSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "lib", "contracts.d.ts"),
+    "utf8",
+  );
+
+  // 1. CreatorPanel consome epistemic-tau.ts para anti-placeholder SHA-256 e disciplina tau pt-BR
+  assert.match(
+    creatorSource,
+    /from\s+["']\.\.\/lib\/epistemic-tau(?:\.ts)?["']/,
+    "CreatorPanel.tsx deve importar helpers de src/lib/epistemic-tau.ts",
+  );
+  assert.match(
+    creatorSource,
+    /\bisPlaceholderSha256Hex\s*\(/,
+    "CreatorPanel.tsx deve rejeitar digests SHA-256 placeholder via isPlaceholderSha256Hex()",
+  );
+  assert.match(
+    creatorSource,
+    /\bisCanonicalNonPlaceholderSha256Hex\s*\(/,
+    "CreatorPanel.tsx deve validar digests via isCanonicalNonPlaceholderSha256Hex()",
+  );
+  assert.match(
+    creatorSource,
+    /\bmapEpistemicStatusToCanonicalTauPtBr\s*\(/,
+    "CreatorPanel.tsx deve projetar epistemicTauLabelPtBr via mapEpistemicStatusToCanonicalTauPtBr()",
+  );
+  assert.doesNotMatch(
+    creatorSource,
+    /\bconst\s+SHA256_HEX_RE\b/,
+    "CreatorPanel.tsx não deve duplicar regex SHA256_HEX_RE localmente",
+  );
+  assert.match(
+    creatorSource,
+    /data-testid="creator-receipt-tau"/,
+    "CreatorPanel.tsx deve expor disciplina tau canônica pt-BR no recibo renderizado",
+  );
+
+  // 2. GovernanceWorkbench consome epistemic-tau.ts sem duplicar CANONICAL_TAU_LABELS_PT_BR
+  assert.match(
+    governanceSource,
+    /from\s+["']\.\.\/lib\/epistemic-tau(?:\.ts)?["']/,
+    "GovernanceWorkbench.tsx deve importar helpers de src/lib/epistemic-tau.ts",
+  );
+  assert.match(
+    governanceSource,
+    /\bisCanonicalNonPlaceholderSha256Hex\s*\(\s*data\.jcsSha256\s*\)/,
+    "GovernanceWorkbench.tsx deve validar jcsSha256 com isCanonicalNonPlaceholderSha256Hex()",
+  );
+  assert.match(
+    governanceSource,
+    /\bisCanonicalTauLabelPtBr\s*\(\s*data\.epistemicTauLabelPtBr\s*\)/,
+    "GovernanceWorkbench.tsx deve validar epistemicTauLabelPtBr com isCanonicalTauLabelPtBr()",
+  );
+  assert.doesNotMatch(
+    governanceSource,
+    /\bconst\s+CANONICAL_TAU_LABELS_PT_BR\b/,
+    "GovernanceWorkbench.tsx não deve duplicar CANONICAL_TAU_LABELS_PT_BR localmente",
+  );
+
+  // 3. contracts.d.ts declara epistemicTauLabelPtBr em ArkheCreatorReceipt
+  assert.match(
+    contractsSource,
+    /export\s+interface\s+ArkheCreatorReceipt\s*\{[\s\S]*?epistemicTauLabelPtBr:\s*EpistemicTauLabelPtBr;/,
+    "lib/contracts.d.ts deve declarar epistemicTauLabelPtBr: EpistemicTauLabelPtBr em ArkheCreatorReceipt",
+  );
+});
+
+
 
