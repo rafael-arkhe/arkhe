@@ -2,18 +2,68 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   ArkheCapabilityEntry,
+  ArkheCreatorReceipt,
+  ArkheCreatorReceiptStore,
   ArkheStatusResponse,
 } from "../../lib/contracts";
-import { triggerJsonBlobDownload } from "../lib/blob-download.ts";
+import {
+  safeParseJsonResponse,
+  validateRpcApiResponse,
+  validateVerifyApiResponse,
+} from "../lib/api-schemas";
+import { triggerJsonBlobDownload } from "../lib/blob-download";
+
+export const SOLANA_MEMO_V2_PROGRAM_ID =
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" as const;
+export const CREATOR_DRAFT_STORAGE_KEY = "arkhe.creator.draft.v1" as const;
+export const CREATOR_RECEIPTS_STORAGE_KEY = "arkhe.creator.receipts.v1" as const;
+const CREATOR_RECEIPT_STORE_SCHEMA = "arkhe.creator.receipt-store.v1" as const;
+const CREATOR_RECEIPT_SCHEMA = "arkhe.creator.receipt.v1" as const;
+const MAX_STORED_RECEIPTS = 20;
+
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
+const BASE58_HASH_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58_ALPHABET =
+  "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+export interface SolanaMemoInstruction {
+  readonly programId: typeof SOLANA_MEMO_V2_PROGRAM_ID;
+  readonly keys: ReadonlyArray<{
+    readonly pubkey: string;
+    readonly isSigner: true;
+    readonly isWritable: true;
+  }>;
+  readonly data: Uint8Array;
+}
+
+export interface SolanaDevnetMemoTransaction {
+  readonly network: "devnet";
+  readonly feePayer: string;
+  readonly recentBlockhash: string;
+  readonly instructions: readonly [SolanaMemoInstruction];
+  readonly messageBytes: Uint8Array;
+  serializeMessage(): Uint8Array;
+  serialize(): Uint8Array;
+}
 
 interface SolanaWalletProvider {
   isPhantom?: boolean;
   isBackpack?: boolean;
   isSolflare?: boolean;
   publicKey?: { toBase58(): string } | null;
-  connect?: (options?: { onlyIfTrusted?: boolean }) => Promise<{ publicKey: { toBase58(): string } }>;
+  connect?: (options?: {
+    onlyIfTrusted?: boolean;
+  }) => Promise<{ publicKey: { toBase58(): string } }>;
   disconnect?: () => Promise<void>;
-  signMessage?: (message: Uint8Array, display?: string) => Promise<{ signature: Uint8Array }>;
+  signAndSendTransaction?: (
+    transaction: SolanaDevnetMemoTransaction,
+    options?: { skipPreflight?: boolean; preflightCommitment?: string },
+  ) => Promise<{ signature: string } | string>;
+  signMessage?: (
+    message: Uint8Array,
+    display?: string,
+  ) => Promise<{ signature: Uint8Array }>;
 }
 
 interface WindowWithSolana extends Window {
@@ -27,50 +77,12 @@ export interface CreatorDraft {
   reviewed: boolean;
 }
 
-export const CREATOR_RECEIPT_SCHEMA = "arkhe.creator.receipt.v1" as const;
-export const CREATOR_RECEIPT_STORE_SCHEMA = "arkhe.creator.receipt-store.v1" as const;
-export const CREATOR_RECEIPTS_STORAGE_KEY = "arkhe.creator.receipts.v1" as const;
-export const MAX_STORED_CREATOR_RECEIPTS = 25;
-
-export interface CreatorReceiptEvidence {
-  readonly signerPublicKey: string;
-  readonly assetTitle: string;
-  readonly contentDigestSha256: string;
-  readonly memoNote: string;
-  readonly canonicalPayloadSchema: "arkhe.creator.presign.v1";
-  readonly canonicalPayloadJson: string;
-  readonly signatureAlgorithm: "Ed25519";
-  readonly signatureHex: string;
-}
-
-export interface CreatorReceipt {
-  readonly schema: typeof CREATOR_RECEIPT_SCHEMA;
-  readonly operationId: string;
-  readonly status: "SIGNED_OFFCHAIN_PRECHECK";
-  readonly createdAtUtc: string;
-  readonly network: "devnet";
-  readonly custody: "client-wallet-only";
-  readonly onchainSubmission: "PROPOSED_OUT_OF_SCOPE";
-  readonly legalOwnershipClaim: false;
-  readonly evidence: CreatorReceiptEvidence;
-}
-
-interface CreatorReceiptStore {
-  readonly schema: typeof CREATOR_RECEIPT_STORE_SCHEMA;
-  readonly updatedAtUtc: string;
-  readonly receipts: readonly CreatorReceipt[];
-}
-
 export interface CreatorPanelProps {
   statusData: ArkheStatusResponse | null;
   backendState: "loading" | "live" | "degraded" | "unavailable";
   backendError: string | null;
   onRetryBackend?: () => void;
 }
-
-const DRAFT_STORAGE_KEY = "arkhe.creator.draft.v1";
-const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
-const HEX_BYTES_RE = /^[0-9a-fA-F]+$/;
 
 const EMPTY_DRAFT: CreatorDraft = {
   assetTitle: "",
@@ -79,8 +91,52 @@ const EMPTY_DRAFT: CreatorDraft = {
   reviewed: false,
 };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function decodeBase58(encoded: string): Uint8Array {
+  if (typeof encoded !== "string" || encoded.length === 0) {
+    throw new Error("String Base58 vazia.");
+  }
+  const bytes: number[] = [0];
+  for (let i = 0; i < encoded.length; i += 1) {
+    const value = BASE58_ALPHABET.indexOf(encoded[i]);
+    if (value < 0) {
+      throw new Error(`Caractere Base58 inválido: '${encoded[i]}'.`);
+    }
+    let carry = value;
+    for (let j = 0; j < bytes.length; j += 1) {
+      carry += bytes[j] * 58;
+      bytes[j] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  let leadingZeros = 0;
+  for (let i = 0; i < encoded.length && encoded[i] === "1"; i += 1) {
+    leadingZeros += 1;
+  }
+  const out = new Uint8Array(leadingZeros + bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) {
+    out[leadingZeros + i] = bytes[bytes.length - 1 - i];
+  }
+  return out;
+}
+
+function encodeCompactU16(value: number): number[] {
+  const out: number[] = [];
+  let rem = value;
+  for (;;) {
+    let elem = rem & 0x7f;
+    rem >>= 7;
+    if (rem === 0) {
+      out.push(elem);
+      break;
+    }
+    elem |= 0x80;
+    out.push(elem);
+  }
+  return out;
 }
 
 function generateCreatorOperationId(): string {
@@ -99,158 +155,79 @@ function generateCreatorOperationId(): string {
   return `ARK-CRT-${ts}-${suffix}`;
 }
 
-function isValidCreatorReceipt(value: unknown): value is CreatorReceipt {
-  if (!isPlainObject(value)) return false;
-  if (value.schema !== CREATOR_RECEIPT_SCHEMA) return false;
-  if (typeof value.operationId !== "string" || !value.operationId.startsWith("ARK-CRT-")) {
-    return false;
-  }
-  if (value.status !== "SIGNED_OFFCHAIN_PRECHECK") return false;
-  if (typeof value.createdAtUtc !== "string" || value.createdAtUtc.length === 0) return false;
-  if (value.network !== "devnet") return false;
-  if (value.custody !== "client-wallet-only") return false;
-  if (value.onchainSubmission !== "PROPOSED_OUT_OF_SCOPE") return false;
-  if (value.legalOwnershipClaim !== false) return false;
-  if (!isPlainObject(value.evidence)) return false;
-  const ev = value.evidence;
-  if (typeof ev.signerPublicKey !== "string" || ev.signerPublicKey.length === 0) return false;
-  if (typeof ev.assetTitle !== "string" || ev.assetTitle.trim().length < 3) return false;
-  if (typeof ev.contentDigestSha256 !== "string" || !SHA256_HEX_RE.test(ev.contentDigestSha256)) {
-    return false;
-  }
-  if (typeof ev.memoNote !== "string") return false;
-  if (ev.canonicalPayloadSchema !== "arkhe.creator.presign.v1") return false;
-  if (typeof ev.canonicalPayloadJson !== "string" || ev.canonicalPayloadJson.length === 0) {
-    return false;
-  }
-  if (ev.signatureAlgorithm !== "Ed25519") return false;
-  if (
-    typeof ev.signatureHex !== "string" ||
-    ev.signatureHex.length < 2 ||
-    ev.signatureHex.length % 2 !== 0 ||
-    !HEX_BYTES_RE.test(ev.signatureHex)
-  ) {
-    return false;
-  }
-  return true;
+export function buildCanonicalMemoPayload(
+  draft: CreatorDraft,
+  operationId: string,
+): string {
+  return JSON.stringify({
+    digest: draft.contentDigestSha256.trim().toLowerCase(),
+    note: draft.memoNote.trim(),
+    op: operationId,
+    schema: "arkhe.creator.memo.v2",
+    title: draft.assetTitle.trim(),
+  });
 }
 
-function loadPersistedCreatorReceipts():
-  | { readonly ok: true; readonly receipts: CreatorReceipt[] }
-  | { readonly ok: false; readonly receipts: CreatorReceipt[]; readonly error: string } {
-  if (typeof window === "undefined" || !window.localStorage) {
-    return {
-      ok: false,
-      receipts: [],
-      error: "Armazenamento local indisponível neste ambiente.",
-    };
+export function buildSolanaMemoV2Transaction(params: {
+  payerPublicKey: string;
+  recentBlockhash: string;
+  memoPayload: string;
+}): SolanaDevnetMemoTransaction {
+  const payerBytes = decodeBase58(params.payerPublicKey);
+  if (payerBytes.length !== 32) {
+    throw new Error("Chave pública da carteira não possui 32 bytes válidos.");
   }
-  let raw: string | null;
-  try {
-    raw = window.localStorage.getItem(CREATOR_RECEIPTS_STORAGE_KEY);
-  } catch {
-    return {
-      ok: false,
-      receipts: [],
-      error: "Não foi possível ler o histórico local de recibos do Creator (acesso bloqueado).",
-    };
+  const memoProgramBytes = decodeBase58(SOLANA_MEMO_V2_PROGRAM_ID);
+  const blockhashBytes = decodeBase58(params.recentBlockhash);
+  if (blockhashBytes.length !== 32) {
+    throw new Error("recentBlockhash retornado pelo RPC não possui 32 bytes válidos.");
   }
-  if (!raw) {
-    return { ok: true, receipts: [] };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return {
-      ok: false,
-      receipts: [],
-      error:
-        "Histórico local de recibos do Creator corrompido (JSON inválido); ignorado em modo fail-closed.",
-    };
-  }
-  if (
-    !isPlainObject(parsed) ||
-    parsed.schema !== CREATOR_RECEIPT_STORE_SCHEMA ||
-    !Array.isArray(parsed.receipts)
-  ) {
-    return {
-      ok: false,
-      receipts: [],
-      error:
-        "Versão de schema do histórico local de recibos do Creator incompatível; ignorado em modo fail-closed.",
-    };
-  }
-  const validReceipts = parsed.receipts.filter(isValidCreatorReceipt);
-  if (validReceipts.length !== parsed.receipts.length) {
-    return {
-      ok: false,
-      receipts: validReceipts,
-      error:
-        "Alguns recibos persistidos do Creator estavam malformados e foram descartados em modo fail-closed.",
-    };
-  }
-  return { ok: true, receipts: validReceipts };
-}
-
-function saveCreatorReceiptToHistory(
-  receipt: CreatorReceipt,
-):
-  | { readonly ok: true; readonly receipts: CreatorReceipt[] }
-  | { readonly ok: false; readonly receipts: CreatorReceipt[]; readonly error: string } {
-  const existing = loadPersistedCreatorReceipts();
-  const deduped = existing.receipts.filter((item) => item.operationId !== receipt.operationId);
-  const next = [receipt, ...deduped].slice(0, MAX_STORED_CREATOR_RECEIPTS);
-
-  if (typeof window === "undefined" || !window.localStorage) {
-    return {
-      ok: false,
-      receipts: next,
-      error: "Armazenamento local indisponível; o recibo não pôde ser persistido após reload.",
-    };
+  const memoBytes = new TextEncoder().encode(params.memoPayload);
+  if (memoBytes.length > 566) {
+    throw new Error("Payload Memo v2 excede o limite de 566 bytes.");
   }
 
-  const envelope: CreatorReceiptStore = {
-    schema: CREATOR_RECEIPT_STORE_SCHEMA,
-    updatedAtUtc: new Date().toISOString(),
-    receipts: next,
+  const messageParts: number[] = [
+    1,
+    0,
+    1,
+    ...encodeCompactU16(2),
+    ...payerBytes,
+    ...memoProgramBytes,
+    ...blockhashBytes,
+    ...encodeCompactU16(1),
+    1,
+    ...encodeCompactU16(1),
+    0,
+    ...encodeCompactU16(memoBytes.length),
+    ...memoBytes,
+  ];
+  const messageBytes = new Uint8Array(messageParts);
+  const txBytes = new Uint8Array(1 + 64 + messageBytes.length);
+  txBytes[0] = 1;
+  txBytes.set(messageBytes, 65);
+
+  return {
+    network: "devnet",
+    feePayer: params.payerPublicKey,
+    recentBlockhash: params.recentBlockhash,
+    instructions: [
+      {
+        programId: SOLANA_MEMO_V2_PROGRAM_ID,
+        keys: [
+          {
+            pubkey: params.payerPublicKey,
+            isSigner: true,
+            isWritable: true,
+          },
+        ],
+        data: memoBytes,
+      },
+    ],
+    messageBytes,
+    serializeMessage: () => new Uint8Array(messageBytes),
+    serialize: () => new Uint8Array(txBytes),
   };
-
-  try {
-    window.localStorage.setItem(CREATOR_RECEIPTS_STORAGE_KEY, JSON.stringify(envelope));
-    return { ok: true, receipts: next };
-  } catch {
-    return {
-      ok: false,
-      receipts: next,
-      error:
-        "Falha ao persistir recibo do Creator no localStorage (cota excedida ou armazenamento bloqueado).",
-    };
-  }
-}
-
-function clearCreatorReceiptHistory():
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: string } {
-  if (typeof window === "undefined" || !window.localStorage) {
-    return {
-      ok: false,
-      error: "Armazenamento local indisponível para limpeza.",
-    };
-  }
-  try {
-    window.localStorage.removeItem(CREATOR_RECEIPTS_STORAGE_KEY);
-    return { ok: true };
-  } catch {
-    return {
-      ok: false,
-      error: "Falha ao limpar o histórico local de recibos do Creator.",
-    };
-  }
-}
-
-function serializeCreatorReceiptJson(receipt: CreatorReceipt): string {
-  return JSON.stringify(receipt, null, 2);
 }
 
 function loadPersistedDraft(): CreatorDraft {
@@ -258,16 +235,18 @@ function loadPersistedDraft(): CreatorDraft {
     return EMPTY_DRAFT;
   }
   try {
-    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(CREATOR_DRAFT_STORAGE_KEY);
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw) as Partial<CreatorDraft>;
     return {
-      assetTitle: typeof parsed.assetTitle === "string" ? parsed.assetTitle.slice(0, 120) : "",
+      assetTitle:
+        typeof parsed.assetTitle === "string" ? parsed.assetTitle.slice(0, 120) : "",
       contentDigestSha256:
         typeof parsed.contentDigestSha256 === "string"
           ? parsed.contentDigestSha256.slice(0, 64)
           : "",
-      memoNote: typeof parsed.memoNote === "string" ? parsed.memoNote.slice(0, 240) : "",
+      memoNote:
+        typeof parsed.memoNote === "string" ? parsed.memoNote.slice(0, 240) : "",
       reviewed: Boolean(parsed.reviewed),
     };
   } catch {
@@ -278,7 +257,63 @@ function loadPersistedDraft(): CreatorDraft {
 function savePersistedDraft(draft: CreatorDraft): boolean {
   if (typeof window === "undefined") return false;
   try {
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    window.localStorage.setItem(CREATOR_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidStoredReceipt(value: unknown): value is ArkheCreatorReceipt {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Partial<ArkheCreatorReceipt>;
+  return (
+    candidate.schema === CREATOR_RECEIPT_SCHEMA &&
+    typeof candidate.operationId === "string" &&
+    candidate.operationId.length > 0 &&
+    typeof candidate.status === "string" &&
+    candidate.network === "devnet" &&
+    candidate.custody === "client-wallet-only" &&
+    candidate.legalOwnershipClaim === false &&
+    typeof candidate.evidence === "object" &&
+    candidate.evidence !== null
+  );
+}
+
+function loadPersistedReceipts(): ArkheCreatorReceipt[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(CREATOR_RECEIPTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Partial<ArkheCreatorReceiptStore>;
+    if (
+      parsed.schema !== CREATOR_RECEIPT_STORE_SCHEMA ||
+      !Array.isArray(parsed.receipts)
+    ) {
+      return [];
+    }
+    return parsed.receipts.filter(isValidStoredReceipt).slice(0, MAX_STORED_RECEIPTS);
+  } catch {
+    return [];
+  }
+}
+
+function savePersistedReceipts(receipts: readonly ArkheCreatorReceipt[]): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const payload: ArkheCreatorReceiptStore = {
+      schema: CREATOR_RECEIPT_STORE_SCHEMA,
+      updatedAtUtc: new Date().toISOString(),
+      receipts: receipts.slice(0, MAX_STORED_RECEIPTS),
+    };
+    window.localStorage.setItem(
+      CREATOR_RECEIPTS_STORAGE_KEY,
+      JSON.stringify(payload),
+    );
     return true;
   } catch {
     return false;
@@ -300,6 +335,25 @@ function bytesToHex(bytes: Uint8Array): string {
     .join("");
 }
 
+function extractBlockhashFromRpcResult(result: unknown): string | null {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) {
+    return null;
+  }
+  const obj = result as Record<string, unknown>;
+  if (obj.mode === "offline_fallback") {
+    return null;
+  }
+  const value = obj.value;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const blockhash = (value as Record<string, unknown>).blockhash;
+  if (typeof blockhash === "string" && BASE58_HASH_RE.test(blockhash.trim())) {
+    return blockhash.trim();
+  }
+  return null;
+}
+
 export function CreatorPanel({
   statusData,
   backendState,
@@ -307,27 +361,18 @@ export function CreatorPanel({
   onRetryBackend,
 }: CreatorPanelProps) {
   const [draft, setDraft] = useState<CreatorDraft>(() => loadPersistedDraft());
-  const [walletProvider, setWalletProvider] = useState<SolanaWalletProvider | null>(null);
+  const [receipts, setReceipts] = useState<ArkheCreatorReceipt[]>(() =>
+    loadPersistedReceipts(),
+  );
+  const [walletProvider, setWalletProvider] =
+    useState<SolanaWalletProvider | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletConnecting, setWalletConnecting] = useState<boolean>(false);
   const [signing, setSigning] = useState<boolean>(false);
   const [signatureProofHex, setSignatureProofHex] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
-  const [receiptHistory, setReceiptHistory] = useState<CreatorReceipt[]>(() => {
-    const loaded = loadPersistedCreatorReceipts();
-    return loaded.receipts;
-  });
-  const [storageWarning, setStorageWarning] = useState<string | null>(() => {
-    const loaded = loadPersistedCreatorReceipts();
-    return loaded.ok ? null : loaded.error;
-  });
-  const [activeReceipt, setActiveReceipt] = useState<CreatorReceipt | null>(() => {
-    const loaded = loadPersistedCreatorReceipts();
-    return loaded.receipts[0] ?? null;
-  });
   const [statusMessage, setStatusMessage] = useState<string>(
-    "Estado da capacidade: PROPOSED. Preencha o rascunho de atestação para revisão pré-assinatura na Solana Devnet.",
+    "Preencha e revise o rascunho de atestação antes de assinar na Solana Devnet.",
   );
 
   useEffect(() => {
@@ -342,17 +387,26 @@ export function CreatorPanel({
     savePersistedDraft(draft);
   }, [draft]);
 
-  const capability: ArkheCapabilityEntry = statusData?.capabilities?.creator_solana_devnet ?? {
-    status: backendState === "loading" ? "UNKNOWN" : "UNAVAILABLE",
-    justification:
-      backendState === "loading"
-        ? "Consultando GET /api/status para confirmar disponibilidade do RPC Solana Devnet."
-        : "Backend /api/status indisponível ou em modo offline; capacidade declarada como UNAVAILABLE (fail-closed).",
-    route: "/creator",
-    backendDependency: "/api/status, carteira Solana compatível no navegador",
-  };
+  const capability: ArkheCapabilityEntry =
+    statusData?.capabilities?.creator_solana_devnet ?? {
+      status: backendState === "loading" ? "UNKNOWN" : "UNAVAILABLE",
+      justification:
+        backendState === "loading"
+          ? "Consultando GET /api/status para confirmar disponibilidade do RPC Solana Devnet."
+          : "Backend /api/status indisponível ou em modo offline; capacidade declarada como UNAVAILABLE (fail-closed).",
+      route: "/creator",
+      backendDependency:
+        "/api/status, /api/rpc, /api/verify, carteira Solana compatível no navegador",
+    };
 
   const devnetReachable = Boolean(statusData?.arkheChain?.devnetRpc?.reachable);
+  const canSubmitDevnetMemo = Boolean(
+    walletProvider &&
+      walletAddress &&
+      devnetReachable &&
+      draft.reviewed &&
+      typeof walletProvider.signAndSendTransaction === "function",
+  );
   const canSignOffchainPreCheck = Boolean(
     walletProvider &&
       walletAddress &&
@@ -362,19 +416,27 @@ export function CreatorPanel({
   );
 
   const canonicalPreSignPayload = {
-    schema: "arkhe.creator.presign.v1" as const,
-    network: "devnet" as const,
-    custody: "client-wallet-only" as const,
-    legalOwnershipClaim: false as const,
+    schema: "arkhe.creator.presign.v1",
+    network: "devnet",
+    memoProgramId: SOLANA_MEMO_V2_PROGRAM_ID,
+    custody: "client-wallet-only",
+    legalOwnershipClaim: false,
     payerPublicKey: walletAddress ?? "NAO_CONECTADA",
     assetTitle: draft.assetTitle.trim(),
     contentDigestSha256: draft.contentDigestSha256.trim().toLowerCase(),
     memoNote: draft.memoNote.trim(),
   };
 
+  function recordReceipt(receipt: ArkheCreatorReceipt) {
+    setReceipts((prev) => {
+      const next = [receipt, ...prev].slice(0, MAX_STORED_RECEIPTS);
+      savePersistedReceipts(next);
+      return next;
+    });
+  }
+
   async function handleConnectWallet() {
     setValidationError(null);
-    setExportFeedback(null);
     const provider = getInjectedSolanaProvider();
     if (!provider || typeof provider.connect !== "function") {
       setValidationError(
@@ -385,14 +447,23 @@ export function CreatorPanel({
     setWalletConnecting(true);
     try {
       const response = await provider.connect();
-      const pubkey = response?.publicKey?.toBase58?.() ?? provider.publicKey?.toBase58?.() ?? null;
+      const pubkey =
+        response?.publicKey?.toBase58?.() ??
+        provider.publicKey?.toBase58?.() ??
+        null;
       if (!pubkey) {
         throw new Error("A carteira não retornou uma chave pública válida.");
       }
+      setWalletProvider(provider);
       setWalletAddress(pubkey);
-      setStatusMessage(`Carteira Solana conectada (somente chave pública): ${pubkey}`);
+      setStatusMessage(
+        `Carteira Solana conectada (somente chave pública): ${pubkey}`,
+      );
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "conexão rejeitada pela carteira";
+      const detail =
+        error instanceof Error
+          ? error.message
+          : "conexão rejeitada pela carteira";
       setValidationError(`Falha ao conectar carteira Solana: ${detail}`);
     } finally {
       setWalletConnecting(false);
@@ -402,7 +473,6 @@ export function CreatorPanel({
   async function handleDisconnectWallet() {
     if (signing) return;
     setValidationError(null);
-    setExportFeedback(null);
     if (walletProvider && typeof walletProvider.disconnect === "function") {
       try {
         await walletProvider.disconnect();
@@ -419,14 +489,15 @@ export function CreatorPanel({
     event.preventDefault();
     if (signing) return;
     setValidationError(null);
-    setExportFeedback(null);
     setSignatureProofHex(null);
 
     const trimmedTitle = draft.assetTitle.trim();
     const trimmedDigest = draft.contentDigestSha256.trim().toLowerCase();
 
     if (trimmedTitle.length < 3) {
-      setValidationError("Informe um título de artefato com pelo menos 3 caracteres.");
+      setValidationError(
+        "Informe um título de artefato com pelo menos 3 caracteres.",
+      );
       setDraft((prev) => ({ ...prev, reviewed: false }));
       return;
     }
@@ -445,7 +516,7 @@ export function CreatorPanel({
       reviewed: true,
     }));
     setStatusMessage(
-      "Resumo pré-assinatura preparado e salvo localmente (sem envio on-chain automático).",
+      "Resumo pré-assinatura preparado e salvo localmente (nenhuma transação foi enviada ainda).",
     );
   }
 
@@ -453,11 +524,10 @@ export function CreatorPanel({
     if (signing) return;
     setDraft(EMPTY_DRAFT);
     setValidationError(null);
-    setExportFeedback(null);
     setSignatureProofHex(null);
     if (typeof window !== "undefined") {
       try {
-        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+        window.localStorage.removeItem(CREATOR_DRAFT_STORAGE_KEY);
       } catch {
         // Sem impacto se storage estiver bloqueado
       }
@@ -465,90 +535,288 @@ export function CreatorPanel({
     setStatusMessage("Rascunho pré-assinatura limpo.");
   }
 
-  async function handleSignPreCheckMessage() {
+  async function handleSubmitDevnetMemo() {
+    if (signing) return;
     setValidationError(null);
-    setExportFeedback(null);
-    if (!canSignOffchainPreCheck || !walletProvider?.signMessage || !walletAddress) {
+    if (
+      !canSubmitDevnetMemo ||
+      !walletProvider?.signAndSendTransaction ||
+      !walletAddress
+    ) {
+      setValidationError(
+        "Envio Memo v2 requer carteira Solana com signAndSendTransaction, RPC Devnet acessível e revisão pré-assinatura confirmada.",
+      );
+      return;
+    }
+
+    const operationId = generateCreatorOperationId();
+    const memoPayload = buildCanonicalMemoPayload(draft, operationId);
+    setSigning(true);
+    setStatusMessage(
+      `Operação ${operationId}: consultando getLatestBlockhash somente leitura via POST /api/rpc...`,
+    );
+
+    try {
+      // 1. Consulta recente blockhash via proxy somente leitura POST /api/rpc
+      const rpcRes = await fetch("/api/rpc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getLatestBlockhash",
+          params: [{ commitment: "confirmed" }],
+          network: "devnet",
+        }),
+      });
+      if (!rpcRes.ok) {
+        throw new Error(`POST /api/rpc retornou HTTP ${rpcRes.status}.`);
+      }
+      const parsedRpc = await safeParseJsonResponse(rpcRes, "/api/rpc");
+      if (!parsedRpc.ok) {
+        throw new Error(parsedRpc.message);
+      }
+      const validatedRpc = validateRpcApiResponse(parsedRpc.data);
+      if (!validatedRpc.ok) {
+        throw new Error(validatedRpc.message);
+      }
+      if (validatedRpc.data.error) {
+        throw new Error(
+          `RPC Devnet recusou getLatestBlockhash: ${validatedRpc.data.error.message}`,
+        );
+      }
+      const recentBlockhash = extractBlockhashFromRpcResult(
+        validatedRpc.data.result,
+      );
+      if (!recentBlockhash) {
+        throw new Error(
+          "RPC Solana Devnet em fallback offline ou sem blockhash válido; envio bloqueado em modo fail-closed.",
+        );
+      }
+
+      // 2. Montagem determinística da instrução Memo v2 e assinatura exclusiva na carteira do navegador
+      const transaction = buildSolanaMemoV2Transaction({
+        payerPublicKey: walletAddress,
+        recentBlockhash,
+        memoPayload,
+      });
+
+      setStatusMessage(
+        `Operação ${operationId}: aguardando aprovação e transmissão na carteira externa (Solana Devnet)...`,
+      );
+      const sendResult = await walletProvider.signAndSendTransaction(
+        transaction,
+        { skipPreflight: false, preflightCommitment: "confirmed" },
+      );
+      const signature =
+        typeof sendResult === "string"
+          ? sendResult.trim()
+          : typeof sendResult?.signature === "string"
+            ? sendResult.signature.trim()
+            : "";
+
+      if (!BASE58_SIG_RE.test(signature)) {
+        throw new Error(
+          "A carteira não retornou uma assinatura Base58 válida para a transação.",
+        );
+      }
+
+      // 3. Nunca afirmar sucesso antes da verificação via POST /api/verify
+      setStatusMessage(
+        `Operação ${operationId}: assinatura ${signature} recebida; verificando confirmação on-chain via POST /api/verify...`,
+      );
+      const verifyRes = await fetch("/api/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signature, network: "devnet" }),
+      });
+
+      let verifyConfirmed = false;
+      let verifyMode: "live" | "offline_fallback" | "schema_error" =
+        "offline_fallback";
+      let verifyReason =
+        "Falha ao consultar POST /api/verify; recibo mantido em HOLD (fail-closed).";
+      let checkedAtUtc: string | null = new Date().toISOString();
+
+      if (!verifyRes.ok) {
+        verifyReason = `POST /api/verify retornou HTTP ${verifyRes.status}; confirmação não comprovada (HOLD).`;
+      } else {
+        const parsedVerify = await safeParseJsonResponse(
+          verifyRes,
+          "/api/verify",
+        );
+        if (!parsedVerify.ok) {
+          verifyMode = "schema_error";
+          verifyReason = parsedVerify.message;
+        } else {
+          const validatedVerify = validateVerifyApiResponse(parsedVerify.data);
+          if (!validatedVerify.ok) {
+            verifyMode = "schema_error";
+            verifyReason = validatedVerify.message;
+          } else {
+            verifyMode = validatedVerify.data.mode;
+            verifyConfirmed =
+              validatedVerify.data.verified === true &&
+              validatedVerify.data.mode === "live";
+            verifyReason =
+              validatedVerify.data.reason ??
+              (verifyConfirmed
+                ? "Recibo confirmado na Solana Devnet."
+                : "Assinatura ainda não confirmada na Solana Devnet (HOLD).");
+            checkedAtUtc = validatedVerify.data.checkedAt;
+          }
+        }
+      }
+
+      const receipt: ArkheCreatorReceipt = {
+        schema: CREATOR_RECEIPT_SCHEMA,
+        operationId,
+        status: verifyConfirmed ? "CONFIRMED_DEVNET" : "UNCONFIRMED_HOLD",
+        epistemicStatus: verifyConfirmed ? "VERIFIED" : "HOLD",
+        createdAtUtc: new Date().toISOString(),
+        network: "devnet",
+        custody: "client-wallet-only",
+        legalOwnershipClaim: false,
+        submissionMode: "solana_devnet_memo_v2",
+        evidence: {
+          memoProgramId: SOLANA_MEMO_V2_PROGRAM_ID,
+          payerPublicKey: walletAddress,
+          assetTitle: draft.assetTitle.trim(),
+          contentDigestSha256: draft.contentDigestSha256.trim().toLowerCase(),
+          memoNote: draft.memoNote.trim(),
+          memoPayload,
+          recentBlockhash,
+          transactionSignature: signature,
+          offchainSignatureHex: null,
+          verifyEndpoint: "/api/verify",
+          verifyMode,
+          verifyConfirmed,
+          verifyReason,
+          checkedAtUtc,
+        },
+      };
+      recordReceipt(receipt);
+
+      if (verifyConfirmed) {
+        setStatusMessage(
+          `Operação ${operationId} confirmada na Solana Devnet via POST /api/verify (${signature}).`,
+        );
+      } else {
+        setValidationError(
+          `Operação ${operationId} registrada em HOLD (não confirmada): ${verifyReason}`,
+        );
+        setStatusMessage(
+          `Recibo ${operationId} salvo localmente em estado UNCONFIRMED_HOLD.`,
+        );
+      }
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? error.message
+          : "operação cancelada ou recusada";
+      setValidationError(
+        `Falha fail-closed na operação ${operationId}: ${detail}`,
+      );
+      setStatusMessage(
+        `Operação ${operationId} interrompida sem confirmação on-chain.`,
+      );
+    } finally {
+      setSigning(false);
+    }
+  }
+
+  async function handleSignPreCheckMessage() {
+    if (signing) return;
+    setValidationError(null);
+    if (
+      !canSignOffchainPreCheck ||
+      !walletProvider?.signMessage ||
+      !walletAddress
+    ) {
       setValidationError(
         "Assinatura pré-envio requer carteira Solana conectada, RPC Devnet acessível e revisão confirmada.",
       );
       return;
     }
+    const operationId = generateCreatorOperationId();
+    const memoPayload = buildCanonicalMemoPayload(draft, operationId);
     setSigning(true);
     try {
-      const canonicalPayloadJson = JSON.stringify(canonicalPreSignPayload);
-      const encoded = new TextEncoder().encode(canonicalPayloadJson);
+      const encoded = new TextEncoder().encode(
+        JSON.stringify({ ...canonicalPreSignPayload, operationId }),
+      );
       const signed = await walletProvider.signMessage(encoded, "utf8");
-      if (!signed || !(signed.signature instanceof Uint8Array) || signed.signature.length === 0) {
-        throw new Error("A carteira retornou uma assinatura Ed25519 vazia ou inválida.");
-      }
-      const signatureHex = bytesToHex(signed.signature);
-      const receipt: CreatorReceipt = {
+      const hex = bytesToHex(signed.signature);
+      setSignatureProofHex(hex);
+      const receipt: ArkheCreatorReceipt = {
         schema: CREATOR_RECEIPT_SCHEMA,
-        operationId: generateCreatorOperationId(),
-        status: "SIGNED_OFFCHAIN_PRECHECK",
+        operationId,
+        status: "SIGNED_OFFCHAIN_UNVERIFIED",
+        epistemicStatus: "HOLD",
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
-        onchainSubmission: "PROPOSED_OUT_OF_SCOPE",
         legalOwnershipClaim: false,
+        submissionMode: "wallet_sign_message_fallback",
         evidence: {
-          signerPublicKey: walletAddress,
-          assetTitle: canonicalPreSignPayload.assetTitle,
-          contentDigestSha256: canonicalPreSignPayload.contentDigestSha256,
-          memoNote: canonicalPreSignPayload.memoNote,
-          canonicalPayloadSchema: canonicalPreSignPayload.schema,
-          canonicalPayloadJson,
-          signatureAlgorithm: "Ed25519",
-          signatureHex,
+          memoProgramId: SOLANA_MEMO_V2_PROGRAM_ID,
+          payerPublicKey: walletAddress,
+          assetTitle: draft.assetTitle.trim(),
+          contentDigestSha256: draft.contentDigestSha256.trim().toLowerCase(),
+          memoNote: draft.memoNote.trim(),
+          memoPayload,
+          recentBlockhash: null,
+          transactionSignature: null,
+          offchainSignatureHex: hex,
+          verifyEndpoint: null,
+          verifyMode: "not_requested",
+          verifyConfirmed: false,
+          verifyReason:
+            "Fallback auditável via signMessage (sem transmissão on-chain); estado epistêmico mantido em HOLD.",
+          checkedAtUtc: new Date().toISOString(),
         },
       };
-      const persisted = saveCreatorReceiptToHistory(receipt);
-      setReceiptHistory(persisted.receipts);
-      setActiveReceipt(receipt);
-      setStorageWarning(persisted.ok ? null : persisted.error);
-      setSignatureProofHex(signatureHex);
+      recordReceipt(receipt);
       setStatusMessage(
-        `Recibo ${receipt.operationId} emitido com prova de assinatura off-chain (signMessage). Nenhuma transação on-chain foi transmitida pelo portal.`,
+        `Mensagem de revisão assinada pela carteira externa (${operationId}). Nenhuma transação on-chain foi transmitida.`,
       );
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "assinatura cancelada";
+      const detail =
+        error instanceof Error ? error.message : "assinatura cancelada";
       setValidationError(`Assinatura rejeitada pela carteira: ${detail}`);
     } finally {
       setSigning(false);
     }
   }
 
-  function handleExportReceiptJson(receipt: CreatorReceipt) {
+  function handleExportReceiptJson(receipt: ArkheCreatorReceipt) {
     setValidationError(null);
-    setExportFeedback(null);
-    const serialized = serializeCreatorReceiptJson(receipt);
+    const filename = `arkhe-creator-receipt-${receipt.operationId.toLowerCase()}.json`;
     const result = triggerJsonBlobDownload(
-      serialized,
-      `arkhe-creator-${receipt.operationId}.json`,
+      JSON.stringify(receipt, null, 2),
+      filename,
     );
     if (!result.ok) {
       setValidationError(result.error);
       return;
     }
-    setExportFeedback(`Recibo ${receipt.operationId} exportado em JSON.`);
+    setStatusMessage(`Recibo ${receipt.operationId} exportado em JSON (${filename}).`);
   }
 
-  function handleClearReceiptHistory() {
+  function handleClearReceipts() {
     if (signing) return;
-    setValidationError(null);
-    setExportFeedback(null);
-    const result = clearCreatorReceiptHistory();
-    if (!result.ok) {
-      setStorageWarning(result.error);
-      return;
+    setReceipts([]);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(CREATOR_RECEIPTS_STORAGE_KEY);
+      } catch {
+        // Sem impacto se storage estiver bloqueado
+      }
     }
-    setReceiptHistory([]);
-    setActiveReceipt(null);
-    setSignatureProofHex(null);
-    setStorageWarning(null);
-    setStatusMessage("Histórico local de recibos do Creator limpo.");
+    setStatusMessage("Histórico local de recibos Creator limpo.");
   }
+
+  const latestReceipt = receipts[0] ?? null;
 
   const capabilityBadgeClass =
     capability.status === "AVAILABLE"
@@ -568,19 +836,25 @@ export function CreatorPanel({
           <h2 id="creator-capability-heading">
             Fronteira de Capacidade · Arkhe Creator (Solana Devnet)
           </h2>
-          <span className={`badge ${capabilityBadgeClass}`} data-capability-status={capability.status}>
+          <span
+            className={`badge ${capabilityBadgeClass}`}
+            data-capability-status={capability.status}
+          >
             {capability.status}
           </span>
         </div>
         <p>{capability.justification}</p>
         <p>
-          <strong>Aviso legal e técnico:</strong> registros em Solana Devnet são estritamente
-          técnicos de teste e <strong>não conferem propriedade legal</strong>. O portal{" "}
-          <code>arkhe.computer</code> não realiza custódia de chaves, não simula carteira e mantém{" "}
-          <code>POST /api/rpc</code> estritamente somente leitura.
+          <strong>Aviso legal e técnico:</strong> registros em Solana Devnet são
+          estritamente técnicos de teste e{" "}
+          <strong>não conferem propriedade legal</strong>. O portal{" "}
+          <code>arkhe.computer</code> não realiza custódia de chaves, não simula
+          carteira e mantém <code>POST /api/rpc</code> estritamente somente
+          leitura.
         </p>
         <div className="meta-row usf-authority-meta">
           <span>rede: devnet (somente teste)</span>
+          <span>programa memo v2: {SOLANA_MEMO_V2_PROGRAM_ID}</span>
           <span>
             rpc devnet:{" "}
             {backendState === "loading"
@@ -590,7 +864,8 @@ export function CreatorPanel({
                 : "inacessível / offline"}
           </span>
           <span>
-            carteira detectada: {walletProvider ? "provedor Solana presente" : "nenhuma carteira"}
+            carteira detectada:{" "}
+            {walletProvider ? "provedor Solana presente" : "nenhuma carteira"}
           </span>
         </div>
         {backendError && onRetryBackend && (
@@ -604,10 +879,12 @@ export function CreatorPanel({
 
       <section className="section" aria-labelledby="creator-wallet-heading">
         <div className="section-header">
-          <h2 id="creator-wallet-heading">1. Conexão Real de Carteira Solana (Sem Simulação)</h2>
+          <h2 id="creator-wallet-heading">
+            1. Conexão Real de Carteira Solana (Sem Simulação)
+          </h2>
           <p className="section-subtitle">
-            Detecção passiva de <code>window.solana</code>. Nenhuma chave privada sai da sua
-            carteira.
+            Detecção passiva de <code>window.solana</code>. Nenhuma chave privada
+            sai da sua carteira.
           </p>
         </div>
 
@@ -616,7 +893,9 @@ export function CreatorPanel({
             <>
               <div className="card-title-row">
                 <h3>Provedor Solana detectado no navegador</h3>
-                <span className={`badge ${walletAddress ? "badge-ok" : "badge-info"}`}>
+                <span
+                  className={`badge ${walletAddress ? "badge-ok" : "badge-info"}`}
+                >
                   {walletAddress ? "Conectada" : "Desconectada"}
                 </span>
               </div>
@@ -644,7 +923,9 @@ export function CreatorPanel({
                     disabled={walletConnecting}
                     onClick={() => void handleConnectWallet()}
                   >
-                    {walletConnecting ? "Conectando..." : "Conectar carteira Solana"}
+                    {walletConnecting
+                      ? "Conectando..."
+                      : "Conectar carteira Solana"}
                   </button>
                 </div>
               )}
@@ -656,10 +937,11 @@ export function CreatorPanel({
                 <span className="badge badge-warn">UNAVAILABLE</span>
               </div>
               <p>
-                Nenhum provedor compatível (ex.: Phantom, Solflare ou Backpack em modo Devnet) foi
-                encontrado em <code>window.solana</code>. Você ainda pode preparar e revisar o
-                rascunho canônico abaixo; a etapa de assinatura criptográfica permanece desabilitada
-                até que uma carteira real esteja disponível.
+                Nenhum provedor compatível (ex.: Phantom, Solflare ou Backpack em
+                modo Devnet) foi encontrado em <code>window.solana</code>. Você
+                ainda pode preparar e revisar o rascunho canônico abaixo; as
+                etapas de assinatura e envio permanecem desabilitadas até que uma
+                carteira real esteja disponível.
               </p>
             </>
           )}
@@ -669,11 +951,12 @@ export function CreatorPanel({
       <section className="section" aria-labelledby="creator-presign-heading">
         <div className="section-header">
           <h2 id="creator-presign-heading">
-            2. Preparação e Revisão Pré-Assinatura (Solana Devnet)
+            2. Preparação, Revisão Pré-Assinatura e Envio Memo v2 (Solana Devnet)
           </h2>
           <p className="section-subtitle">
-            Rascunho não-secreto persistido localmente em <code>localStorage</code> para revisão
-            antes de qualquer assinatura.
+            Rascunho não-secreto persistido localmente em{" "}
+            <code>localStorage</code> para revisão obrigatória antes de assinar e
+            verificar em <code>POST /api/verify</code>.
           </p>
         </div>
 
@@ -700,7 +983,9 @@ export function CreatorPanel({
               </div>
 
               <div className="verify-field">
-                <label htmlFor="creator-network-select">Rede Solana (travada):</label>
+                <label htmlFor="creator-network-select">
+                  Rede Solana (travada):
+                </label>
                 <select
                   id="creator-network-select"
                   className="field-select"
@@ -714,7 +999,9 @@ export function CreatorPanel({
             </div>
 
             <div className="verify-field form-row-spaced">
-              <label htmlFor="creator-digest-input">Digest SHA-256 do conteúdo (64 hex):</label>
+              <label htmlFor="creator-digest-input">
+                Digest SHA-256 do conteúdo (64 hex):
+              </label>
               <input
                 id="creator-digest-input"
                 type="text"
@@ -733,7 +1020,9 @@ export function CreatorPanel({
             </div>
 
             <div className="verify-field form-row-spaced">
-              <label htmlFor="creator-memo-input">Nota técnica opcional (máx. 240 caracteres):</label>
+              <label htmlFor="creator-memo-input">
+                Nota técnica opcional (máx. 240 caracteres):
+              </label>
               <textarea
                 id="creator-memo-input"
                 className="field-textarea"
@@ -752,7 +1041,11 @@ export function CreatorPanel({
             </div>
 
             <div className="form-row form-row-spaced">
-              <button type="submit" className="btn btn-primary" disabled={signing}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={signing}
+              >
                 Preparar revisão pré-assinatura
               </button>
               <button
@@ -763,6 +1056,18 @@ export function CreatorPanel({
               >
                 Limpar rascunho
               </button>
+              {canSubmitDevnetMemo && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={signing}
+                  onClick={() => void handleSubmitDevnetMemo()}
+                >
+                  {signing
+                    ? "Aguardando carteira e /api/verify..."
+                    : "Assinar e enviar Memo v2 (Solana Devnet)"}
+                </button>
+              )}
               {canSignOffchainPreCheck && (
                 <button
                   type="button"
@@ -770,7 +1075,9 @@ export function CreatorPanel({
                   disabled={signing}
                   onClick={() => void handleSignPreCheckMessage()}
                 >
-                  {signing ? "Aguardando carteira..." : "Assinar payload de revisão"}
+                  {signing
+                    ? "Aguardando carteira..."
+                    : "Assinar payload de revisão"}
                 </button>
               )}
             </div>
@@ -782,23 +1089,15 @@ export function CreatorPanel({
             </p>
           )}
 
-          {storageWarning && (
-            <p role="alert" className="alert-error">
-              {storageWarning}
-            </p>
-          )}
-
           <p role="status" aria-live="polite" className="status-note">
-            {statusMessage}
+            Estado da capacidade: {capability.status}. {statusMessage}
           </p>
 
-          {exportFeedback && (
-            <p role="status" aria-live="polite" className="digest-feedback-ok">
-              {exportFeedback}
-            </p>
-          )}
-
-          <pre className="code-panel" tabIndex={0} aria-label="Payload canônico pré-assinatura">
+          <pre
+            className="code-panel"
+            tabIndex={0}
+            aria-label="Payload canônico pré-assinatura"
+          >
             <code>{JSON.stringify(canonicalPreSignPayload, null, 2)}</code>
           </pre>
 
@@ -810,137 +1109,99 @@ export function CreatorPanel({
         </div>
       </section>
 
-      {activeReceipt && (
-        <section className="section" aria-labelledby="creator-receipt-section-heading">
-          <div className="section-header">
-            <h2 id="creator-receipt-section-heading">
-              3. Recibo Verificável de Assinatura Off-Chain (I-10)
-            </h2>
-            <p className="section-subtitle">
-              Registro local não-secreto contendo <code>OperationID</code>, <code>Status</code> e{" "}
-              <code>Evidence</code> da prova <code>signMessage</code>. Envio de transação on-chain
-              permanece <code>PROPOSED</code> (fora do escopo stateless do portal).
-            </p>
-          </div>
+      <section className="section" aria-labelledby="creator-receipts-heading">
+        <div className="section-header">
+          <h2 id="creator-receipts-heading">
+            3. Recibo Verificável e Histórico Local (OperationID + Status +
+            Evidence)
+          </h2>
+          <p className="section-subtitle">
+            Recibos não-secretos persistidos em{" "}
+            <code>{CREATOR_RECEIPTS_STORAGE_KEY}</code> com exportação JSON
+            fail-closed.
+          </p>
+        </div>
 
-          <article
-            className="card section-block"
-            aria-labelledby="creator-active-receipt-heading"
-            data-testid="creator-signed-receipt"
-          >
-            <div className="card-title-row">
-              <div>
-                <h3 id="creator-active-receipt-heading">
-                  Recibo Verificável: {activeReceipt.operationId}
-                </h3>
-                <p className="field-hint">
-                  Schema <code>{activeReceipt.schema}</code> · UTC{" "}
-                  <span className="tabular-value">{activeReceipt.createdAtUtc}</span>
-                </p>
+        <div className="card">
+          {latestReceipt ? (
+            <div data-testid="creator-latest-receipt">
+              <div className="card-title-row">
+                <h3>Último recibo emitido</h3>
+                <span
+                  className={`badge ${
+                    latestReceipt.status === "CONFIRMED_DEVNET"
+                      ? "badge-ok"
+                      : "badge-warn"
+                  }`}
+                  data-testid="creator-receipt-status"
+                >
+                  {latestReceipt.status}
+                </span>
               </div>
-              <span className="badge badge-ok" data-testid="creator-receipt-status">
-                {activeReceipt.status}
-              </span>
-            </div>
-
-            <div className="meta-row">
-              <span>OperationID: {activeReceipt.operationId}</span>
-              <span>Rede: {activeReceipt.network}</span>
-              <span>Envio on-chain: {activeReceipt.onchainSubmission}</span>
-              <span>Propriedade legal: não</span>
-            </div>
-
-            <div className="verify-digest-box">
-              <span className="kpi-label">Chave pública assinante (carteira externa):</span>
-              <code className="digest-copy-value" data-testid="creator-receipt-signer">
-                {activeReceipt.evidence.signerPublicKey}
-              </code>
-            </div>
-
-            <div className="verify-digest-box">
-              <span className="kpi-label">Digest SHA-256 do conteúdo:</span>
-              <code className="digest-copy-value" data-testid="creator-receipt-digest">
-                {activeReceipt.evidence.contentDigestSha256}
-              </code>
-            </div>
-
-            <div className="verify-digest-box">
-              <span className="kpi-label">Assinatura Ed25519 off-chain (hex):</span>
-              <code className="digest-copy-value" data-testid="creator-receipt-signature">
-                {activeReceipt.evidence.signatureHex}
-              </code>
-            </div>
-
-            <div className="form-row form-row-spaced">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleExportReceiptJson(activeReceipt)}
-              >
-                Exportar recibo JSON
-              </button>
-              {receiptHistory.length > 0 && (
+              <div className="meta-row">
+                <span data-testid="creator-receipt-opid">
+                  OperationID: {latestReceipt.operationId}
+                </span>
+                <span>epistemicStatus: {latestReceipt.epistemicStatus}</span>
+                <span>modo: {latestReceipt.submissionMode}</span>
+              </div>
+              <p>{latestReceipt.evidence.verifyReason}</p>
+              <div className="form-row form-row-spaced">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => handleExportReceiptJson(latestReceipt)}
+                >
+                  Exportar recibo JSON
+                </button>
                 <button
                   type="button"
                   className="btn"
                   disabled={signing}
-                  onClick={handleClearReceiptHistory}
+                  onClick={handleClearReceipts}
                 >
-                  Limpar histórico de recibos ({receiptHistory.length})
+                  Limpar histórico de recibos
                 </button>
-              )}
-            </div>
-
-            <details className="details-box">
-              <summary>Inspecionar JSON canônico do recibo</summary>
-              <pre className="code-panel" tabIndex={0}>
-                <code>{serializeCreatorReceiptJson(activeReceipt)}</code>
+              </div>
+              <pre
+                className="code-panel"
+                tabIndex={0}
+                aria-label="Evidência estruturada do último recibo Creator"
+              >
+                <code>{JSON.stringify(latestReceipt, null, 2)}</code>
               </pre>
-            </details>
-          </article>
+            </div>
+          ) : (
+            <p>
+              Nenhum recibo emitido ainda neste navegador. Prepare a revisão
+              pré-assinatura e assine com sua carteira Solana Devnet para gerar
+              um recibo verificável.
+            </p>
+          )}
 
-          {receiptHistory.length > 0 && (
-            <div
-              className="card"
-              role="region"
-              aria-labelledby="creator-receipt-history-heading"
-              data-testid="creator-receipt-history"
-            >
-              <div className="card-title-row">
-                <h3 id="creator-receipt-history-heading">
-                  Histórico Local de Recibos Creator ({receiptHistory.length})
-                </h3>
-                <span className="badge badge-info">Persistência localStorage v1</span>
-              </div>
-              <div className="verify-history-list" role="list">
-                {receiptHistory.map((item) => {
-                  const isSelected = activeReceipt?.operationId === item.operationId;
-                  return (
-                    <div key={item.operationId} role="listitem" className="verify-history-item">
-                      <button
-                        type="button"
-                        className="endpoint-btn"
-                        aria-pressed={isSelected}
-                        onClick={() => setActiveReceipt(item)}
-                      >
-                        <div className="card-title-row">
-                          <strong>{item.operationId}</strong>
-                          <span className="badge badge-ok">{item.status}</span>
-                        </div>
-                        <div className="meta-row">
-                          <span>{item.evidence.assetTitle}</span>
-                          <span>{item.evidence.signerPublicKey}</span>
-                          <span>{item.createdAtUtc}</span>
-                        </div>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+          {receipts.length > 1 && (
+            <div className="form-row-spaced">
+              <h3>Histórico persistido ({receipts.length})</h3>
+              <ul className="plain-list">
+                {receipts.slice(1).map((item) => (
+                  <li key={item.operationId} className="meta-row">
+                    <code>{item.operationId}</code>
+                    <span>{item.status}</span>
+                    <span>{item.evidence.assetTitle}</span>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => handleExportReceiptJson(item)}
+                    >
+                      Exportar JSON
+                    </button>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
-        </section>
-      )}
+        </div>
+      </section>
     </>
   );
 }

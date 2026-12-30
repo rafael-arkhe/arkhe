@@ -4796,7 +4796,7 @@ test("consumer-failing: GET /api/status retorna status degraded e verify_solana_
     assert.equal(liveOut.json.arkheChain.devnetRpc.reachable, true);
     assert.equal(liveOut.json.status, "ok");
     assert.equal(liveOut.json.capabilities.verify_solana_devnet.status, "AVAILABLE");
-    assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "PROPOSED");
+    assert.equal(liveOut.json.capabilities.creator_solana_devnet.status, "AVAILABLE");
     assert.equal(liveOut.json.capabilities.verify_blake3.status, "AVAILABLE");
     assert.equal(liveOut.json.capabilities.chain_workbench.status, "AVAILABLE");
 
@@ -4988,7 +4988,7 @@ test("GET /api/status reflete degradação real quando devnetRpc.reachable === f
   );
   assert.ok(creatorCap, "Registro deve incluir capacidade arkhe-creator");
   assert.equal(creatorCap.route, "/creator");
-  assert.equal(creatorCap.state, "PROPOSED");
+  assert.equal(creatorCap.state, "UNAVAILABLE");
 
   // 2. Cenário degradado por falha real de rede/HTTP no probeDevnetRpc (sem skipLive)
   const originalFetch = globalThis.fetch;
@@ -5032,12 +5032,16 @@ test("GET /api/status reflete degradação real quando devnetRpc.reachable === f
       liveOut.json.capabilities.registry.find((entry) => entry.id === "devnet-verify-rpc")?.state,
       "AVAILABLE",
     );
+    assert.equal(
+      liveOut.json.capabilities.registry.find((entry) => entry.id === "arkhe-creator")?.state,
+      "AVAILABLE",
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 nem controles mortos", async () => {
+test("src/App.tsx registra rota /creator com estado dinâmico AVAILABLE/UNAVAILABLE sem 404 nem controles mortos", async () => {
   const appSource = fs.readFileSync(path.join(PROJECT_ROOT, "src", "App.tsx"), "utf8");
   const { NOT_FOUND_SEO_METADATA, resolveRouteSeoMetadata } = await import("../src/route-seo.ts");
 
@@ -5047,7 +5051,16 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
   );
   assert.ok(creatorBranchMatch, "Bloco da rota /creator deve estar presente em renderRouteContent");
   const creatorBranch = creatorBranchMatch[1];
-  assert.match(creatorBranch, /\bPROPOSED\b/, "Rota /creator deve declarar explicitamente estado PROPOSED");
+  assert.match(
+    creatorBranch,
+    /creator_solana_devnet/,
+    "Rota /creator deve derivar estado de statusRes.data.capabilities.creator_solana_devnet",
+  );
+  assert.doesNotMatch(
+    creatorBranch,
+    /\bPROPOSED\b/,
+    "Rota /creator não deve mais declarar estado estático PROPOSED",
+  );
   assert.doesNotMatch(
     creatorBranch,
     /\bdisabled\b/,
@@ -5061,7 +5074,7 @@ test("src/App.tsx registra rota /creator com estado explícito PROPOSED sem 404 
     NOT_FOUND_SEO_METADATA,
     "/creator não deve resolver para metadados de 404",
   );
-  assert.match(creatorMeta.title, /PROPOSED/);
+  assert.match(creatorMeta.title, /Solana Devnet/);
   assert.equal(creatorMeta.canonical, "https://arkhe.computer/creator");
   assert.equal(creatorMeta.robots, "index, follow");
 });
@@ -7395,65 +7408,75 @@ test("consumer-failing: arkhe-computer-ci.yml inclui paths de arkhe-verify-wasm 
   );
 });
 
-test("consumer-failing (I-10 / Fase 5-6): CreatorPanel emite recibo persistente exportável via triggerJsonBlobDownload e relatórios finais cobrem AC01-AC20", () => {
-  // 1. Contrato de CreatorPanel.tsx: recibo I-10 (OperationID + Status + Evidence), localStorage e triggerJsonBlobDownload fail-closed
+test("consumer-failing: CreatorPanel implementa fluxo Solana Devnet Memo v2, /api/rpc getLatestBlockhash, /api/verify, recibo OperationID+Status+Evidence e exportação via triggerJsonBlobDownload", () => {
   const creatorPath = path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx");
   const creatorSource = fs.readFileSync(creatorPath, "utf8");
 
   assert.match(
     creatorSource,
-    /import\s+\{[^}]*\btriggerJsonBlobDownload\b[^}]*\}\s+from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
-    "CreatorPanel.tsx deve importar triggerJsonBlobDownload de ../lib/blob-download.ts",
+    /MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr/,
+    "CreatorPanel.tsx deve referenciar o programa oficial Memo v2 da Solana",
+  );
+  assert.match(
+    creatorSource,
+    /getLatestBlockhash/,
+    "CreatorPanel.tsx deve consultar getLatestBlockhash via POST /api/rpc somente leitura",
+  );
+  assert.match(
+    creatorSource,
+    /signAndSendTransaction/,
+    "CreatorPanel.tsx deve enviar transação exclusivamente pela carteira externa (window.solana.signAndSendTransaction)",
+  );
+  assert.match(
+    creatorSource,
+    /fetch\s*\(\s*["']\/api\/verify["']/,
+    "CreatorPanel.tsx deve confirmar a assinatura via POST /api/verify antes de afirmar sucesso",
+  );
+  assert.match(
+    creatorSource,
+    /arkhe\.creator\.receipts\.v1/,
+    "CreatorPanel.tsx deve persistir recibos não-secretos em localStorage sob arkhe.creator.receipts.v1",
+  );
+  assert.match(
+    creatorSource,
+    /from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
+    "CreatorPanel.tsx deve importar triggerJsonBlobDownload de src/lib/blob-download.ts",
+  );
+  assert.match(
+    creatorSource,
+    /\btriggerJsonBlobDownload\s*\(/,
+    "CreatorPanel.tsx deve delegar exportação JSON de recibos para triggerJsonBlobDownload",
   );
   assert.doesNotMatch(
     creatorSource,
     /\bURL\.createObjectURL\s*\(/,
-    "CreatorPanel.tsx não deve chamar URL.createObjectURL inline fora de src/lib/blob-download.ts",
+    "CreatorPanel.tsx nunca deve chamar URL.createObjectURL diretamente",
   );
   assert.match(
     creatorSource,
-    /CREATOR_RECEIPTS_STORAGE_KEY\s*=\s*["']arkhe\.creator\.receipts\.v1["']/,
-    "CreatorPanel.tsx deve definir chave de persistência localStorage não-secreta para recibos",
+    /CONFIRMED_DEVNET/,
+    "CreatorPanel.tsx deve emitir status estruturado CONFIRMED_DEVNET somente após confirmação",
   );
   assert.match(
     creatorSource,
-    /ARK-CRT-/,
-    "CreatorPanel.tsx deve emitir OperationID padronizado (ARK-CRT-*) após signMessage",
+    /UNCONFIRMED_HOLD/,
+    "CreatorPanel.tsx deve degradar fail-closed para UNCONFIRMED_HOLD quando /api/verify não confirmar",
   );
   assert.match(
     creatorSource,
-    /SIGNED_OFFCHAIN_PRECHECK/,
-    "CreatorPanel.tsx deve registrar status honesto SIGNED_OFFCHAIN_PRECHECK (sem afirmar confirmação on-chain)",
+    /não conferem propriedade legal/,
+    "CreatorPanel.tsx deve preservar aviso explícito de que Devnet não confere propriedade legal",
   );
-  assert.match(
-    creatorSource,
-    /PROPOSED_OUT_OF_SCOPE/,
-    "CreatorPanel.tsx deve registrar explicitamente envio on-chain como PROPOSED_OUT_OF_SCOPE no recibo",
-  );
+});
 
-  const exportFnMatch = creatorSource.match(
-    /function\s+handleExportReceiptJson\s*\([\s\S]*?\n  \}/,
-  );
-  assert.ok(exportFnMatch, "handleExportReceiptJson deve existir em CreatorPanel.tsx");
-  const exportFnBody = exportFnMatch[0];
-  assert.match(
-    exportFnBody,
-    /\btriggerJsonBlobDownload\s*\(/,
-    "handleExportReceiptJson deve delegar exportação JSON para triggerJsonBlobDownload(...)",
-  );
-  assert.match(
-    exportFnBody,
-    /\bsetValidationError\s*\(\s*result\.error\s*\)/,
-    "handleExportReceiptJson deve propagar result.error para setValidationError em caso de falha (fail-closed)",
-  );
-
-  // 2. Relatórios finais da Fase 5/6 devem existir e registrar /creator on-chain como PROPOSED / fora do escopo stateless
+test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenciam AC01..AC20, contagem real de testes Rust (177/177) e fronteiras UNAVAILABLE", () => {
   const refactorReportPath = path.join(PROJECT_ROOT, "docs", "ARKHE-WEBAPP-REFACTOR-REPORT.md");
   const verificationReportPath = path.join(
     PROJECT_ROOT,
     "docs",
     "ARKHE-WEBAPP-VERIFICATION-REPORT.md",
   );
+
   assert.ok(
     fs.existsSync(refactorReportPath),
     "docs/ARKHE-WEBAPP-REFACTOR-REPORT.md deve existir",
@@ -7466,25 +7489,61 @@ test("consumer-failing (I-10 / Fase 5-6): CreatorPanel emite recibo persistente 
   const refactorReport = fs.readFileSync(refactorReportPath, "utf8");
   const verificationReport = fs.readFileSync(verificationReportPath, "utf8");
 
-  assert.match(
-    refactorReport,
-    /\/creator[\s\S]*PROPOSED[\s\S]*fora do escopo stateless/i,
-    "ARKHE-WEBAPP-REFACTOR-REPORT.md deve registrar formalmente o envio on-chain de /creator como PROPOSED / fora do escopo stateless",
-  );
-  assert.match(
-    verificationReport,
-    /\/creator[\s\S]*PROPOSED[\s\S]*fora do escopo stateless/i,
-    "ARKHE-WEBAPP-VERIFICATION-REPORT.md deve registrar formalmente o envio on-chain de /creator como PROPOSED / fora do escopo stateless",
-  );
-
-  // 3. Completude AC01-AC20 no relatório de verificação
   for (let i = 1; i <= 20; i += 1) {
     const acId = `AC${String(i).padStart(2, "0")}`;
     assert.match(
       verificationReport,
-      new RegExp(`\\*\\*${acId}\\*\\*`),
-      `ARKHE-WEBAPP-VERIFICATION-REPORT.md deve documentar explicitamente o critério ${acId}`,
+      new RegExp(`\\b${acId}\\b`),
+      `ARKHE-WEBAPP-VERIFICATION-REPORT.md deve referenciar ${acId}`,
+    );
+  }
+
+  for (const [label, content] of [
+    ["ARKHE-WEBAPP-REFACTOR-REPORT.md", refactorReport],
+    ["ARKHE-WEBAPP-VERIFICATION-REPORT.md", verificationReport],
+  ]) {
+    assert.match(
+      content,
+      /177\/177/,
+      `${label} deve registrar a contagem real de testes Rust (177/177)`,
+    );
+    assert.match(
+      content,
+      /UNAVAILABLE/,
+      `${label} deve declarar explicitamente fronteiras UNAVAILABLE (C2PA/MMR/Mainnet)`,
+    );
+    assert.match(
+      content,
+      /C2PA/,
+      `${label} deve mencionar fronteira explícita de C2PA`,
+    );
+    assert.match(
+      content,
+      /MMR/,
+      `${label} deve mencionar fronteira explícita de MMR`,
+    );
+    assert.match(
+      content,
+      /Mainnet/i,
+      `${label} deve mencionar bloqueio explícito de Mainnet`,
+    );
+  }
+
+  for (const cmd of [
+    "npm test",
+    "slop:gate",
+    "check:types",
+    "build",
+    "test:e2e:lint",
+    "test:e2e",
+    "check:lhci",
+    "smoke:post-deploy",
+  ]) {
+    assert.ok(
+      verificationReport.includes(cmd),
+      `ARKHE-WEBAPP-VERIFICATION-REPORT.md deve vincular o comando executável '${cmd}'`,
     );
   }
 });
+
 

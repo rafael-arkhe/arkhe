@@ -7,7 +7,11 @@
  * mantendo `Sem autoridade de segurança` e `Freeze Gate: NOT_AUTHORIZED`.
  */
 
-import { createUsfStudioEpistemicRecord, type EpistemicTauRecord } from '../cockpit/epistemic-tau';
+import {
+  createUsfStudioEpistemicRecord,
+  type EpistemicTauRecord,
+  isCanonicalNonPlaceholderSha256Digest,
+} from '../cockpit/epistemic-tau';
 import { sha256Hex } from './ovb-export';
 import { parseStrictJsonF01 } from './strict-json';
 
@@ -3433,8 +3437,6 @@ export const USF_JCS_EXPORTER: UsfJcsExporter = Object.freeze({
   exportCanonicalJson: exportUsfBundleRfc8785Jcs,
 });
 
-const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
-const SHA256_PLACEHOLDER_DIGEST_RE = /^sha256:([0-9a-f])\1{63}$/;
 const ISO_UTC_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
 
 const VALID_TELEMETRY_STATUSES: ReadonlySet<string> = new Set<UsfTelemetryFreshnessStatus>([
@@ -3515,19 +3517,6 @@ function hasOnlyAllowedKeys(
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-/**
- * Valida estritamente em modo fail-closed um digest SHA-256 canônico no formato
- * `sha256:<64 hex minúsculos>`, rejeitando placeholders triviais formados por um
- * único dígito hexadecimal repetido 64 vezes (ex.: `0000...`, `aaaa...`, `ffff...`).
- */
-export function isCanonicalNonPlaceholderSha256Digest(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    SHA256_DIGEST_RE.test(value) &&
-    !SHA256_PLACEHOLDER_DIGEST_RE.test(value)
-  );
 }
 
 /**
@@ -3846,7 +3835,7 @@ export function validateUsfAcMatrixTelemetryV1(
     return {
       ok: false,
       reasonPtBr:
-        'INDISPONIVEL_FAIL_CLOSED: campo jcs_sha256 em formato inválido ou placeholder (esperado sha256:<64 hex>).',
+        'INDISPONIVEL_FAIL_CLOSED: campo jcs_sha256 inválido ou placeholder (esperado sha256:<64 hex>).',
     };
   }
 
@@ -4186,7 +4175,7 @@ export function validateUsfAtomicPublishForm(
   }
   if (!isCanonicalNonPlaceholderSha256Digest(digest)) {
     fieldErrors.digest =
-      'Informe um digest SHA-256 canônico de 64 dígitos hexadecimais minúsculos não-placeholder (sha256:<64 hex>) antes de publicar.';
+      'Informe um digest SHA-256 canônico não-placeholder no formato sha256:<64 hex> antes de publicar.';
   }
 
   const missingCount = Object.keys(fieldErrors).length;

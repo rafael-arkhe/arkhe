@@ -1,4 +1,5 @@
 import {
+  isCanonicalNonPlaceholderSha256Digest,
   isCanonicalTauLabel,
   LiveAnnouncerProvider,
   LocaleProvider,
@@ -41,7 +42,6 @@ import {
   filterXcfFindings,
   INITIAL_CONFORMANCE_TESTS,
   INITIAL_NEGATIVE_VECTORS,
-  isCanonicalNonPlaceholderSha256Digest,
   parseStrictUsfJson,
   parseUsfViewParam,
   resolveNegativeVectorDetail,
@@ -3756,218 +3756,180 @@ describe('parseStrictJsonF01 — contrato JSON estrito AACA-F0.1 (UTF-8 NFC, cha
   });
 });
 
-describe('USF Studio — endurecimento fail-closed de validação SHA-256 canônico não-placeholder', () => {
-  const PLACEHOLDER_ZEROS = `sha256:${'0'.repeat(64)}`;
-  const PLACEHOLDER_AS = `sha256:${'a'.repeat(64)}`;
-  const PLACEHOLDER_FS = `sha256:${'f'.repeat(64)}`;
-  const CANONICAL_DIGEST = `sha256:${sha256Hex('usf-canonical-non-placeholder-artifact')}`;
+describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumidores USF)', () => {
+  const FORBIDDEN_DIGESTS = [
+    `sha256:${'0'.repeat(64)}`,
+    `sha256:${'a'.repeat(64)}`,
+    `sha256:${'f'.repeat(64)}`,
+    `sha256:${'g'.repeat(64)}`,
+    'sha256:0000...',
+    'sha256:nao-hexadecimal',
+    'sem-prefixo-sha256',
+  ] as const;
 
   it('isCanonicalNonPlaceholderSha256Digest aceita digest canônico real e rejeita malformados e placeholders repetidos', () => {
-    expect(isCanonicalNonPlaceholderSha256Digest(CANONICAL_DIGEST)).toBe(true);
+    const canonicalDigest = `sha256:${sha256Hex('usf-canonical-non-placeholder-artifact')}`;
+    expect(isCanonicalNonPlaceholderSha256Digest(canonicalDigest)).toBe(true);
     expect(isCanonicalNonPlaceholderSha256Digest('sha256:fake')).toBe(false);
     expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'A'.repeat(64)}`)).toBe(false);
     expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'1'.repeat(63)}`)).toBe(false);
-    expect(isCanonicalNonPlaceholderSha256Digest(PLACEHOLDER_ZEROS)).toBe(false);
-    expect(isCanonicalNonPlaceholderSha256Digest(PLACEHOLDER_AS)).toBe(false);
-    expect(isCanonicalNonPlaceholderSha256Digest(PLACEHOLDER_FS)).toBe(false);
     expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'5'.repeat(64)}`)).toBe(false);
     expect(isCanonicalNonPlaceholderSha256Digest(null)).toBe(false);
+    for (const badDigest of FORBIDDEN_DIGESTS) {
+      expect(isCanonicalNonPlaceholderSha256Digest(badDigest)).toBe(false);
+    }
   });
 
-  it('evaluateUsfAcMatrixTelemetry retorna FAIL_CLOSED_INVALID quando evidence_digest ou probe_digest é placeholder 0000...', () => {
-    const base = makeValidAcMatrixTelemetry();
-    expect(evaluateUsfAcMatrixTelemetry(base, TELEMETRY_FRESH_NOW_UTC).status).toBe('VERIFIED');
-
-    const withPlaceholderEvidenceBase: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
-      schema_version: base.schema_version,
-      measured_at_utc: base.measured_at_utc,
-      max_age_seconds: base.max_age_seconds,
-      status: base.status,
-      normative_gates: base.normative_gates,
-      ac_gates: base.ac_gates.map((gate, idx) =>
-        idx === 0 ? { ...gate, evidence_digest: PLACEHOLDER_ZEROS } : gate,
-      ),
-      labs: base.labs,
-    };
-    const withPlaceholderEvidence: UsfAcMatrixTelemetryV1 = {
-      ...withPlaceholderEvidenceBase,
-      jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(withPlaceholderEvidenceBase),
-    };
-    const evidenceEval = evaluateUsfAcMatrixTelemetry(
-      withPlaceholderEvidence,
-      TELEMETRY_FRESH_NOW_UTC,
-    );
-    expect(evidenceEval.status).toBe('FAIL_CLOSED_INVALID');
-    expect(evidenceEval.snapshot).toBeNull();
-
-    const withPlaceholderProbeBase: Omit<UsfAcMatrixTelemetryV1, 'jcs_sha256'> = {
-      schema_version: base.schema_version,
-      measured_at_utc: base.measured_at_utc,
-      max_age_seconds: base.max_age_seconds,
-      status: base.status,
-      normative_gates: base.normative_gates,
-      ac_gates: base.ac_gates,
-      labs: base.labs.map((lab, idx) =>
-        idx === 0 ? { ...lab, probe_digest: PLACEHOLDER_ZEROS } : lab,
-      ),
-    };
-    const withPlaceholderProbe: UsfAcMatrixTelemetryV1 = {
-      ...withPlaceholderProbeBase,
-      jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(withPlaceholderProbeBase),
-    };
-    const probeEval = evaluateUsfAcMatrixTelemetry(withPlaceholderProbe, TELEMETRY_FRESH_NOW_UTC);
-    expect(probeEval.status).toBe('FAIL_CLOSED_INVALID');
-    expect(probeEval.snapshot).toBeNull();
-  });
-
-  it('evaluateUsfAgiSnapshot retorna INVALID para digests placeholder (aaaa.../ffff...) em todos os campos de domínio', () => {
-    const resign = (
-      mutator: (
-        draft: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>,
-      ) => Omit<UsfAgiSnapshotV1, 'jcs_sha256'>,
-    ): UsfAgiSnapshotV1 => {
-      const { jcs_sha256: _ignored, ...validBase } = makeValidAgiSnapshot();
-      const mutated = mutator(validBase);
-      return {
-        ...mutated,
-        jcs_sha256: computeUsfAgiSnapshotJcsSha256(mutated),
+  it.each(FORBIDDEN_DIGESTS)(
+    'evaluateUsfAcMatrixTelemetry rejeita digest placeholder ou não-hex (%s) em evidence_digest e probe_digest mesmo com JCS recalculado',
+    (badDigest) => {
+      const valid = makeValidAcMatrixTelemetry();
+      const { jcs_sha256: _ignoredGateHash, ...gateBase } = valid;
+      const badGateBase = {
+        ...gateBase,
+        ac_gates: gateBase.ac_gates.map((entry, idx) =>
+          idx === 0 ? { ...entry, evidence_digest: badDigest } : entry,
+        ),
       };
-    };
+      const badGateSnapshot: UsfAcMatrixTelemetryV1 = {
+        ...badGateBase,
+        jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(badGateBase),
+      };
+      const gateEval = evaluateUsfAcMatrixTelemetry(badGateSnapshot, TELEMETRY_FRESH_NOW_UTC);
+      expect(gateEval.status).toBe('FAIL_CLOSED_INVALID');
+      expect(gateEval.snapshot).toBeNull();
 
-    const cases: ReadonlyArray<{ readonly name: string; readonly snapshot: UsfAgiSnapshotV1 }> = [
-      {
-        name: 'dream_rsi_cycles[].receipt_digest (aaaa...)',
-        snapshot: resign((base) => ({
+      const badLabBase = {
+        ...gateBase,
+        labs: gateBase.labs.map((lab, idx) =>
+          idx === 0 ? { ...lab, probe_digest: badDigest } : lab,
+        ),
+      };
+      const badLabSnapshot: UsfAcMatrixTelemetryV1 = {
+        ...badLabBase,
+        jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(badLabBase),
+      };
+      const labEval = evaluateUsfAcMatrixTelemetry(badLabSnapshot, TELEMETRY_FRESH_NOW_UTC);
+      expect(labEval.status).toBe('FAIL_CLOSED_INVALID');
+      expect(labEval.snapshot).toBeNull();
+    },
+  );
+
+  it.each(FORBIDDEN_DIGESTS)(
+    'evaluateUsfAgiSnapshot rejeita digest placeholder ou não-hex (%s) em asm_invariants, containment_controls, model_registry, agievm_replays e demais campos',
+    (badDigest) => {
+      const valid = makeValidAgiSnapshot();
+      const { jcs_sha256: _ignoredHash, ...base } = valid;
+
+      const mutatedSnapshots: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>[] = [
+        {
           ...base,
           cognition: {
             ...base.cognition,
-            dream_rsi_cycles: base.cognition.dream_rsi_cycles.map((c, i) =>
-              i === 0 ? { ...c, receipt_digest: PLACEHOLDER_AS } : c,
+            asm_invariants: base.cognition.asm_invariants.map((inv, idx) =>
+              idx === 0 ? { ...inv, evidence_digest: badDigest } : inv,
             ),
           },
-        })),
-      },
-      {
-        name: 'acal_evidence[].jcs_receipt_digest (ffff...)',
-        snapshot: resign((base) => ({
+        },
+        {
           ...base,
           cognition: {
             ...base.cognition,
-            acal_evidence: base.cognition.acal_evidence.map((e, i) =>
-              i === 0 ? { ...e, jcs_receipt_digest: PLACEHOLDER_FS } : e,
+            dream_rsi_cycles: base.cognition.dream_rsi_cycles.map((cycle, idx) =>
+              idx === 0 ? { ...cycle, receipt_digest: badDigest } : cycle,
             ),
           },
-        })),
-      },
-      {
-        name: 'formal_invariants[].proof_digest (aaaa...)',
-        snapshot: resign((base) => ({
-          ...base,
-          evaluation: {
-            ...base.evaluation,
-            formal_invariants: base.evaluation.formal_invariants.map((inv, i) =>
-              i === 0 ? { ...inv, proof_digest: PLACEHOLDER_AS } : inv,
-            ),
-          },
-        })),
-      },
-      {
-        name: 'asm_invariants[].evidence_digest (ffff...)',
-        snapshot: resign((base) => ({
+        },
+        {
           ...base,
           cognition: {
             ...base.cognition,
-            asm_invariants: base.cognition.asm_invariants.map((asm, i) =>
-              i === 0 ? { ...asm, evidence_digest: PLACEHOLDER_FS } : asm,
+            acal_evidence: base.cognition.acal_evidence.map((item, idx) =>
+              idx === 0 ? { ...item, jcs_receipt_digest: badDigest } : item,
             ),
           },
-        })),
-      },
-      {
-        name: 'containment_controls[].evidence_digest (aaaa...)',
-        snapshot: resign((base) => ({
+        },
+        {
           ...base,
           execution: {
             ...base.execution,
-            containment_controls: base.execution.containment_controls.map((ctl, i) =>
-              i === 0 ? { ...ctl, evidence_digest: PLACEHOLDER_AS } : ctl,
+            containment_controls: base.execution.containment_controls.map((ctl, idx) =>
+              idx === 0 ? { ...ctl, evidence_digest: badDigest } : ctl,
             ),
           },
-        })),
-      },
-      {
-        name: 'model_registry[].pinned_digest (ffff...)',
-        snapshot: resign((base) => ({
+        },
+        {
+          ...base,
+          evaluation: {
+            ...base.evaluation,
+            formal_invariants: base.evaluation.formal_invariants.map((inv, idx) =>
+              idx === 0 ? { ...inv, proof_digest: badDigest } : inv,
+            ),
+          },
+        },
+        {
           ...base,
           governance: {
             ...base.governance,
-            model_registry: base.governance.model_registry.map((entry, i) =>
-              i === 0 ? { ...entry, pinned_digest: PLACEHOLDER_FS } : entry,
+            model_registry: base.governance.model_registry.map((entry, idx) =>
+              idx === 0 ? { ...entry, pinned_digest: badDigest } : entry,
             ),
           },
-        })),
-      },
-      {
-        name: 'agievm_replays[].wormgraph_root (aaaa...)',
-        snapshot: resign((base) => ({
+        },
+        {
           ...base,
           governance: {
             ...base.governance,
-            agievm_replays: base.governance.agievm_replays.map((r, i) =>
-              i === 0 ? { ...r, wormgraph_root: PLACEHOLDER_AS } : r,
+            agievm_replays: base.governance.agievm_replays.map((replay, idx) =>
+              idx === 0 ? { ...replay, wormgraph_root: badDigest } : replay,
             ),
           },
-        })),
-      },
-      {
-        name: 'agievm_replays[].receipt_digest (ffff...)',
-        snapshot: resign((base) => ({
+        },
+        {
           ...base,
           governance: {
             ...base.governance,
-            agievm_replays: base.governance.agievm_replays.map((r, i) =>
-              i === 0 ? { ...r, receipt_digest: PLACEHOLDER_FS } : r,
+            agievm_replays: base.governance.agievm_replays.map((replay, idx) =>
+              idx === 0 ? { ...replay, receipt_digest: badDigest } : replay,
             ),
           },
-        })),
-      },
-    ];
+        },
+      ];
 
-    for (const testCase of cases) {
-      const evaluated = evaluateUsfAgiSnapshot(testCase.snapshot, AGI_FRESH_NOW_UTC);
-      expect(evaluated.status, testCase.name).toBe('INVALID');
-      expect(evaluated.snapshot, testCase.name).toBeNull();
-    }
-  });
+      for (const mutatedBase of mutatedSnapshots) {
+        const snapshot: UsfAgiSnapshotV1 = {
+          ...mutatedBase,
+          jcs_sha256: computeUsfAgiSnapshotJcsSha256(mutatedBase),
+        };
+        const evaluation = evaluateUsfAgiSnapshot(snapshot, AGI_FRESH_NOW_UTC);
+        expect(evaluation.status).toBe('INVALID');
+        expect(evaluation.snapshot).toBeNull();
+      }
+    },
+  );
 
-  it('validateUsfAtomicPublishForm retorna ok:false para sha256:fake e placeholder 0000... e ok:true para digest canônico real', () => {
-    const fakeRes = validateUsfAtomicPublishForm({
-      name: 'artefato-teste.bin',
-      digest: 'sha256:fake',
-    });
-    expect(fakeRes.ok).toBe(false);
-    if (!fakeRes.ok) {
-      expect(fakeRes.fieldErrors.digest).toContain('64');
-    }
-
-    const zeroRes = validateUsfAtomicPublishForm({
-      name: 'artefato-teste.bin',
-      digest: PLACEHOLDER_ZEROS,
-    });
-    expect(zeroRes.ok).toBe(false);
-    if (!zeroRes.ok) {
-      expect(zeroRes.fieldErrors.digest).toContain('não-placeholder');
+  it('validateUsfAtomicPublishForm rejeita placeholders e strings não-hex e aceita digest SHA-256 canônico real', () => {
+    for (const badDigest of FORBIDDEN_DIGESTS) {
+      const result = validateUsfAtomicPublishForm({
+        name: 'kernel-patch-v0.3.bin',
+        digest: badDigest,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.fieldErrors.digest).toContain('não-placeholder');
+      }
     }
 
-    const okRes = validateUsfAtomicPublishForm({
-      name: 'artefato-teste.bin',
-      digest: CANONICAL_DIGEST,
+    const validDigest = `sha256:${sha256Hex('kernel-patch-v0.3.bin')}`;
+    const okResult = validateUsfAtomicPublishForm({
+      name: 'kernel-patch-v0.3.bin',
+      digest: validDigest,
     });
-    expect(okRes).toEqual({
+    expect(okResult).toEqual({
       ok: true,
       values: {
-        name: 'artefato-teste.bin',
-        digest: CANONICAL_DIGEST,
+        name: 'kernel-patch-v0.3.bin',
+        digest: validDigest,
       },
     });
   });

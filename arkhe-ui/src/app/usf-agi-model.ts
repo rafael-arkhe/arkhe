@@ -11,11 +11,11 @@
  */
 
 import type { CanonicalTauLabel } from '@arkhe/ui';
+import { isCanonicalNonPlaceholderSha256Digest } from '../cockpit/epistemic-tau';
 import { sha256Hex } from './ovb-export';
 import { parseStrictJsonF01 } from './strict-json';
 import {
   canonicalizeRfc8785Jcs,
-  isCanonicalNonPlaceholderSha256Digest,
   USF_AUTHORITY_BANNER,
   USF_JCS_SPEC_ID,
   USF_TELEMETRY_FREEZE_GATE_STATUS,
@@ -433,13 +433,13 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     return 'INDISPONIVEL_FAIL_CLOSED: estrutura de cognition incompleta.';
   }
 
-  for (const asm of cognition.asm_invariants) {
+  for (const inv of cognition.asm_invariants) {
     if (
-      !isPlainRecord(asm) ||
-      !isNonEmptyString(asm.id) ||
-      !isCanonicalNonPlaceholderSha256Digest(asm.evidence_digest)
+      !isPlainRecord(inv) ||
+      !isNonEmptyString(inv.id) ||
+      !isCanonicalNonPlaceholderSha256Digest(inv.evidence_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: invariante ASM malformado ou com evidence_digest SHA-256 inválido/placeholder em cognition.asm_invariants.';
+      return 'INDISPONIVEL_FAIL_CLOSED: invariante ASM malformado ou sem digest SHA-256 canônico não-placeholder em cognition.asm_invariants.';
     }
   }
 
@@ -510,7 +510,7 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !isNonEmptyString(ctl.control_id) ||
       !isCanonicalNonPlaceholderSha256Digest(ctl.evidence_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: controle de contenção malformado ou com evidence_digest SHA-256 inválido/placeholder em execution.containment_controls.';
+      return 'INDISPONIVEL_FAIL_CLOSED: controle de contenção malformado ou sem digest SHA-256 canônico não-placeholder em execution.containment_controls.';
     }
   }
 
@@ -571,7 +571,7 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !isNonEmptyString(entry.model_id) ||
       !isCanonicalNonPlaceholderSha256Digest(entry.pinned_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: entrada de model_registry malformada ou com pinned_digest SHA-256 inválido/placeholder em governance.model_registry.';
+      return 'INDISPONIVEL_FAIL_CLOSED: entrada de model_registry malformada ou sem digest SHA-256 canônico não-placeholder em governance.model_registry.';
     }
   }
 
@@ -582,7 +582,7 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !isCanonicalNonPlaceholderSha256Digest(replay.wormgraph_root) ||
       !isCanonicalNonPlaceholderSha256Digest(replay.receipt_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: registro de replay AGIEVM malformado ou com digest SHA-256 inválido/placeholder em governance.agievm_replays.';
+      return 'INDISPONIVEL_FAIL_CLOSED: registro de replay AGIEVM malformado ou sem digests SHA-256 canônicos não-placeholder em governance.agievm_replays.';
     }
   }
 
