@@ -19,7 +19,7 @@ use arkhe_federation_services::{
 };
 use ed25519_dalek::SigningKey;
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair, SanType,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, SanType,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,7 +29,7 @@ use tonic::transport::Server;
 
 struct TestPki {
     ca_pem: Vec<u8>,
-    ca_issuer: Issuer<'static, KeyPair>,
+    ca_issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 impl TestPki {
@@ -42,7 +42,7 @@ impl TestPki {
         let ca_key = KeyPair::generate().unwrap();
         let ca_cert = params.self_signed(&ca_key).unwrap();
         let ca_pem = ca_cert.pem().into_bytes();
-        let ca_issuer = Issuer::new(params, ca_key);
+        let ca_issuer = rcgen::Issuer::new(params, ca_key);
         Self { ca_pem, ca_issuer }
     }
 

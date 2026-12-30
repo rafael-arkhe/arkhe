@@ -372,3 +372,29 @@ test("neg_rejects_unsigned_relay_ack_and_placeholder_peer_ids", async () => {
     await validServer.close();
   }
 });
+
+test("neg_fail_closed_when_no_signed_relay_configured", async () => {
+  assert.equal(
+    ALLOWED_P2_RELAYS.length,
+    0,
+    "Allowlist padrão sem VITE_ARKHE_P2_RELAYS deve iniciar vazia (fail-closed)",
+  );
+
+  const client = new BrowserP2PClient();
+  const initial = client.getSnapshot();
+  assert.equal(initial.connectionState, "disconnected");
+  assert.equal(initial.activeTransport, "disconnected");
+  assert.equal(initial.origin, "offline-fail-closed");
+  assert.equal(initial.relayPeerId, null);
+  assert.equal(initial.verifiedPeers, 0);
+  assert.deepEqual(initial.verifiedPeerIds, []);
+
+  const afterConnect = await client.connect(null);
+  assert.equal(afterConnect.connectionState, "disconnected");
+  assert.equal(afterConnect.activeTransport, "disconnected");
+  assert.equal(afterConnect.origin, "offline-fail-closed");
+  assert.equal(afterConnect.relayPeerId, null);
+  assert.equal(afterConnect.verifiedPeers, 0);
+  assert.deepEqual(afterConnect.verifiedPeerIds, []);
+  assert.ok(afterConnect.fallbackReason && afterConnect.fallbackReason.length > 0);
+});
