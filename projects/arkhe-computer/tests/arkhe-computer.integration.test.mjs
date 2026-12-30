@@ -7395,3 +7395,96 @@ test("consumer-failing: arkhe-computer-ci.yml inclui paths de arkhe-verify-wasm 
   );
 });
 
+test("consumer-failing (I-10 / Fase 5-6): CreatorPanel emite recibo persistente exportável via triggerJsonBlobDownload e relatórios finais cobrem AC01-AC20", () => {
+  // 1. Contrato de CreatorPanel.tsx: recibo I-10 (OperationID + Status + Evidence), localStorage e triggerJsonBlobDownload fail-closed
+  const creatorPath = path.join(PROJECT_ROOT, "src", "components", "CreatorPanel.tsx");
+  const creatorSource = fs.readFileSync(creatorPath, "utf8");
+
+  assert.match(
+    creatorSource,
+    /import\s+\{[^}]*\btriggerJsonBlobDownload\b[^}]*\}\s+from\s+["']\.\.\/lib\/blob-download(?:\.ts)?["']/,
+    "CreatorPanel.tsx deve importar triggerJsonBlobDownload de ../lib/blob-download.ts",
+  );
+  assert.doesNotMatch(
+    creatorSource,
+    /\bURL\.createObjectURL\s*\(/,
+    "CreatorPanel.tsx não deve chamar URL.createObjectURL inline fora de src/lib/blob-download.ts",
+  );
+  assert.match(
+    creatorSource,
+    /CREATOR_RECEIPTS_STORAGE_KEY\s*=\s*["']arkhe\.creator\.receipts\.v1["']/,
+    "CreatorPanel.tsx deve definir chave de persistência localStorage não-secreta para recibos",
+  );
+  assert.match(
+    creatorSource,
+    /ARK-CRT-/,
+    "CreatorPanel.tsx deve emitir OperationID padronizado (ARK-CRT-*) após signMessage",
+  );
+  assert.match(
+    creatorSource,
+    /SIGNED_OFFCHAIN_PRECHECK/,
+    "CreatorPanel.tsx deve registrar status honesto SIGNED_OFFCHAIN_PRECHECK (sem afirmar confirmação on-chain)",
+  );
+  assert.match(
+    creatorSource,
+    /PROPOSED_OUT_OF_SCOPE/,
+    "CreatorPanel.tsx deve registrar explicitamente envio on-chain como PROPOSED_OUT_OF_SCOPE no recibo",
+  );
+
+  const exportFnMatch = creatorSource.match(
+    /function\s+handleExportReceiptJson\s*\([\s\S]*?\n  \}/,
+  );
+  assert.ok(exportFnMatch, "handleExportReceiptJson deve existir em CreatorPanel.tsx");
+  const exportFnBody = exportFnMatch[0];
+  assert.match(
+    exportFnBody,
+    /\btriggerJsonBlobDownload\s*\(/,
+    "handleExportReceiptJson deve delegar exportação JSON para triggerJsonBlobDownload(...)",
+  );
+  assert.match(
+    exportFnBody,
+    /\bsetValidationError\s*\(\s*result\.error\s*\)/,
+    "handleExportReceiptJson deve propagar result.error para setValidationError em caso de falha (fail-closed)",
+  );
+
+  // 2. Relatórios finais da Fase 5/6 devem existir e registrar /creator on-chain como PROPOSED / fora do escopo stateless
+  const refactorReportPath = path.join(PROJECT_ROOT, "docs", "ARKHE-WEBAPP-REFACTOR-REPORT.md");
+  const verificationReportPath = path.join(
+    PROJECT_ROOT,
+    "docs",
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md",
+  );
+  assert.ok(
+    fs.existsSync(refactorReportPath),
+    "docs/ARKHE-WEBAPP-REFACTOR-REPORT.md deve existir",
+  );
+  assert.ok(
+    fs.existsSync(verificationReportPath),
+    "docs/ARKHE-WEBAPP-VERIFICATION-REPORT.md deve existir",
+  );
+
+  const refactorReport = fs.readFileSync(refactorReportPath, "utf8");
+  const verificationReport = fs.readFileSync(verificationReportPath, "utf8");
+
+  assert.match(
+    refactorReport,
+    /\/creator[\s\S]*PROPOSED[\s\S]*fora do escopo stateless/i,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md deve registrar formalmente o envio on-chain de /creator como PROPOSED / fora do escopo stateless",
+  );
+  assert.match(
+    verificationReport,
+    /\/creator[\s\S]*PROPOSED[\s\S]*fora do escopo stateless/i,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md deve registrar formalmente o envio on-chain de /creator como PROPOSED / fora do escopo stateless",
+  );
+
+  // 3. Completude AC01-AC20 no relatório de verificação
+  for (let i = 1; i <= 20; i += 1) {
+    const acId = `AC${String(i).padStart(2, "0")}`;
+    assert.match(
+      verificationReport,
+      new RegExp(`\\*\\*${acId}\\*\\*`),
+      `ARKHE-WEBAPP-VERIFICATION-REPORT.md deve documentar explicitamente o critério ${acId}`,
+    );
+  }
+});
+
