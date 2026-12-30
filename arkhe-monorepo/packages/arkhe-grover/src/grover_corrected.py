@@ -30,9 +30,7 @@ SHOTS = 8192
 BASIS = ["cx", "t", "tdg", "p", "h", "rz", "x", "ccx", "measure"]
 
 
-def build_grover_circuit(
-    n: int = N, marked: str = MARKED, iters: int = ITERS
-) -> QuantumCircuit:
+def build_grover_circuit(n: int = N, marked: str = MARKED, iters: int = ITERS) -> QuantumCircuit:
     """Constrói circuito Grover de fase sobre ``n`` qubits usando APIs Qiskit 2.x."""
     if n != len(marked) or n < 2 or any(bit not in ("0", "1") for bit in marked):
         raise ValueError(f"marked inválido para n={n}: {marked!r}")
