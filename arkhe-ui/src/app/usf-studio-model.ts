@@ -3434,6 +3434,7 @@ export const USF_JCS_EXPORTER: UsfJcsExporter = Object.freeze({
 });
 
 const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const SHA256_PLACEHOLDER_DIGEST_RE = /^sha256:([0-9a-f])\1{63}$/;
 const ISO_UTC_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
 
 const VALID_TELEMETRY_STATUSES: ReadonlySet<string> = new Set<UsfTelemetryFreshnessStatus>([
@@ -3514,6 +3515,19 @@ function hasOnlyAllowedKeys(
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Valida estritamente em modo fail-closed um digest SHA-256 canônico no formato
+ * `sha256:<64 hex minúsculos>`, rejeitando placeholders triviais formados por um
+ * único dígito hexadecimal repetido 64 vezes (ex.: `0000...`, `aaaa...`, `ffff...`).
+ */
+export function isCanonicalNonPlaceholderSha256Digest(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    SHA256_DIGEST_RE.test(value) &&
+    !SHA256_PLACEHOLDER_DIGEST_RE.test(value)
+  );
 }
 
 function isValidSha256Digest(value: unknown): value is string {
@@ -4161,7 +4175,8 @@ export interface UsfAtomicPublishFormValues {
 
 /**
  * Validação fail-closed do formulário de publicação atômica de artefato (FS-ADR-004).
- * Bloqueia a submissão quando nome ou digest SHA-256 estão ausentes.
+ * Bloqueia a submissão quando o nome está ausente ou quando o digest não é um
+ * SHA-256 canônico de 64 dígitos hexadecimais minúsculos não-placeholder (`sha256:<64 hex>`).
  */
 export function validateUsfAtomicPublishForm(
   input: UsfAtomicPublishFormInput,
