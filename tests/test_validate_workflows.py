@@ -1535,4 +1535,3 @@ def test_reusable_release_publish_changelog_guard_behavior(tmp_path: Path) -> No
     res_symlink = _run_changelog_guard("v1.2.3", changelog_path="CHANGELOG-link.md")
     assert res_symlink.returncode == 1
     assert "FAIL_CLOSED:" in res_symlink.stdout
-

@@ -441,8 +441,8 @@ def validate_repository(
         if isinstance(root_pkg, dict) and isinstance(root_pkg.get("name"), str):
             pkg_owners[root_pkg["name"]] = rel_ws
 
-        has_workspace_lints = (
-            isinstance(workspace_tbl, dict) and isinstance(workspace_tbl.get("lints"), dict)
+        has_workspace_lints = isinstance(workspace_tbl, dict) and isinstance(
+            workspace_tbl.get("lints"), dict
         )
 
         for member_manifest in member_manifests:
