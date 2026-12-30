@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
 DEFAULT_SYMBOLS: tuple[str, ...] = ("AAPL", "MSFT", "GOOG", "AMZN", "TSLA")
 DEFAULT_ANCHOR_UTC: pd.Timestamp = pd.Timestamp("2025-01-02T00:00:00Z")
@@ -24,7 +24,7 @@ class SnapshotValidationError(ValueError):
 
 
 class NetworkAccessDisabledError(RuntimeError):
-    """Erro fail-closed quando há tentativa de acesso implícito à rede (ex.: yf.download)."""
+    """Erro fail-closed quando há tentativa de acesso implícito à rede."""
 
 
 @dataclass(frozen=True)
@@ -409,7 +409,7 @@ def run_backtest(
     """Executa o backtest determinístico e point-in-time do ArkheCore sobre snapshot validado."""
     if allow_network:
         raise NetworkAccessDisabledError(
-            "Acesso de rede (ex.: yf.download) é proibido por padrão; "
+            "Acesso de rede implícito é proibido por padrão; "
             "forneça um snapshot local validado por SHA-256 ou use generate_synthetic_snapshot()."
         )
     if not isinstance(snapshot, ValidatedMarketSnapshot):
@@ -477,52 +477,101 @@ def run_backtest(
     )
 
 
-if __name__ == "__main__":
-    symbols = ["AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]
-    end = datetime.now()
-    start = end - timedelta(days=3 * 365)
-    print("Baixando dados reais...")
-    data = yf.download(
-        symbols, start=start, end=end, interval="1d", auto_adjust=False, progress=False
-    )["Adj Close"].dropna()
-    dates = data.index
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Executa o núcleo de pesquisa ArkheCore de forma 100% offline e determinística, "
+            "consumindo snapshot local validado por SHA-256 ou gerador sintético determinístico."
+        )
+    )
+    parser.add_argument(
+        "--snapshot",
+        type=Path,
+        default=None,
+        help="Caminho para arquivo CSV local com coluna 'date' em ISO-8601 UTC.",
+    )
+    parser.add_argument(
+        "--expected-sha256",
+        type=str,
+        default=None,
+        help="Hash SHA-256 (64 hex) obrigatório quando --snapshot for informado.",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"Semente explícita para np.random.default_rng (padrão: {DEFAULT_SEED}).",
+    )
+    parser.add_argument(
+        "--n-days",
+        type=int,
+        default=756,
+        help="Número de dias úteis sintéticos quando --snapshot não é fornecido (padrão: 756).",
+    )
+    parser.add_argument(
+        "--anchor-utc",
+        type=str,
+        default=DEFAULT_ANCHOR_UTC.isoformat(),
+        help=f"Data âncora fixa em UTC (padrão: {DEFAULT_ANCHOR_UTC.isoformat()}).",
+    )
+    parser.add_argument(
+        "--warmup-days",
+        type=int,
+        default=60,
+        help="Janela inicial de aquecimento antes da primeira decisão (padrão: 60).",
+    )
+    return parser
 
-    trader = ArkheCore(symbols)
-    stopped = False
-    for i in range(60, len(data) - 1):
-        prices = {s: data[s].iloc[: i + 1].values for s in symbols}
-        returns = {s: (data[s].iloc[i + 1] - data[s].iloc[i]) / data[s].iloc[i] for s in symbols}
-        trader.step(prices)
-        if trader.update_equity(returns):
-            print(f"Stop loss acionado em {dates[i].date()}")
-            stopped = True
-            break
 
-    eq_idx = dates[60 : len(trader.history) + 60]
-    eq = pd.Series(trader.history, index=eq_idx)
+def main(argv: Sequence[str] | None = None) -> BacktestResult:
+    """Ponto de entrada CLI 100% offline e determinístico para o ArkheCore."""
+    args = _build_arg_parser().parse_args(argv)
+    if args.snapshot is not None:
+        if not args.expected_sha256:
+            raise SnapshotValidationError(
+                "--expected-sha256 é obrigatório ao carregar um --snapshot local."
+            )
+        snapshot = load_validated_snapshot(
+            args.snapshot,
+            expected_sha256=args.expected_sha256,
+        )
+    else:
+        snapshot = generate_synthetic_snapshot(
+            seed=args.seed,
+            n_days=args.n_days,
+            anchor_utc=args.anchor_utc,
+        )
 
-    bh = data.pct_change().mean(axis=1)
-    bh_eq = (1 + bh).cumprod().loc[eq_idx[0] :]
+    result = run_backtest(snapshot, warmup_days=args.warmup_days)
+    eq_idx = result.equity_curve.index
 
-    ar, av, sh, dd = metrics(eq)
-    bh_ar, bh_av, bh_sh, bh_dd = metrics(bh_eq)
+    if result.halted_by_drawdown and result.halt_timestamp_utc is not None:
+        print(f"Stop loss acionado em {result.halt_timestamp_utc.date().isoformat()}")
 
     print("\n" + "=" * 54)
-    print("ARKHE CORE - DADOS REAIS (Yahoo Finance)")
+    print("ARKHE CORE - CONTRATO OFFLINE DETERMINÍSTICO")
     print("=" * 54)
-    print(f"Periodo:          {dates[60].date()} a {dates[-1].date()}")
-    print(f"Dias operados:    {len(trader.history)} | stop: {stopped}")
+    print(f"Snapshot SHA-256: {result.snapshot_sha256}")
+    print(f"Período:          {eq_idx[0].date().isoformat()} a {eq_idx[-1].date().isoformat()}")
+    print(f"Dias operados:    {result.days_traded} | stop: {result.halted_by_drawdown}")
     print("\nARKHE CORE:")
-    print(f"  Retorno Anual:  {ar * 100:+.2f}%")
-    print(f"  Volatilidade:   {av * 100:.2f}%")
-    print(f"  Sharpe Ratio:   {sh:.2f}")
-    print(f"  Max Drawdown:   {dd * 100:.2f}%")
-    print(f"  Equity Final:   {eq.iloc[-1]:.4f}")
-    print("\nBUY & HOLD (equal-weight):")
-    print(f"  Retorno Anual:  {bh_ar * 100:+.2f}%")
-    print(f"  Volatilidade:   {bh_av * 100:.2f}%")
-    print(f"  Sharpe Ratio:   {bh_sh:.2f}")
-    print(f"  Max Drawdown:   {bh_dd * 100:.2f}%")
-    print(f"  Equity Final:   {bh_eq.iloc[-1]:.4f}")
-    print(f"\nAlpha vs B&H:     {(ar - bh_ar) * 100:+.2f}% anual")
+    print(f"  Retorno Anual:  {result.annual_return * 100:+.2f}%")
+    print(f"  Volatilidade:   {result.annual_volatility * 100:.2f}%")
+    print(f"  Sharpe Ratio:   {result.sharpe_ratio:.2f}")
+    print(f"  Max Drawdown:   {result.max_drawdown * 100:.2f}%")
+    print(f"  Equity Final:   {result.final_equity:.4f}")
+    print("\nBUY & HOLD (pesos iguais):")
+    print(f"  Retorno Anual:  {result.bh_annual_return * 100:+.2f}%")
+    print(f"  Volatilidade:   {result.bh_annual_volatility * 100:.2f}%")
+    print(f"  Sharpe Ratio:   {result.bh_sharpe_ratio:.2f}")
+    print(f"  Max Drawdown:   {result.bh_max_drawdown * 100:.2f}%")
+    print(f"  Equity Final:   {result.bh_final_equity:.4f}")
+    print(
+        f"\nAlpha vs B&H:     {(result.annual_return - result.bh_annual_return) * 100:+.2f}% anual"
+    )
     print("=" * 54)
+    return result
+
+
+if __name__ == "__main__":
+    main()
