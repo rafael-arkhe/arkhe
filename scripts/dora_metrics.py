@@ -25,10 +25,19 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 _TOOLS_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "tools" / "scripts")
 if _TOOLS_SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_SCRIPTS_DIR)
 
+from presto_sdlc_schema import (  # noqa: E402
+    TelemetryEvidenceOrigin,
+    build_presto_sdlc_phase_mapping,
+    validate_presto_sdlc_phase_mapping,
+)
 from strict_json_f01 import parse_strict_json  # noqa: E402
 
 SCHEMA_VERSION = "dora-report.v1"
@@ -265,11 +274,15 @@ class DoraReport:
     repositories: tuple[RepositoryDoraMetrics, ...] = ()
     summary: dict[str, Any] = field(default_factory=dict)
     schema_version: str = SCHEMA_VERSION
+    sdlc_presto_phase_mapping: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o relatório para dicionário JSON-normalizado (listas em vez de tuplas)."""
+        raw = asdict(self)
+        if raw.get("sdlc_presto_phase_mapping") is None:
+            raw.pop("sdlc_presto_phase_mapping", None)
         return parse_strict_json(
-            json.dumps(asdict(self), sort_keys=True, ensure_ascii=False, allow_nan=False)
+            json.dumps(raw, sort_keys=True, ensure_ascii=False, allow_nan=False)
         )
 
     def to_json(self) -> str:
@@ -284,6 +297,10 @@ class DoraReport:
 
 # Conjuntos de chaves fechadas do relatório derivados uma única vez em tempo de import (zero drift)
 DORA_REPORT_ROOT_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(DoraReport)
+DORA_REPORT_ROOT_OPTIONAL_KEYS: frozenset[str] = frozenset({"sdlc_presto_phase_mapping"})
+DORA_REPORT_ROOT_REQUIRED_KEYS: frozenset[str] = (
+    DORA_REPORT_ROOT_ALLOWED_KEYS - DORA_REPORT_ROOT_OPTIONAL_KEYS
+)
 REPOSITORY_METRICS_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(RepositoryDoraMetrics)
 WINDOW_METRICS_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(WindowMetrics)
 DEPLOYMENT_FREQUENCY_ALLOWED_KEYS: frozenset[str] = _dataclass_field_names(
@@ -333,7 +350,8 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
 
     _check_dataclass_keys(
         payload,
-        DORA_REPORT_ROOT_ALLOWED_KEYS,
+        DORA_REPORT_ROOT_REQUIRED_KEYS,
+        optional=DORA_REPORT_ROOT_OPTIONAL_KEYS,
         context="raiz do relatório",
         errors=errors,
     )
@@ -633,6 +651,10 @@ def validate_dora_report_schema(payload: dict[str, Any]) -> list[str]:
                         errors.append(
                             f"{sw_prefix}.aggregate_cfr_rate deve ser None ou número finito em [0, 1]."
                         )
+
+    if "sdlc_presto_phase_mapping" in payload:
+        presto_errors = validate_presto_sdlc_phase_mapping(payload["sdlc_presto_phase_mapping"])
+        errors.extend(presto_errors)
 
     return errors
 
@@ -956,6 +978,8 @@ def build_dora_report(
     *,
     as_of: datetime,
     windows_days: Sequence[int] = DEFAULT_WINDOWS_DAYS,
+    include_presto_phase_mapping: bool = False,
+    evidence_origin: str | TelemetryEvidenceOrigin = TelemetryEvidenceOrigin.GITHUB_PROXY,
 ) -> DoraReport:
     """Constrói o relatório `DoraReport` consolidado a partir dos snapshots."""
     normalized_windows = tuple(sorted({int(w) for w in windows_days if int(w) > 0}))
@@ -1000,6 +1024,14 @@ def build_dora_report(
             ),
         }
 
+    presto_mapping: dict[str, Any] | None = None
+    if include_presto_phase_mapping:
+        presto_mapping = build_presto_sdlc_phase_mapping(
+            repositories_count=len(repo_metrics),
+            windows_days=normalized_windows,
+            evidence_origin=evidence_origin,
+        )
+
     return DoraReport(
         generated_at=_format_iso_utc(as_of),
         windows_days=normalized_windows,
@@ -1009,6 +1041,7 @@ def build_dora_report(
             "windows": summary_windows,
         },
         schema_version=SCHEMA_VERSION,
+        sdlc_presto_phase_mapping=presto_mapping,
     )
 
 
@@ -1070,6 +1103,21 @@ def render_markdown_summary(report: DoraReport) -> str:
             lines.append(f"**Workflows degradados na branch principal (`{key}`):**")
             lines.extend(degraded_entries)
             lines.append("")
+
+    if report.sdlc_presto_phase_mapping is not None:
+        presto = report.sdlc_presto_phase_mapping
+        guard = presto.get("epistemic_guard", {})
+        adapters = ", ".join(f"`{a}`" for a in presto.get("active_proxy_adapters", ()))
+        lines.extend(
+            [
+                f"### Mapeamento SDLC PRESTO (`{presto.get('schema_version')}`)",
+                "",
+                f"- **Catálogo PRESTO:** `{presto.get('taxonomy_total_metrics')}` métricas em `{presto.get('taxonomy_phases_count')}` fases SDLC.",
+                f"- **Origem epistêmica / Adaptador ativo:** `{presto.get('evidence_origin')}` ({adapters}).",
+                f"- **Trava anti-overclaim (uptime em produção):** `{guard.get('production_uptime_claim_status')}` (`production_uptime_supported={guard.get('production_uptime_supported')}`).",
+                "",
+            ]
+        )
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -1474,6 +1522,24 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "(sem coletar métricas) e encerra com código != 0 em qualquer erro."
         ),
     )
+    parser.add_argument(
+        "--include-presto-mapping",
+        action="store_true",
+        default=False,
+        help=(
+            "Inclui o bloco opcional `sdlc_presto_phase_mapping` (taxonomia PRESTO de 8 fases / "
+            "164 métricas + trava epistêmica anti-overclaim) no artefato `dora-report.v1`."
+        ),
+    )
+    parser.add_argument(
+        "--evidence-origin",
+        default=None,
+        choices=[origin.value for origin in TelemetryEvidenceOrigin],
+        help=(
+            "Origem epistêmica declarada para o bloco PRESTO (padrão automático: `fixture` com "
+            "`--fixture` ou `github_proxy` na coleta via API do GitHub)."
+        ),
+    )
     return parser
 
 
@@ -1524,7 +1590,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_job_fetches=args.max_job_fetches,
             )
 
-        report = build_dora_report(snapshots, as_of=as_of, windows_days=windows)
+        resolved_origin = args.evidence_origin or (
+            TelemetryEvidenceOrigin.FIXTURE.value
+            if args.fixture is not None
+            else TelemetryEvidenceOrigin.GITHUB_PROXY.value
+        )
+        report = build_dora_report(
+            snapshots,
+            as_of=as_of,
+            windows_days=windows,
+            include_presto_phase_mapping=bool(args.include_presto_mapping),
+            evidence_origin=resolved_origin,
+        )
         schema_errors = validate_dora_report_schema(report.to_dict())
         if schema_errors:
             print("::error::Falha de contrato dora-report.v1:", file=sys.stderr)

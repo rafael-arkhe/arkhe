@@ -2098,3 +2098,230 @@ def test_satellite_pin_audit_fails_on_stale_or_mismatched_hub_ref(tmp_path: Path
         manifest_path=bad_manifest_path,
     )
     assert proc_bad.returncode != 0
+
+
+def test_dora_report_maps_to_presto_phases_without_production_uptime_overclaim(
+    tmp_path: Path,
+) -> None:
+    """Consumidor garante mapeamento PRESTO (8 fases, 164 métricas, 4 proxies) e trava anti-overclaim."""
+    import presto_sdlc_schema
+
+    fixture_file = tmp_path / "presto_fixture.json"
+    output_with_presto = tmp_path / "dora-presto.v1.json"
+    output_legacy = tmp_path / "dora-legacy.v1.json"
+    summary_md = tmp_path / "presto-summary.md"
+    fixture_file.write_text(json.dumps(_build_realistic_fixture()), encoding="utf-8")
+
+    # 1) Retrocompatibilidade: sem --include-presto-mapping o bloco opcional é omitido
+    proc_legacy = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            "2026-12-21T02:00:00Z",
+            "--windows",
+            "7",
+            "30",
+            "--output-json",
+            str(output_legacy),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_legacy.returncode == 0, f"CLI legado falhou: stderr={proc_legacy.stderr}"
+    legacy_payload = json.loads(output_legacy.read_text(encoding="utf-8"))
+    assert "sdlc_presto_phase_mapping" not in legacy_payload
+    assert dora_metrics.validate_dora_report_schema(legacy_payload) == []
+
+    # 2) Exportação CLI com --include-presto-mapping
+    proc_presto = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--fixture",
+            str(fixture_file),
+            "--as-of",
+            "2026-12-21T02:00:00Z",
+            "--windows",
+            "7",
+            "30",
+            "--include-presto-mapping",
+            "--output-json",
+            str(output_with_presto),
+            "--summary-out",
+            str(summary_md),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_presto.returncode == 0, (
+        f"CLI com --include-presto-mapping falhou: stdout={proc_presto.stdout}\n"
+        f"stderr={proc_presto.stderr}"
+    )
+
+    payload = json.loads(output_with_presto.read_text(encoding="utf-8"))
+    assert dora_metrics.validate_dora_report_schema(payload) == []
+    mapping = payload["sdlc_presto_phase_mapping"]
+
+    assert mapping["schema_version"] == presto_sdlc_schema.PRESTO_MAPPING_SCHEMA_VERSION
+    assert mapping["taxonomy_total_metrics"] == 164
+    assert mapping["taxonomy_phases_count"] == 8
+    assert mapping["registered_proxy_adapters"] == [
+        "GHALogs",
+        "Perfherder",
+        "SQuaD",
+        "TravisTorrent",
+    ]
+    assert mapping["active_proxy_adapters"] == ["GHALogs"]
+    assert mapping["evidence_origin"] == "fixture"
+
+    # Valida exatamente 8 fases SDLC e soma de 164 métricas no catálogo PRESTO
+    phases = mapping["phases"]
+    assert len(phases) == 8
+    assert sum(entry["catalog_metric_count"] for entry in phases) == 164
+    assert [entry["phase"] for entry in phases] == [
+        "requirements",
+        "design",
+        "implementation",
+        "build",
+        "testing",
+        "release",
+        "deployment",
+        "operations",
+    ]
+    assert all(entry["production_uptime_claim_allowed"] is False for entry in phases)
+
+    # Valida vínculos das 4 métricas DORA com fases PRESTO e trava anti-overclaim
+    bindings_by_metric = {b["dora_metric"]: b for b in mapping["dora_metric_bindings"]}
+    assert set(bindings_by_metric.keys()) == {
+        "lead_time",
+        "change_failure_rate",
+        "deployment_frequency",
+        "mttr",
+    }
+    assert bindings_by_metric["lead_time"]["presto_phase"] == "implementation"
+    assert bindings_by_metric["change_failure_rate"]["presto_phase"] == "testing"
+    assert bindings_by_metric["deployment_frequency"]["presto_phase"] == "deployment"
+    assert bindings_by_metric["mttr"]["presto_phase"] == "operations"
+    for binding in bindings_by_metric.values():
+        assert binding["proxy_adapter"] == "GHALogs"
+        assert binding["is_proxy"] is True
+        assert binding["allows_production_uptime_claim"] is False
+        assert binding["repositories_observed"] == 2
+        assert binding["windows_observed"] == ["7d", "30d"]
+
+    guard = mapping["epistemic_guard"]
+    assert guard["anti_overclaim_enforced"] is True
+    assert guard["production_uptime_supported"] is False
+    assert guard["production_uptime_claim_status"] == "forbidden_proxy_only"
+    assert guard["scope_boundary"] == "ci_delivery_proxy_only"
+    assert guard["reality_compiler_invariants"] == ["RC-I01", "RC-I15"]
+
+    # Valida --validate-report aceitando relatório com mapeamento PRESTO válido
+    val_ok = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--validate-report", str(output_with_presto)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert val_ok.returncode == 0, f"--validate-report rejeitou payload válido: {val_ok.stderr}"
+
+    # 3) Testes negativos fail-closed anti-overclaim (API)
+    for forbidden_origin in ("github_proxy", "external_proxy", "fixture", "synthetic"):
+        with pytest.raises(presto_sdlc_schema.PrestoEpistemicOverclaimError):
+            presto_sdlc_schema.build_presto_sdlc_phase_mapping(
+                repositories_count=2,
+                windows_days=(7, 30),
+                evidence_origin=forbidden_origin,
+                production_uptime_supported=True,
+            )
+        with pytest.raises(presto_sdlc_schema.PrestoEpistemicOverclaimError):
+            presto_sdlc_schema.build_presto_sdlc_phase_mapping(
+                repositories_count=2,
+                windows_days=(7, 30),
+                evidence_origin=forbidden_origin,
+                production_uptime_claim_status="production_uptime_claimed",
+            )
+
+    # Tentativa de lavagem epistêmica: declarar production_telemetry sobre adaptador proxy GHALogs
+    with pytest.raises(presto_sdlc_schema.PrestoEpistemicOverclaimError):
+        presto_sdlc_schema.build_presto_sdlc_phase_mapping(
+            repositories_count=2,
+            windows_days=(7, 30),
+            evidence_origin="production_telemetry",
+            active_proxy_adapters=("GHALogs",),
+            production_uptime_supported=True,
+        )
+
+    # 4) Testes negativos fail-closed em --validate-report (mutações de overclaim e taxonomia)
+    mutations: list[tuple[str, dict[str, Any]]] = []
+
+    m_uptime_true = copy.deepcopy(payload)
+    m_uptime_true["sdlc_presto_phase_mapping"]["epistemic_guard"]["production_uptime_supported"] = (
+        True
+    )
+    mutations.append(("uptime_supported_true", m_uptime_true))
+
+    m_claimed = copy.deepcopy(payload)
+    m_claimed["sdlc_presto_phase_mapping"]["epistemic_guard"]["production_uptime_claim_status"] = (
+        "production_uptime_claimed"
+    )
+    mutations.append(("uptime_claimed_status", m_claimed))
+
+    m_phase_allow = copy.deepcopy(payload)
+    m_phase_allow["sdlc_presto_phase_mapping"]["phases"][-1]["production_uptime_claim_allowed"] = (
+        True
+    )
+    mutations.append(("phase_uptime_allowed", m_phase_allow))
+
+    m_binding_allow = copy.deepcopy(payload)
+    m_binding_allow["sdlc_presto_phase_mapping"]["dora_metric_bindings"][0][
+        "allows_production_uptime_claim"
+    ] = True
+    mutations.append(("binding_uptime_allowed", m_binding_allow))
+
+    m_launder_origin = copy.deepcopy(payload)
+    m_launder_origin["sdlc_presto_phase_mapping"]["evidence_origin"] = "production_telemetry"
+    m_launder_origin["sdlc_presto_phase_mapping"]["epistemic_guard"][
+        "production_uptime_supported"
+    ] = True
+    mutations.append(("launder_origin_with_proxy_adapter", m_launder_origin))
+
+    m_bad_total = copy.deepcopy(payload)
+    m_bad_total["sdlc_presto_phase_mapping"]["taxonomy_total_metrics"] = 160
+    mutations.append(("bad_total_metrics", m_bad_total))
+
+    m_missing_phase = copy.deepcopy(payload)
+    m_missing_phase["sdlc_presto_phase_mapping"]["phases"].pop()
+    mutations.append(("missing_phase", m_missing_phase))
+
+    m_unknown_adapter = copy.deepcopy(payload)
+    m_unknown_adapter["sdlc_presto_phase_mapping"]["registered_proxy_adapters"].append("FakeProxy")
+    mutations.append(("unknown_adapter", m_unknown_adapter))
+
+    m_extra_key = copy.deepcopy(payload)
+    m_extra_key["sdlc_presto_phase_mapping"]["unexpected_presto_key"] = "forbidden"
+    mutations.append(("extra_presto_key", m_extra_key))
+
+    for case_name, mutated in mutations:
+        mutated_path = tmp_path / f"presto_mutated_{case_name}.json"
+        mutated_path.write_text(json.dumps(mutated), encoding="utf-8")
+        proc_mut = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "--validate-report", str(mutated_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc_mut.returncode != 0, (
+            f"--validate-report deveria rejeitar '{case_name}' (rc=0, stdout={proc_mut.stdout!r})"
+        )
+
+    # 5) Resumo Markdown inclui seção PRESTO com aviso anti-overclaim
+    md_text = summary_md.read_text(encoding="utf-8")
+    assert "PRESTO" in md_text
+    assert "164" in md_text
+    assert "forbidden_proxy_only" in md_text

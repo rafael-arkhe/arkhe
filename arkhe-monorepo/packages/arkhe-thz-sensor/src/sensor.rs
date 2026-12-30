@@ -12,12 +12,19 @@ use tracing::{debug, warn};
 use crate::analyte::Analyte;
 use crate::error::ThzSensorError;
 use crate::geometry::UnitCellGeometry;
-use crate::spectrum::{find_peak, AbsorptionSpectrum, EpistemicEnvelope};
+use crate::spectrum::{
+    find_peak, AbsorptionSpectrum, ComplexAmp, EpistemicEnvelope, EpistemicOrigin,
+    PolarizationMetrics, SParameterPoint,
+};
 
 /// A measured spectrum reduced to a sensor-side anomaly verdict with mandatory
 /// epistemic provenance.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ThzMeasurement {
+    /// Proveniência epistêmica dos dados que originaram esta medição.
+    pub origin: EpistemicOrigin,
+    /// Elegibilidade para autoridade operacional (`false` para substitutos analíticos e simulações).
+    pub authority_eligible: bool,
     /// Spectrum of the current analyte.
     pub spectrum: AbsorptionSpectrum,
     /// Spectrum of the baseline reference.
@@ -52,6 +59,19 @@ impl ThzMeasurement {
         } else {
             Err(ThzSensorError::NonExperimentalAuthorityRejected)
         }
+    }
+
+    /// Trava epistêmica fail-closed: rejeita promoção de medições derivadas de
+    /// `AnalyticalSurrogate` ou `FullWaveSimulation` para autoridade operacional.
+    pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
+        if !self.authority_eligible || !self.origin.is_authority_eligible() {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        self.baseline_spectrum.require_operational_authority()?;
+        self.spectrum.require_operational_authority()?;
+        Ok(())
     }
 }
 
@@ -199,14 +219,34 @@ impl ThzMetamaterialSensor {
         const STEP: f64 = 0.005;
         let mut freqs = Vec::with_capacity(2000);
         let mut absorption = Vec::with_capacity(2000);
+        let mut s_parameters = Vec::with_capacity(2000);
+        let mut pcr = Vec::with_capacity(2000);
         for i in 0..2000usize {
             let f = 1.0 + i as f64 * STEP;
+            let abs_val = self.calculate_absorption(f, analyte).unwrap_or(0.0);
+            // Absorvedor com plano de terra de ouro (S21 = 0): |S11| = sqrt(1 - A).
+            let s11_mag = (1.0 - abs_val).max(0.0).sqrt();
             freqs.push(f);
-            absorption.push(self.calculate_absorption(f, analyte).unwrap_or(0.0));
+            absorption.push(abs_val);
+            s_parameters.push(SParameterPoint::new(
+                f,
+                ComplexAmp::from_magnitude(s11_mag),
+                ComplexAmp::zero(),
+            ));
+            pcr.push(0.0);
         }
         let (peak1_freq, peak1_abs) = find_peak(&freqs, &absorption, 2.0, 4.0, STEP);
         let (peak2_freq, peak2_abs) = find_peak(&freqs, &absorption, 8.0, 10.0, STEP);
         AbsorptionSpectrum {
+            origin: EpistemicOrigin::AnalyticalSurrogate,
+            authority_eligible: false,
+            s_parameters,
+            polarization: PolarizationMetrics {
+                pcr,
+                peak_pcr_freq: freqs[0],
+                peak_pcr: 0.0,
+                high_pcr_bandwidth_thz: 0.0,
+            },
             frequencies: freqs,
             absorption,
             peak1_freq,
@@ -230,6 +270,16 @@ impl ThzMetamaterialSensor {
     pub fn measure(&self, baseline: &Analyte, current: &Analyte) -> ThzMeasurement {
         let baseline_spectrum = self.calculate_spectrum(baseline);
         let spectrum = self.calculate_spectrum(current);
+        self.measure_from_spectra(baseline_spectrum, spectrum)
+    }
+
+    /// Reduz dois envelopes espectrais (ex.: tabela CST/FEM ou medição VNA/THz-TDS)
+    /// em um [`ThzMeasurement`], preservando proveniência epistêmica fail-closed.
+    pub fn measure_from_spectra(
+        &self,
+        baseline_spectrum: AbsorptionSpectrum,
+        spectrum: AbsorptionSpectrum,
+    ) -> ThzMeasurement {
         let shift_ghz = baseline_spectrum.peak_shift(&spectrum, 2);
 
         // Extreme case = RI 1.40 at 5 µm → full-scale shift.
@@ -252,7 +302,39 @@ impl ThzMetamaterialSensor {
             (q2 / 60.0).min(1.0),
         ];
 
+        let origin = baseline_spectrum.origin.combine(spectrum.origin);
+        let authority_eligible = baseline_spectrum.authority_eligible
+            && spectrum.authority_eligible
+            && origin.is_authority_eligible();
+        let provenance_origin = baseline_spectrum
+            .provenance
+            .origin
+            .combine(spectrum.provenance.origin)
+            .combine(origin);
+        let provenance_eligible = authority_eligible
+            && baseline_spectrum.provenance.is_authority_eligible()
+            && spectrum.provenance.is_authority_eligible()
+            && provenance_origin.is_authority_eligible();
+        let solver_or_instrument = if baseline_spectrum.provenance.solver_or_instrument
+            == spectrum.provenance.solver_or_instrument
+        {
+            spectrum.provenance.solver_or_instrument.clone()
+        } else {
+            format!(
+                "{}+{}",
+                baseline_spectrum.provenance.solver_or_instrument,
+                spectrum.provenance.solver_or_instrument
+            )
+        };
+        let provenance = EpistemicEnvelope {
+            origin: provenance_origin,
+            authority_eligible: provenance_eligible,
+            solver_or_instrument,
+        };
+
         ThzMeasurement {
+            origin,
+            authority_eligible,
             spectrum,
             baseline_spectrum,
             shift_ghz,
@@ -260,8 +342,37 @@ impl ThzMetamaterialSensor {
             integrity,
             anomaly_detected,
             features,
-            provenance: EpistemicEnvelope::analytical_surrogate(ANALYTICAL_SURROGATE_SOLVER),
+            provenance,
         }
+    }
+
+    /// Executa detecção operacional fail-closed a partir de envelopes espectrais ingeridos.
+    ///
+    /// Rejeita imediatamente qualquer tentativa de promover [`EpistemicOrigin::AnalyticalSurrogate`]
+    /// ou [`EpistemicOrigin::FullWaveSimulation`] para autoridade operacional antes de acionar
+    /// o [`RecurrencyEngine`].
+    pub fn detect_operational_anomaly(
+        &self,
+        engine: &mut RecurrencyEngine,
+        baseline_spectrum: AbsorptionSpectrum,
+        current_spectrum: AbsorptionSpectrum,
+        stimulus_id: &str,
+    ) -> Result<ThzDetectResult, ThzSensorError> {
+        let measurement = self.measure_from_spectra(baseline_spectrum, current_spectrum);
+        measurement.require_operational_authority()?;
+        if engine.perception.n != crate::FEATURE_DIM {
+            return Err(ThzSensorError::DimensionMismatch {
+                engine: engine.perception.n,
+                sensor: crate::FEATURE_DIM,
+            });
+        }
+        let frame =
+            DVector::from_iterator(crate::FEATURE_DIM, measurement.features.iter().copied());
+        let ticket = engine.process_stimulus(StimulusId(stimulus_id.to_string()), &frame);
+        Ok(ThzDetectResult {
+            measurement,
+            ticket,
+        })
     }
 
     /// Measure an analyte and feed the spectral features through a real

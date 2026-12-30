@@ -22,7 +22,7 @@ impl Analyte {
         }
     }
 
-    /// Clean-air reference layer (no analyte deposited; thickness is `0.0 µm`).
+    /// Clean-air reference layer (no analyte deposited; preserves zero thickness `0.0 µm`).
     pub fn air() -> Self {
         Self {
             refractive_index: 1.0,
