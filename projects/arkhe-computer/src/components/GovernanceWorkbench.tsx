@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  EpistemicTauLabelPtBr,
   GovernanceCatalogPayload,
   GovernanceDomainKind,
   GovernanceInspectResult,
@@ -8,6 +7,10 @@ import type {
 } from "../../lib/contracts";
 import { safeParseJsonResponse, validateApiErrorResponse } from "../lib/api-schemas.ts";
 import { triggerJsonBlobDownload } from "../lib/blob-download.ts";
+import {
+  isCanonicalNonPlaceholderSha256Hex,
+  isCanonicalTauLabelPtBr,
+} from "../lib/epistemic-tau.ts";
 import { DigestCopyButton } from "./DigestCopyButton";
 
 interface DomainPresetConfig {
@@ -18,14 +21,6 @@ interface DomainPresetConfig {
   readonly validPayload: Record<string, unknown>;
   readonly adversarialPayload: Record<string, unknown>;
 }
-
-const CANONICAL_TAU_LABELS_PT_BR = new Set<EpistemicTauLabelPtBr>([
-  "CONFIRMADO",
-  "REPORTADO",
-  "DERIVADO",
-  "HIPÓTESE",
-  "NÃO ENCONTRADO",
-]);
 
 const DOMAIN_PRESETS: readonly DomainPresetConfig[] = [
   {
@@ -274,11 +269,10 @@ export function GovernanceWorkbench() {
       const data = parsed.data as Partial<GovernanceInspectResult>;
       if (
         data?.schema !== "arkhe.governance-inspect.v1" ||
-        typeof data.jcsSha256 !== "string" ||
+        !isCanonicalNonPlaceholderSha256Hex(data.jcsSha256) ||
         !Array.isArray(data.errors) ||
         (data.verdict !== "PASS" && data.verdict !== "HOLD" && data.verdict !== "REJECT") ||
-        typeof data.epistemicTauLabelPtBr !== "string" ||
-        !CANONICAL_TAU_LABELS_PT_BR.has(data.epistemicTauLabelPtBr)
+        !isCanonicalTauLabelPtBr(data.epistemicTauLabelPtBr)
       ) {
         setResult(null);
         setErrorAlert(

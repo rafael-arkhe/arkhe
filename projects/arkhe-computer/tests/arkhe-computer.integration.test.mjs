@@ -7546,4 +7546,113 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
   }
 });
 
+test("consumer-failing: src/lib/epistemic-tau.ts é puro browser/Node (sem node:crypto) e mantém paridade com lib/ecosystem.js", async () => {
+  const libPath = path.join(PROJECT_ROOT, "src", "lib", "epistemic-tau.ts");
+  const libSource = fs.readFileSync(libPath, "utf8");
+
+  assert.doesNotMatch(
+    libSource,
+    /from\s+["']node:/,
+    "src/lib/epistemic-tau.ts não deve importar módulos Node (ex.: node:crypto)",
+  );
+
+  const [epistemicTau, ecosystem] = await Promise.all([
+    import("../src/lib/epistemic-tau.ts"),
+    import("../lib/ecosystem.js"),
+  ]);
+
+  const {
+    CANONICAL_TAU_LABELS_PT_BR,
+    isCanonicalTauLabelPtBr,
+    isPlaceholderSha256Hex,
+    isCanonicalNonPlaceholderSha256Hex,
+    mapEpistemicStatusToCanonicalTauPtBr,
+  } = epistemicTau;
+
+  // 1. Paridade de isPlaceholderSha256Hex com lib/ecosystem.js
+  const placeholderProbeInputs = [
+    "0".repeat(64),
+    "a".repeat(64),
+    "F".repeat(64),
+    `sha256:${"0".repeat(64)}`,
+    `SHA256:${"f".repeat(64)}`,
+    `  ${"9".repeat(64)}  `,
+    VALID_TEST_ANCHOR_ROOT_HASH,
+    `sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`,
+    "nao-e-sha256",
+    "0".repeat(63),
+    "0".repeat(65),
+    "",
+    null,
+    undefined,
+    42,
+  ];
+  for (const input of placeholderProbeInputs) {
+    assert.equal(
+      isPlaceholderSha256Hex(input),
+      ecosystem.isPlaceholderSha256Hex(input),
+      `Paridade isPlaceholderSha256Hex falhou para entrada ${JSON.stringify(input)}`,
+    );
+  }
+
+  // 2. isCanonicalNonPlaceholderSha256Hex valida 64 hex não-placeholder e opção allowPrefix
+  assert.equal(isCanonicalNonPlaceholderSha256Hex(VALID_TEST_ANCHOR_ROOT_HASH), true);
+  assert.equal(
+    isCanonicalNonPlaceholderSha256Hex(VALID_TEST_ANCHOR_ROOT_HASH.toUpperCase()),
+    true,
+  );
+  assert.equal(isCanonicalNonPlaceholderSha256Hex("0".repeat(64)), false);
+  assert.equal(isCanonicalNonPlaceholderSha256Hex("a".repeat(64)), false);
+  assert.equal(isCanonicalNonPlaceholderSha256Hex(`sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`), false);
+  assert.equal(
+    isCanonicalNonPlaceholderSha256Hex(`sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`, {
+      allowPrefix: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isCanonicalNonPlaceholderSha256Hex(`sha256:${"0".repeat(64)}`, { allowPrefix: true }),
+    false,
+  );
+  assert.equal(isCanonicalNonPlaceholderSha256Hex("nao-e-sha256"), false);
+  assert.equal(isCanonicalNonPlaceholderSha256Hex(null), false);
+
+  // 3. Paridade de mapEpistemicStatusToCanonicalTauPtBr com lib/ecosystem.js e rótulos canônicos pt-BR
+  const parityStatuses = [
+    "FRESH",
+    "VERIFIED",
+    "IMPLEMENTED",
+    "DECLARED",
+    "FAIL_CLOSED_MISSING",
+    "UNAVAILABLE",
+    "MISSING",
+    "",
+    "STALE_UNVERIFIED",
+    "FAIL_CLOSED_EXPIRED",
+    "FAIL_CLOSED_INVALID",
+    "EXPIRED",
+    "HYPOTHESIS",
+    "HOLD",
+    "STATUS_DESCONHECIDO_FAIL_CLOSED",
+  ];
+  for (const status of parityStatuses) {
+    const mapped = mapEpistemicStatusToCanonicalTauPtBr(status);
+    assert.equal(
+      mapped,
+      ecosystem.mapUsfStatusToCanonicalTauPtBr(status),
+      `Paridade mapEpistemicStatusToCanonicalTauPtBr falhou para status '${status}'`,
+    );
+    assert.equal(isCanonicalTauLabelPtBr(mapped), true);
+    assert.ok(CANONICAL_TAU_LABELS_PT_BR.has(mapped));
+  }
+
+  // Estados específicos do fluxo Creator degradam fail-closed para HIPÓTESE
+  assert.equal(mapEpistemicStatusToCanonicalTauPtBr("UNCONFIRMED_HOLD"), "HIPÓTESE");
+  assert.equal(mapEpistemicStatusToCanonicalTauPtBr("SIGNED_OFFCHAIN_UNVERIFIED"), "HIPÓTESE");
+  assert.equal(mapEpistemicStatusToCanonicalTauPtBr("FAILED_CLOSED"), "HIPÓTESE");
+  assert.equal(isCanonicalTauLabelPtBr("PROVADO"), false);
+  assert.equal(isCanonicalTauLabelPtBr("VERIFIED"), false);
+});
+
+
 
