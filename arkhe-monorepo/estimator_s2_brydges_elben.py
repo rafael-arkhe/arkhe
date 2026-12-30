@@ -212,6 +212,32 @@ def _bootstrap_std(shadows, k, n_bootstrap=40, seed=1):
     return float(np.std(purities))
 
 
+def _backend_has_noise_model(backend):
+    """Detecta se o backend possui noise_model configurado."""
+    options = getattr(backend, "options", None)
+    if options is not None:
+        noise_model = getattr(options, "noise_model", None)
+        if noise_model is None and hasattr(options, "get"):
+            noise_model = options.get("noise_model")
+        if noise_model is not None:
+            return True
+    return getattr(backend, "noise_model", None) is not None
+
+
+def _resolve_sdk_version():
+    """Retorna string de versao do SDK Qiskit/Aer em uso."""
+    import qiskit
+
+    parts = [f"qiskit=={qiskit.__version__}"]
+    try:
+        import qiskit_aer
+
+        parts.append(f"qiskit-aer=={qiskit_aer.__version__}")
+    except ImportError:
+        pass
+    return ";".join(parts)
+
+
 def estimate_purity_randomized_pauli(
     circuit,
     qubits_A,
@@ -241,7 +267,7 @@ def estimate_purity_randomized_pauli(
 
     Returns:
         dict com purity_est, purity_std, S2_est, S2_std, n_bases_observed,
-        n_pairs_total, n_shadows, k
+        n_pairs_total, n_shadows, k e provenance
     """
     if rng is None:
         rng = np.random.default_rng(seed)
@@ -280,6 +306,15 @@ def estimate_purity_randomized_pauli(
     S2_est = -np.log2(purity_est)
     S2_std = purity_std / (purity_est * np.log(2)) if purity_est > 0 else float("nan")
 
+    noise_model_applied = _backend_has_noise_model(backend)
+    provenance = {
+        "execution_regime": "local_aer_noisy" if noise_model_applied else "local_aer_ideal",
+        "sdk_version": _resolve_sdk_version(),
+        "noise_model_applied": noise_model_applied,
+        "seed": seed,
+        "authority_eligible": False,
+    }
+
     return {
         "purity_est": purity_est,
         "purity_std": purity_std,
@@ -289,6 +324,7 @@ def estimate_purity_randomized_pauli(
         "n_pairs_total": len(shadows) * (len(shadows) - 1) // 2,
         "n_shadows": N_shadows,
         "k": k,
+        "provenance": provenance,
     }
 
 

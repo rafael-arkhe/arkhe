@@ -99,6 +99,29 @@ def verify_513_stabilizers(qc):
     return results
 
 
+def build_513_provenance_report(qc=None):
+    """
+    Retorna relatorio de verificacao dos estabilizadores com bloco de
+    proveniencia nao-autoritativa (execucao ideal em statevector local).
+    """
+    import qiskit
+
+    if qc is None:
+        qc = build_513_encoding_verified()
+    stabilizers = verify_513_stabilizers(qc)
+    return {
+        "stabilizers": stabilizers,
+        "all_pass": all(entry["pass"] for entry in stabilizers.values()),
+        "provenance": {
+            "execution_regime": "local_aer_ideal",
+            "sdk_version": f"qiskit=={qiskit.__version__}",
+            "noise_model_applied": False,
+            "seed": None,
+            "authority_eligible": False,
+        },
+    }
+
+
 def build_513_smoke_test_stabilizers():
     """
     Smoke test: circuitos de medicao de cada estabilizador g_i (base rotacionada).

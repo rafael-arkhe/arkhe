@@ -359,12 +359,20 @@ def main(argv=None):
     )
 
     if args.json:
+        noise_model_applied = bool(args.p_depol > 0)
         report = {
             "p_depol": args.p_depol,
             "fidelity_1q": 1 - args.p_depol,
             "seed": args.seed,
             "all_ok": all_ok,
             "rows": rows,
+            "provenance": {
+                "execution_regime": "local_aer_noisy" if noise_model_applied else "local_aer_ideal",
+                "sdk_version": f"numpy=={np.__version__}",
+                "noise_model_applied": noise_model_applied,
+                "seed": args.seed,
+                "authority_eligible": False,
+            },
         }
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
