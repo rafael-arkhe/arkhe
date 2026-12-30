@@ -198,6 +198,8 @@ jobs:
                 tests/*|\
                 lib/*|\
                 tools/ledger_v0616/*|\
+                arkhe-monorepo/arkhe_core.py|\
+                arkhe-monorepo/arkhe_v52.py|\
                 *docker-compose*.yml|\
                 *docker-compose*.yaml|\
                 *Dockerfile*|\
