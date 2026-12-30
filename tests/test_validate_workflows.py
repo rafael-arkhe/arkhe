@@ -1216,223 +1216,323 @@ def test_release_arkhe_pqc_core_uses_reusable_publish_and_cache() -> None:
     }
 
 
-def test_reusable_release_publish_default_branch_and_changelog_guards(tmp_path: Path) -> None:
-    import os
-    import re
-
+def _load_reusable_release_publish_workflow() -> dict:
     import yaml
 
     repo_root = Path(__file__).resolve().parents[1]
     wf_path = repo_root / ".github" / "workflows" / "reusable-release-publish.yml"
-    workflow = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    return yaml.safe_load(wf_path.read_text(encoding="utf-8"))
 
-    on_block = workflow.get("on") if "on" in workflow else workflow.get(True)
-    assert isinstance(on_block, dict), "workflow_call block ausente em reusable-release-publish.yml"
+
+def _find_step_by_name(steps: list[dict], name: str) -> tuple[int, dict]:
+    for idx, step in enumerate(steps):
+        if step.get("name") == name:
+            return idx, step
+    raise AssertionError(f"Step {name!r} not found in reusable-release-publish.yml")
+
+
+def test_reusable_release_publish_contract_inputs_and_step_ordering() -> None:
+    import re
+
+    workflow = _load_reusable_release_publish_workflow()
+    on_block = workflow.get("on") or workflow.get(True)
+    assert isinstance(on_block, dict)
     inputs = on_block["workflow_call"]["inputs"]
 
-    expected_inputs = {
-        "require_default_branch": ("boolean", True),
-        "allowed_branch": ("string", "main"),
-        "require_changelog_entry": ("boolean", False),
-        "changelog_path": ("string", "CHANGELOG.md"),
-    }
-    for name, (expected_type, expected_default) in expected_inputs.items():
-        assert name in inputs, f"Input obrigatorio '{name}' ausente em reusable-release-publish.yml"
-        spec = inputs[name]
-        assert spec["type"] == expected_type, f"Input '{name}' deve ter type={expected_type}"
-        assert spec.get("required") is False, f"Input '{name}' deve ter required=false"
-        assert spec["default"] == expected_default, (
-            f"Input '{name}' deve ter default={expected_default!r}, obtido {spec.get('default')!r}"
-        )
+    assert inputs["require_default_branch"]["type"] == "boolean"
+    assert inputs["require_default_branch"]["required"] is False
+    assert inputs["require_default_branch"]["default"] is True
+
+    assert inputs["allowed_branch"]["type"] == "string"
+    assert inputs["allowed_branch"]["required"] is False
+    assert inputs["allowed_branch"]["default"] == ""
+
+    assert inputs["require_changelog_entry"]["type"] == "boolean"
+    assert inputs["require_changelog_entry"]["required"] is False
+    assert inputs["require_changelog_entry"]["default"] is True
+
+    assert inputs["changelog_path"]["type"] == "string"
+    assert inputs["changelog_path"]["required"] is False
+    assert inputs["changelog_path"]["default"] == "CHANGELOG.md"
 
     steps = workflow["jobs"]["publish"]["steps"]
-
-    validate_idx, validate_step = next(
-        (idx, step)
-        for idx, step in enumerate(steps)
-        if step.get("name") == "Validate caller inputs"
+    validate_idx, _ = _find_step_by_name(steps, "Validate caller inputs")
+    checkout_idx, checkout_step = _find_step_by_name(
+        steps, "Checkout repository for release guards"
     )
-    checkout_matches = [
-        (idx, step)
-        for idx, step in enumerate(steps)
-        if isinstance(step.get("uses"), str) and step["uses"].startswith("actions/checkout@")
-    ]
-    assert len(checkout_matches) == 1, (
-        "reusable-release-publish.yml deve declarar um passo actions/checkout pinado para as guardas de release"
+    branch_idx, branch_step = _find_step_by_name(
+        steps, "Enforce default branch guard (fail-closed)"
     )
-    checkout_idx, checkout_step = checkout_matches[0]
-    assert re.match(r"^actions/checkout@[0-9a-f]{40}$", checkout_step["uses"]), (
-        f"actions/checkout deve ser pinado em SHA-40: {checkout_step['uses']!r}"
+    changelog_idx, changelog_step = _find_step_by_name(
+        steps, "Enforce CHANGELOG.md entry (fail-closed)"
     )
-    checkout_with = checkout_step.get("with", {})
-    assert checkout_with.get("persist-credentials") is False
-    assert checkout_with.get("fetch-depth") == 0
-    checkout_if = str(checkout_step.get("if", ""))
-    assert "inputs.require_default_branch" in checkout_if
-    assert "inputs.require_changelog_entry" in checkout_if
-
-    guard_matches = [
-        (idx, step)
-        for idx, step in enumerate(steps)
-        if isinstance(step.get("run"), str)
-        and 'git merge-base --is-ancestor "$GITHUB_SHA" "origin/${ALLOWED_BRANCH}"' in step["run"]
-    ]
-    assert len(guard_matches) == 1, (
-        "reusable-release-publish.yml deve executar passo fail-closed com "
-        "'git merge-base --is-ancestor \"$GITHUB_SHA\" \"origin/${ALLOWED_BRANCH}\"'"
-    )
-    guard_idx, guard_step = guard_matches[0]
-
     attest_idx = next(
         idx
         for idx, step in enumerate(steps)
         if isinstance(step.get("uses"), str)
         and step["uses"].startswith("actions/attest-build-provenance@")
     )
-    publish_idx = next(
-        idx
-        for idx, step in enumerate(steps)
-        if isinstance(step.get("uses"), str)
-        and step["uses"].startswith("softprops/action-gh-release@")
-    )
-    assert validate_idx < checkout_idx < guard_idx < attest_idx < publish_idx, (
-        "Ordem invalida: validacao -> checkout -> guarda fail-closed devem preceder "
-        "atestacao SLSA e publicacao da GitHub Release"
-    )
+    publish_idx, _ = _find_step_by_name(steps, "Publish GitHub Release")
 
-    # Consumer test: execute extracted input validation script directly for path-traversal and absolute paths.
+    assert re.match(r"^actions/checkout@[0-9a-f]{40}$", checkout_step["uses"])
+    assert checkout_step["with"]["fetch-depth"] == 0
+    assert checkout_step["with"]["persist-credentials"] is False
+    assert "inputs.require_default_branch" in str(checkout_step.get("if", ""))
+    assert "inputs.require_changelog_entry" in str(checkout_step.get("if", ""))
+    assert "inputs.require_default_branch" in str(branch_step.get("if", ""))
+    assert "inputs.require_changelog_entry" in str(changelog_step.get("if", ""))
+
+    assert validate_idx < checkout_idx < branch_idx < attest_idx < publish_idx
+    assert validate_idx < checkout_idx < changelog_idx < attest_idx < publish_idx
+
+
+def test_reusable_release_publish_input_validation_guards() -> None:
+    import os
+
+    workflow = _load_reusable_release_publish_workflow()
+    steps = workflow["jobs"]["publish"]["steps"]
+    _, validate_step = _find_step_by_name(steps, "Validate caller inputs")
     validate_script = validate_step["run"]
-    base_validate_env = {
+
+    base_env = {
         **os.environ,
         "ARTIFACT_PATTERN": "release-*",
         "RELEASE_TAG": "v0.1.0",
         "OCI_IMAGE_NAME": "",
         "OCI_IMAGE_DIGEST": "",
         "CHECKSUM_FILENAME": "SHA256SUMS",
-        "REQUIRE_DEFAULT_BRANCH": "true",
-        "ALLOWED_BRANCH": "main",
+        "ALLOWED_BRANCH": "",
         "REQUIRE_CHANGELOG_ENTRY": "false",
         "CHANGELOG_PATH": "CHANGELOG.md",
     }
-    ok_validate = subprocess.run(
-        ["bash", "-c", validate_script],
-        env=base_validate_env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert ok_validate.returncode == 0, ok_validate.stdout + ok_validate.stderr
+
+    for extra_env in ({}, {"ALLOWED_BRANCH": "main"}):
+        ok_proc = subprocess.run(
+            ["bash", "-c", validate_script],
+            env={**base_env, **extra_env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
 
     for bad_key, bad_val in (
         ("ALLOWED_BRANCH", "../main"),
         ("ALLOWED_BRANCH", "/main"),
+        ("ALLOWED_BRANCH", "main/"),
+        ("ALLOWED_BRANCH", "a//b"),
+        ("ALLOWED_BRANCH", "main.lock"),
+        ("ALLOWED_BRANCH", "-main"),
         ("CHANGELOG_PATH", "../CHANGELOG.md"),
         ("CHANGELOG_PATH", "/etc/passwd"),
+        ("CHANGELOG_PATH", "docs/"),
+        ("CHANGELOG_PATH", "a//CHANGELOG.md"),
+        ("CHANGELOG_PATH", "-CHANGELOG.md"),
     ):
         bad_proc = subprocess.run(
             ["bash", "-c", validate_script],
-            env={**base_validate_env, bad_key: bad_val},
+            env={**base_env, bad_key: bad_val},
             capture_output=True,
             text=True,
             check=False,
         )
         assert bad_proc.returncode != 0, f"{bad_key}={bad_val!r} deveria falhar fechado"
+        assert "FAIL_CLOSED:" in bad_proc.stdout
 
-    # Consumer test: execute extracted guard script against a real temporary git repo.
-    origin_dir = tmp_path / "origin.git"
-    work_dir = tmp_path / "work"
-    git_env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "Test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "Test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-    }
 
-    def _git(cwd: Path, *args: str) -> str:
+def test_reusable_release_publish_default_branch_guard_behavior(tmp_path: Path) -> None:
+    import os
+
+    workflow = _load_reusable_release_publish_workflow()
+    steps = workflow["jobs"]["publish"]["steps"]
+    _, branch_step = _find_step_by_name(steps, "Enforce default branch guard (fail-closed)")
+    script = branch_step["run"]
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def _git(*args: str) -> str:
         proc = subprocess.run(
             ["git", *args],
-            cwd=cwd,
-            env=git_env,
+            cwd=repo,
             capture_output=True,
             text=True,
             check=True,
         )
         return proc.stdout.strip()
 
-    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin_dir)], check=True)
-    subprocess.run(["git", "clone", str(origin_dir), str(work_dir)], check=True)
+    _git("init", "-b", "main")
+    _git("config", "user.name", "Test")
+    _git("config", "user.email", "test@example.com")
+    _write(repo / "README.md", "v1\n")
+    _git("add", "README.md")
+    _git("commit", "-m", "initial")
+    main_sha = _git("rev-parse", "HEAD")
+    _git("update-ref", "refs/remotes/origin/main", main_sha)
+
+    _git("checkout", "-b", "feature/off-main")
+    _write(repo / "README.md", "feature\n")
+    _git("add", "README.md")
+    _git("commit", "-m", "off-main commit")
+    feature_sha = _git("rev-parse", "HEAD")
+    _git("update-ref", "refs/remotes/origin/feature/off-main", feature_sha)
+
+    def _run_guard(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.update(extra_env)
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. Push/dispatch on default branch main passes.
+    res_main = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "main",
+            "GITHUB_SHA": main_sha,
+        }
+    )
+    assert res_main.returncode == 0, res_main.stdout + res_main.stderr
+
+    # 2. Tag pointing to commit on default branch passes.
+    res_tag_ok = _run_guard(
+        {
+            "ALLOWED_BRANCH": "",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/v1.0.0",
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": "v1.0.0",
+            "GITHUB_SHA": main_sha,
+        }
+    )
+    assert res_tag_ok.returncode == 0, res_tag_ok.stdout + res_tag_ok.stderr
+
+    # 3. Non-default branch fails closed.
+    res_wrong_branch = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REF": "refs/heads/feature/off-main",
+            "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "feature/off-main",
+            "GITHUB_SHA": feature_sha,
+        }
+    )
+    assert res_wrong_branch.returncode == 1
+    assert "FAIL_CLOSED:" in res_wrong_branch.stdout
+
+    # 4. Tag on off-main commit fails closed.
+    res_tag_off_main = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/v1.0.1",
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": "v1.0.1",
+            "GITHUB_SHA": feature_sha,
+        }
+    )
+    assert res_tag_off_main.returncode == 1
+    assert "FAIL_CLOSED:" in res_tag_off_main.stdout
+
+    # 5. Pull request event fails closed even if commit is on main.
+    res_pr = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REF": "refs/pull/42/merge",
+            "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "42/merge",
+            "GITHUB_SHA": main_sha,
+        }
+    )
+    assert res_pr.returncode == 1
+    assert "FAIL_CLOSED:" in res_pr.stdout
+
+
+def test_reusable_release_publish_changelog_guard_behavior(tmp_path: Path) -> None:
+    import os
+
+    workflow = _load_reusable_release_publish_workflow()
+    steps = workflow["jobs"]["publish"]["steps"]
+    _, changelog_step = _find_step_by_name(steps, "Enforce CHANGELOG.md entry (fail-closed)")
+    script = changelog_step["run"]
+
+    def _run_changelog_guard(release_tag: str, changelog_path: str = "CHANGELOG.md"):
+        env = os.environ.copy()
+        env.update(
+            {
+                "RELEASE_TAG": release_tag,
+                "CHANGELOG_PATH": changelog_path,
+            }
+        )
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. Missing CHANGELOG.md fails closed.
+    res_missing = _run_changelog_guard("v1.0.0")
+    assert res_missing.returncode == 1
+    assert "FAIL_CLOSED:" in res_missing.stdout
+
+    # 2. Valid CHANGELOG.md with matching entries (semver and prefixed tag) passes.
     _write(
-        work_dir / "CHANGELOG.md",
-        "# Changelog\n\n## [v0.1.0] - 2026-12-29\n- Initial release\n",
+        tmp_path / "CHANGELOG.md",
+        """# Changelog
+
+## [v1.2.3] - 2026-12-29
+
+### Adicionado
+- Guarda fail-closed de branch padrão e changelog.
+
+## [0.1.0-alpha.1] - 2026-12-20
+
+### Adicionado
+- Release inicial do verificador.
+
+## [v2.0.0] - 2026-12-30
+
+---
+""",
     )
-    _git(work_dir, "add", "CHANGELOG.md")
-    _git(work_dir, "commit", "-m", "initial release")
-    _git(work_dir, "push", "-u", "origin", "main")
-    main_sha = _git(work_dir, "rev-parse", "HEAD")
+    res_ok_semver = _run_changelog_guard("v1.2.3")
+    assert res_ok_semver.returncode == 0, res_ok_semver.stdout + res_ok_semver.stderr
 
-    _git(work_dir, "checkout", "-b", "feature/unmerged")
-    _write(work_dir / "side.txt", "unmerged\n")
-    _git(work_dir, "add", "side.txt")
-    _git(work_dir, "commit", "-m", "unmerged commit")
-    side_sha = _git(work_dir, "rev-parse", "HEAD")
+    res_ok_prefixed = _run_changelog_guard("arkhe-verify-v0.1.0-alpha.1")
+    assert res_ok_prefixed.returncode == 0, res_ok_prefixed.stdout + res_ok_prefixed.stderr
 
-    guard_script = guard_step["run"]
+    # 3. Unlisted tag fails closed.
+    res_unlisted = _run_changelog_guard("v9.9.9")
+    assert res_unlisted.returncode == 1
+    assert "FAIL_CLOSED:" in res_unlisted.stdout
 
-    # 1. Ancestor of origin/main + matching CHANGELOG entry -> passes.
-    proc_pass = subprocess.run(
-        ["bash", "-c", guard_script],
-        cwd=work_dir,
-        env={
-            **git_env,
-            "GITHUB_SHA": main_sha,
-            "REQUIRE_DEFAULT_BRANCH": "true",
-            "ALLOWED_BRANCH": "main",
-            "REQUIRE_CHANGELOG_ENTRY": "true",
-            "CHANGELOG_PATH": "CHANGELOG.md",
-            "RELEASE_TAG": "v0.1.0",
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_pass.returncode == 0, proc_pass.stdout + proc_pass.stderr
+    # 4. Empty section (only separator/whitespace) fails closed.
+    res_empty = _run_changelog_guard("v2.0.0")
+    assert res_empty.returncode == 1
+    assert "FAIL_CLOSED:" in res_empty.stdout
 
-    # 2. Commit NOT an ancestor of origin/main -> fails closed.
-    proc_non_ancestor = subprocess.run(
-        ["bash", "-c", guard_script],
-        cwd=work_dir,
-        env={
-            **git_env,
-            "GITHUB_SHA": side_sha,
-            "REQUIRE_DEFAULT_BRANCH": "true",
-            "ALLOWED_BRANCH": "main",
-            "REQUIRE_CHANGELOG_ENTRY": "false",
-            "CHANGELOG_PATH": "CHANGELOG.md",
-            "RELEASE_TAG": "v0.1.0",
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_non_ancestor.returncode != 0
-
-    # 3. Missing version heading in CHANGELOG.md when require_changelog_entry=true -> fails closed.
-    proc_missing_changelog = subprocess.run(
-        ["bash", "-c", guard_script],
-        cwd=work_dir,
-        env={
-            **git_env,
-            "GITHUB_SHA": main_sha,
-            "REQUIRE_DEFAULT_BRANCH": "true",
-            "ALLOWED_BRANCH": "main",
-            "REQUIRE_CHANGELOG_ENTRY": "true",
-            "CHANGELOG_PATH": "CHANGELOG.md",
-            "RELEASE_TAG": "v9.9.9",
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_missing_changelog.returncode != 0
+    # 5. Symlinked changelog fails closed.
+    symlink_path = tmp_path / "CHANGELOG-link.md"
+    symlink_path.symlink_to(tmp_path / "CHANGELOG.md")
+    res_symlink = _run_changelog_guard("v1.2.3", changelog_path="CHANGELOG-link.md")
+    assert res_symlink.returncode == 1
+    assert "FAIL_CLOSED:" in res_symlink.stdout
 
