@@ -469,6 +469,11 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
     await expect(page.getByRole("alert")).toContainText("digest SHA-256 hexadecimal válido");
 
+    // Fluxo negativo: digest SHA-256 placeholder trivial (0000...) bloqueado fail-closed
+    await page.locator("#creator-digest-input").fill("0".repeat(64));
+    await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
+    await expect(page.getByRole("alert")).toContainText("placeholder trivial");
+
     // Fluxo válido + persistência após reload
     const validSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     await page.getByLabel("Digest SHA-256 do conteúdo (64 hex):").fill(validSha256);
@@ -712,6 +717,7 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     // 5. Fluxo positivo completo: getLatestBlockhash -> Memo v2 -> signAndSendTransaction -> POST /api/verify
     await page.getByRole("button", { name: "Assinar e enviar Memo v2 (Solana Devnet)" }).click();
     await expect(page.getByTestId("creator-receipt-status")).toHaveText("CONFIRMED_DEVNET");
+    await expect(page.getByTestId("creator-receipt-tau")).toHaveText("disciplina tau: CONFIRMADO");
     await expect(page.getByTestId("creator-receipt-opid")).toContainText(/^OperationID: ARK-CRT-/);
     await expect(page.getByTestId("creator-latest-receipt")).toContainText(testSignature);
     expect(verifyPayloads.length).toBe(1);
@@ -743,6 +749,7 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     // 6. Persistência pós-reload em localStorage (arkhe.creator.receipts.v1)
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("creator-receipt-status")).toHaveText("CONFIRMED_DEVNET");
+    await expect(page.getByTestId("creator-receipt-tau")).toHaveText("disciplina tau: CONFIRMADO");
     await expect(page.getByTestId("creator-receipt-opid")).toHaveText(emittedOpId ?? "");
     const storedRaw = await page.evaluate(() =>
       window.localStorage.getItem("arkhe.creator.receipts.v1"),

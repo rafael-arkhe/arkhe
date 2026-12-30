@@ -3,8 +3,10 @@ import type { FormEvent } from "react";
 import type {
   ArkheCapabilityEntry,
   ArkheCreatorReceipt,
+  ArkheCreatorReceiptStatus,
   ArkheCreatorReceiptStore,
   ArkheStatusResponse,
+  EpistemicTauLabelPtBr,
 } from "../../lib/contracts";
 import {
   safeParseJsonResponse,
@@ -22,7 +24,14 @@ const CREATOR_RECEIPT_SCHEMA = "arkhe.creator.receipt.v1" as const;
 const MAX_STORED_RECEIPTS = 20;
 
 const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
+
+export function projectCreatorEpistemicTauPtBr(
+  status: ArkheCreatorReceiptStatus,
+): EpistemicTauLabelPtBr {
+  return status === "CONFIRMED_DEVNET" ? "CONFIRMADO" : "HIPÓTESE";
+}
 const BASE58_HASH_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BASE58_ALPHABET =
   "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -238,16 +247,19 @@ function loadPersistedDraft(): CreatorDraft {
     const raw = window.localStorage.getItem(CREATOR_DRAFT_STORAGE_KEY);
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw) as Partial<CreatorDraft>;
+    const contentDigestSha256 =
+      typeof parsed.contentDigestSha256 === "string"
+        ? parsed.contentDigestSha256.slice(0, 64)
+        : "";
     return {
       assetTitle:
         typeof parsed.assetTitle === "string" ? parsed.assetTitle.slice(0, 120) : "",
-      contentDigestSha256:
-        typeof parsed.contentDigestSha256 === "string"
-          ? parsed.contentDigestSha256.slice(0, 64)
-          : "",
+      contentDigestSha256,
       memoNote:
         typeof parsed.memoNote === "string" ? parsed.memoNote.slice(0, 240) : "",
-      reviewed: Boolean(parsed.reviewed),
+      reviewed:
+        Boolean(parsed.reviewed) &&
+        !PLACEHOLDER_SHA256_RE.test(contentDigestSha256.trim()),
     };
   } catch {
     return EMPTY_DRAFT;
@@ -282,6 +294,19 @@ function isValidStoredReceipt(value: unknown): value is ArkheCreatorReceipt {
   );
 }
 
+function normalizeStoredReceipt(
+  receipt: ArkheCreatorReceipt,
+): ArkheCreatorReceipt {
+  const canonicalTau = projectCreatorEpistemicTauPtBr(receipt.status);
+  if (receipt.epistemicTauLabelPtBr === canonicalTau) {
+    return receipt;
+  }
+  return {
+    ...receipt,
+    epistemicTauLabelPtBr: projectCreatorEpistemicTauPtBr(receipt.status),
+  };
+}
+
 function loadPersistedReceipts(): ArkheCreatorReceipt[] {
   if (typeof window === "undefined") {
     return [];
@@ -296,7 +321,10 @@ function loadPersistedReceipts(): ArkheCreatorReceipt[] {
     ) {
       return [];
     }
-    return parsed.receipts.filter(isValidStoredReceipt).slice(0, MAX_STORED_RECEIPTS);
+    return parsed.receipts
+      .filter(isValidStoredReceipt)
+      .slice(0, MAX_STORED_RECEIPTS)
+      .map(normalizeStoredReceipt);
   } catch {
     return [];
   }
@@ -508,6 +536,13 @@ export function CreatorPanel({
       setDraft((prev) => ({ ...prev, reviewed: false }));
       return;
     }
+    if (PLACEHOLDER_SHA256_RE.test(trimmedDigest)) {
+      setValidationError(
+        "Digest SHA-256 placeholder trivial (64 caracteres hexadecimais repetidos, ex.: 0000..., aaaa..., ffff...) rejeitado em modo fail-closed. Informe o digest real do conteúdo.",
+      );
+      setDraft((prev) => ({ ...prev, reviewed: false }));
+      return;
+    }
 
     setDraft((prev) => ({
       ...prev,
@@ -668,11 +703,15 @@ export function CreatorPanel({
         }
       }
 
+      const receiptStatus: ArkheCreatorReceiptStatus = verifyConfirmed
+        ? "CONFIRMED_DEVNET"
+        : "UNCONFIRMED_HOLD";
       const receipt: ArkheCreatorReceipt = {
         schema: CREATOR_RECEIPT_SCHEMA,
         operationId,
-        status: verifyConfirmed ? "CONFIRMED_DEVNET" : "UNCONFIRMED_HOLD",
+        status: receiptStatus,
         epistemicStatus: verifyConfirmed ? "VERIFIED" : "HOLD",
+        epistemicTauLabelPtBr: projectCreatorEpistemicTauPtBr(receiptStatus),
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
@@ -748,11 +787,14 @@ export function CreatorPanel({
       const signed = await walletProvider.signMessage(encoded, "utf8");
       const hex = bytesToHex(signed.signature);
       setSignatureProofHex(hex);
+      const fallbackStatus: ArkheCreatorReceiptStatus =
+        "SIGNED_OFFCHAIN_UNVERIFIED";
       const receipt: ArkheCreatorReceipt = {
         schema: CREATOR_RECEIPT_SCHEMA,
         operationId,
-        status: "SIGNED_OFFCHAIN_UNVERIFIED",
+        status: fallbackStatus,
         epistemicStatus: "HOLD",
+        epistemicTauLabelPtBr: projectCreatorEpistemicTauPtBr(fallbackStatus),
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
@@ -1143,6 +1185,9 @@ export function CreatorPanel({
                   OperationID: {latestReceipt.operationId}
                 </span>
                 <span>epistemicStatus: {latestReceipt.epistemicStatus}</span>
+                <span data-testid="creator-receipt-tau">
+                  disciplina tau: {latestReceipt.epistemicTauLabelPtBr}
+                </span>
                 <span>modo: {latestReceipt.submissionMode}</span>
               </div>
               <p>{latestReceipt.evidence.verifyReason}</p>
