@@ -42,10 +42,10 @@ npm run test:e2e
 
 O projeto Vercel `arkhe-computer` (`prj_yCgE6y6zkqJEaU3OR9q6yqjfV4P3`, **Root Directory** `projects/arkhe-computer`) usa exclusivamente o modelo **100% GitHub Actions (`vercel deploy --prebuilt`)**, com o deploy automático pelo webhook Git de todo o monorepo desabilitado via `"git": { "deploymentEnabled": false }` em `projects/arkhe-computer/vercel.json` (sem `ignoreCommand`, evitando configuração contraditória e o esgotamento da cota diária da Vercel em PRs que não alteram o portal).
 
-As publicações são executadas exclusivamente por `.github/workflows/arkhe-computer-ci.yml` com `vercel build` + `vercel deploy --prebuilt` somente quando caminhos em `projects/arkhe-computer/**` mudam e todos os gates (`test`, `slop:gate`, `check:types`, `build`, `test:e2e:lint`, `test:e2e`, `check:lhci`) passam:
+As publicações pré-compiladas em `.github/workflows/arkhe-computer-ci.yml` executam `vercel build` + `vercel deploy --prebuilt` somente quando caminhos em `projects/arkhe-computer/**` mudam e todos os gates (`test`, `slop:gate`, `check:types`, `build`, `test:e2e:lint`, `test:e2e`, `check:lhci`) passam:
 
 - **Preview (`deploy-preview`, G6)**: acionado em PRs do mesmo repositório marcados com a label `deploy-preview` (ou `workflow_dispatch` com `deploy_target=preview`), usando o ambiente protegido `arkhe-computer-preview`.
-- **Produção (`deploy-production`, G7)**: acionado em `main` sob aprovação manual humana explícita (*Required reviewers*) no ambiente protegido `arkhe-computer-production-g7`.
+- **Produção (`deploy-production`, G7)**: acionado exclusivamente via `workflow_dispatch` com `deploy_target=production` na branch `main`, sob aprovação manual humana explícita (*Required reviewers*) no ambiente protegido `arkhe-computer-production-g7`.
 - **Provisionamento obrigatório no GitHub (*Settings → Environments*)**:
   - `arkhe-computer-preview`: cadastrar os segredos `VERCEL_TOKEN`, `VERCEL_ORG_ID` e `VERCEL_PROJECT_ID` (e opcionalmente `VERCEL_AUTOMATION_BYPASS_SECRET` para previews protegidos).
   - `arkhe-computer-production-g7`: cadastrar os segredos `VERCEL_TOKEN`, `VERCEL_ORG_ID` e `VERCEL_PROJECT_ID` e ativar **Required reviewers** para impor o portão de aprovação humana **G7** antes da promoção para produção.

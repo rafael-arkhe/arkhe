@@ -6364,7 +6364,7 @@ test("consumer-failing: disciplina tau pt-BR sem lavagem epistêmica em POST /ap
   );
 });
 
-test("consumer-failing: vercel.json desabilita deploy automático por webhook Git e arkhe-computer-ci.yml executa vercel deploy --prebuilt condicional após todos os gates", () => {
+test("consumer-failing: vercel.json desabilita deploy automático por webhook Git sem ignoreCommand e arkhe-computer-ci.yml restringe deploy-production ao workflow_dispatch G7 com --prebuilt + smoke", () => {
   const vercelConfig = JSON.parse(
     fs.readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
   );
@@ -6396,6 +6396,50 @@ test("consumer-failing: vercel.json desabilita deploy automático por webhook Gi
     workflow,
     /^\s+deploy-production:/m,
     "Workflow deve declarar job condicional deploy-production",
+  );
+
+  const deployProductionStart = workflow.search(/^  deploy-production:\s*$/m);
+  assert.ok(
+    deployProductionStart >= 0,
+    "Workflow deve conter a definição completa do job deploy-production",
+  );
+  const afterDeployProduction = workflow.slice(deployProductionStart);
+  const nextJobOffset = afterDeployProduction.slice(1).search(/^  [A-Za-z0-9_-]+:\s*$/m);
+  const deployProductionSection =
+    nextJobOffset >= 0
+      ? afterDeployProduction.slice(0, nextJobOffset + 1)
+      : afterDeployProduction;
+  const deployProductionIfMatch = deployProductionSection.match(
+    /^    if:\s*(?:>-?\s*\n((?:      .*\n)+)|(.+))/m,
+  );
+  assert.ok(
+    deployProductionIfMatch,
+    "deploy-production deve declarar condição if explícita",
+  );
+  const deployProductionIf = deployProductionIfMatch[1] || deployProductionIfMatch[2];
+  assert.ok(
+    !/github\.event_name\s*==\s*['"]push['"]/.test(deployProductionIf),
+    "deploy-production não deve disparar automaticamente em push na main sem aprovação G7",
+  );
+  assert.match(
+    deployProductionIf,
+    /github\.event_name\s*==\s*['"]workflow_dispatch['"]/,
+    "deploy-production deve exigir disparo explícito via workflow_dispatch",
+  );
+  assert.match(
+    deployProductionIf,
+    /inputs\.deploy_target\s*==\s*['"]production['"]/,
+    "deploy-production deve exigir inputs.deploy_target == 'production'",
+  );
+  assert.match(
+    deployProductionIf,
+    /github\.ref\s*==\s*['"]refs\/heads\/main['"]/,
+    "deploy-production deve exigir execução na branch refs/heads/main",
+  );
+  assert.match(
+    deployProductionIf,
+    /needs\.verify\.outputs\.arkhe_computer_changed\s*==\s*'true'/,
+    "deploy-production deve exigir arkhe_computer_changed == 'true'",
   );
   assert.match(
     workflow,
@@ -7303,3 +7347,51 @@ test("consumer-failing: POST /api/chain-inspect rejeita anchor.rootHash, bundle.
     );
   }
 });
+
+test("consumer-failing: arkhe-computer-ci.yml inclui paths de arkhe-verify-wasm e arkhe-ui/src-tauri em push/pull_request sem abrir path_guard para deploy", () => {
+  const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+
+  const pushBlockMatch = workflow.match(/^  push:\n([\s\S]*?)^  pull_request:/m);
+  assert.ok(pushBlockMatch, "Workflow deve declarar bloco on.push antes de on.pull_request");
+  const pushBlock = pushBlockMatch[1];
+
+  const prBlockMatch = workflow.match(/^  pull_request:\n([\s\S]*?)^concurrency:/m);
+  assert.ok(prBlockMatch, "Workflow deve declarar bloco on.pull_request antes de concurrency");
+  const prBlock = prBlockMatch[1];
+
+  const requiredRustPaths = [
+    "safe-core-monorepo/crates/arkhe-verify-wasm/**",
+    "arkhe-ui/src-tauri/**",
+  ];
+
+  for (const rustPath of requiredRustPaths) {
+    const escaped = rustPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pathPattern = new RegExp(`^\\s+-\\s+['"]?${escaped}['"]?\\s*$`, "m");
+    assert.match(
+      pushBlock,
+      pathPattern,
+      `on.push.paths em arkhe-computer-ci.yml deve incluir '${rustPath}' para pegar drift de RUST-TEST-INVENTORY.json`,
+    );
+    assert.match(
+      prBlock,
+      pathPattern,
+      `on.pull_request.paths em arkhe-computer-ci.yml deve incluir '${rustPath}' para pegar drift de RUST-TEST-INVENTORY.json antes do merge`,
+    );
+  }
+
+  const pathGuardMatch = workflow.match(/id:\s*path_guard\n([\s\S]*?)id:\s*manifest/);
+  assert.ok(pathGuardMatch, "Workflow deve declarar step path_guard antes de manifest");
+  const pathGuardBlock = pathGuardMatch[1];
+
+  assert.match(
+    pathGuardBlock,
+    /grep -q '\^projects\/arkhe-computer\/'/,
+    "steps.path_guard deve restringir arkhe_computer_changed exclusivamente a ^projects/arkhe-computer/",
+  );
+  assert.ok(
+    !pathGuardBlock.includes("arkhe-verify-wasm") && !pathGuardBlock.includes("arkhe-ui/src-tauri"),
+    "steps.path_guard não deve marcar arkhe_computer_changed=true para alterações exclusivas de crates Rust",
+  );
+});
+
