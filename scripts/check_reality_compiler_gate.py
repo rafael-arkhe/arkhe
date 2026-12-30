@@ -42,6 +42,21 @@ ACAL_VECTORS_SCHEMA_VERSION = "arkhe-acal-epistemic-vectors-v1"
 
 RC_AC21_VECTOR_EXPORTER_TARGET = ACAL_EPISTEMIC_SOURCE
 RC_AC21_VECTOR_EXPORTER_STATUS = "ACTIVE"
+RC_AC21_VECTOR_EXPORTER_REQUIRED_KEYS: frozenset[str] = frozenset(
+    {
+        "criterion",
+        "status",
+        "target",
+        "schema_version",
+        "rc_ac21_rule",
+        "acal_lean_parity_verified",
+        "acal_lean_vector_count",
+        "acal_lean_parity_mismatches",
+        "rc_ac21_separation_vector_count",
+        "rc_ac21_separation_verified",
+        "parity_verified",
+    }
+)
 
 RC_AC21_FORMAL_PROOF_LABEL = "FORMAL_SOFTWARE_PROOF_ONLY"
 RC_AC21_EMPIRICAL_VALIDITY_LABEL = "EMPIRICAL_VALIDITY"
@@ -715,6 +730,65 @@ def _catalog_for_id(item_id: str) -> tuple[str, str]:
     return "acceptance_criteria", ACCEPTANCE_CRITERIA_CATALOG[item_id]
 
 
+_EXPECTED_RC_AC21_SEPARATION_OUTCOMES: dict[str, tuple[bool, bool, str]] = {
+    "rc_ac21_formal_proof_scoped_derivado": (True, False, AcalVerdict.OK.value),
+    "rc_ac21_reject_formal_proof_as_empirical_validity": (
+        False,
+        False,
+        ERR_RC_AC21_CONFLATION,
+    ),
+    "rc_ac21_reject_in_memory_empirical_confirmado": (
+        False,
+        False,
+        AcalVerdict.ERR_IN_MEMORY_DISALLOWS_TAU.value,
+    ),
+    "rc_ac21_reject_lesioned_empirical_coupling": (
+        False,
+        False,
+        AcalVerdict.ERR_LESION_ACTIVE.value,
+    ),
+    "rc_ac21_accept_attested_intact_empirical_validity": (True, True, AcalVerdict.OK.value),
+}
+
+
+def _verify_rc_ac21_separation_vectors(
+    vectors: list[dict[str, Any]],
+) -> tuple[bool, list[str]]:
+    """Valida em modo fail-closed os 5 vetores de separação `RC-AC21`."""
+    failures: list[str] = []
+    by_id = {str(vec.get("claim_id", "")): vec for vec in vectors if isinstance(vec, Mapping)}
+    for claim_id, (
+        exp_ok,
+        exp_empirical,
+        exp_verdict,
+    ) in _EXPECTED_RC_AC21_SEPARATION_OUTCOMES.items():
+        vec = by_id.get(claim_id)
+        if vec is None:
+            failures.append(f"vetor de separação RC-AC21 ausente: {claim_id}")
+            continue
+        if (
+            vec.get("ok") is not exp_ok
+            or vec.get("empirical_validity_authorized") is not exp_empirical
+            or vec.get("verdict") != exp_verdict
+            or vec.get("rc_ac21_rule") != RC_AC21_RULE
+        ):
+            failures.append(
+                f"divergência no vetor RC-AC21 {claim_id}: "
+                f"ok={vec.get('ok')!r}, empirical={vec.get('empirical_validity_authorized')!r}, "
+                f"verdict={vec.get('verdict')!r}"
+            )
+        if (
+            vec.get("proof_kind") == RC_AC21_FORMAL_PROOF_LABEL
+            and vec.get("empirical_validity_authorized") is not False
+        ):
+            failures.append(
+                f"violação RC-AC21 em {claim_id}: prova formal não pode autorizar validade empírica"
+            )
+    return len(failures) == 0 and len(vectors) >= len(
+        _EXPECTED_RC_AC21_SEPARATION_OUTCOMES
+    ), failures
+
+
 def evaluate_reality_compiler_matrix(
     entries: Mapping[str, Mapping[str, Any]] | None = None,
     *,
@@ -816,33 +890,68 @@ def evaluate_reality_compiler_matrix(
             f"Declaração de `VERIFIED_IN_SCOPE` sem evidência auditável rejeitada para: "
             f"{', '.join(missing_evidence_ids)}."
         )
-    parity_vectors = build_rc_ac21_parity_vectors(acal_vectors_path=acal_vectors_path)
-    parity_verified = bool(parity_vectors["acal_lean_parity_verified"])
-    if not parity_verified:
+    parity_error: str | None = None
+    try:
+        parity_vectors = build_rc_ac21_parity_vectors(acal_vectors_path=acal_vectors_path)
+    except (OSError, ValueError) as exc:
+        parity_error = str(exc)
+        parity_vectors = {
+            "schema_version": PARITY_VECTORS_SCHEMA_VERSION,
+            "acal_lean_parity_verified": False,
+            "acal_lean_vector_count": 0,
+            "acal_lean_parity_mismatches": [f"erro ao carregar vetores Lean: {parity_error}"],
+            "rc_ac21_separation_vectors": [],
+        }
+
+    lean_vector_count = int(parity_vectors["acal_lean_vector_count"])
+    lean_mismatches = list(parity_vectors["acal_lean_parity_mismatches"])
+    lean_parity_ok = (
+        parity_error is None
+        and bool(parity_vectors["acal_lean_parity_verified"])
+        and lean_vector_count == 175
+        and len(lean_mismatches) == 0
+    )
+    separation_vectors = list(parity_vectors["rc_ac21_separation_vectors"])
+    separation_ok, separation_failures = _verify_rc_ac21_separation_vectors(separation_vectors)
+    rc_ac21_parity_ok = lean_parity_ok and separation_ok
+
+    if not lean_parity_ok:
+        detail = (
+            f"divergências={len(lean_mismatches)}"
+            if lean_mismatches
+            else f"vetores_carregados={lean_vector_count}/175"
+        )
         blocking_reasons.append(
-            f"Falha de paridade estrutural `RC-AC21` com `{RC_AC21_VECTOR_EXPORTER_TARGET}` "
-            "no modo agregador de matriz; freeze bloqueado em modo fail-closed."
+            f"Falha de paridade `RC-AC21` contra `{RC_AC21_VECTOR_EXPORTER_TARGET}` "
+            f"({detail}); freeze bloqueado em modo fail-closed."
+        )
+    if not separation_ok:
+        blocking_reasons.append(
+            "Falha nos vetores de separação `RC-AC21` "
+            f"({'; '.join(separation_failures)}); freeze bloqueado em modo fail-closed."
         )
 
-    freeze_status = (
-        FREEZE_AUTHORIZED
-        if matrix_complete and parity_verified and not blocking_reasons
-        else FREEZE_NOT_AUTHORIZED
+    blocking_reasons.append(
+        "Modo agregador de matriz (`--matrix`) não inclui revisão externa independente "
+        "auditável (`external_independent_review`, RC-I09); freeze bloqueado em modo fail-closed."
     )
 
     return {
         "schema_version": GATE_REPORT_SCHEMA_VERSION,
-        "freeze_status": freeze_status,
+        "freeze_status": FREEZE_NOT_AUTHORIZED,
         "matrix_complete": matrix_complete,
         "rc_ac21_vector_exporter": {
             "criterion": "RC-AC21",
             "status": RC_AC21_VECTOR_EXPORTER_STATUS,
             "target": RC_AC21_VECTOR_EXPORTER_TARGET,
             "schema_version": parity_vectors["schema_version"],
-            "rc_ac21_rule": parity_vectors["rc_ac21_rule"],
-            "acal_lean_parity_verified": parity_verified,
-            "acal_lean_vector_count": parity_vectors["acal_lean_vector_count"],
-            "rc_ac21_separation_vector_count": len(parity_vectors["rc_ac21_separation_vectors"]),
+            "rc_ac21_rule": RC_AC21_RULE,
+            "acal_lean_parity_verified": lean_parity_ok,
+            "acal_lean_vector_count": lean_vector_count,
+            "acal_lean_parity_mismatches": lean_mismatches,
+            "rc_ac21_separation_vector_count": len(separation_vectors),
+            "rc_ac21_separation_verified": separation_ok,
+            "parity_verified": rc_ac21_parity_ok,
         },
         "summary": {
             "total_items": len(ALL_CANONICAL_IDS),
@@ -884,7 +993,10 @@ def format_human_report(report: Mapping[str, Any]) -> str:
         ),
         (
             f"Exportador de vetores {exporter['criterion']}: "
-            f"{exporter['status']} (destino: {exporter['target']})"
+            f"{exporter['status']} (destino: {exporter['target']}, "
+            f"vetores Lean: {exporter.get('acal_lean_vector_count', 0)}/175, "
+            f"separação RC-AC21: {exporter.get('rc_ac21_separation_vector_count', 0)}/5, "
+            f"paridade: {'OK' if exporter.get('parity_verified') else 'FALHA'})"
         ),
         "Motivos de bloqueio:",
     ]

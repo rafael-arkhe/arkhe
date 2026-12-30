@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 description = "Camada P2P da Catedral (bloco 1055): identidade Ed25519, mensagens assinadas e rede libp2p 0.56.0 real (Kademlia + gossipsub + identify). Núcleo testável sem malha multi-nó."
 
 [dependencies]
+blake3 = { workspace = true }
 critical-section = { version = "1.2", features = ["std"] }
 libp2p = { version = "=0.56.0", features = [
     "autonat",
@@ -27,9 +28,11 @@ libp2p = { version = "=0.56.0", features = [
 ] }
 libp2p-webrtc = { version = "0.9.0-alpha", features = ["tokio"] }
 rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { workspace = true }
 serde_json = "1"
+tempfile = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]

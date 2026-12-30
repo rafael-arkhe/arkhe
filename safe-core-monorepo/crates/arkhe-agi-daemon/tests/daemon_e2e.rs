@@ -1983,91 +1983,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         },
     )
     .expect("formal gate");
-    struct CountingFailClosedClient {
-        reason: String,
-        appends: AtomicUsize,
-    }
-
-    #[async_trait]
-    impl EvidentialClient for CountingFailClosedClient {
-        async fn append(
-            &self,
-            _payload: Vec<u8>,
-        ) -> Result<
-            arkhe_evidence_client::VerifiedReceipt,
-            arkhe_evidence_client::EvidenceClientError,
-        > {
-            self.appends.fetch_add(1, Ordering::SeqCst);
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-        async fn len(&self) -> Result<usize, arkhe_evidence_client::EvidenceClientError> {
-            Ok(self.appends.load(Ordering::SeqCst))
-        }
-        async fn record_at(
-            &self,
-            _index: u64,
-        ) -> Result<
-            Option<arkhe_evidence_client::EvidenceRecord>,
-            arkhe_evidence_client::EvidenceClientError,
-        > {
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-        async fn all_records(
-            &self,
-        ) -> Result<
-            Vec<arkhe_evidence_client::EvidenceRecord>,
-            arkhe_evidence_client::EvidenceClientError,
-        > {
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-        async fn latest_hash(
-            &self,
-        ) -> Result<arkhe_core::ArkheHash, arkhe_evidence_client::EvidenceClientError> {
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-        async fn latest_checkpoint(
-            &self,
-        ) -> Result<
-            Option<arkhe_evidence_client::SignedCheckpoint>,
-            arkhe_evidence_client::EvidenceClientError,
-        > {
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-        async fn consistency_proof(
-            &self,
-            _first_size: u64,
-            _second_size: u64,
-        ) -> Result<
-            arkhe_evidence_client::MmrConsistencyProof,
-            arkhe_evidence_client::EvidenceClientError,
-        > {
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-        async fn public_key_hex(
-            &self,
-        ) -> Result<String, arkhe_evidence_client::EvidenceClientError> {
-            Err(arkhe_evidence_client::EvidenceClientError::Unavailable(
-                self.reason.clone(),
-            ))
-        }
-    }
-
-    let evidence = EvidenceStage::from_client(Arc::new(CountingFailClosedClient {
-        reason: "nao configurado".to_string(),
-        appends: AtomicUsize::new(0),
-    }));
+    let evidence = EvidenceStage::fail_closed("nao configurado");
     let evidence_client = evidence.client();
     let cognition =
         CognitiveStage::with_attestation_verifier("arkhe-agi-daemon-sec-test", verifier);
@@ -2162,7 +2078,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .await
         .expect_err("prompt injection na intenção deve ser bloqueado");
     assert_eq!(pi_intent_err.code(), Code::PermissionDenied);
-    assert_eq!(evidence_client.len().await.unwrap(), 0);
+    assert!(evidence_client.len().await.is_err());
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     // 2. Prompt injection em `tool.arguments_json` -> bloqueado na Camada 2 mesmo com atestação assinada.
@@ -2205,7 +2121,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .await
         .expect_err("prompt injection nos argumentos deve ser bloqueado na Camada 2");
     assert_eq!(pi_args_err.code(), Code::PermissionDenied);
-    assert_eq!(evidence_client.len().await.unwrap(), 0);
+    assert!(evidence_client.len().await.is_err());
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     // 3. JSON malformado, JSON não-objeto e payload acima do limite -> bloqueados na Camada 2.
@@ -2289,7 +2205,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .await
         .expect_err("sobrescrita de limites RSI deve ser rejeitada no ingresso gRPC");
     assert_eq!(rsi_override_err.code(), Code::InvalidArgument);
-    assert_eq!(evidence_client.len().await.unwrap(), 0);
+    assert!(evidence_client.len().await.is_err());
 
     // 5. Proposta RSI excedendo `max_loss_delta` fixado pelo daemon (0.05) -> rejeitada no Lean 4.
     let rsi_loss_intent = "Avaliar passo RSI com perda acima do limite do daemon.";
@@ -2337,7 +2253,7 @@ async fn security_hardening_rejects_prompt_injection_and_rsi_override() {
         .expect_err("Lean 4 deve rejeitar delta de perda acima do limite do daemon");
     assert_eq!(rsi_loss_err.code(), Code::FailedPrecondition);
     assert!(rsi_loss_err.message().contains("ERR_LOSS_DELTA"));
-    assert_eq!(evidence_client.len().await.unwrap(), 0);
+    assert!(evidence_client.len().await.is_err());
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     unix_handle.shutdown().await;

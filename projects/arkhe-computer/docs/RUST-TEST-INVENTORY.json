@@ -8,7 +8,7 @@
     {
       "crate": "arkhe-verify-wasm",
       "path": "safe-core-monorepo/crates/arkhe-verify-wasm",
-      "expectedCount": 147
+      "expectedCount": 149
     },
     {
       "crate": "arkhe-ui-tauri",
@@ -17,20 +17,20 @@
     }
   ],
   "metrics": {
-    "totalRustTests": 175,
-    "arkheVerifyWasmCount": 147,
+    "totalRustTests": 177,
+    "arkheVerifyWasmCount": 149,
     "arkheUiTauriCount": 28,
-    "accountedCount": 175,
+    "accountedCount": 177,
     "arkhe-webapp-rust-ts-parity-pct": 100,
     "byDisposition": {
       "COVERED_BY_SHARED_CONFORMANCE_TEST": 9,
       "NOT_PORTED_WITH_JUSTIFICATION": 44,
       "PORTED_WITH_EQUIVALENT_ASSERTIONS": 2,
-      "RUST_SPECIFIC_TEST_RETAINED": 120
+      "RUST_SPECIFIC_TEST_RETAINED": 122
     },
     "byPortalCapabilityState": {
       "AVAILABLE": 11,
-      "LOCAL_BUILD": 160,
+      "LOCAL_BUILD": 162,
       "UNAVAILABLE": 4
     }
   },
@@ -2096,6 +2096,34 @@
       "tsTarget": null,
       "testTarget": null,
       "justification": "Verificação de digest reprodutível do toolchain formal Lean 4 pertence ao verificador Rust/WASM local (LOCAL_BUILD)."
+    },
+    {
+      "id": "WASM-148",
+      "crate": "arkhe-verify-wasm",
+      "file": "safe-core-monorepo/crates/arkhe-verify-wasm/src/ovb_zip.rs",
+      "module": "ovb_zip.rs",
+      "testName": "mini_zip_reads_stored_and_deflated_archives_with_crc_verification",
+      "line": 624,
+      "disposition": "RUST_SPECIFIC_TEST_RETAINED",
+      "secondaryDispositions": [],
+      "portalCapabilityState": "LOCAL_BUILD",
+      "tsTarget": null,
+      "testTarget": null,
+      "justification": "Leitor ZIP compacto com verificação CRC-32 e DEFLATE pertence ao kernel Rust/WASM local (LOCAL_BUILD)."
+    },
+    {
+      "id": "WASM-149",
+      "crate": "arkhe-verify-wasm",
+      "file": "safe-core-monorepo/crates/arkhe-verify-wasm/src/ovb_zip.rs",
+      "module": "ovb_zip.rs",
+      "testName": "mini_zip_rejects_corrupted_crc_and_truncated_input",
+      "line": 666,
+      "disposition": "RUST_SPECIFIC_TEST_RETAINED",
+      "secondaryDispositions": [],
+      "portalCapabilityState": "LOCAL_BUILD",
+      "tsTarget": null,
+      "testTarget": null,
+      "justification": "Rejeição fail-closed de CRC corrompido e arquivo ZIP truncado pertence ao kernel Rust/WASM local (LOCAL_BUILD)."
     },
     {
       "id": "TAURI-001",
