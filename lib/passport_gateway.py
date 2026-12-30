@@ -416,7 +416,7 @@ class PassportGateway:
             return bound_orcid == orcid_id.strip()
         return True
 
-    async def _check_sanctions(self, address: str) -> bool:
+    async def _check_sanctions(self, address: str, jurisdiction: str | None = None) -> bool:
         """
         Executa triagem de sanções via Proof of Clean Hands (989.x.1).
         Falha fechada (False) se o serviço estiver indisponível, falhar ou
@@ -427,7 +427,10 @@ class PassportGateway:
         if self._clean_hands is None:
             return False
         try:
-            check = await self._clean_hands.check_address(address)
+            if jurisdiction is None:
+                check = await self._clean_hands.check_address(address)
+            else:
+                check = await self._clean_hands.check_address(address, jurisdiction=jurisdiction)
         except Exception:
             return False
         if check is None:
@@ -450,6 +453,7 @@ class PassportGateway:
         address: str,
         min_score: float | None = None,
         orcid_id: str | None = None,
+        jurisdiction: str | None = None,
     ) -> HumanityProof:
         """
         Verifica se endereço é humano via Passport + ORCID canônico.
@@ -490,7 +494,7 @@ class PassportGateway:
         if not passport_ok and orcid_ok:
             status = VerificationStatus.VERIFIED
 
-        sanctions_clear = await self._check_sanctions(address)
+        sanctions_clear = await self._check_sanctions(address, jurisdiction=jurisdiction)
         is_human = passport_verified or orcid_ok
 
         verified_orcid = (
@@ -516,32 +520,47 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     # Integração DAO (979) — verificação de eleitor
     # ───────────────────────────────────────────────────────────────
-    async def verify_dao_voter(self, address: str, orcid_id: str | None = None) -> bool:
+    async def verify_dao_voter(
+        self,
+        address: str,
+        orcid_id: str | None = None,
+        jurisdiction: str | None = None,
+    ) -> bool:
         """
         Um endereço pode votar na DAO se:
         - É considerado humano pelo Passport (score ≥ threshold)
         - OU possui ORCID verificado
         - Não está em lista de sanções (Proof of Clean Hands)
         """
-        proof = await self.is_human(address, orcid_id=orcid_id)
+        proof = await self.is_human(address, orcid_id=orcid_id, jurisdiction=jurisdiction)
         return proof.is_human and proof.sanctions_clear
 
     # ───────────────────────────────────────────────────────────────
     # Integração Malha (972) — controle de acesso a nós
     # ───────────────────────────────────────────────────────────────
-    async def verify_node_access(self, address: str, orcid_id: str | None = None) -> bool:
+    async def verify_node_access(
+        self,
+        address: str,
+        orcid_id: str | None = None,
+        jurisdiction: str | None = None,
+    ) -> bool:
         """Operador de nó deve ser humano verificado ou ter ORCID."""
-        return await self.verify_dao_voter(address, orcid_id)
+        return await self.verify_dao_voter(address, orcid_id=orcid_id, jurisdiction=jurisdiction)
 
     # ───────────────────────────────────────────────────────────────
     # Integração Axiarchy (954) — validação ética
     # ───────────────────────────────────────────────────────────────
-    async def axiarchy_validate(self, address: str, action_type: str = "vote") -> dict[str, Any]:
+    async def axiarchy_validate(
+        self,
+        address: str,
+        action_type: str = "vote",
+        jurisdiction: str | None = None,
+    ) -> dict[str, Any]:
         """
         Valida se ação do endereço passa no gate ético Axiarchy.
         action_type: vote | node_access | treasury | proposal
         """
-        proof = await self.is_human(address)
+        proof = await self.is_human(address, jurisdiction=jurisdiction)
         approved = proof.is_human and proof.sanctions_clear
 
         return {
