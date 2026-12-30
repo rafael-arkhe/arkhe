@@ -10,17 +10,99 @@ pub const HIGH_PCR_THRESHOLD: f64 = 0.90;
 
 /// Proveniência epistêmica dos dados espectrais THz.
 ///
-/// Apenas medições físicas de hardware ([`EpistemicOrigin::HardwareMeasurement`]) são
-/// elegíveis para autoridade operacional. Substitutos analíticos e simulações full-wave
-/// permanecem permanentemente marcados como `authority_eligible = false` (fail-closed).
+/// Separa mecanicamente substitutos analíticos e simulações full-wave
+/// (`authority_eligible = false`, fail-closed) de medições físicas experimentais
+/// em bancada ([`EpistemicOrigin::HardwareMeasurement`],
+/// [`EpistemicOrigin::ExperimentalVna`] e [`EpistemicOrigin::ExperimentalThzTds`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EpistemicOrigin {
     /// Substituto analítico determinístico (Lorentziana + Drude).
     AnalyticalSurrogate,
-    /// Tabela de simulação eletromagnética full-wave (CST / FEM).
+    /// Tabela de simulação eletromagnética full-wave (CST / FDTD / FEM).
     FullWaveSimulation,
     /// Medição física em bancada (VNA / THz-TDS).
     HardwareMeasurement,
+    /// Medição física em analisador de rede vetorial (VNA).
+    ExperimentalVna,
+    /// Medição física por espectroscopia no domínio do tempo em terahertz (THz-TDS).
+    ExperimentalThzTds,
+}
+
+/// Mandatory epistemic provenance envelope attached to every spectrum and measurement.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EpistemicEnvelope {
+    /// Epistemic origin of the spectral data.
+    pub origin: EpistemicOrigin,
+    /// Whether this record is eligible for authority-bearing decisions.
+    ///
+    /// Non-experimental origins are never authority-eligible.
+    pub authority_eligible: bool,
+    /// Identifier of the analytical solver, simulator, or physical instrument.
+    pub solver_or_instrument: String,
+}
+
+impl EpistemicEnvelope {
+    /// Envelope for an analytical surrogate output (`authority_eligible = false`).
+    pub fn analytical_surrogate(solver: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::AnalyticalSurrogate,
+            authority_eligible: false,
+            solver_or_instrument: solver.into(),
+        }
+    }
+
+    /// Envelope for a full-wave simulation output (`authority_eligible = false`).
+    pub fn full_wave_simulation(solver: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::FullWaveSimulation,
+            authority_eligible: false,
+            solver_or_instrument: solver.into(),
+        }
+    }
+
+    /// Envelope for a physical hardware measurement (`authority_eligible = true`).
+    pub fn hardware_measurement(instrument: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::HardwareMeasurement,
+            authority_eligible: true,
+            solver_or_instrument: instrument.into(),
+        }
+    }
+
+    /// Envelope for a physical VNA measurement (`authority_eligible = true`).
+    pub fn experimental_vna(instrument: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::ExperimentalVna,
+            authority_eligible: true,
+            solver_or_instrument: instrument.into(),
+        }
+    }
+
+    /// Envelope for a physical THz-TDS measurement (`authority_eligible = true`).
+    pub fn experimental_thz_tds(instrument: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::ExperimentalThzTds,
+            authority_eligible: true,
+            solver_or_instrument: instrument.into(),
+        }
+    }
+
+    /// Build an envelope from an [`EpistemicOrigin`] with fail-closed authority eligibility.
+    pub fn for_origin(origin: EpistemicOrigin, solver_or_instrument: impl Into<String>) -> Self {
+        Self {
+            origin,
+            authority_eligible: origin.is_authority_eligible(),
+            solver_or_instrument: solver_or_instrument.into(),
+        }
+    }
+
+    /// Fail-closed check: true only when origin is experimental, explicitly
+    /// marked authority-eligible, and tied to a non-empty instrument identifier.
+    pub fn is_authority_eligible(&self) -> bool {
+        self.origin.is_experimental()
+            && self.authority_eligible
+            && !self.solver_or_instrument.trim().is_empty()
+    }
 }
 
 /// Amplitude complexa (`re + j·im`) para parâmetros de espalhamento S e coeficientes de reflexão.
@@ -83,25 +165,50 @@ pub struct AbsorptionSpectrum {
     pub peak2_freq: f64,
     /// Absorção de pico interpolada da banda 2.
     pub peak2_abs: f64,
+    /// Epistemic provenance of this spectrum.
+    pub provenance: EpistemicEnvelope,
 }
 
 impl EpistemicOrigin {
+    /// Returns `true` only for physical experimental measurements (hardware, VNA, or THz-TDS).
+    pub const fn is_experimental(self) -> bool {
+        matches!(
+            self,
+            Self::HardwareMeasurement | Self::ExperimentalVna | Self::ExperimentalThzTds
+        )
+    }
+
+    /// Stable machine-readable tag identifying this origin in downstream pipelines.
+    pub const fn as_tag(self) -> &'static str {
+        match self {
+            Self::AnalyticalSurrogate => "analytical_surrogate",
+            Self::FullWaveSimulation => "full_wave_simulation",
+            Self::HardwareMeasurement => "hardware_measurement",
+            Self::ExperimentalVna => "experimental_vna",
+            Self::ExperimentalThzTds => "experimental_thz_tds",
+        }
+    }
+
     /// Retorna `true` somente para medições físicas de hardware (VNA / THz-TDS).
     ///
     /// Substitutos analíticos (`AnalyticalSurrogate`) e simulações full-wave
     /// (`FullWaveSimulation`) nunca são elegíveis para autoridade operacional (fail-closed).
     pub const fn is_authority_eligible(self) -> bool {
-        matches!(self, Self::HardwareMeasurement)
+        self.is_experimental()
     }
 
     /// Combina duas origens epistêmicas de forma fail-closed (prevalece a menor confiança).
     pub const fn combine(self, other: Self) -> Self {
         match (self, other) {
-            (Self::HardwareMeasurement, Self::HardwareMeasurement) => Self::HardwareMeasurement,
             (Self::AnalyticalSurrogate, _) | (_, Self::AnalyticalSurrogate) => {
                 Self::AnalyticalSurrogate
             }
-            _ => Self::FullWaveSimulation,
+            (Self::FullWaveSimulation, _) | (_, Self::FullWaveSimulation) => {
+                Self::FullWaveSimulation
+            }
+            (Self::ExperimentalVna, Self::ExperimentalVna) => Self::ExperimentalVna,
+            (Self::ExperimentalThzTds, Self::ExperimentalThzTds) => Self::ExperimentalThzTds,
+            _ => Self::HardwareMeasurement,
         }
     }
 }
@@ -308,6 +415,15 @@ impl AbsorptionSpectrum {
         let (peak1_freq, peak1_abs) = find_peak(&frequencies, &absorption, 2.0, 4.0, step);
         let (peak2_freq, peak2_abs) = find_peak(&frequencies, &absorption, 8.0, 10.0, step);
 
+        let default_source = match origin {
+            EpistemicOrigin::AnalyticalSurrogate => "arkhe-thz-sensor::analytical-surrogate",
+            EpistemicOrigin::FullWaveSimulation => "arkhe-thz-sensor::full-wave-sparam-table",
+            EpistemicOrigin::HardwareMeasurement => "arkhe-thz-sensor::hardware-vna-thz-tds",
+            EpistemicOrigin::ExperimentalVna => "arkhe-thz-sensor::experimental-vna",
+            EpistemicOrigin::ExperimentalThzTds => "arkhe-thz-sensor::experimental-thz-tds",
+        };
+        let provenance = EpistemicEnvelope::for_origin(origin, default_source);
+
         Ok(Self {
             origin,
             authority_eligible: origin.is_authority_eligible(),
@@ -324,6 +440,7 @@ impl AbsorptionSpectrum {
             peak1_abs,
             peak2_freq,
             peak2_abs,
+            provenance,
         })
     }
 
@@ -496,6 +613,7 @@ mod tests {
             peak1_abs: 0.9982,
             peak2_freq: 9.0199,
             peak2_abs: 0.9988,
+            provenance: EpistemicEnvelope::analytical_surrogate("unit-test"),
         };
         let mut b = a.clone();
         b.peak2_freq = 9.0599;

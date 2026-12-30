@@ -10,10 +10,11 @@ pub struct Analyte {
 }
 
 impl Analyte {
-    /// Build an analyte with physically bounded parameters.
+    /// Build a physical (non-air) analyte with bounded parameters.
     ///
-    /// RI is clamped to `[1.0, 2.0]`; thickness to a minimum of `0.1 µm` (a
-    /// zero-thickness layer models clean air as `Analyte::air()`).
+    /// RI is clamped to `[1.0, 2.0]`; physical analyte thickness is enforced to
+    /// be strictly positive (`>= 0.1 µm`). Use [`Analyte::air`] for a clean-air
+    /// reference layer with `0.0 µm` thickness.
     pub fn new(ri: f64, thickness: f64) -> Self {
         Self {
             refractive_index: ri.clamp(1.0, 2.0),
@@ -21,7 +22,7 @@ impl Analyte {
         }
     }
 
-    /// Clean-air reference layer (no analyte deposited; preserves zero thickness).
+    /// Clean-air reference layer (no analyte deposited; preserves zero thickness `0.0 µm`).
     pub fn air() -> Self {
         Self {
             refractive_index: 1.0,

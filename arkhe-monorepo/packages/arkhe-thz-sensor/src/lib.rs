@@ -11,19 +11,21 @@
 //! | Peak absorption | 0.9982 | 0.9988 |
 //! | Sensitivity | — | 495 GHz/RIU (1 µm, RI 1.32–1.40) |
 //!
-//! **Honesty note.** This crate implements the *analytical* model of the
-//! article (a Lorentzian per band on top of the graphene Drude response), as
-//! a deterministic surrogate for the CST/Random-Forest pipeline of the paper.
-//! Computing a Lorentzian costs nanoseconds in Rust, so no machine learning is
-//! needed to *simulate* a spectrum; ML remains the right tool for the inverse
-//! problem (estimating RI/thickness from a measured absorption), which this
-//! crate deliberately does not fake.
+//! Epistemic provenance is enforced by type: every [`AbsorptionSpectrum`] and
+//! [`ThzMeasurement`] carries an [`EpistemicEnvelope`] distinguishing
+//! [`EpistemicOrigin::AnalyticalSurrogate`] and
+//! [`EpistemicOrigin::FullWaveSimulation`] outputs (`authority_eligible = false`)
+//! from physical [`EpistemicOrigin::ExperimentalVna`] and
+//! [`EpistemicOrigin::ExperimentalThzTds`] measurements. Attempting to promote
+//! non-experimental outputs via
+//! [`ThzMeasurement::require_experimental_for_authority`] fails closed with
+//! [`ThzError::NonExperimentalAuthorityRejected`].
 //!
-//! Integration with [`arkhe_recurrency`] is explicit: a measured spectrum is
-//! reduced to an 8-dimensional feature vector and fed through the real
-//! [`arkhe_recurrency::RecurrencyEngine`], which emits
-//! [`arkhe_recurrency::RecurrencyTicket`]s. The anomaly signal itself lives in
-//! [`ThzMeasurement`].
+//! Integration with [`arkhe_recurrency`] is explicit: a spectrum is reduced to
+//! an 8-dimensional feature vector and fed through the real
+//! [`arkhe_recurrency::RecurrencyEngine`], with its epistemic origin tagged on
+//! the emitted [`arkhe_recurrency::RecurrencyTicket`]. The anomaly signal itself
+//! lives in [`ThzMeasurement`].
 
 pub mod analyte;
 pub mod error;
@@ -32,11 +34,12 @@ pub mod sensor;
 pub mod spectrum;
 
 pub use analyte::Analyte;
-pub use error::ThzSensorError;
+pub use error::{ThzError, ThzSensorError};
 pub use geometry::UnitCellGeometry;
 pub use sensor::{ThzDetectResult, ThzMeasurement, ThzMetamaterialSensor};
 pub use spectrum::{
-    AbsorptionSpectrum, ComplexAmp, EpistemicOrigin, PolarizationMetrics, SParameterPoint,
+    AbsorptionSpectrum, ComplexAmp, EpistemicEnvelope, EpistemicOrigin, PolarizationMetrics,
+    SParameterPoint,
 };
 
 /// Number of spectral features reduced from the measured spectrum. Must match

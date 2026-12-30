@@ -13,11 +13,12 @@ use crate::analyte::Analyte;
 use crate::error::ThzSensorError;
 use crate::geometry::UnitCellGeometry;
 use crate::spectrum::{
-    find_peak, AbsorptionSpectrum, ComplexAmp, EpistemicOrigin, PolarizationMetrics,
-    SParameterPoint,
+    find_peak, AbsorptionSpectrum, ComplexAmp, EpistemicEnvelope, EpistemicOrigin,
+    PolarizationMetrics, SParameterPoint,
 };
 
-/// A measured spectrum reduced to a sensor-side anomaly verdict.
+/// A measured spectrum reduced to a sensor-side anomaly verdict with mandatory
+/// epistemic provenance.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ThzMeasurement {
     /// Proveniência epistêmica dos dados que originaram esta medição.
@@ -38,9 +39,28 @@ pub struct ThzMeasurement {
     pub anomaly_detected: bool,
     /// 8-dimensional spectral feature vector fed to the recurrency engine.
     pub features: [f64; crate::FEATURE_DIM],
+    /// Epistemic provenance of this measurement.
+    pub provenance: EpistemicEnvelope,
 }
 
+/// Canonical solver identifier for the analytical Lorentzian+Drude surrogate.
+const ANALYTICAL_SURROGATE_SOLVER: &str = "arkhe-thz-sensor::lorentzian-drude-v1";
+
 impl ThzMeasurement {
+    /// Fail-closed authority gate: rejects any measurement whose provenance is
+    /// not an authority-eligible experimental VNA or THz-TDS observation, or
+    /// whose underlying spectra carry non-experimental provenance.
+    pub fn require_experimental_for_authority(&self) -> Result<(), ThzSensorError> {
+        if self.provenance.is_authority_eligible()
+            && self.spectrum.provenance.is_authority_eligible()
+            && self.baseline_spectrum.provenance.is_authority_eligible()
+        {
+            Ok(())
+        } else {
+            Err(ThzSensorError::NonExperimentalAuthorityRejected)
+        }
+    }
+
     /// Trava epistêmica fail-closed: rejeita promoção de medições derivadas de
     /// `AnalyticalSurrogate` ou `FullWaveSimulation` para autoridade operacional.
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
@@ -64,12 +84,13 @@ pub struct ThzDetectResult {
     pub ticket: RecurrencyTicket,
 }
 
-/// Graphene metamaterial THz sensor.
+/// Graphene metamaterial THz sensor (analytical Lorentzian+Drude surrogate).
 ///
-/// Deterministic surrogate of the article's CST + Random-Forest pipeline:
-/// the absorption is computed analytically (Lorentzian per band) in
-/// nanoseconds, so simulation needs no ML. ML remains the tool for the
-/// inverse problem, which this crate does not fake.
+/// Every spectrum and measurement produced by this type is tagged with
+/// [`crate::EpistemicOrigin::AnalyticalSurrogate`] and
+/// `authority_eligible = false`, and is rejected by
+/// [`ThzMeasurement::require_experimental_for_authority`] if promoted as
+/// experimental evidence.
 pub struct ThzMetamaterialSensor {
     geometry: UnitCellGeometry,
     fermi_level: f64,
@@ -232,6 +253,7 @@ impl ThzMetamaterialSensor {
             peak1_abs,
             peak2_freq,
             peak2_abs,
+            provenance: EpistemicEnvelope::analytical_surrogate(ANALYTICAL_SURROGATE_SOLVER),
         }
     }
 
@@ -284,6 +306,31 @@ impl ThzMetamaterialSensor {
         let authority_eligible = baseline_spectrum.authority_eligible
             && spectrum.authority_eligible
             && origin.is_authority_eligible();
+        let provenance_origin = baseline_spectrum
+            .provenance
+            .origin
+            .combine(spectrum.provenance.origin)
+            .combine(origin);
+        let provenance_eligible = authority_eligible
+            && baseline_spectrum.provenance.is_authority_eligible()
+            && spectrum.provenance.is_authority_eligible()
+            && provenance_origin.is_authority_eligible();
+        let solver_or_instrument = if baseline_spectrum.provenance.solver_or_instrument
+            == spectrum.provenance.solver_or_instrument
+        {
+            spectrum.provenance.solver_or_instrument.clone()
+        } else {
+            format!(
+                "{}+{}",
+                baseline_spectrum.provenance.solver_or_instrument,
+                spectrum.provenance.solver_or_instrument
+            )
+        };
+        let provenance = EpistemicEnvelope {
+            origin: provenance_origin,
+            authority_eligible: provenance_eligible,
+            solver_or_instrument,
+        };
 
         ThzMeasurement {
             origin,
@@ -295,6 +342,7 @@ impl ThzMetamaterialSensor {
             integrity,
             anomaly_detected,
             features,
+            provenance,
         }
     }
 
@@ -330,6 +378,11 @@ impl ThzMetamaterialSensor {
     /// Measure an analyte and feed the spectral features through a real
     /// [`RecurrencyEngine`], emitting a [`RecurrencyTicket`].
     ///
+    /// Every stimulus entering the engine is explicitly tagged with its
+    /// epistemic provenance (`non_experimental:analytical_surrogate:<id>`) so
+    /// downstream consumers cannot conflate surrogate outputs with VNA/THz-TDS
+    /// experimental observations.
+    ///
     /// The engine's `PerceptionLoop` must have `n == 8` (the sensor's
     /// [`crate::FEATURE_DIM`]); otherwise a
     /// [`ThzSensorError::DimensionMismatch`] is returned.
@@ -347,9 +400,24 @@ impl ThzMetamaterialSensor {
             });
         }
         let measurement = self.measure(baseline, current);
+        if !measurement.provenance.origin.is_experimental()
+            && measurement.provenance.authority_eligible
+        {
+            return Err(ThzSensorError::NonExperimentalAuthorityRejected);
+        }
+
+        let provenance_class = if measurement.provenance.is_authority_eligible() {
+            "experimental"
+        } else {
+            "non_experimental"
+        };
+        let tagged_stimulus_id = format!(
+            "{provenance_class}:{}:{stimulus_id}",
+            measurement.provenance.origin.as_tag()
+        );
         let frame =
             DVector::from_iterator(crate::FEATURE_DIM, measurement.features.iter().copied());
-        let ticket = engine.process_stimulus(StimulusId(stimulus_id.to_string()), &frame);
+        let ticket = engine.process_stimulus(StimulusId(tagged_stimulus_id), &frame);
 
         if measurement.anomaly_detected {
             warn!(
