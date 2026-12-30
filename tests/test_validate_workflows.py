@@ -1232,6 +1232,8 @@ def _find_step_by_name(steps: list[dict], name: str) -> tuple[int, dict]:
 
 
 def test_reusable_release_publish_contract_inputs_and_step_ordering() -> None:
+    import re
+
     workflow = _load_reusable_release_publish_workflow()
     on_block = workflow.get("on") or workflow.get(True)
     assert isinstance(on_block, dict)
@@ -1254,6 +1256,7 @@ def test_reusable_release_publish_contract_inputs_and_step_ordering() -> None:
     assert inputs["changelog_path"]["default"] == "CHANGELOG.md"
 
     steps = workflow["jobs"]["publish"]["steps"]
+    validate_idx, _ = _find_step_by_name(steps, "Validate caller inputs")
     checkout_idx, checkout_step = _find_step_by_name(
         steps, "Checkout repository for release guards"
     )
@@ -1263,9 +1266,15 @@ def test_reusable_release_publish_contract_inputs_and_step_ordering() -> None:
     changelog_idx, changelog_step = _find_step_by_name(
         steps, "Enforce CHANGELOG.md entry (fail-closed)"
     )
+    attest_idx = next(
+        idx
+        for idx, step in enumerate(steps)
+        if isinstance(step.get("uses"), str)
+        and step["uses"].startswith("actions/attest-build-provenance@")
+    )
     publish_idx, _ = _find_step_by_name(steps, "Publish GitHub Release")
 
-    assert checkout_step["uses"].startswith("actions/checkout@")
+    assert re.match(r"^actions/checkout@[0-9a-f]{40}$", checkout_step["uses"])
     assert checkout_step["with"]["fetch-depth"] == 0
     assert checkout_step["with"]["persist-credentials"] is False
     assert "inputs.require_default_branch" in str(checkout_step.get("if", ""))
@@ -1273,8 +1282,62 @@ def test_reusable_release_publish_contract_inputs_and_step_ordering() -> None:
     assert "inputs.require_default_branch" in str(branch_step.get("if", ""))
     assert "inputs.require_changelog_entry" in str(changelog_step.get("if", ""))
 
-    assert checkout_idx < branch_idx < publish_idx
-    assert checkout_idx < changelog_idx < publish_idx
+    assert validate_idx < checkout_idx < branch_idx < attest_idx < publish_idx
+    assert validate_idx < checkout_idx < changelog_idx < attest_idx < publish_idx
+
+
+def test_reusable_release_publish_input_validation_guards() -> None:
+    import os
+
+    workflow = _load_reusable_release_publish_workflow()
+    steps = workflow["jobs"]["publish"]["steps"]
+    _, validate_step = _find_step_by_name(steps, "Validate caller inputs")
+    validate_script = validate_step["run"]
+
+    base_env = {
+        **os.environ,
+        "ARTIFACT_PATTERN": "release-*",
+        "RELEASE_TAG": "v0.1.0",
+        "OCI_IMAGE_NAME": "",
+        "OCI_IMAGE_DIGEST": "",
+        "CHECKSUM_FILENAME": "SHA256SUMS",
+        "ALLOWED_BRANCH": "",
+        "REQUIRE_CHANGELOG_ENTRY": "false",
+        "CHANGELOG_PATH": "CHANGELOG.md",
+    }
+
+    for extra_env in ({}, {"ALLOWED_BRANCH": "main"}):
+        ok_proc = subprocess.run(
+            ["bash", "-c", validate_script],
+            env={**base_env, **extra_env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+
+    for bad_key, bad_val in (
+        ("ALLOWED_BRANCH", "../main"),
+        ("ALLOWED_BRANCH", "/main"),
+        ("ALLOWED_BRANCH", "main/"),
+        ("ALLOWED_BRANCH", "a//b"),
+        ("ALLOWED_BRANCH", "main.lock"),
+        ("ALLOWED_BRANCH", "-main"),
+        ("CHANGELOG_PATH", "../CHANGELOG.md"),
+        ("CHANGELOG_PATH", "/etc/passwd"),
+        ("CHANGELOG_PATH", "docs/"),
+        ("CHANGELOG_PATH", "a//CHANGELOG.md"),
+        ("CHANGELOG_PATH", "-CHANGELOG.md"),
+    ):
+        bad_proc = subprocess.run(
+            ["bash", "-c", validate_script],
+            env={**base_env, bad_key: bad_val},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad_proc.returncode != 0, f"{bad_key}={bad_val!r} deveria falhar fechado"
+        assert "FAIL_CLOSED:" in bad_proc.stdout
 
 
 def test_reusable_release_publish_default_branch_guard_behavior(tmp_path: Path) -> None:
@@ -1465,4 +1528,11 @@ def test_reusable_release_publish_changelog_guard_behavior(tmp_path: Path) -> No
     res_empty = _run_changelog_guard("v2.0.0")
     assert res_empty.returncode == 1
     assert "FAIL_CLOSED:" in res_empty.stdout
+
+    # 5. Symlinked changelog fails closed.
+    symlink_path = tmp_path / "CHANGELOG-link.md"
+    symlink_path.symlink_to(tmp_path / "CHANGELOG.md")
+    res_symlink = _run_changelog_guard("v1.2.3", changelog_path="CHANGELOG-link.md")
+    assert res_symlink.returncode == 1
+    assert "FAIL_CLOSED:" in res_symlink.stdout
 

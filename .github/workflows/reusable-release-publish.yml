@@ -119,17 +119,15 @@ jobs:
           fi
 
           if [[ -n "$ALLOWED_BRANCH" ]]; then
-            if [[ "$ALLOWED_BRANCH" == -* || "$ALLOWED_BRANCH" == *".."* || ! "$ALLOWED_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            if [[ "$ALLOWED_BRANCH" == /* || "$ALLOWED_BRANCH" == -* || "$ALLOWED_BRANCH" == */ || "$ALLOWED_BRANCH" == *".."* || "$ALLOWED_BRANCH" == *"//"* || "$ALLOWED_BRANCH" == *.lock || ! "$ALLOWED_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
               echo "::error::FAIL_CLOSED: allowed_branch invalido."
               exit 1
             fi
           fi
 
-          if [[ "$REQUIRE_CHANGELOG_ENTRY" == "true" ]]; then
-            if [[ -z "$CHANGELOG_PATH" || "$CHANGELOG_PATH" == /* || "$CHANGELOG_PATH" == -* || "$CHANGELOG_PATH" == *".."* || ! "$CHANGELOG_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
-              echo "::error::FAIL_CLOSED: changelog_path invalido."
-              exit 1
-            fi
+          if [[ -z "$CHANGELOG_PATH" || "$CHANGELOG_PATH" == /* || "$CHANGELOG_PATH" == -* || "$CHANGELOG_PATH" == */ || "$CHANGELOG_PATH" == *".."* || "$CHANGELOG_PATH" == *"//"* || ! "$CHANGELOG_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::FAIL_CLOSED: changelog_path invalido."
+            exit 1
           fi
 
           if [[ -n "$OCI_IMAGE_NAME" || -n "$OCI_IMAGE_DIGEST" ]]; then
@@ -174,7 +172,7 @@ jobs:
           fi
 
           TARGET_BRANCH="${ALLOWED_BRANCH:-${DEFAULT_BRANCH:-main}}"
-          if [[ -z "$TARGET_BRANCH" || "$TARGET_BRANCH" == -* || "$TARGET_BRANCH" == *".."* || ! "$TARGET_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+          if [[ -z "$TARGET_BRANCH" || "$TARGET_BRANCH" == /* || "$TARGET_BRANCH" == -* || "$TARGET_BRANCH" == */ || "$TARGET_BRANCH" == *".."* || "$TARGET_BRANCH" == *"//"* || "$TARGET_BRANCH" == *.lock || ! "$TARGET_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::FAIL_CLOSED: branch padrão alvo inválida ('${TARGET_BRANCH}')."
             exit 1
           fi
@@ -193,6 +191,12 @@ jobs:
           fi
 
           REMOTE_REF="refs/remotes/origin/${TARGET_BRANCH}"
+          if ! git rev-parse --verify "${REMOTE_REF}^{commit}" >/dev/null 2>&1; then
+            if git remote get-url origin >/dev/null 2>&1; then
+              git fetch --no-tags origin "refs/heads/${TARGET_BRANCH}:${REMOTE_REF}" >/dev/null 2>&1 || true
+            fi
+          fi
+
           if ! git rev-parse --verify "${REMOTE_REF}^{commit}" >/dev/null 2>&1; then
             echo "::error::FAIL_CLOSED: referência remota '${REMOTE_REF}' não encontrada no checkout local para validar ancestralidade."
             exit 1
@@ -214,8 +218,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ ! -f "$CHANGELOG_PATH" || ! -s "$CHANGELOG_PATH" ]]; then
-            echo "::error::FAIL_CLOSED: arquivo de changelog '${CHANGELOG_PATH}' ausente ou vazio."
+          if [[ ! -f "$CHANGELOG_PATH" || -L "$CHANGELOG_PATH" || ! -s "$CHANGELOG_PATH" ]]; then
+            echo "::error::FAIL_CLOSED: arquivo de changelog '${CHANGELOG_PATH}' ausente, symlink ou vazio."
             exit 1
           fi
 
@@ -286,7 +290,6 @@ jobs:
           fi
 
           echo "ok: entrada de changelog validada para '${RELEASE_TAG}' em '${CHANGELOG_PATH}'."
-
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
