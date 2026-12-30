@@ -3,6 +3,8 @@
 #   zero-byte:<relative-path>
 #   forbidden-dir:<relative-path>
 #   unsafe-pickle:<relative-path>
+#   dockerfile-nonroot:<relative-path>
+#   unpinned-backtest:<relative-path>
 # Standard Python __init__.py files are exempted automatically.
 
 zero-byte:agi_core_v112.pl
@@ -23,3 +25,6 @@ zero-byte:arkhe-monorepo/packages/arkhe-field-stability/spec/states/26-09-06-23-
 
 # Audited torch.load(..., map_location="cpu", weights_only=True) fallback when checkpoint is not .safetensors
 unsafe-pickle:lib/verify_zkagi.py
+
+# Grandfathered root script in arkhe-monorepo/ pending snapshot-contract migration
+unpinned-backtest:arkhe-monorepo/arkhe_core.py
