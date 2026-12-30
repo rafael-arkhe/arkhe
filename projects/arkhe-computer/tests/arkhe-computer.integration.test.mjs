@@ -6445,14 +6445,30 @@ test("consumer-failing: disciplina tau pt-BR sem lavagem epistêmica em POST /ap
   );
 });
 
-test("consumer-failing: vercel.json desabilita deploy automático por webhook Git e arkhe-computer-ci.yml executa vercel deploy --prebuilt condicional após todos os gates", () => {
+test("consumer-failing: vercel.json mantém ignoreCommand ativo sem deploymentEnabled: false conflitante e arkhe-computer-ci.yml restringe deploy-production ao workflow_dispatch G7 com --prebuilt + smoke", () => {
   const vercelConfig = JSON.parse(
     fs.readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
   );
   assert.equal(
+    typeof vercelConfig.ignoreCommand,
+    "string",
+    "vercel.json deve declarar ignoreCommand ativo para filtrar diffs relevantes do webapp",
+  );
+  assert.ok(
+    vercelConfig.ignoreCommand.includes(
+      "git diff --quiet HEAD^ HEAD -- . ../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+    ),
+    "ignoreCommand em vercel.json deve filtrar apenas '.' e '../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz'",
+  );
+  assert.notEqual(
     vercelConfig.git?.deploymentEnabled,
     false,
-    "vercel.json deve declarar git.deploymentEnabled: false para desacoplar o webhook automático do monorepo",
+    "vercel.json não deve combinar git.deploymentEnabled: false com ignoreCommand",
+  );
+  assert.notEqual(
+    vercelConfig.git?.deploymentEnabled?.main,
+    false,
+    "vercel.json não deve desabilitar git.deploymentEnabled.main em conflito com ignoreCommand",
   );
 
   const workflowPath = path.join(REPO_ROOT, ".github", "workflows", "arkhe-computer-ci.yml");
@@ -6472,6 +6488,50 @@ test("consumer-failing: vercel.json desabilita deploy automático por webhook Gi
     workflow,
     /^\s+deploy-production:/m,
     "Workflow deve declarar job condicional deploy-production",
+  );
+
+  const deployProductionStart = workflow.search(/^  deploy-production:\s*$/m);
+  assert.ok(
+    deployProductionStart >= 0,
+    "Workflow deve conter a definição completa do job deploy-production",
+  );
+  const afterDeployProduction = workflow.slice(deployProductionStart);
+  const nextJobOffset = afterDeployProduction.slice(1).search(/^  [A-Za-z0-9_-]+:\s*$/m);
+  const deployProductionSection =
+    nextJobOffset >= 0
+      ? afterDeployProduction.slice(0, nextJobOffset + 1)
+      : afterDeployProduction;
+  const deployProductionIfMatch = deployProductionSection.match(
+    /^    if:\s*(?:>-?\s*\n((?:      .*\n)+)|(.+))/m,
+  );
+  assert.ok(
+    deployProductionIfMatch,
+    "deploy-production deve declarar condição if explícita",
+  );
+  const deployProductionIf = deployProductionIfMatch[1] || deployProductionIfMatch[2];
+  assert.ok(
+    !/github\.event_name\s*==\s*['"]push['"]/.test(deployProductionIf),
+    "deploy-production não deve disparar automaticamente em push na main sem aprovação G7",
+  );
+  assert.match(
+    deployProductionIf,
+    /github\.event_name\s*==\s*['"]workflow_dispatch['"]/,
+    "deploy-production deve exigir disparo explícito via workflow_dispatch",
+  );
+  assert.match(
+    deployProductionIf,
+    /inputs\.deploy_target\s*==\s*['"]production['"]/,
+    "deploy-production deve exigir inputs.deploy_target == 'production'",
+  );
+  assert.match(
+    deployProductionIf,
+    /github\.ref\s*==\s*['"]refs\/heads\/main['"]/,
+    "deploy-production deve exigir execução na branch refs/heads/main",
+  );
+  assert.match(
+    deployProductionIf,
+    /needs\.verify\.outputs\.arkhe_computer_changed\s*==\s*'true'/,
+    "deploy-production deve exigir arkhe_computer_changed == 'true'",
   );
   assert.match(
     workflow,
