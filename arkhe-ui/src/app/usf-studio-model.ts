@@ -4160,7 +4160,8 @@ export interface UsfAtomicPublishFormValues {
 
 /**
  * Validação fail-closed do formulário de publicação atômica de artefato (FS-ADR-004).
- * Bloqueia a submissão quando nome ou digest SHA-256 estão ausentes.
+ * Bloqueia a submissão quando o nome está ausente ou quando o digest não é um
+ * SHA-256 canônico de 64 dígitos hexadecimais minúsculos não-placeholder (`sha256:<64 hex>`).
  */
 export function validateUsfAtomicPublishForm(
   input: UsfAtomicPublishFormInput,
