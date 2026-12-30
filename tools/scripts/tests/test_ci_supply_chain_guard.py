@@ -858,7 +858,9 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         kt_file.write_text("package rogue\n", encoding="utf-8")
         findings_kt = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
         assert any(f.rule == GUARD.RULE_LANG_UNREGISTERED_KT for f in findings_kt), findings_kt
-        assert GUARD.main(["--repo-root", str(root), "--repository-name", "rafael-arkhe/arkhe"]) == 1
+        assert (
+            GUARD.main(["--repo-root", str(root), "--repository-name", "rafael-arkhe/arkhe"]) == 1
+        )
         kt_file.unlink()
 
         # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
@@ -878,9 +880,9 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
             encoding="utf-8",
         )
         findings_empty_sum = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
-        assert any(
-            f.rule == GUARD.RULE_LANG_I06_EMPTY_GO_SUM for f in findings_empty_sum
-        ), findings_empty_sum
+        assert any(f.rule == GUARD.RULE_LANG_I06_EMPTY_GO_SUM for f in findings_empty_sum), (
+            findings_empty_sum
+        )
 
         go_sum.write_text(
             "golang.org/x/sys v0.30.0 h1:abc123=\n",
@@ -892,13 +894,12 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         req = root / "requirements.txt"
         req.write_text("requests>=2.31\n", encoding="utf-8")
         findings_req = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
-        assert any(
-            f.rule == GUARD.RULE_LANG_I06_UNHASHED_PYTHON_REQ for f in findings_req
-        ), findings_req
+        assert any(f.rule == GUARD.RULE_LANG_I06_UNHASHED_PYTHON_REQ for f in findings_req), (
+            findings_req
+        )
 
         req.write_text(
-            "requests==2.32.5 \\\n"
-            "    --hash=sha256:" + ("a" * 64) + "\n",
+            "requests==2.32.5 \\\n    --hash=sha256:" + ("a" * 64) + "\n",
             encoding="utf-8",
         )
         assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe") == []
