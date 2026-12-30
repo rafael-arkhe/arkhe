@@ -67,7 +67,7 @@ def apply_pauli_basis_rotations(circuit, qubits, basis):
         # b == 2: Z basis (padrao, nada a fazer)
 
 
-def measure_in_pauli_basis(circuit, qubits, basis, backend, shots=1):
+def measure_in_pauli_basis(circuit, qubits, basis, backend, shots=1, seed=None):
     """
     Mede o circuito na base de Pauli especificada.
 
@@ -82,14 +82,24 @@ def measure_in_pauli_basis(circuit, qubits, basis, backend, shots=1):
     apply_pauli_basis_rotations(qc, qubits, basis)
     qc.measure(qubits, range(len(qubits)))
 
-    qc_t = transpile(qc, backend, optimization_level=0)
-    job = backend.run(qc_t, shots=shots)
+    qc_t = transpile(qc, backend, optimization_level=0, seed_transpiler=seed)
+    run_kwargs = {"shots": shots}
+    if seed is not None:
+        run_kwargs["seed_simulator"] = seed
+    job = backend.run(qc_t, **run_kwargs)
     result = job.result()
     return result.get_counts()
 
 
 def collect_shadows_batch(
-    circuit, qubits_A, N_shadows, backend, rng, readout_mitigation=None, shots_per_shadow=1
+    circuit,
+    qubits_A,
+    N_shadows,
+    backend,
+    rng,
+    readout_mitigation=None,
+    shots_per_shadow=1,
+    seed=None,
 ):
     """
     Coleta N_shadows em UM batch (transpile + run unicos no backend).
@@ -115,8 +125,11 @@ def collect_shadows_batch(
         bases.append(basis)
         circuits.append(qc)
 
-    transpiled = transpile(circuits, backend, optimization_level=0)
-    result = backend.run(transpiled, shots=shots_per_shadow).result()
+    transpiled = transpile(circuits, backend, optimization_level=0, seed_transpiler=seed)
+    run_kwargs = {"shots": shots_per_shadow}
+    if seed is not None:
+        run_kwargs["seed_simulator"] = seed
+    result = backend.run(transpiled, **run_kwargs).result()
 
     shadows = []
     for j, basis in enumerate(bases):
@@ -200,7 +213,14 @@ def _bootstrap_std(shadows, k, n_bootstrap=40, seed=1):
 
 
 def estimate_purity_randomized_pauli(
-    circuit, qubits_A, N_shadows, backend, readout_mitigation=None, rng=None, shots_per_shadow=1
+    circuit,
+    qubits_A,
+    N_shadows,
+    backend,
+    readout_mitigation=None,
+    rng=None,
+    shots_per_shadow=1,
+    seed=42,
 ):
     """
     Estima Tr(rho_A^2) via randomized Pauli measurements (formula correta).
@@ -217,13 +237,14 @@ def estimate_purity_randomized_pauli(
         readout_mitigation: dict {basis_tuple: M_inv} ou None
         rng: gerador aleatorio (np.random.Generator)
         shots_per_shadow: shots por shadow (1 recomendado)
+        seed: seed determinística propagada para rng, transpile e simulador
 
     Returns:
         dict com purity_est, purity_std, S2_est, S2_std, n_bases_observed,
         n_pairs_total, n_shadows, k
     """
     if rng is None:
-        rng = np.random.default_rng(42)
+        rng = np.random.default_rng(seed)
 
     k = len(qubits_A)
 
@@ -238,6 +259,7 @@ def estimate_purity_randomized_pauli(
         rng,
         readout_mitigation=readout_mitigation,
         shots_per_shadow=shots_per_shadow,
+        seed=seed,
     )
 
     # ============================================================
@@ -250,7 +272,7 @@ def estimate_purity_randomized_pauli(
 
     # Clipping no intervalo fisicamente possivel
     purity_est = float(np.clip(purity_est, 1.0 / (2**k), 1.0))
-    purity_std = _bootstrap_std(shadows, k)
+    purity_std = _bootstrap_std(shadows, k, seed=1 if seed is None else seed)
 
     # ============================================================
     # PASSO 3: S2 e incerteza
@@ -291,7 +313,7 @@ def apply_readout_mitigation(counts, M_inv, k):
     return counts_mit
 
 
-def build_readout_mitigation_matrix_per_basis(backend, qubits, shots=8192):
+def build_readout_mitigation_matrix_per_basis(backend, qubits, shots=8192, seed=None):
     """
     Calibra matriz de mitigacao de leitura (produto tensorial por qubit).
 
@@ -303,6 +325,9 @@ def build_readout_mitigation_matrix_per_basis(backend, qubits, shots=8192):
 
     k = len(qubits)
     M_single = []
+    run_kwargs = {"shots": shots}
+    if seed is not None:
+        run_kwargs["seed_simulator"] = seed
 
     for q in qubits:
         M_q = np.zeros((2, 2))
@@ -311,8 +336,8 @@ def build_readout_mitigation_matrix_per_basis(backend, qubits, shots=8192):
             if prep_bit == 1:
                 qc.x(q)
             qc.measure(q, 0)
-            qc_t = transpile(qc, backend, optimization_level=0)
-            counts = backend.run(qc_t, shots=shots).result().get_counts()
+            qc_t = transpile(qc, backend, optimization_level=0, seed_transpiler=seed)
+            counts = backend.run(qc_t, **run_kwargs).result().get_counts()
             total = sum(counts.values())
             for meas_str, count in counts.items():
                 M_q[int(meas_str, 2), prep_bit] = count / total
@@ -326,7 +351,14 @@ def build_readout_mitigation_matrix_per_basis(backend, qubits, shots=8192):
 
 
 def estimate_s2_v2_2(
-    circuit, qubits_A, N_shadows, backend, readout_mitigation=None, rng=None, shots_per_shadow=1
+    circuit,
+    qubits_A,
+    N_shadows,
+    backend,
+    readout_mitigation=None,
+    rng=None,
+    shots_per_shadow=1,
+    seed=42,
 ):
     """
     Wrapper da API v2.0 usando o estimador CORRETO (v2.2).
@@ -339,6 +371,7 @@ def estimate_s2_v2_2(
         readout_mitigation=readout_mitigation,
         rng=rng,
         shots_per_shadow=shots_per_shadow,
+        seed=seed,
     )
 
 
@@ -353,11 +386,11 @@ if __name__ == "__main__":
     print("TESTE DE VALIDACAO DO ESTIMADOR S2 CORRIGIDO (v2.2)")
     print("=" * 60)
 
-    simulator = AerSimulator()
+    simulator = AerSimulator(seed_simulator=42)
     rng = np.random.default_rng(42)
 
     def show(label, qc, qubits, N):
-        res = estimate_purity_randomized_pauli(qc, qubits, N, simulator, rng=rng)
+        res = estimate_purity_randomized_pauli(qc, qubits, N, simulator, rng=rng, seed=42)
         print(
             f"  {label:34s} N={N:4d}: S2={res['S2_est']:.4f} +/- {res['S2_std']:.4f} "
             f"(purity={res['purity_est']:.4f}, bases={res['n_bases_observed']})"
