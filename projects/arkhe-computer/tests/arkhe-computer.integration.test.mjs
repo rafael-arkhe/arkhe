@@ -7190,6 +7190,14 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manife
   });
   const freshNowMs = Date.parse(validArtifact.measured_at_utc) + 1000;
 
+  // Controle positivo: manifesto real dentro do TTL é promovido normalmente.
+  const controlValidation = validateUsfSignedArtifact(validArtifact);
+  assert.equal(controlValidation.ok, true);
+  const controlView = buildUsfView({ nowMs: freshNowMs, artifact: validArtifact });
+  assert.equal(controlView.ok, true);
+  assert.equal(controlView.data.dataBoundary, "LIVE_VERIFIED");
+  assert.equal(controlView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+
   const resignArtifact = (mutated) => {
     const { jcs_sha256: _ignored, ...base } = mutated;
     return {
@@ -7201,7 +7209,7 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manife
     };
   };
 
-  for (const repeatedHex of ["0".repeat(64), "a".repeat(64)]) {
+  for (const repeatedHex of ["0".repeat(64), "a".repeat(64), "f".repeat(64)]) {
     const placeholderDigest = `sha256:${repeatedHex}`;
 
     // 1. evidence_digest placeholder em ac_gates[] (mesmo com jcs_sha256 recalculado)
@@ -7219,9 +7227,15 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manife
     assert.equal(gateView.ok, true);
     assert.equal(gateView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.equal(gateView.data.dataBoundary, "DEGRADED");
+    assert.equal(gateView.data.dataMode, "contract_snapshot");
     assert.notEqual(gateView.data.epistemicTauLabelPtBr, "CONFIRMADO");
     assert.equal(gateView.data.summary.passed_ac_gates, 0);
     assert.equal(gateView.data.summary.verified_labs, 0);
+    assert.ok(
+      gateView.data.telemetry.ac_gates.every(
+        (g) => g.evidence_digest === null && g.evidence_status === "UNAVAILABLE" && g.verdict === "UNKNOWN",
+      ),
+    );
 
     // 2. probe_digest placeholder em labs[] (mesmo com jcs_sha256 recalculado)
     const badLabArtifact = resignArtifact({
@@ -7238,9 +7252,19 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manife
     assert.equal(labView.ok, true);
     assert.equal(labView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.equal(labView.data.dataBoundary, "DEGRADED");
+    assert.equal(labView.data.dataMode, "contract_snapshot");
     assert.notEqual(labView.data.epistemicTauLabelPtBr, "CONFIRMADO");
     assert.equal(labView.data.summary.passed_ac_gates, 0);
     assert.equal(labView.data.summary.verified_labs, 0);
+    assert.ok(
+      labView.data.telemetry.labs.every(
+        (l) =>
+          l.probe_digest === null &&
+          l.evidence_status === "UNAVAILABLE" &&
+          l.epistemic_claim === "STALE_UNVERIFIED" &&
+          l.verdict === "UNKNOWN",
+      ),
+    );
 
     // 3. jcs_sha256 placeholder explícito
     const badJcsArtifact = {
@@ -7255,7 +7279,10 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manife
     assert.equal(jcsView.ok, true);
     assert.equal(jcsView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.equal(jcsView.data.dataBoundary, "DEGRADED");
+    assert.equal(jcsView.data.dataMode, "contract_snapshot");
     assert.notEqual(jcsView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.equal(jcsView.data.summary.passed_ac_gates, 0);
+    assert.equal(jcsView.data.summary.verified_labs, 0);
   }
 });
 
