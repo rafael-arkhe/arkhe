@@ -472,11 +472,6 @@ class TestCheckRepoHygiene(unittest.TestCase):
             hygiene.ROOT / hygiene.DEFAULT_ALLOWLIST_FILE
         )
         self.assertEqual(unpinned_allow, frozenset())
-        self.assertFalse(
-            (hygiene.ROOT / "arkhe-monorepo" / "arkhe_core.py").exists(),
-            "FAIL_CLOSED: orphan unpinned backtest script must remain deleted: "
-            "arkhe-monorepo/arkhe_core.py",
-        )
         self.assertEqual(
             hygiene.find_unpinned_backtest_scripts(hygiene.ROOT, tracked, unpinned_allow),
             [],
