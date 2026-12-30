@@ -636,6 +636,19 @@ test("GET /api/status returns platform capabilities, 5 repositories, latencyMs, 
   assert.equal(cspCap.persistence, "structured_log_only");
 });
 
+const VALID_TEST_ANCHOR_ROOT_HASH = crypto
+  .createHash("sha256")
+  .update("arkhe-chain-inspect-fixture-anchor-root")
+  .digest("hex");
+const VALID_TEST_BUNDLE_DIGEST_HEX = crypto
+  .createHash("sha256")
+  .update("arkhe-chain-inspect-fixture-bundle-digest")
+  .digest("hex");
+const VALID_TEST_PACKET_PAYLOAD_HASH = crypto
+  .createHash("sha256")
+  .update("arkhe-chain-inspect-fixture-packet-payload")
+  .digest("hex");
+
 const VALID_CHAIN_INSPECT_FIXTURES = {
   genesis: {
     chainId: "arkhe-chain-devnet-1",
@@ -647,13 +660,13 @@ const VALID_CHAIN_INSPECT_FIXTURES = {
     id: "anchor-sample-1",
     epoch: 1,
     network: "devnet",
-    rootHash: "a".repeat(64),
+    rootHash: VALID_TEST_ANCHOR_ROOT_HASH,
   },
   bundle: {
     bundleId: "bundle-sample-1",
     version: "2.0.0",
     artifacts: [{ name: "anchor.json", kind: "anchor" }],
-    digest: `sha256:${"b".repeat(64)}`,
+    digest: `sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`,
   },
   status: {
     nodeId: "node-sp-1",
@@ -665,7 +678,7 @@ const VALID_CHAIN_INSPECT_FIXTURES = {
     sequence: 1,
     sourceChannel: "channel-0",
     destinationChannel: "channel-1",
-    payloadHash: "c".repeat(64),
+    payloadHash: VALID_TEST_PACKET_PAYLOAD_HASH,
   },
   lease: {
     leaseId: "lease-sample-1",
@@ -778,15 +791,15 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
     },
     {
       kind: "anchor",
-      payload: { id: "a1", epoch: -1, network: "devnet", rootHash: "a".repeat(64) },
+      payload: { id: "a1", epoch: -1, network: "devnet", rootHash: VALID_TEST_ANCHOR_ROOT_HASH },
     },
     {
       kind: "anchor",
-      payload: { id: "a1", epoch: 1.5, network: "devnet", rootHash: "a".repeat(64) },
+      payload: { id: "a1", epoch: 1.5, network: "devnet", rootHash: VALID_TEST_ANCHOR_ROOT_HASH },
     },
     {
       kind: "bundle",
-      payload: { bundleId: "b1", version: "1.0.0", artifacts: [], digest: "b".repeat(64) },
+      payload: { bundleId: "b1", version: "1.0.0", artifacts: [], digest: VALID_TEST_BUNDLE_DIGEST_HEX },
     },
     {
       kind: "status",
@@ -803,7 +816,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
         sequence: "1",
         sourceChannel: "ch-a",
         destinationChannel: "ch-b",
-        payloadHash: "c".repeat(64),
+        payloadHash: VALID_TEST_PACKET_PAYLOAD_HASH,
       },
     },
     {
@@ -840,7 +853,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
           id: "anchor-nested",
           epoch: 48,
           network: "devnet",
-          rootHash: "a".repeat(64),
+          rootHash: VALID_TEST_ANCHOR_ROOT_HASH,
           metadata: { signer: "alice", proof: { leaf: "hash-a" } },
         },
       },
@@ -858,7 +871,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
           id: "anchor-nested",
           epoch: 48,
           network: "devnet",
-          rootHash: "a".repeat(64),
+          rootHash: VALID_TEST_ANCHOR_ROOT_HASH,
           metadata: { signer: "alice", proof: { leaf: "hash-b" } },
         },
       },
@@ -875,7 +888,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
         payload: {
           network: "devnet",
           metadata: { proof: { leaf: "hash-a" }, signer: "alice" },
-          rootHash: "a".repeat(64),
+          rootHash: VALID_TEST_ANCHOR_ROOT_HASH,
           epoch: 48,
           id: "anchor-nested",
         },
@@ -909,7 +922,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
           bundleId: "b-arr",
           version: "2.0.0",
           artifacts: [{ hash: "aaa", weight: 1 }],
-          digest: "b".repeat(64),
+          digest: VALID_TEST_BUNDLE_DIGEST_HEX,
         },
       },
     }),
@@ -926,7 +939,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
           bundleId: "b-arr",
           version: "2.0.0",
           artifacts: [{ hash: "bbb", weight: 1 }],
-          digest: "b".repeat(64),
+          digest: VALID_TEST_BUNDLE_DIGEST_HEX,
         },
       },
     }),
@@ -948,7 +961,7 @@ test("POST /api/chain-inspect validates all 6 artifact kinds and fails closed on
       id: "a-nan",
       epoch: 1,
       network: "devnet",
-      rootHash: "a".repeat(64),
+      rootHash: VALID_TEST_ANCHOR_ROOT_HASH,
       extra: { score: Number.NaN },
     },
   });
@@ -4415,7 +4428,7 @@ test("POST /api/chain-inspect valida limites de profundidade/tipo e rota /chain 
           id: "a-deep",
           epoch: 1,
           network: "devnet",
-          rootHash: "a".repeat(64),
+          rootHash: VALID_TEST_ANCHOR_ROOT_HASH,
           extra: deep,
         },
       },
@@ -7155,32 +7168,38 @@ test("consumer-failing (ARIA 1.2 / WCAG 2.2 AA): guarda estática bloqueia <div|
   );
 });
 
-test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam digests SHA-256 placeholder triviais em modo fail-closed (DEGRADED, sem CONFIRMADO)", async () => {
-  const { buildUsfView, validateUsfSignedArtifact, USF_AC_MATRIX_TELEMETRY_V1 } =
-    await import("../lib/ecosystem.js");
+test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam manifestos USF com digest placeholder (jcs_sha256, evidence_digest, probe_digest) e nunca promovem para CONFIRMADO", async () => {
+  const {
+    buildUsfView,
+    isPlaceholderSha256Hex,
+    validateUsfSignedArtifact,
+    USF_AC_MATRIX_TELEMETRY_V1,
+  } = await import("../lib/ecosystem.js");
 
-  const baseArtifact = createSignedUsfArtifactFixture({
+  // Helper centralizado detecta digests triviais com ou sem prefixo sha256:
+  assert.equal(isPlaceholderSha256Hex("0".repeat(64)), true);
+  assert.equal(isPlaceholderSha256Hex("a".repeat(64)), true);
+  assert.equal(isPlaceholderSha256Hex(`sha256:${"0".repeat(64)}`), true);
+  assert.equal(isPlaceholderSha256Hex(`SHA256:${"F".repeat(64)}`), true);
+  assert.equal(isPlaceholderSha256Hex(VALID_TEST_ANCHOR_ROOT_HASH), false);
+  assert.equal(isPlaceholderSha256Hex(`sha256:${VALID_TEST_BUNDLE_DIGEST_HEX}`), false);
+
+  const validArtifact = createSignedUsfArtifactFixture({
     measuredAtUtc: USF_AC_MATRIX_TELEMETRY_V1.measured_at_utc,
     maxAgeSeconds: USF_AC_MATRIX_TELEMETRY_V1.max_age_seconds,
   });
-  const freshNowMs = Date.parse(baseArtifact.measured_at_utc) + 60_000;
+  const freshNowMs = Date.parse(validArtifact.measured_at_utc) + 1000;
 
   // Controle positivo: manifesto real dentro do TTL é promovido normalmente.
-  const controlValidation = validateUsfSignedArtifact(baseArtifact);
+  const controlValidation = validateUsfSignedArtifact(validArtifact);
   assert.equal(controlValidation.ok, true);
-  const controlView = buildUsfView({ nowMs: freshNowMs, artifact: baseArtifact });
+  const controlView = buildUsfView({ nowMs: freshNowMs, artifact: validArtifact });
   assert.equal(controlView.ok, true);
   assert.equal(controlView.data.dataBoundary, "LIVE_VERIFIED");
   assert.equal(controlView.data.epistemicTauLabelPtBr, "CONFIRMADO");
 
-  const placeholderDigests = [
-    `sha256:${"0".repeat(64)}`,
-    `sha256:${"a".repeat(64)}`,
-    `sha256:${"f".repeat(64)}`,
-  ];
-
-  const recomputeJcs = (artifactWithoutJcs) => {
-    const { jcs_sha256: _ignored, ...base } = artifactWithoutJcs;
+  const resignArtifact = (mutated) => {
+    const { jcs_sha256: _ignored, ...base } = mutated;
     return {
       ...base,
       jcs_sha256: `sha256:${crypto
@@ -7190,45 +7209,25 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam digest
     };
   };
 
-  for (const placeholder of placeholderDigests) {
-    // 1. jcs_sha256 placeholder trivial deve falhar diretamente com ok: false
-    const placeholderJcsArtifact = {
-      ...baseArtifact,
-      jcs_sha256: placeholder,
-    };
-    const jcsValidation = validateUsfSignedArtifact(placeholderJcsArtifact);
-    assert.equal(jcsValidation.ok, false, `jcs_sha256 placeholder (${placeholder}) deve ser rejeitado`);
-    assert.match(jcsValidation.reason, /placeholder/i);
+  for (const repeatedHex of ["0".repeat(64), "a".repeat(64), "f".repeat(64)]) {
+    const placeholderDigest = `sha256:${repeatedHex}`;
 
-    const jcsView = buildUsfView({ nowMs: freshNowMs, artifact: placeholderJcsArtifact });
-    assert.equal(jcsView.ok, true);
-    assert.equal(jcsView.data.dataBoundary, "DEGRADED");
-    assert.equal(jcsView.data.dataMode, "contract_snapshot");
-    assert.equal(jcsView.data.telemetry.status, "FAIL_CLOSED_INVALID");
-    assert.notEqual(jcsView.data.epistemicTauLabelPtBr, "CONFIRMADO");
-    assert.equal(jcsView.data.summary.passed_ac_gates, 0);
-    assert.equal(jcsView.data.summary.verified_labs, 0);
-
-    // 2. ac_gates[].evidence_digest placeholder com jcs_sha256 válido deve falhar fechado
-    const placeholderGateArtifact = recomputeJcs({
-      ...baseArtifact,
-      ac_gates: baseArtifact.ac_gates.map((entry, idx) =>
-        idx === 0 ? { ...entry, evidence_digest: placeholder } : entry,
+    // 1. evidence_digest placeholder em ac_gates[] (mesmo com jcs_sha256 recalculado)
+    const badGateArtifact = resignArtifact({
+      ...validArtifact,
+      ac_gates: validArtifact.ac_gates.map((entry, idx) =>
+        idx === 0 ? { ...entry, evidence_digest: placeholderDigest } : entry,
       ),
     });
-    const gateValidation = validateUsfSignedArtifact(placeholderGateArtifact);
-    assert.equal(
-      gateValidation.ok,
-      false,
-      `ac_gates[].evidence_digest placeholder (${placeholder}) deve ser rejeitado`,
-    );
+    const gateValidation = validateUsfSignedArtifact(badGateArtifact);
+    assert.equal(gateValidation.ok, false);
     assert.match(gateValidation.reason, /placeholder/i);
 
-    const gateView = buildUsfView({ nowMs: freshNowMs, artifact: placeholderGateArtifact });
+    const gateView = buildUsfView({ nowMs: freshNowMs, artifact: badGateArtifact });
     assert.equal(gateView.ok, true);
+    assert.equal(gateView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.equal(gateView.data.dataBoundary, "DEGRADED");
     assert.equal(gateView.data.dataMode, "contract_snapshot");
-    assert.equal(gateView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.notEqual(gateView.data.epistemicTauLabelPtBr, "CONFIRMADO");
     assert.equal(gateView.data.summary.passed_ac_gates, 0);
     assert.equal(gateView.data.summary.verified_labs, 0);
@@ -7238,26 +7237,22 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam digest
       ),
     );
 
-    // 3. labs[].probe_digest placeholder com jcs_sha256 válido deve falhar fechado
-    const placeholderLabArtifact = recomputeJcs({
-      ...baseArtifact,
-      labs: baseArtifact.labs.map((entry, idx) =>
-        idx === 0 ? { ...entry, probe_digest: placeholder } : entry,
+    // 2. probe_digest placeholder em labs[] (mesmo com jcs_sha256 recalculado)
+    const badLabArtifact = resignArtifact({
+      ...validArtifact,
+      labs: validArtifact.labs.map((entry, idx) =>
+        idx === 0 ? { ...entry, probe_digest: placeholderDigest } : entry,
       ),
     });
-    const labValidation = validateUsfSignedArtifact(placeholderLabArtifact);
-    assert.equal(
-      labValidation.ok,
-      false,
-      `labs[].probe_digest placeholder (${placeholder}) deve ser rejeitado`,
-    );
+    const labValidation = validateUsfSignedArtifact(badLabArtifact);
+    assert.equal(labValidation.ok, false);
     assert.match(labValidation.reason, /placeholder/i);
 
-    const labView = buildUsfView({ nowMs: freshNowMs, artifact: placeholderLabArtifact });
+    const labView = buildUsfView({ nowMs: freshNowMs, artifact: badLabArtifact });
     assert.equal(labView.ok, true);
+    assert.equal(labView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.equal(labView.data.dataBoundary, "DEGRADED");
     assert.equal(labView.data.dataMode, "contract_snapshot");
-    assert.equal(labView.data.telemetry.status, "FAIL_CLOSED_INVALID");
     assert.notEqual(labView.data.epistemicTauLabelPtBr, "CONFIRMADO");
     assert.equal(labView.data.summary.passed_ac_gates, 0);
     assert.equal(labView.data.summary.verified_labs, 0);
@@ -7270,6 +7265,102 @@ test("consumer-failing: validateUsfSignedArtifact e buildUsfView rejeitam digest
           l.verdict === "UNKNOWN",
       ),
     );
+
+    // 3. jcs_sha256 placeholder explícito
+    const badJcsArtifact = {
+      ...validArtifact,
+      jcs_sha256: placeholderDigest,
+    };
+    const jcsValidation = validateUsfSignedArtifact(badJcsArtifact);
+    assert.equal(jcsValidation.ok, false);
+    assert.match(jcsValidation.reason, /placeholder/i);
+
+    const jcsView = buildUsfView({ nowMs: freshNowMs, artifact: badJcsArtifact });
+    assert.equal(jcsView.ok, true);
+    assert.equal(jcsView.data.telemetry.status, "FAIL_CLOSED_INVALID");
+    assert.equal(jcsView.data.dataBoundary, "DEGRADED");
+    assert.equal(jcsView.data.dataMode, "contract_snapshot");
+    assert.notEqual(jcsView.data.epistemicTauLabelPtBr, "CONFIRMADO");
+    assert.equal(jcsView.data.summary.passed_ac_gates, 0);
+    assert.equal(jcsView.data.summary.verified_labs, 0);
   }
 });
 
+test("consumer-failing: POST /api/chain-inspect rejeita anchor.rootHash, bundle.digest (com sha256:) e packet.payloadHash placeholder com HTTP 422 e PLACEHOLDER_DIGEST", async () => {
+  const { default: handler } = await import("../api/chain-inspect.js");
+
+  const cases = [
+    {
+      kind: "anchor",
+      field: "rootHash",
+      payload: {
+        ...VALID_CHAIN_INSPECT_FIXTURES.anchor,
+        rootHash: "0".repeat(64),
+      },
+    },
+    {
+      kind: "anchor",
+      field: "rootHash",
+      payload: {
+        ...VALID_CHAIN_INSPECT_FIXTURES.anchor,
+        rootHash: "a".repeat(64),
+      },
+    },
+    {
+      kind: "bundle",
+      field: "digest",
+      payload: {
+        ...VALID_CHAIN_INSPECT_FIXTURES.bundle,
+        digest: `sha256:${"0".repeat(64)}`,
+      },
+    },
+    {
+      kind: "bundle",
+      field: "digest",
+      payload: {
+        ...VALID_CHAIN_INSPECT_FIXTURES.bundle,
+        digest: `sha256:${"b".repeat(64)}`,
+      },
+    },
+    {
+      kind: "packet",
+      field: "payloadHash",
+      payload: {
+        ...VALID_CHAIN_INSPECT_FIXTURES.packet,
+        payloadHash: "0".repeat(64),
+      },
+    },
+    {
+      kind: "packet",
+      field: "payloadHash",
+      payload: {
+        ...VALID_CHAIN_INSPECT_FIXTURES.packet,
+        payloadHash: "c".repeat(64),
+      },
+    },
+  ];
+
+  for (const testCase of cases) {
+    const res = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/chain-inspect",
+        body: { kind: testCase.kind, payload: testCase.payload },
+      }),
+      res,
+    );
+    const out = res._dump();
+    assert.equal(
+      out.statusCode,
+      422,
+      `kind=${testCase.kind} campo=${testCase.field} placeholder deve retornar HTTP 422`,
+    );
+    assert.equal(out.json.valid, false);
+    assert.equal(out.json.verdict, "INVALID");
+    assert.ok(
+      out.json.errors.some((e) => e.field === testCase.field && e.code === "PLACEHOLDER_DIGEST"),
+      `kind=${testCase.kind} campo=${testCase.field} deve reportar erro PLACEHOLDER_DIGEST`,
+    );
+  }
+});

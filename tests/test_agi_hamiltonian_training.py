@@ -21,7 +21,7 @@ from agi_hamiltonian_training import (
 
 @pytest.fixture
 def trainer():
-    return AGIHamiltonianTraining(agent_id=966, max_steps=100, target_theosis=-0.8)
+    return AGIHamiltonianTraining(agent_id=966, max_steps=100, target_theosis=-0.8, seed=42)
 
 
 @pytest.fixture
@@ -118,8 +118,9 @@ class TestHamiltonian:
 
 class TestSymplecticIntegrator:
     def test_step_preserves_shape(self, integrator):
-        s = AgentState(q=np.random.uniform(-0.1, 0.1, 7))
-        m = Momentum(p=np.random.uniform(-0.01, 0.01, 7))
+        rng = np.random.default_rng(42)
+        s = AgentState(q=rng.uniform(-0.1, 0.1, 7))
+        m = Momentum(p=rng.uniform(-0.01, 0.01, 7))
         s2, m2 = integrator.step(s, m)
         assert s2.q.shape == (7,)
         assert m2.p.shape == (7,)

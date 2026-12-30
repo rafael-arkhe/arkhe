@@ -20,13 +20,7 @@ import type { AttestationReport, OvbVerificationReport } from './verify-adapter'
 import { defaultWorkerPoolConcurrency, type VerifyWorkerPool } from './verify-worker-pool';
 
 export type SessionBundleStatus =
-  | 'queued'
-  | 'verifying'
-  | 'verified'
-  | 'failed'
-  | 'error'
-  | 'cancelled'
-  | 'skipped';
+  'queued' | 'verifying' | 'verified' | 'failed' | 'error' | 'cancelled' | 'skipped';
 
 export interface SessionBundleEntry {
   id: string;
@@ -56,8 +50,7 @@ export interface OvbBatchProgress {
 }
 
 type ScheduledBatchFlush =
-  | { kind: 'raf'; id: number }
-  | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
+  { kind: 'raf'; id: number } | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
 
 export interface OvbSessionController {
   entries: SessionBundleEntry[];
