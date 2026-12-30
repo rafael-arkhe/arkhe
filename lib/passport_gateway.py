@@ -428,12 +428,14 @@ class PassportGateway:
         if self._clean_hands is None:
             return False
         try:
-            check = await self._clean_hands.check_address(address)
+            check = await self._clean_hands.check_address(address, jurisdiction=jurisdiction)
         except Exception:
             return False
         if check is None:
             return False
         if getattr(check, "is_sanctioned", True):
+            return False
+        if getattr(check, "is_high_risk_jurisdiction", False):
             return False
         risk_level = getattr(check, "risk_level", None)
         if risk_level is None:
@@ -492,7 +494,7 @@ class PassportGateway:
         if not passport_ok and orcid_ok:
             status = VerificationStatus.VERIFIED
 
-        sanctions_clear = await self._check_sanctions(address)
+        sanctions_clear = await self._check_sanctions(address, jurisdiction=jurisdiction)
         is_human = passport_verified or orcid_ok
 
         verified_orcid = (
@@ -530,7 +532,7 @@ class PassportGateway:
         - OU possui ORCID verificado
         - Não está em lista de sanções (Proof of Clean Hands)
         """
-        proof = await self.is_human(address, orcid_id=orcid_id)
+        proof = await self.is_human(address, orcid_id=orcid_id, jurisdiction=jurisdiction)
         return proof.is_human and proof.sanctions_clear
 
     # ───────────────────────────────────────────────────────────────
@@ -543,7 +545,7 @@ class PassportGateway:
         jurisdiction: str | None = None,
     ) -> bool:
         """Operador de nó deve ser humano verificado ou ter ORCID."""
-        return await self.verify_dao_voter(address, orcid_id)
+        return await self.verify_dao_voter(address, orcid_id, jurisdiction=jurisdiction)
 
     # ───────────────────────────────────────────────────────────────
     # Integração Axiarchy (954) — validação ética
@@ -558,7 +560,7 @@ class PassportGateway:
         Valida se ação do endereço passa no gate ético Axiarchy.
         action_type: vote | node_access | treasury | proposal
         """
-        proof = await self.is_human(address)
+        proof = await self.is_human(address, jurisdiction=jurisdiction)
         approved = proof.is_human and proof.sanctions_clear
 
         return {

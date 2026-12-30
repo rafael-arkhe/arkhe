@@ -218,10 +218,16 @@ async def test_get_passport_stamps_empty(gateway):
 
 
 @pytest.mark.asyncio
-async def test_is_human_verified(gateway):
-    with patch.object(gateway, "get_passport_score", AsyncMock(return_value={"score": "30.0"})):
-        with patch.object(gateway, "get_passport_stamps", AsyncMock(return_value=[])):
-            p = await gateway.is_human("0xAlice")
+async def test_is_human_verified():
+    feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
+    gw = PassportGateway(api_key="test-key", scorer_id="42", sanctions_feed=feed)
+    with patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})):
+        with patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])):
+            p = await gw.is_human(VALID_ADDR_ALICE)
     assert p.is_human is True
     assert p.score == 1.0
     assert p.orcid_verified is False
@@ -372,9 +378,19 @@ async def test_is_human_fails_closed_on_passport_error_even_with_zero_threshold(
 
 @pytest.mark.asyncio
 async def test_canonical_orcid_binding_allows_verified_clean_address():
-    addr = "0xAlice123"
+    addr = VALID_ADDR_ALICE
     orcid = "0009-0005-2697-4668"
-    gw = PassportGateway(api_key="", scorer_id="1", orcid_bindings={addr: orcid})
+    feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
+    gw = PassportGateway(
+        api_key="",
+        scorer_id="1",
+        orcid_bindings={addr: orcid},
+        sanctions_feed=feed,
+    )
     proof = await gw.is_human(addr, orcid_id=orcid)
     assert proof.is_human is True
     assert proof.orcid_verified is True
