@@ -114,9 +114,9 @@ export const ROUTE_SEO_ENTRIES: readonly RouteSeoEntry[] = [
   {
     path: "/creator",
     navLabel: "Creator",
-    title: "Arkhe Creator (PROPOSED · Devnet) | Arkhe Computer",
+    title: "Arkhe Creator (Solana Devnet) | Arkhe Computer",
     description:
-      "Preparação e revisão pré-assinatura para Solana Devnet com fronteira explícita de capacidade, sem custódia server-side e zero transações simuladas.",
+      "Fluxo não-custodial na Solana Devnet (Memo v2) com revisão pré-assinatura obrigatória, verificação via /api/verify e recibo auditável em JSON.",
     canonical: `${SITE_ORIGIN}/creator`,
     robots: "index, follow",
     changefreq: "weekly",

@@ -616,6 +616,52 @@ export interface ArkheVerifyFailClosedResponse extends ArkheVerifyResponse {
   reason: string;
 }
 
+export type ArkheCreatorReceiptStatus =
+  | "CONFIRMED_DEVNET"
+  | "UNCONFIRMED_HOLD"
+  | "SIGNED_OFFCHAIN_UNVERIFIED"
+  | "FAILED_CLOSED";
+
+export type ArkheCreatorSubmissionMode =
+  | "solana_devnet_memo_v2"
+  | "wallet_sign_message_fallback";
+
+export interface ArkheCreatorReceiptEvidence {
+  memoProgramId: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+  payerPublicKey: string;
+  assetTitle: string;
+  contentDigestSha256: string;
+  memoNote: string;
+  memoPayload: string;
+  recentBlockhash: string | null;
+  transactionSignature: string | null;
+  offchainSignatureHex: string | null;
+  verifyEndpoint: "/api/verify" | null;
+  verifyMode: "live" | "offline_fallback" | "schema_error" | "not_requested";
+  verifyConfirmed: boolean;
+  verifyReason: string;
+  checkedAtUtc: string | null;
+}
+
+export interface ArkheCreatorReceipt {
+  schema: "arkhe.creator.receipt.v1";
+  operationId: string;
+  status: ArkheCreatorReceiptStatus;
+  epistemicStatus: "VERIFIED" | "HOLD";
+  createdAtUtc: string;
+  network: "devnet";
+  custody: "client-wallet-only";
+  legalOwnershipClaim: false;
+  submissionMode: ArkheCreatorSubmissionMode;
+  evidence: ArkheCreatorReceiptEvidence;
+}
+
+export interface ArkheCreatorReceiptStore {
+  schema: "arkhe.creator.receipt-store.v1";
+  updatedAtUtc: string;
+  receipts: ArkheCreatorReceipt[];
+}
+
 export type ArkheReadOnlyRpcMethod =
   | "getHealth"
   | "getVersion"

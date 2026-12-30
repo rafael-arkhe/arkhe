@@ -170,12 +170,12 @@ function buildMockCapabilities(devnetReachable: boolean) {
       backendDependency: "/api/verify, /api/rpc",
     },
     creator_solana_devnet: {
-      status: devnetReachable ? "PROPOSED" : "UNAVAILABLE",
+      status: devnetReachable ? "AVAILABLE" : "UNAVAILABLE",
       justification: devnetReachable
-        ? "Preparação pré-assinatura disponível sem custódia server-side."
-        : "RPC Devnet inacessível; preparação on-chain indisponível.",
+        ? "Fluxo Memo v2 em Solana Devnet operacional sem custódia server-side."
+        : "RPC Devnet inacessível; envio on-chain indisponível em modo fail-closed.",
       route: "/creator",
-      backendDependency: "/api/status, carteira Solana",
+      backendDependency: "/api/status, /api/rpc, /api/verify, carteira Solana",
     },
     chain_workbench: {
       status: "AVAILABLE",
@@ -536,6 +536,233 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     );
     expect(cspViolations).toEqual([]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test("executa fluxo real hermético /creator (Solana Devnet Memo v2): conexão -> revisão -> assinatura/envio -> /api/verify -> reload -> exportação JSON e rejeições fail-closed", async ({
+    page,
+    browserName,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const verifyPayloads: Array<Record<string, unknown>> = [];
+    let rpcFailNext = false;
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    const testPubkey = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
+    const testBlockhash = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
+    const testSignature =
+      "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW";
+
+    await installCspCollector(page);
+    await page.addInitScript(
+      ({ pubkey, signature }) => {
+        const win = window as unknown as Record<string, unknown>;
+        win.__arkheTestWalletRejectNext = false;
+        win.__arkheTestSentTxs = [];
+        win.solana = {
+          isPhantom: true,
+          publicKey: null,
+          async connect() {
+            const pk = { toBase58: () => pubkey };
+            (win.solana as Record<string, unknown>).publicKey = pk;
+            return { publicKey: pk };
+          },
+          async disconnect() {
+            (win.solana as Record<string, unknown>).publicKey = null;
+          },
+          async signAndSendTransaction(tx: {
+            recentBlockhash?: string;
+            feePayer?: string;
+            instructions?: Array<{ programId?: string }>;
+            serialize?: () => Uint8Array;
+          }) {
+            if (win.__arkheTestWalletRejectNext) {
+              win.__arkheTestWalletRejectNext = false;
+              throw new Error("Assinatura recusada pelo usuário na carteira");
+            }
+            const serializedLength =
+              typeof tx?.serialize === "function" ? tx.serialize().length : 0;
+            (win.__arkheTestSentTxs as Array<unknown>).push({
+              recentBlockhash: tx?.recentBlockhash,
+              feePayer: tx?.feePayer,
+              programId: tx?.instructions?.[0]?.programId,
+              serializedLength,
+            });
+            return { signature };
+          },
+          async signMessage() {
+            return { signature: new Uint8Array([1, 2, 3, 4]) };
+          },
+        };
+      },
+      { pubkey: testPubkey, signature: testSignature },
+    );
+
+    const externalRequests: string[] = [];
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (!isAllowedHermeticUrl(url)) {
+        externalRequests.push(url);
+        await route.abort("blockedbyclient");
+        return;
+      }
+      const parsed = new URL(url);
+      if (parsed.pathname === "/api/overview") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify(buildMockOverviewPayload()),
+        });
+        return;
+      }
+      if (parsed.pathname === "/api/status") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify(buildMockStatusPayload(true)),
+        });
+        return;
+      }
+      if (parsed.pathname === "/api/rpc") {
+        if (rpcFailNext) {
+          rpcFailNext = false;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json; charset=utf-8",
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              error: { code: -32002, message: "Solana Devnet RPC indisponível." },
+            }),
+          });
+          return;
+        }
+        const rawBody = route.request().postData() ?? "{}";
+        const body = JSON.parse(rawBody) as { id?: number; method?: string };
+        expect(body.method).toBe("getLatestBlockhash");
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id ?? 1,
+            result: {
+              context: { slot: 123456 },
+              value: { blockhash: testBlockhash, lastValidBlockHeight: 999999 },
+            },
+          }),
+        });
+        return;
+      }
+      if (parsed.pathname === "/api/verify") {
+        const rawBody = route.request().postData() ?? "{}";
+        const body = JSON.parse(rawBody) as Record<string, unknown>;
+        verifyPayloads.push(body);
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({
+            schema: "arkhe.verify.v2",
+            network: "devnet",
+            signature: String(body.signature ?? ""),
+            verified: true,
+            mode: "live",
+            checkedAt: "2026-12-29T12:00:00.000Z",
+            reason: "Recibo confirmado (confirmed) na Solana Devnet.",
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/creator", { waitUntil: "domcontentloaded" });
+    await expect(page.locator('[data-capability-status="AVAILABLE"]')).toBeVisible();
+
+    // 1. Conectar carteira injetada apenas no teste
+    await page.getByRole("button", { name: "Conectar carteira Solana" }).click();
+    await expect(page.getByText(testPubkey, { exact: true })).toBeVisible();
+
+    // 2. Preencher e revisar pré-assinatura
+    const validSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    await page.getByLabel("Título do artefato:").fill("Atestação E2E Devnet");
+    await page.getByLabel("Digest SHA-256 do conteúdo (64 hex):").fill(validSha256);
+    await page.getByLabel("Nota técnica opcional (máx. 240 caracteres):").fill("Memo v2 hermético");
+    await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
+    await expect(page.getByRole("status")).toContainText("Resumo pré-assinatura preparado");
+
+    // 3. Fluxo negativo 1: carteira rejeita assinatura -> fail-closed sem chamar /api/verify
+    await page.evaluate(() => {
+      (window as unknown as Record<string, unknown>).__arkheTestWalletRejectNext = true;
+    });
+    await page.getByRole("button", { name: "Assinar e enviar Memo v2 (Solana Devnet)" }).click();
+    await expect(page.getByRole("alert")).toContainText("Assinatura recusada pelo usuário");
+    expect(verifyPayloads.length).toBe(0);
+
+    // 4. Fluxo negativo 2: /api/rpc retorna erro JSON-RPC -> fail-closed sem chamar carteira nem /api/verify
+    rpcFailNext = true;
+    await page.getByRole("button", { name: "Assinar e enviar Memo v2 (Solana Devnet)" }).click();
+    await expect(page.getByRole("alert")).toContainText("Solana Devnet RPC indisponível");
+    expect(verifyPayloads.length).toBe(0);
+
+    // 5. Fluxo positivo completo: getLatestBlockhash -> Memo v2 -> signAndSendTransaction -> POST /api/verify
+    await page.getByRole("button", { name: "Assinar e enviar Memo v2 (Solana Devnet)" }).click();
+    await expect(page.getByTestId("creator-receipt-status")).toHaveText("CONFIRMED_DEVNET");
+    await expect(page.getByTestId("creator-receipt-opid")).toContainText(/^OperationID: ARK-CRT-/);
+    await expect(page.getByTestId("creator-latest-receipt")).toContainText(testSignature);
+    expect(verifyPayloads.length).toBe(1);
+    expect(verifyPayloads[0]).toEqual({ signature: testSignature, network: "devnet" });
+
+    const sentTxs = await page.evaluate(
+      () =>
+        (window as unknown as {
+          __arkheTestSentTxs: Array<{
+            recentBlockhash: string;
+            feePayer: string;
+            programId: string;
+            serializedLength: number;
+          }>;
+        }).__arkheTestSentTxs,
+    );
+    expect(sentTxs.length).toBe(1);
+    expect(sentTxs[0].programId).toBe("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+    expect(sentTxs[0].recentBlockhash).toBe(testBlockhash);
+    expect(sentTxs[0].feePayer).toBe(testPubkey);
+    expect(sentTxs[0].serializedLength).toBeGreaterThan(100);
+
+    const emittedOpId = await page.getByTestId("creator-receipt-opid").textContent();
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.screenshot({ path: "/tmp/e2e-functional-truth-creator-devnet.png", fullPage: true });
+    }
+
+    // 6. Persistência pós-reload em localStorage (arkhe.creator.receipts.v1)
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("creator-receipt-status")).toHaveText("CONFIRMED_DEVNET");
+    await expect(page.getByTestId("creator-receipt-opid")).toHaveText(emittedOpId ?? "");
+    const storedRaw = await page.evaluate(() =>
+      window.localStorage.getItem("arkhe.creator.receipts.v1"),
+    );
+    expect(storedRaw).not.toBeNull();
+    expect(storedRaw).toContain(testSignature);
+
+    // 7. Exportação JSON via triggerJsonBlobDownload
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Exportar recibo JSON" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^arkhe-creator-receipt-ark-crt-.*\.json$/);
+
+    const cspViolations = await page.evaluate(
+      () => (window as InstrumentedWindow).__arkheFunctionalTruthCspViolations ?? [],
+    );
+    expect(externalRequests).toEqual([]);
+    expect(cspViolations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("preserva layout responsivo sem overflow horizontal em 360px, 768px, 1280px e 1920px", async ({
