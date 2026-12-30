@@ -228,6 +228,7 @@ class PassportGateway:
         session: aiohttp.ClientSession | None = None,
         orcid_bindings: dict[str, str] | None = None,
         clean_hands: Any | None = None,
+        sanctions_feed: Any | None = None,
     ):
         self.api_key = api_key if api_key is not None else PASSPORT_API_KEY
         self.scorer_id = scorer_id if scorer_id is not None else PASSPORT_SCORER_ID
@@ -244,7 +245,7 @@ class PassportGateway:
         if clean_hands is not None:
             self._clean_hands = clean_hands
         elif ProofOfCleanHands is not None:
-            self._clean_hands = ProofOfCleanHands()
+            self._clean_hands = ProofOfCleanHands(sanctions_feed=sanctions_feed)
         else:
             self._clean_hands = None
 
@@ -436,6 +437,8 @@ class PassportGateway:
         if check is None:
             return False
         if getattr(check, "is_sanctioned", True):
+            return False
+        if getattr(check, "is_high_risk_jurisdiction", False):
             return False
         risk_level = getattr(check, "risk_level", None)
         if risk_level is None:

@@ -222,10 +222,16 @@ async def test_get_passport_stamps_empty(gateway):
 
 
 @pytest.mark.asyncio
-async def test_is_human_verified(gateway):
-    with patch.object(gateway, "get_passport_score", AsyncMock(return_value={"score": "30.0"})):
-        with patch.object(gateway, "get_passport_stamps", AsyncMock(return_value=[])):
-            p = await gateway.is_human("0xAlice")
+async def test_is_human_verified():
+    feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
+    gw = PassportGateway(api_key="test-key", scorer_id="42", sanctions_feed=feed)
+    with patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})):
+        with patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])):
+            p = await gw.is_human(VALID_ADDR_ALICE)
     assert p.is_human is True
     assert p.score == 1.0
     assert p.orcid_verified is False
@@ -376,13 +382,18 @@ async def test_is_human_fails_closed_on_passport_error_even_with_zero_threshold(
 
 @pytest.mark.asyncio
 async def test_canonical_orcid_binding_allows_verified_clean_address():
-    addr = "0xAlice123"
+    addr = VALID_ADDR_ALICE
     orcid = "0009-0005-2697-4668"
+    feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
     gw = PassportGateway(
         api_key="",
         scorer_id="1",
         orcid_bindings={addr: orcid},
-        clean_hands=ProofOfCleanHands(sanctioned_addresses=set()),
+        sanctions_feed=feed,
     )
     proof = await gw.is_human(addr, orcid_id=orcid)
     assert proof.is_human is True
@@ -1093,7 +1104,13 @@ def test_chain_summary(anchor):
 # Testes de Proof of Clean Hands (989.x.1)
 # ═══════════════════════════════════════════════════════════════════
 
-from proof_of_clean_hands import ProofOfCleanHands, RiskLevel, SanctionsCheck  # noqa: E402
+from proof_of_clean_hands import (  # noqa: E402
+    ProofOfCleanHands,
+    RiskLevel,
+    SanctionsCheck,
+    SanctionsFeed,
+    StaticSanctionsFeed,
+)
 
 
 @pytest.fixture
@@ -1264,6 +1281,166 @@ def test_sanctions_check_compute_seal_rejects_non_finite_score():
         )
         with pytest.raises(ValueError):
             bad_check.compute_seal()
+
+
+@pytest.mark.asyncio
+async def test_sanctioned_address_blocked_case_insensitively_across_passport_gates():
+    sanctioned_lower = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
+    sanctioned_upper = "0x098B716B8AAF21512996DC57EB0615E2383E2F96"
+    sanctioned_eip55 = "0x098B716B8Aaf21512996dC57EB0615e2383E2f96"
+    clean_addr = VALID_ADDR_ALICE
+
+    feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset({sanctioned_lower}),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
+    assert isinstance(feed, SanctionsFeed)
+
+    screener = ProofOfCleanHands(sanctions_feed=feed)
+    gw = PassportGateway(api_key="test-key", clean_hands=screener)
+
+    with (
+        patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        for variant in (sanctioned_lower, sanctioned_upper, sanctioned_eip55):
+            assert await gw.verify_dao_voter(variant) is False
+            assert await gw.verify_node_access(variant) is False
+            treasury = await gw.axiarchy_validate(variant, "treasury")
+            assert treasury["approved"] is False
+            assert treasury["sanctions_clear"] is False
+
+        # Endereço limpo válido deve passar nos 3 gates quando o feed está configurado
+        assert await gw.verify_dao_voter(clean_addr) is True
+        assert await gw.verify_node_access(clean_addr) is True
+        clean_treasury = await gw.axiarchy_validate(clean_addr, "treasury")
+        assert clean_treasury["approved"] is True
+        assert clean_treasury["sanctions_clear"] is True
+
+
+@pytest.mark.asyncio
+async def test_high_risk_jurisdiction_normalized_and_propagated_fail_closed():
+    feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
+    screener = ProofOfCleanHands(sanctions_feed=feed)
+    gw = PassportGateway(api_key="test-key", clean_hands=screener)
+
+    with (
+        patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        # Jurisdição válida de baixo risco deve aprovar
+        assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction="BR") is True
+        ok_treasury = await gw.axiarchy_validate(VALID_ADDR_ALICE, "treasury", jurisdiction="br")
+        assert ok_treasury["approved"] is True
+
+        # Jurisdições de alto risco normalizadas devem bloquear todos os gates
+        for high_risk in ("kp", " KP ", "IR"):
+            assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=high_risk) is False
+            assert await gw.verify_node_access(VALID_ADDR_ALICE, jurisdiction=high_risk) is False
+            blocked = await gw.axiarchy_validate(
+                VALID_ADDR_ALICE, "treasury", jurisdiction=high_risk
+            )
+            assert blocked["approved"] is False
+            assert blocked["sanctions_clear"] is False
+
+        # Códigos ISO-3166-1 alpha-2 malformados devem falhar fechado
+        for malformed in ("", "   ", "USA", "K", "12", "K1"):
+            assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=malformed) is False
+            blocked = await gw.axiarchy_validate(
+                VALID_ADDR_ALICE, "treasury", jurisdiction=malformed
+            )
+            assert blocked["approved"] is False
+            assert blocked["sanctions_clear"] is False
+
+    # Contrato de compute_seal inclui is_high_risk_jurisdiction, sanctions_lists e allow_nan=False
+    base = SanctionsCheck(
+        address=VALID_ADDR_ALICE,
+        risk_level=RiskLevel.HIGH,
+        score=0.85,
+        is_high_risk_jurisdiction=False,
+        sanctions_lists=[],
+        timestamp="2026-12-30T00:00:00+00:00",
+    )
+    high_risk_check = SanctionsCheck(
+        address=VALID_ADDR_ALICE,
+        risk_level=RiskLevel.HIGH,
+        score=0.85,
+        is_high_risk_jurisdiction=True,
+        sanctions_lists=[],
+        timestamp="2026-12-30T00:00:00+00:00",
+    )
+    listed_check = SanctionsCheck(
+        address=VALID_ADDR_ALICE,
+        risk_level=RiskLevel.HIGH,
+        score=0.85,
+        is_high_risk_jurisdiction=False,
+        sanctions_lists=["OFAC"],
+        timestamp="2026-12-30T00:00:00+00:00",
+    )
+    assert base.compute_seal() != high_risk_check.compute_seal()
+    assert base.compute_seal() != listed_check.compute_seal()
+
+    nan_check = SanctionsCheck(
+        address=VALID_ADDR_ALICE,
+        risk_level=RiskLevel.HIGH,
+        score=float("nan"),
+        timestamp="2026-12-30T00:00:00+00:00",
+    )
+    with pytest.raises(ValueError):
+        nan_check.compute_seal()
+
+
+@pytest.mark.asyncio
+async def test_unconfigured_sanctions_feed_fails_closed_without_hash_heuristic():
+    # Sem feed nem lista configurados: falha fechado explicitamente (nunca aprova via heurística h % 1000)
+    unconfigured = ProofOfCleanHands()
+    for addr in (VALID_ADDR_ALICE, VALID_ADDR_UNKNOWN, VALID_ADDR_EMPTY):
+        with pytest.raises(RuntimeError, match="FAIL_CLOSED"):
+            await unconfigured.check_address(addr)
+        assert unconfigured.can_operate_node(addr) is False
+        assert unconfigured.can_vote_dao(addr) is False
+
+    # Feed vazio deve falhar fechado
+    empty_feed = StaticSanctionsFeed(
+        sanctioned_addresses=frozenset(),
+        version="2026.12.30",
+        source_name="OFAC/UN",
+    )
+    empty_screener = ProofOfCleanHands(sanctions_feed=empty_feed)
+    empty_check = await empty_screener.check_address(VALID_ADDR_ALICE)
+    assert empty_check.risk_level == RiskLevel.HIGH
+
+    # Feed indisponível (lançando erro ao acessar sanctioned_addresses) deve falhar fechado
+    class _BrokenFeed:
+        version = "1.0"
+        source_name = "OFAC/UN"
+
+        @property
+        def sanctioned_addresses(self) -> frozenset[str]:
+            raise RuntimeError("sanctions feed unavailable")
+
+    broken_screener = ProofOfCleanHands(sanctions_feed=_BrokenFeed())
+    broken_check = await broken_screener.check_address(VALID_ADDR_ALICE)
+    assert broken_check.risk_level == RiskLevel.HIGH
+
+    # PassportGateway padrão sem feed configurado deve retornar sanctions_clear=False
+    gw = PassportGateway(api_key="test-key")
+    with (
+        patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+        patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+    ):
+        proof = await gw.is_human(VALID_ADDR_ALICE)
+        assert proof.sanctions_clear is False
+        assert await gw.verify_dao_voter(VALID_ADDR_ALICE) is False
+        assert await gw.verify_node_access(VALID_ADDR_ALICE) is False
+        treasury = await gw.axiarchy_validate(VALID_ADDR_ALICE, "treasury")
+        assert treasury["approved"] is False
+        assert treasury["sanctions_clear"] is False
 
 
 # ═══════════════════════════════════════════════════════════════════
