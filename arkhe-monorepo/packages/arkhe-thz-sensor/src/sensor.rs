@@ -36,12 +36,22 @@ pub struct ThzMeasurement {
     pub provenance: EpistemicEnvelope,
 }
 
+/// Canonical solver identifier for the analytical Lorentzian+Drude surrogate.
+const ANALYTICAL_SURROGATE_SOLVER: &str = "arkhe-thz-sensor::lorentzian-drude-v1";
+
 impl ThzMeasurement {
     /// Fail-closed authority gate: rejects any measurement whose provenance is
-    /// not an authority-eligible experimental VNA or THz-TDS observation.
+    /// not an authority-eligible experimental VNA or THz-TDS observation, or
+    /// whose underlying spectra carry non-experimental provenance.
     pub fn require_experimental_for_authority(&self) -> Result<(), ThzSensorError> {
-        let _ = self;
-        todo!("implemented in commit 2")
+        if self.provenance.is_authority_eligible()
+            && self.spectrum.provenance.is_authority_eligible()
+            && self.baseline_spectrum.provenance.is_authority_eligible()
+        {
+            Ok(())
+        } else {
+            Err(ThzSensorError::NonExperimentalAuthorityRejected)
+        }
     }
 }
 
@@ -54,12 +64,13 @@ pub struct ThzDetectResult {
     pub ticket: RecurrencyTicket,
 }
 
-/// Graphene metamaterial THz sensor.
+/// Graphene metamaterial THz sensor (analytical Lorentzian+Drude surrogate).
 ///
-/// Deterministic surrogate of the article's CST + Random-Forest pipeline:
-/// the absorption is computed analytically (Lorentzian per band) in
-/// nanoseconds, so simulation needs no ML. ML remains the tool for the
-/// inverse problem, which this crate does not fake.
+/// Every spectrum and measurement produced by this type is tagged with
+/// [`crate::EpistemicOrigin::AnalyticalSurrogate`] and
+/// `authority_eligible = false`, and is rejected by
+/// [`ThzMeasurement::require_experimental_for_authority`] if promoted as
+/// experimental evidence.
 pub struct ThzMetamaterialSensor {
     geometry: UnitCellGeometry,
     fermi_level: f64,
@@ -202,7 +213,7 @@ impl ThzMetamaterialSensor {
             peak1_abs,
             peak2_freq,
             peak2_abs,
-            provenance: EpistemicEnvelope::analytical_surrogate(""),
+            provenance: EpistemicEnvelope::analytical_surrogate(ANALYTICAL_SURROGATE_SOLVER),
         }
     }
 
@@ -249,12 +260,17 @@ impl ThzMetamaterialSensor {
             integrity,
             anomaly_detected,
             features,
-            provenance: EpistemicEnvelope::analytical_surrogate(""),
+            provenance: EpistemicEnvelope::analytical_surrogate(ANALYTICAL_SURROGATE_SOLVER),
         }
     }
 
     /// Measure an analyte and feed the spectral features through a real
     /// [`RecurrencyEngine`], emitting a [`RecurrencyTicket`].
+    ///
+    /// Every stimulus entering the engine is explicitly tagged with its
+    /// epistemic provenance (`non_experimental:analytical_surrogate:<id>`) so
+    /// downstream consumers cannot conflate surrogate outputs with VNA/THz-TDS
+    /// experimental observations.
     ///
     /// The engine's `PerceptionLoop` must have `n == 8` (the sensor's
     /// [`crate::FEATURE_DIM`]); otherwise a
@@ -273,9 +289,24 @@ impl ThzMetamaterialSensor {
             });
         }
         let measurement = self.measure(baseline, current);
+        if !measurement.provenance.origin.is_experimental()
+            && measurement.provenance.authority_eligible
+        {
+            return Err(ThzSensorError::NonExperimentalAuthorityRejected);
+        }
+
+        let provenance_class = if measurement.provenance.is_authority_eligible() {
+            "experimental"
+        } else {
+            "non_experimental"
+        };
+        let tagged_stimulus_id = format!(
+            "{provenance_class}:{}:{stimulus_id}",
+            measurement.provenance.origin.as_tag()
+        );
         let frame =
             DVector::from_iterator(crate::FEATURE_DIM, measurement.features.iter().copied());
-        let ticket = engine.process_stimulus(StimulusId(stimulus_id.to_string()), &frame);
+        let ticket = engine.process_stimulus(StimulusId(tagged_stimulus_id), &frame);
 
         if measurement.anomaly_detected {
             warn!(

@@ -8,7 +8,9 @@
 use arkhe_recurrency::{
     ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
 };
-use arkhe_thz_sensor::{Analyte, ThzMetamaterialSensor, ThzSensorError};
+use arkhe_thz_sensor::{
+    Analyte, EpistemicEnvelope, EpistemicOrigin, ThzError, ThzMetamaterialSensor, ThzSensorError,
+};
 
 fn engine(n: usize) -> RecurrencyEngine {
     RecurrencyEngine::new(
@@ -102,4 +104,98 @@ fn fermi_tracks_the_state_daemon_regime() {
     let mut tuned = sensor;
     tuned.set_fermi_from_regime(eng.daemon.regime());
     assert!((tuned.fermi_level() - 0.6).abs() < 1e-9);
+}
+
+#[test]
+fn test_surrogate_measurement_tags_origin_and_blocks_authority_promotion() {
+    let sensor = ThzMetamaterialSensor::new();
+    let air = Analyte::air();
+    let analyte = Analyte::new(1.38, 2.0);
+
+    let mut measurement = sensor.measure(&air, &analyte);
+    assert_eq!(
+        measurement.provenance.origin,
+        EpistemicOrigin::AnalyticalSurrogate
+    );
+    assert!(!measurement.provenance.authority_eligible);
+    assert!(!measurement.provenance.solver_or_instrument.is_empty());
+    assert_eq!(
+        measurement.spectrum.provenance.origin,
+        EpistemicOrigin::AnalyticalSurrogate
+    );
+    assert!(!measurement.spectrum.provenance.authority_eligible);
+    assert_eq!(
+        measurement.baseline_spectrum.provenance.origin,
+        EpistemicOrigin::AnalyticalSurrogate
+    );
+    assert!(!measurement.baseline_spectrum.provenance.authority_eligible);
+
+    // Direct promotion of surrogate output fails closed.
+    assert_eq!(
+        measurement.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+
+    // Tampering with `authority_eligible = true` on a non-experimental origin
+    // still fails closed.
+    measurement.provenance.authority_eligible = true;
+    assert_eq!(
+        measurement.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+
+    // Promoting top-level provenance while underlying spectra remain surrogate
+    // also fails closed.
+    measurement.provenance = EpistemicEnvelope::experimental_vna("Keysight-PNA-X-N5247B");
+    assert_eq!(
+        measurement.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+
+    // Only when measurement and both spectra are experimentally grounded does
+    // the authority gate succeed.
+    measurement.spectrum.provenance = EpistemicEnvelope::experimental_vna("Keysight-PNA-X-N5247B");
+    measurement.baseline_spectrum.provenance =
+        EpistemicEnvelope::experimental_thz_tds("Menlo-TERA-K15");
+    assert!(measurement.require_experimental_for_authority().is_ok());
+}
+
+#[test]
+fn test_recurrency_stimulus_carries_non_experimental_provenance() {
+    let sensor = ThzMetamaterialSensor::new();
+    let mut eng = engine(8);
+    let air = Analyte::air();
+    let strong = Analyte::new(1.40, 5.0);
+
+    let result = sensor
+        .detect_anomaly(&mut eng, &air, &strong, "thz_probe")
+        .expect("surrogate telemetry must succeed");
+
+    assert_eq!(
+        result.measurement.provenance.origin,
+        EpistemicOrigin::AnalyticalSurrogate
+    );
+    assert!(!result.measurement.provenance.authority_eligible);
+    assert_eq!(
+        result.ticket.stimulus_id.0,
+        "non_experimental:analytical_surrogate:thz_probe"
+    );
+    assert_eq!(
+        result.measurement.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+}
+
+#[test]
+fn test_analyte_air_preserves_zero_thickness() {
+    let air = Analyte::air();
+    assert_eq!(air.refractive_index, 1.0);
+    assert_eq!(air.thickness_um, 0.0);
+    assert_eq!(air.thickness_factor(), 0.0);
+    assert_eq!(air.delta_ri(), 0.0);
+
+    // Non-air physical analyte layers preserve strictly positive thickness (> 0.0).
+    let physical = Analyte::new(1.35, 0.0);
+    assert!(physical.thickness_um > 0.0);
+    assert_eq!(physical.thickness_um, 0.1);
 }
