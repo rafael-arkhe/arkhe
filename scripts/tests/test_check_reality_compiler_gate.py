@@ -365,6 +365,7 @@ def test_freeze_remains_not_authorized_on_incomplete_matrix() -> None:
     assert report["rc_ac21_vector_exporter"]["target"] == "lean-llm-agi/AcalEpistemic.lean"
     assert report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is True
     assert report["rc_ac21_vector_exporter"]["acal_lean_vector_count"] == 175
+    assert report["rc_ac21_vector_exporter"]["parity_verified"] is True
     assert any("matriz incompleta" in reason.lower() for reason in report["blocking_reasons"])
 
 
@@ -409,9 +410,8 @@ def test_verified_without_evidence_does_not_count_as_verified() -> None:
     assert any("RC-I04" in reason for reason in report["blocking_reasons"])
 
 
-def test_matrix_mode_reports_active_rc_ac21_exporter(tmp_path: Path) -> None:
-    """Teste consumidor: modo matriz ativa exportador RC-AC21 com paridade Lean verificada e fail-closed."""
-    assert rc_gate.RC_AC21_VECTOR_EXPORTER_STATUS == "ACTIVE"
+def test_complete_matrix_still_emits_freeze_not_authorized_without_external_review() -> None:
+    """Modo agregador de matriz mantém FREEZE_NOT_AUTHORIZED sem revisão externa independente."""
     entries = _build_complete_verified_entries()
 
     report = rc_gate.evaluate_reality_compiler_matrix(entries)
@@ -420,40 +420,72 @@ def test_matrix_mode_reports_active_rc_ac21_exporter(tmp_path: Path) -> None:
     assert report["summary"]["verified_items"] == 53
     assert report["missing_ids"] == []
     assert report["unverified_ids"] == []
-    assert report["freeze_status"] == rc_gate.FREEZE_AUTHORIZED
-    assert report["blocking_reasons"] == []
-    assert report["rc_ac21_vector_exporter"] == {
-        "criterion": "RC-AC21",
-        "status": "ACTIVE",
-        "target": "lean-llm-agi/AcalEpistemic.lean",
-        "schema_version": rc_gate.PARITY_VECTORS_SCHEMA_VERSION,
-        "rc_ac21_rule": rc_gate.RC_AC21_RULE,
-        "acal_lean_parity_verified": True,
-        "acal_lean_vector_count": 175,
-        "rc_ac21_separation_vector_count": 5,
-    }
-
-    # Fail-closed: ausência dos vetores Lean bloqueia freeze mesmo com matriz completa.
-    missing_vectors = tmp_path / "missing_acal_vectors.json"
-    blocked_report = rc_gate.evaluate_reality_compiler_matrix(
-        entries,
-        acal_vectors_path=missing_vectors,
+    assert report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
+    assert report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
+    assert report["rc_ac21_vector_exporter"]["target"] == "lean-llm-agi/AcalEpistemic.lean"
+    assert (
+        report["rc_ac21_vector_exporter"]["schema_version"] == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
     )
-    assert blocked_report["matrix_complete"] is True
-    assert blocked_report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
-    assert blocked_report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
-    assert blocked_report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is False
-    assert any("RC-AC21" in reason for reason in blocked_report["blocking_reasons"])
+    assert report["rc_ac21_vector_exporter"]["parity_verified"] is True
+    assert any("revisão externa" in reason.lower() for reason in report["blocking_reasons"])
 
-    # CLI `--matrix --json` com matriz completa e paridade válida retorna 0 e FREEZE_AUTHORIZED.
-    matrix_path = tmp_path / "complete_matrix.json"
-    matrix_path.write_text(
-        json.dumps(
-            {
-                "schema_version": rc_gate.MATRIX_INPUT_SCHEMA_VERSION,
-                "items": entries,
-            }
-        ),
+
+def test_matrix_mode_runs_active_rc_ac21_parity_vectors(tmp_path: Path) -> None:
+    """Teste consumidor fail-closed: --matrix executa os 175 vetores Lean + 5 vetores RC-AC21."""
+    assert rc_gate.RC_AC21_VECTOR_EXPORTER_STATUS == "ACTIVE"
+
+    entries = _build_complete_verified_entries()
+    report = rc_gate.evaluate_reality_compiler_matrix(entries)
+    exporter = report["rc_ac21_vector_exporter"]
+
+    assert rc_gate.RC_AC21_VECTOR_EXPORTER_REQUIRED_KEYS.issubset(exporter.keys())
+    assert exporter["criterion"] == "RC-AC21"
+    assert exporter["status"] == "ACTIVE"
+    assert exporter["target"] == "lean-llm-agi/AcalEpistemic.lean"
+    assert exporter["schema_version"] == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
+    assert exporter["rc_ac21_rule"] == "FORMAL_SOFTWARE_PROOF_ONLY != EMPIRICAL_VALIDITY"
+    assert exporter["acal_lean_parity_verified"] is True
+    assert exporter["acal_lean_vector_count"] == 175
+    assert exporter["acal_lean_parity_mismatches"] == []
+    assert exporter["rc_ac21_separation_vector_count"] == 5
+    assert exporter["rc_ac21_separation_verified"] is True
+    assert exporter["parity_verified"] is True
+    assert report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
+
+    # Negativo fail-closed: ausência de vetores Lean derruba paridade RC-AC21 e bloqueia freeze.
+    missing_vectors_path = tmp_path / "missing_acal_vectors.json"
+    failed_report = rc_gate.evaluate_reality_compiler_matrix(
+        entries, acal_vectors_path=missing_vectors_path
+    )
+    failed_exporter = failed_report["rc_ac21_vector_exporter"]
+    assert failed_exporter["status"] == "ACTIVE"
+    assert failed_exporter["schema_version"] == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
+    assert failed_exporter["acal_lean_parity_verified"] is False
+    assert failed_exporter["acal_lean_vector_count"] == 0
+    assert failed_exporter["parity_verified"] is False
+    assert failed_report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
+    assert any("RC-AC21" in reason for reason in failed_report["blocking_reasons"])
+
+    # Negativo fail-closed: divergência em 1 vetor Lean derruba paridade RC-AC21.
+    corrupted_vectors_path = tmp_path / "corrupted_acal_vectors.json"
+    raw_vectors = json.loads(rc_gate.DEFAULT_ACAL_VECTORS_PATH.read_text(encoding="utf-8"))
+    raw_vectors["vectors"][0]["expected_tau_ok"] = not raw_vectors["vectors"][0]["expected_tau_ok"]
+    corrupted_vectors_path.write_text(json.dumps(raw_vectors), encoding="utf-8")
+
+    corrupted_report = rc_gate.evaluate_reality_compiler_matrix(
+        entries, acal_vectors_path=corrupted_vectors_path
+    )
+    corrupted_exporter = corrupted_report["rc_ac21_vector_exporter"]
+    assert corrupted_exporter["acal_lean_parity_verified"] is False
+    assert len(corrupted_exporter["acal_lean_parity_mismatches"]) >= 1
+    assert corrupted_exporter["parity_verified"] is False
+    assert corrupted_report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
+    assert any("RC-AC21" in reason for reason in corrupted_report["blocking_reasons"])
+
+    # Validação CLI --matrix --json reporta exportador ACTIVE com 175+5 vetores verificados.
+    matrix_file = tmp_path / "complete_matrix.json"
+    matrix_file.write_text(
+        json.dumps({"schema_version": rc_gate.MATRIX_INPUT_SCHEMA_VERSION, "items": entries}),
         encoding="utf-8",
     )
     proc = subprocess.run(
@@ -461,18 +493,24 @@ def test_matrix_mode_reports_active_rc_ac21_exporter(tmp_path: Path) -> None:
             sys.executable,
             str(SCRIPTS_DIR / "check_reality_compiler_gate.py"),
             "--matrix",
-            str(matrix_path),
+            str(matrix_file),
             "--json",
         ],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 1
     cli_report = json.loads(proc.stdout)
-    assert cli_report["freeze_status"] == rc_gate.FREEZE_AUTHORIZED
+    assert cli_report["freeze_status"] == rc_gate.FREEZE_NOT_AUTHORIZED
     assert cli_report["rc_ac21_vector_exporter"]["status"] == "ACTIVE"
-    assert cli_report["rc_ac21_vector_exporter"]["acal_lean_parity_verified"] is True
+    assert (
+        cli_report["rc_ac21_vector_exporter"]["schema_version"]
+        == rc_gate.PARITY_VECTORS_SCHEMA_VERSION
+    )
+    assert cli_report["rc_ac21_vector_exporter"]["acal_lean_vector_count"] == 175
+    assert cli_report["rc_ac21_vector_exporter"]["rc_ac21_separation_vector_count"] == 5
+    assert cli_report["rc_ac21_vector_exporter"]["parity_verified"] is True
 
 
 def test_rejects_unknown_id_invalid_state_and_non_strict_json(tmp_path: Path) -> None:
