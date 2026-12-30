@@ -78,6 +78,13 @@
       "hub_paths": [
         ".github/workflows/reusable-trivy-scan.yml"
       ]
+    },
+    {
+      "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-release-publish.yml",
+      "ref_input": "",
+      "hub_paths": [
+        ".github/workflows/reusable-release-publish.yml"
+      ]
     }
   ],
   "repositories": [

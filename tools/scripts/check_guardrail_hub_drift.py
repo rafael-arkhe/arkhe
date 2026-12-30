@@ -10,7 +10,8 @@ either from local sibling checkouts or via the GitHub REST API) and verifies:
 2. `validate_ci_parity` is not set to `false` when parity checking is enabled for the workflow.
 3. All references to `rafael-arkhe/arkhe/.github/actions/*` and
    `rafael-arkhe/arkhe/.github/workflows/reusable-release-publish.yml` across each linked
-   repository's workflows use a valid 40-char commit SHA and converge on a single SHA per target.
+   repository's workflows use a valid 40-char commit SHA, converge on a single SHA per target,
+   and (when declared in `optional_reusable_workflows`) match hub HEAD within `max_lag_commits`.
 
 Uses only the Python 3.10+ standard library.
 """
