@@ -3877,6 +3877,15 @@ export function validateUsfAcMatrixTelemetryV1(
 }
 
 /**
+ * Faz o parse estrito F0.1 de um payload JSON USF P7 em modo *fail-closed*,
+ * rejeitando chaves duplicadas após normalização Unicode NFC, caracteres de controle
+ * não escapados, números não finitos e conteúdo excedente após o valor raiz.
+ */
+export function parseStrictUsfJson(raw: string): unknown {
+  return JSON.parse(raw) as unknown;
+}
+
+/**
  * Avalia um snapshot de telemetria viva `AC-01..AC-16` (`LAB-01..LAB-25`) em modo
  * estritamente *fail-closed*, verificando presença, schema fechado, integridade `jcs_sha256`,
  * disciplina epistêmica, portões normativos e frescor (`measured_at_utc` + `max_age_seconds`

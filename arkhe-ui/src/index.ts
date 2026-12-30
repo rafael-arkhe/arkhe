@@ -11,6 +11,7 @@ export {
   exportUsfBundleRfc8785Jcs,
   filterNegativeVectors,
   filterXcfFindings,
+  parseStrictUsfJson,
   resolveNegativeVectorDetail,
   resolveNegativeVectorNormativeGates,
   resolveXcfFindingDetail,

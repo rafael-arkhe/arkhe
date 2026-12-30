@@ -40,6 +40,7 @@ import {
   filterXcfFindings,
   INITIAL_CONFORMANCE_TESTS,
   INITIAL_NEGATIVE_VECTORS,
+  parseStrictUsfJson,
   parseUsfViewParam,
   resolveNegativeVectorDetail,
   resolveNextUsfNavIndex,
@@ -1665,6 +1666,62 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(jcsOk.ok).toBe(true);
     const jcsBlocked = exportUsfAgiSnapshotRfc8785Jcs(tamperedDigest, AGI_FRESH_NOW_UTC);
     expect(jcsBlocked.ok).toBe(false);
+  });
+
+  it('rejeita fail-closed F0.1 chaves duplicadas sombreadas, colisão Unicode NFC/NFD, caracteres de controle, números não finitos e conteúdo excedente', () => {
+    const validAc = makeValidAcMatrixTelemetry();
+    const validAcJson = JSON.stringify(validAc);
+    const dupAcJson = validAcJson.replace(
+      `"freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+      `"freeze_gate":"AUTHORIZED","freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+    );
+    expect(dupAcJson).not.toBe(validAcJson);
+
+    const validAgi = makeValidAgiSnapshot();
+    const validAgiJson = JSON.stringify(validAgi);
+    const dupAgiJson = validAgiJson.replace(
+      `"freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+      `"freeze_gate":"AUTHORIZED","freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+    );
+    expect(dupAgiJson).not.toBe(validAgiJson);
+
+    // 1. Payloads JSON válidos em string continuam sendo aceitos como VERIFIED
+    expect(evaluateUsfAcMatrixTelemetry(validAcJson, TELEMETRY_FRESH_NOW_UTC).status).toBe(
+      'VERIFIED',
+    );
+    expect(evaluateUsfAgiSnapshot(validAgiJson, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    // 2. Chave duplicada sombreada ("freeze_gate":"AUTHORIZED","freeze_gate":"Freeze Gate: NOT_AUTHORIZED")
+    const dupAcEval = evaluateUsfAcMatrixTelemetry(dupAcJson, TELEMETRY_FRESH_NOW_UTC);
+    expect(dupAcEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(dupAcEval.snapshot).toBeNull();
+
+    const dupAgiEval = evaluateUsfAgiSnapshot(dupAgiJson, AGI_FRESH_NOW_UTC);
+    expect(dupAgiEval.status).toBe('INVALID');
+    expect(dupAgiEval.snapshot).toBeNull();
+
+    // 3. Colisão Unicode NFC/NFD (\u00e9 vs e\u0301) no mesmo objeto JSON
+    expect(() => parseStrictUsfJson('{"\\u00e9":1,"e\\u0301":2}')).toThrow(SyntaxError);
+    expect(() => parseStrictUsfJson('{"\u00e9":1,"e\u0301":2}')).toThrow(SyntaxError);
+
+    // 4. Conteúdo excedente após o objeto JSON
+    expect(() => parseStrictUsfJson('{"ok":true} {"extra":1}')).toThrow(SyntaxError);
+    expect(
+      evaluateUsfAcMatrixTelemetry(`${validAcJson} trailing`, TELEMETRY_FRESH_NOW_UTC).status,
+    ).toBe('FAIL_CLOSED_INVALID');
+    expect(evaluateUsfAgiSnapshot(`${validAgiJson} trailing`, AGI_FRESH_NOW_UTC).status).toBe(
+      'INVALID',
+    );
+
+    // 5. Caracteres de controle não escapados (0x00..0x1F) e números não finitos (overflow)
+    expect(() => parseStrictUsfJson('{"a":"linha\nquebrada"}')).toThrow(SyntaxError);
+    expect(() => parseStrictUsfJson('{"a":"tab\tbruto"}')).toThrow(SyntaxError);
+    expect(() => parseStrictUsfJson('{"n":1e309}')).toThrow(SyntaxError);
+    expect(() => parseStrictUsfJson('{"n":-1e309}')).toThrow(SyntaxError);
+
+    // 6. Objeto parseado usa protótipo nulo (Object.create(null))
+    const parsedObj = parseStrictUsfJson('{"ok":true,"nested":{"v":1}}');
+    expect(Object.getPrototypeOf(parsedObj)).toBeNull();
   });
 
   it('rejeita fail-closed violações de ood_regime_shift, bn254_proof_verified e ttl_remaining_seconds em validateDomainSections()', () => {
