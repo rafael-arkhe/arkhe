@@ -560,6 +560,16 @@ export const CHAIN_INSPECT_LIMITS = Object.freeze({
 });
 
 const HEX_DIGEST_64_RE = /^(?:sha256:)?[0-9a-f]{64}$/;
+const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
+
+export function isPlaceholderSha256Hex(raw) {
+  if (typeof raw !== "string") {
+    return false;
+  }
+  const trimmed = raw.trim();
+  const hex = trimmed.toLowerCase().startsWith("sha256:") ? trimmed.slice(7) : trimmed;
+  return PLACEHOLDER_SHA256_RE.test(hex);
+}
 const ISO_TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const FORBIDDEN_INSPECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -804,12 +814,21 @@ function validateSchemaField(fieldName, value, rule) {
           message: `Campo '${fieldName}' deve ser uma string hexadecimal de 64 caracteres.`,
         };
       }
-      if (!HEX_DIGEST_64_RE.test(value.trim())) {
+      const trimmed = value.trim();
+      if (!HEX_DIGEST_64_RE.test(trimmed)) {
         return {
           field: fieldName,
           code: "INVALID_FIELD_FORMAT",
           expected: "64 caracteres hexadecimais minúsculos (prefixo opcional 'sha256:')",
           message: `Campo '${fieldName}' deve conter um digest hexadecimal válido de 64 caracteres.`,
+        };
+      }
+      if (isPlaceholderSha256Hex(trimmed)) {
+        return {
+          field: fieldName,
+          code: "PLACEHOLDER_DIGEST",
+          expected: "digest SHA-256 não-trivial (64 caracteres hexadecimais não repetidos)",
+          message: `Campo '${fieldName}' contém digest placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.`,
         };
       }
       return null;
@@ -1236,6 +1255,12 @@ export function validateUsfSignedArtifact(artifact) {
   if (typeof artifact.jcs_sha256 !== "string" || !SHA256_DIGEST_RE.test(artifact.jcs_sha256)) {
     return { ok: false, reason: "jcs_sha256 ausente ou malformado no manifesto USF." };
   }
+  if (isPlaceholderSha256Hex(artifact.jcs_sha256)) {
+    return {
+      ok: false,
+      reason: "jcs_sha256 contém digest placeholder trivial no manifesto USF; rejeitado em modo fail-closed.",
+    };
+  }
 
   if (!Array.isArray(artifact.ac_gates) || artifact.ac_gates.length !== USF_CANONICAL_AC_SPECS.length) {
     return { ok: false, reason: "Matriz ac_gates incompleta no manifesto USF." };
@@ -1252,6 +1277,12 @@ export function validateUsfSignedArtifact(artifact) {
       !SHA256_DIGEST_RE.test(entry.evidence_digest)
     ) {
       return { ok: false, reason: "Entrada de portão AC inválida no manifesto USF." };
+    }
+    if (isPlaceholderSha256Hex(entry.evidence_digest)) {
+      return {
+        ok: false,
+        reason: `Portão ${entry.ac_id} contém evidence_digest com digest placeholder trivial no manifesto USF; rejeitado em modo fail-closed.`,
+      };
     }
     gateMap.set(entry.ac_id, entry);
   }
@@ -1276,6 +1307,12 @@ export function validateUsfSignedArtifact(artifact) {
       !SHA256_DIGEST_RE.test(entry.probe_digest)
     ) {
       return { ok: false, reason: "Entrada de laboratório inválida no manifesto USF." };
+    }
+    if (isPlaceholderSha256Hex(entry.probe_digest)) {
+      return {
+        ok: false,
+        reason: `Laboratório ${entry.lab_id} contém probe_digest com digest placeholder trivial no manifesto USF; rejeitado em modo fail-closed.`,
+      };
     }
     labMap.set(entry.lab_id, entry);
   }
@@ -1733,7 +1770,6 @@ const GOVERNANCE_DOMAIN_MAP = Object.freeze(
 );
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
-const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
 const RED_ARKHE_PROBE_ID_RE = /^P(?:9|10|11|12)(?:-[A-Za-z0-9._-]+)?$/;
 // Taxonomia canônica pt-BR conforme governance/ptbr-glossary.v1.json::epistemicClarity.canonicalTauLabels
 const CANONICAL_AACA_TAU = Object.freeze([
@@ -1907,7 +1943,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
           message: "Campo 'digestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
         });
         promoteVerdict("REJECT");
-      } else if (PLACEHOLDER_SHA256_RE.test(payload.digestSha256.trim())) {
+      } else if (isPlaceholderSha256Hex(payload.digestSha256)) {
         errors.push({
           field: "digestSha256",
           code: "PLACEHOLDER_DIGEST",
@@ -2039,7 +2075,7 @@ export function inspectGovernanceArtifact(body, { nowMs = Date.now() } = {}) {
             "Campo opcional 'weightsDigestSha256' deve conter exatamente 64 caracteres hexadecimais SHA-256.",
         });
         promoteVerdict("REJECT");
-      } else if (PLACEHOLDER_SHA256_RE.test(payload.weightsDigestSha256.trim())) {
+      } else if (isPlaceholderSha256Hex(payload.weightsDigestSha256)) {
         errors.push({
           field: "weightsDigestSha256",
           code: "PLACEHOLDER_DIGEST",

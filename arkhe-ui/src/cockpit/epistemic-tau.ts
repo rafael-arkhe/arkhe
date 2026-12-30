@@ -52,10 +52,7 @@ export const EPISTEMIC_TAU_LABELS_PT_BR: Readonly<Record<EpistemicTauState, Cano
 export type EpistemicTauBadgeTone = 'verified' | 'warning' | 'pending' | 'error';
 
 export type EpistemicTauPillClass =
-  | 'ovb-pill--verified'
-  | 'ovb-pill--warning'
-  | 'ovb-pill--pending'
-  | 'ovb-pill--error';
+  'ovb-pill--verified' | 'ovb-pill--warning' | 'ovb-pill--pending' | 'ovb-pill--error';
 
 export type EpistemicTauLiveRegionProps =
   | {

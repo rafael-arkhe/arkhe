@@ -425,17 +425,28 @@ impl Drop for EvidenceProcessGuard {
     }
 }
 
+fn find_cargo_workspace_root(start: &Path) -> PathBuf {
+    for ancestor in start.ancestors() {
+        let manifest = ancestor.join("Cargo.toml");
+        if let Ok(contents) = std::fs::read_to_string(&manifest) {
+            if contents.contains("[workspace]") {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    start
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .to_path_buf()
+}
+
 fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
     static BINARIES: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
     BINARIES
         .get_or_init(|| {
             let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let workspace_root = manifest_dir
-                .ancestors()
-                .skip(1)
-                .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("Cargo.lock").is_file())
-                .or_else(|| manifest_dir.parent().and_then(Path::parent))
-                .expect("workspace root");
+            let workspace_root = find_cargo_workspace_root(&manifest_dir);
             let target_dir = std::env::var_os("CARGO_TARGET_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| workspace_root.join("target"));
@@ -443,7 +454,7 @@ fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
             let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
 
             let status = Command::new("cargo")
-                .current_dir(workspace_root)
+                .current_dir(&workspace_root)
                 .args([
                     "build",
                     "--quiet",

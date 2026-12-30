@@ -181,3 +181,8 @@ repos:
         entry: python3 tools/scripts/check_risk_register_calibration.py
         language: system
         pass_filenames: false
+      - id: check-reality-compiler-gate
+        name: Guardrail Python de CI (scripts/check_reality_compiler_gate.py)
+        entry: python3 scripts/check_reality_compiler_gate.py --json
+        language: system
+        pass_filenames: false
