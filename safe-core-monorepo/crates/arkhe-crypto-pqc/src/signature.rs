@@ -14,7 +14,8 @@ use arkhe_verify_primitives::signature::{Fips204Context, FIPS204_CTX_HYBRID_PQC_
 use ed25519_dalek::{
     Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
 };
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 
 /// Contexto canônico não vazio de separação de domínio FIPS 204 para
 /// assinaturas PQC híbridas, importado de `arkhe-verify-primitives`.
@@ -77,7 +78,7 @@ pub struct HybridSignature {
 
 /// Generates a fresh hybrid keypair using the OS CSPRNG for both schemes.
 pub fn generate_hybrid_keypair() -> Result<HybridKeyPair, PqcSignatureError> {
-    let mut rng = OsRng;
+    let mut rng = UnwrapErr(SysRng);
     let ed25519 = SigningKey::generate(&mut rng);
     let ed_verifying = ed25519.verifying_key();
 

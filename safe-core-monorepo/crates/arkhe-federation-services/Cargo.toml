@@ -13,7 +13,8 @@ arkhe-federation-proto = { workspace = true }
 arkhe-runtime-client = { workspace = true }
 blake3 = { workspace = true }
 chrono = { workspace = true }
-ed25519-dalek = { workspace = true }
+# Alinhado a ed25519-dalek 2.2 de `arkhe-federation-proto` (arkhe-chain@cb9f0adc), assim como `tonic = "0.12"`.
+ed25519-dalek = "2.2"
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
