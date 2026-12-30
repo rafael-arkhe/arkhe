@@ -1,6 +1,98 @@
-//! Absorption spectrum of the dual-band sensor.
+//! Absorption spectrum and epistemic provenance of the dual-band sensor.
 
-/// Absorption spectrum computed by the analytical model.
+/// Epistemic origin of a THz spectrum or measurement.
+///
+/// Mechanically separates analytical surrogates and full-wave simulations from
+/// physical experimental observations (VNA or THz-TDS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum EpistemicOrigin {
+    /// Closed-form analytical surrogate (e.g., Lorentzian+Drude model).
+    AnalyticalSurrogate,
+    /// Numerical full-wave electromagnetic simulation (e.g., CST / FDTD / FEM).
+    FullWaveSimulation,
+    /// Physical vector network analyzer (VNA) measurement.
+    ExperimentalVna,
+    /// Physical terahertz time-domain spectroscopy (THz-TDS) measurement.
+    ExperimentalThzTds,
+}
+
+impl EpistemicOrigin {
+    /// Returns `true` only for physical experimental measurements (VNA or THz-TDS).
+    pub const fn is_experimental(self) -> bool {
+        matches!(self, Self::ExperimentalVna | Self::ExperimentalThzTds)
+    }
+
+    /// Stable machine-readable tag identifying this origin in downstream pipelines.
+    pub const fn as_tag(self) -> &'static str {
+        match self {
+            Self::AnalyticalSurrogate => "analytical_surrogate",
+            Self::FullWaveSimulation => "full_wave_simulation",
+            Self::ExperimentalVna => "experimental_vna",
+            Self::ExperimentalThzTds => "experimental_thz_tds",
+        }
+    }
+}
+
+/// Mandatory epistemic provenance envelope attached to every spectrum and measurement.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EpistemicEnvelope {
+    /// Epistemic origin of the spectral data.
+    pub origin: EpistemicOrigin,
+    /// Whether this record is eligible for authority-bearing decisions.
+    ///
+    /// Non-experimental origins are never authority-eligible.
+    pub authority_eligible: bool,
+    /// Identifier of the analytical solver, simulator, or physical instrument.
+    pub solver_or_instrument: String,
+}
+
+impl EpistemicEnvelope {
+    /// Envelope for an analytical surrogate output (`authority_eligible = false`).
+    pub fn analytical_surrogate(solver: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::AnalyticalSurrogate,
+            authority_eligible: false,
+            solver_or_instrument: solver.into(),
+        }
+    }
+
+    /// Envelope for a full-wave simulation output (`authority_eligible = false`).
+    pub fn full_wave_simulation(solver: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::FullWaveSimulation,
+            authority_eligible: false,
+            solver_or_instrument: solver.into(),
+        }
+    }
+
+    /// Envelope for a physical VNA measurement (`authority_eligible = true`).
+    pub fn experimental_vna(instrument: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::ExperimentalVna,
+            authority_eligible: true,
+            solver_or_instrument: instrument.into(),
+        }
+    }
+
+    /// Envelope for a physical THz-TDS measurement (`authority_eligible = true`).
+    pub fn experimental_thz_tds(instrument: impl Into<String>) -> Self {
+        Self {
+            origin: EpistemicOrigin::ExperimentalThzTds,
+            authority_eligible: true,
+            solver_or_instrument: instrument.into(),
+        }
+    }
+
+    /// Fail-closed check: true only when origin is experimental, explicitly
+    /// marked authority-eligible, and tied to a non-empty instrument identifier.
+    pub fn is_authority_eligible(&self) -> bool {
+        self.origin.is_experimental()
+            && self.authority_eligible
+            && !self.solver_or_instrument.trim().is_empty()
+    }
+}
+
+/// Absorption spectrum tagged with mandatory epistemic provenance.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AbsorptionSpectrum {
     /// Sampled frequencies (THz).
@@ -15,6 +107,8 @@ pub struct AbsorptionSpectrum {
     pub peak2_freq: f64,
     /// Interpolated peak absorption of band 2.
     pub peak2_abs: f64,
+    /// Epistemic provenance of this spectrum.
+    pub provenance: EpistemicEnvelope,
 }
 
 impl AbsorptionSpectrum {
@@ -97,6 +191,7 @@ mod tests {
             peak1_abs: 0.9982,
             peak2_freq: 9.0199,
             peak2_abs: 0.9988,
+            provenance: EpistemicEnvelope::analytical_surrogate("unit-test"),
         };
         let mut b = a.clone();
         b.peak2_freq = 9.0599;

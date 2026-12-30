@@ -12,9 +12,10 @@ use tracing::{debug, warn};
 use crate::analyte::Analyte;
 use crate::error::ThzSensorError;
 use crate::geometry::UnitCellGeometry;
-use crate::spectrum::{find_peak, AbsorptionSpectrum};
+use crate::spectrum::{find_peak, AbsorptionSpectrum, EpistemicEnvelope};
 
-/// A measured spectrum reduced to a sensor-side anomaly verdict.
+/// A measured spectrum reduced to a sensor-side anomaly verdict with mandatory
+/// epistemic provenance.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ThzMeasurement {
     /// Spectrum of the current analyte.
@@ -31,6 +32,17 @@ pub struct ThzMeasurement {
     pub anomaly_detected: bool,
     /// 8-dimensional spectral feature vector fed to the recurrency engine.
     pub features: [f64; crate::FEATURE_DIM],
+    /// Epistemic provenance of this measurement.
+    pub provenance: EpistemicEnvelope,
+}
+
+impl ThzMeasurement {
+    /// Fail-closed authority gate: rejects any measurement whose provenance is
+    /// not an authority-eligible experimental VNA or THz-TDS observation.
+    pub fn require_experimental_for_authority(&self) -> Result<(), ThzSensorError> {
+        let _ = self;
+        todo!("implemented in commit 2")
+    }
 }
 
 /// A [`RecurrencyTicket`] plus the sensor-side measurement that produced it.
@@ -190,6 +202,7 @@ impl ThzMetamaterialSensor {
             peak1_abs,
             peak2_freq,
             peak2_abs,
+            provenance: EpistemicEnvelope::analytical_surrogate(""),
         }
     }
 
@@ -236,6 +249,7 @@ impl ThzMetamaterialSensor {
             integrity,
             anomaly_detected,
             features,
+            provenance: EpistemicEnvelope::analytical_surrogate(""),
         }
     }
 
