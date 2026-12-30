@@ -1,3 +1,10 @@
+> **DEMARCAÇÃO DE ESCOPO EPISTÊMICO (REFERÊNCIA ESTRATÉGICA HISTÓRICA — NÃO-EVIDÊNCIA)**
+>
+> Este documento é exclusivamente uma **referência estratégica histórica** de pesquisa contextual e **NÃO** constitui evidência de `INTERNAL_LAB_CAPABILITY`, `PARTNERSHIPS`, `PHYSICAL_TESTS` ou de transição de estágio `H0–H6` sob `ARKHE-HARDWARE-R&D-ARCHITECTURE-v0.1`.
+>
+> - Travas normativas vigentes em Fase 0 (`ARKHE-HARDWARE-RD-SUPPLY-CHAIN-BOUNDARY-v0.1`): `FACILITIES="NOT_INVENTORIED"`, `EQUIPMENT="NOT_INVENTORIED"`, `PARTNERSHIPS="NOT_ESTABLISHED"`, `EXTERNAL_RESEARCH_NETWORK="NOT_ESTABLISHED"`.
+> - Nenhuma afirmação, instituição ou tecnologia citada neste documento autoriza promoção epistêmica, delegação de evidência a parceiros externos ou absorção de P&D físico pelo `Arkhe-OS` (`AOS-HW-001` permanece estritamente em nível de sistema operacional).
+
 # Plano Nacional de Produção de Hardware: Litografia 3D, Terras Raras, MLOps e Orquestração Inteligente
 ## Documento Integrado de Pesquisa e Estratégia — Versão 2.0
 

@@ -469,10 +469,12 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
     await expect(page.getByRole("alert")).toContainText("digest SHA-256 hexadecimal válido");
 
-    // Fluxo negativo: digest SHA-256 placeholder trivial (0000...) bloqueado fail-closed
-    await page.locator("#creator-digest-input").fill("0".repeat(64));
-    await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
-    await expect(page.getByRole("alert")).toContainText("placeholder trivial");
+    // Fluxo negativo (anti-placeholder fail-closed): 64 dígitos idênticos são rejeitados
+    for (const placeholderDigest of ["0".repeat(64), "a".repeat(64)]) {
+      await page.getByLabel("Digest SHA-256 do conteúdo (64 hex):").fill(placeholderDigest);
+      await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
+      await expect(page.getByRole("alert")).toContainText("placeholder trivial");
+    }
 
     // Fluxo válido + persistência após reload
     const validSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -756,6 +758,7 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
     );
     expect(storedRaw).not.toBeNull();
     expect(storedRaw).toContain(testSignature);
+    expect(storedRaw).toContain('"epistemicTauLabelPtBr":"CONFIRMADO"');
 
     // 7. Exportação JSON via triggerJsonBlobDownload
     const downloadPromise = page.waitForEvent("download");

@@ -14,6 +14,12 @@ import {
   validateVerifyApiResponse,
 } from "../lib/api-schemas";
 import { triggerJsonBlobDownload } from "../lib/blob-download";
+import {
+  isCanonicalNonPlaceholderSha256Hex,
+  isCanonicalTauLabelPtBr,
+  isPlaceholderSha256Hex,
+  mapEpistemicStatusToCanonicalTauPtBr,
+} from "../lib/epistemic-tau.ts";
 
 export const SOLANA_MEMO_V2_PROGRAM_ID =
   "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" as const;
@@ -23,14 +29,14 @@ const CREATOR_RECEIPT_STORE_SCHEMA = "arkhe.creator.receipt-store.v1" as const;
 const CREATOR_RECEIPT_SCHEMA = "arkhe.creator.receipt.v1" as const;
 const MAX_STORED_RECEIPTS = 20;
 
-const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
-const PLACEHOLDER_SHA256_RE = /^([0-9a-f])\1{63}$/i;
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
 
 export function projectCreatorEpistemicTauPtBr(
   status: ArkheCreatorReceiptStatus,
 ): EpistemicTauLabelPtBr {
-  return status === "CONFIRMED_DEVNET" ? "CONFIRMADO" : "HIPÓTESE";
+  return mapEpistemicStatusToCanonicalTauPtBr(
+    status === "CONFIRMED_DEVNET" ? "VERIFIED" : "HOLD",
+  );
 }
 const BASE58_HASH_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BASE58_ALPHABET =
@@ -259,7 +265,7 @@ function loadPersistedDraft(): CreatorDraft {
         typeof parsed.memoNote === "string" ? parsed.memoNote.slice(0, 240) : "",
       reviewed:
         Boolean(parsed.reviewed) &&
-        !PLACEHOLDER_SHA256_RE.test(contentDigestSha256.trim()),
+        isCanonicalNonPlaceholderSha256Hex(contentDigestSha256),
     };
   } catch {
     return EMPTY_DRAFT;
@@ -286,6 +292,10 @@ function isValidStoredReceipt(value: unknown): value is ArkheCreatorReceipt {
     typeof candidate.operationId === "string" &&
     candidate.operationId.length > 0 &&
     typeof candidate.status === "string" &&
+    (candidate.epistemicStatus === "VERIFIED" ||
+      candidate.epistemicStatus === "HOLD") &&
+    (candidate.epistemicTauLabelPtBr === undefined ||
+      isCanonicalTauLabelPtBr(candidate.epistemicTauLabelPtBr)) &&
     candidate.network === "devnet" &&
     candidate.custody === "client-wallet-only" &&
     candidate.legalOwnershipClaim === false &&
@@ -529,16 +539,16 @@ export function CreatorPanel({
       setDraft((prev) => ({ ...prev, reviewed: false }));
       return;
     }
-    if (!SHA256_HEX_RE.test(trimmedDigest)) {
+    if (isPlaceholderSha256Hex(trimmedDigest)) {
       setValidationError(
-        "Informe um digest SHA-256 hexadecimal válido com exatamente 64 caracteres (0-9, a-f).",
+        "Digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos) rejeitado em modo fail-closed. Informe o hash real do artefato.",
       );
       setDraft((prev) => ({ ...prev, reviewed: false }));
       return;
     }
-    if (PLACEHOLDER_SHA256_RE.test(trimmedDigest)) {
+    if (!isCanonicalNonPlaceholderSha256Hex(trimmedDigest)) {
       setValidationError(
-        "Digest SHA-256 placeholder trivial (64 caracteres hexadecimais repetidos, ex.: 0000..., aaaa..., ffff...) rejeitado em modo fail-closed. Informe o digest real do conteúdo.",
+        "Informe um digest SHA-256 hexadecimal válido com exatamente 64 caracteres (0-9, a-f).",
       );
       setDraft((prev) => ({ ...prev, reviewed: false }));
       return;
@@ -576,10 +586,11 @@ export function CreatorPanel({
     if (
       !canSubmitDevnetMemo ||
       !walletProvider?.signAndSendTransaction ||
-      !walletAddress
+      !walletAddress ||
+      !isCanonicalNonPlaceholderSha256Hex(draft.contentDigestSha256)
     ) {
       setValidationError(
-        "Envio Memo v2 requer carteira Solana com signAndSendTransaction, RPC Devnet acessível e revisão pré-assinatura confirmada.",
+        "Envio Memo v2 requer carteira Solana com signAndSendTransaction, RPC Devnet acessível, digest SHA-256 real não-placeholder e revisão pré-assinatura confirmada.",
       );
       return;
     }
@@ -770,10 +781,11 @@ export function CreatorPanel({
     if (
       !canSignOffchainPreCheck ||
       !walletProvider?.signMessage ||
-      !walletAddress
+      !walletAddress ||
+      !isCanonicalNonPlaceholderSha256Hex(draft.contentDigestSha256)
     ) {
       setValidationError(
-        "Assinatura pré-envio requer carteira Solana conectada, RPC Devnet acessível e revisão confirmada.",
+        "Assinatura pré-envio requer carteira Solana conectada, RPC Devnet acessível, digest SHA-256 real não-placeholder e revisão confirmada.",
       );
       return;
     }
