@@ -2182,7 +2182,7 @@ class TestPtBrGuard(unittest.TestCase):
                 ("inicio.md", "a carregar o sistema.\n", "a carregar", 1),
                 ("genuina.md", "O painel está a aguardar resposta.\n", "a aguardar", 1),
                 ("prefixo_parcial.md", "O serviço repassa a auditar o lote.\n", "a auditar", 1),
-                ("underscore.md", "O fluxo _passa a consultar o cache.\n", "a consultar", 1),
+                ("underscore.md", "O fluxo _passa a auditar o cache.\n", "a auditar", 1),
                 ("espaco_duplo.md", "O fluxo passa  a carregar o cache.\n", "a carregar", 1),
                 (
                     "misto_legitimo_e_proibido.md",

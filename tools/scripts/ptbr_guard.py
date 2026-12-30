@@ -137,6 +137,121 @@ PT_BR_VERBAL_LOCUTION_PREFIXES_CF: frozenset[str] = frozenset(
     prefix.casefold() for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES
 )
 _MAX_LOCUTION_PREFIX_LEN = max(len(prefix) for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES_CF)
+PT_PT_PROGRESSIVE_CONTEXT_REQUIRED_TERMS: frozenset[str] = frozenset({"a consultar"})
+PT_PT_PROGRESSIVE_AUXILIARIES: tuple[str, ...] = (
+    # estar
+    "estar",
+    "estou",
+    "estás",
+    "está",
+    "estamos",
+    "estão",
+    "estava",
+    "estavas",
+    "estávamos",
+    "estavam",
+    "estive",
+    "estiveste",
+    "esteve",
+    "estivemos",
+    "estiveram",
+    "estarei",
+    "estarás",
+    "estará",
+    "estaremos",
+    "estarão",
+    "estaria",
+    "estarias",
+    "estaríamos",
+    "estariam",
+    "esteja",
+    "estejas",
+    "estejamos",
+    "estejam",
+    "estivesse",
+    "estivesses",
+    "estivéssemos",
+    "estivessem",
+    "estiver",
+    "estiveres",
+    "estivermos",
+    "estiverem",
+    "estando",
+    # ficar
+    "ficar",
+    "fico",
+    "ficas",
+    "fica",
+    "ficamos",
+    "ficam",
+    "ficava",
+    "ficavas",
+    "ficávamos",
+    "ficavam",
+    "fiquei",
+    "ficaste",
+    "ficou",
+    "ficaram",
+    "ficarei",
+    "ficarás",
+    "ficará",
+    "ficaremos",
+    "ficarão",
+    "ficaria",
+    "ficarias",
+    "ficaríamos",
+    "ficariam",
+    "fique",
+    "fiques",
+    "fiquemos",
+    "fiquem",
+    "ficasse",
+    "ficasses",
+    "ficássemos",
+    "ficassem",
+    "ficarmos",
+    "ficarem",
+    "ficando",
+    # andar
+    "andar",
+    "ando",
+    "andas",
+    "anda",
+    "andamos",
+    "andam",
+    "andava",
+    "andavas",
+    "andávamos",
+    "andavam",
+    "andei",
+    "andaste",
+    "andou",
+    "andaram",
+    "andarei",
+    "andarás",
+    "andará",
+    "andaremos",
+    "andarão",
+    "andaria",
+    "andarias",
+    "andaríamos",
+    "andariam",
+    "ande",
+    "andes",
+    "andemos",
+    "andem",
+    "andasse",
+    "andasses",
+    "andássemos",
+    "andassem",
+    "andarmos",
+    "andarem",
+    "andando",
+)
+PT_PT_PROGRESSIVE_AUXILIARIES_CF: frozenset[str] = frozenset(
+    aux.casefold() for aux in PT_PT_PROGRESSIVE_AUXILIARIES
+)
+_MAX_PROGRESSIVE_AUX_LEN = max(len(aux) for aux in PT_PT_PROGRESSIVE_AUXILIARIES_CF)
 _TRAILING_WORD_RE = re.compile(r"\w+$")
 MINIFIED_JS_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
 LOCALE_FORMAT_EXTENSIONS = {".ts", ".tsx", ".js", ".mjs", ".html"}
@@ -1016,10 +1131,33 @@ def _is_preceded_by_pt_br_locution_prefix(text_cf: str, start: int) -> bool:
     return match is not None and match.group(0) in PT_BR_VERBAL_LOCUTION_PREFIXES_CF
 
 
+def _is_preceded_by_pt_pt_progressive_auxiliary(text_cf: str, start: int) -> bool:
+    """Verifica em O(1) se o termo em `start` é precedido por `<auxiliar_progressivo>\\s+`."""
+    if start < 2 or not text_cf[start - 1].isspace():
+        return False
+    end = start - 1
+    while end > 0 and text_cf[end - 1].isspace():
+        end -= 1
+    if end == 0:
+        return False
+    window_start = max(0, end - (_MAX_PROGRESSIVE_AUX_LEN + 1))
+    match = _TRAILING_WORD_RE.search(text_cf, window_start, end)
+    if match is None:
+        return False
+    if match.start() == window_start and window_start > 0:
+        prev_ch = text_cf[window_start - 1]
+        if prev_ch.isalnum() or prev_ch == "_":
+            return False
+    return match.group(0) in PT_PT_PROGRESSIVE_AUXILIARIES_CF
+
+
 @lru_cache(maxsize=256)
 def compile_pt_pt_term_regex(term: str) -> re.Pattern[str]:
-    """Compila regex para termo pt-PT com lookbehind negativo para locuções pt-BR legítimas."""
+    """Compila regex para termo pt-PT com contexto progressivo ou lookbehind negativo pt-BR."""
     escaped = re.escape(term)
+    if term.casefold() in PT_PT_PROGRESSIVE_CONTEXT_REQUIRED_TERMS:
+        auxiliaries = "|".join(re.escape(aux) for aux in PT_PT_PROGRESSIVE_AUXILIARIES)
+        return re.compile(rf"(?<!\w)(?:{auxiliaries})\s+{escaped}(?!\w)", re.IGNORECASE)
     if PT_PT_VERBAL_PERIPHRASIS_TERM_RE.match(term):
         lookbehinds = "".join(
             rf"(?<!\b{re.escape(prefix)}\s)" for prefix in PT_BR_VERBAL_LOCUTION_PREFIXES
@@ -1190,7 +1328,10 @@ def check_pt_pt_lexicon(
                 if entry is None:
                     continue
                 _, _, is_periphrasis = entry
-                if is_periphrasis and _is_preceded_by_pt_br_locution_prefix(
+                if term_key in PT_PT_PROGRESSIVE_CONTEXT_REQUIRED_TERMS:
+                    if not _is_preceded_by_pt_pt_progressive_auxiliary(sanitized_cf, match.start()):
+                        continue
+                elif is_periphrasis and _is_preceded_by_pt_br_locution_prefix(
                     sanitized_cf, match.start()
                 ):
                     continue
