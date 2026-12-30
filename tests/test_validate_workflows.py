@@ -1214,3 +1214,225 @@ def test_release_arkhe_pqc_core_uses_reusable_publish_and_cache() -> None:
         "release_tag": "${{ github.ref_name }}",
         "release_name": "arkhe-pqc-core v${{ needs.test-and-package.outputs.crate_version }}",
     }
+
+
+def test_reusable_release_publish_default_branch_and_changelog_guards(tmp_path: Path) -> None:
+    import os
+    import re
+
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    wf_path = repo_root / ".github" / "workflows" / "reusable-release-publish.yml"
+    workflow = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+
+    on_block = workflow.get("on") if "on" in workflow else workflow.get(True)
+    assert isinstance(on_block, dict), "workflow_call block ausente em reusable-release-publish.yml"
+    inputs = on_block["workflow_call"]["inputs"]
+
+    expected_inputs = {
+        "require_default_branch": ("boolean", True),
+        "allowed_branch": ("string", "main"),
+        "require_changelog_entry": ("boolean", False),
+        "changelog_path": ("string", "CHANGELOG.md"),
+    }
+    for name, (expected_type, expected_default) in expected_inputs.items():
+        assert name in inputs, f"Input obrigatorio '{name}' ausente em reusable-release-publish.yml"
+        spec = inputs[name]
+        assert spec["type"] == expected_type, f"Input '{name}' deve ter type={expected_type}"
+        assert spec.get("required") is False, f"Input '{name}' deve ter required=false"
+        assert spec["default"] == expected_default, (
+            f"Input '{name}' deve ter default={expected_default!r}, obtido {spec.get('default')!r}"
+        )
+
+    steps = workflow["jobs"]["publish"]["steps"]
+
+    validate_idx, validate_step = next(
+        (idx, step)
+        for idx, step in enumerate(steps)
+        if step.get("name") == "Validate caller inputs"
+    )
+    checkout_matches = [
+        (idx, step)
+        for idx, step in enumerate(steps)
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("actions/checkout@")
+    ]
+    assert len(checkout_matches) == 1, (
+        "reusable-release-publish.yml deve declarar um passo actions/checkout pinado para as guardas de release"
+    )
+    checkout_idx, checkout_step = checkout_matches[0]
+    assert re.match(r"^actions/checkout@[0-9a-f]{40}$", checkout_step["uses"]), (
+        f"actions/checkout deve ser pinado em SHA-40: {checkout_step['uses']!r}"
+    )
+    checkout_with = checkout_step.get("with", {})
+    assert checkout_with.get("persist-credentials") is False
+    assert checkout_with.get("fetch-depth") == 0
+    checkout_if = str(checkout_step.get("if", ""))
+    assert "inputs.require_default_branch" in checkout_if
+    assert "inputs.require_changelog_entry" in checkout_if
+
+    guard_matches = [
+        (idx, step)
+        for idx, step in enumerate(steps)
+        if isinstance(step.get("run"), str)
+        and 'git merge-base --is-ancestor "$GITHUB_SHA" "origin/${ALLOWED_BRANCH}"' in step["run"]
+    ]
+    assert len(guard_matches) == 1, (
+        "reusable-release-publish.yml deve executar passo fail-closed com "
+        "'git merge-base --is-ancestor \"$GITHUB_SHA\" \"origin/${ALLOWED_BRANCH}\"'"
+    )
+    guard_idx, guard_step = guard_matches[0]
+
+    attest_idx = next(
+        idx
+        for idx, step in enumerate(steps)
+        if isinstance(step.get("uses"), str)
+        and step["uses"].startswith("actions/attest-build-provenance@")
+    )
+    publish_idx = next(
+        idx
+        for idx, step in enumerate(steps)
+        if isinstance(step.get("uses"), str)
+        and step["uses"].startswith("softprops/action-gh-release@")
+    )
+    assert validate_idx < checkout_idx < guard_idx < attest_idx < publish_idx, (
+        "Ordem invalida: validacao -> checkout -> guarda fail-closed devem preceder "
+        "atestacao SLSA e publicacao da GitHub Release"
+    )
+
+    # Consumer test: execute extracted input validation script directly for path-traversal and absolute paths.
+    validate_script = validate_step["run"]
+    base_validate_env = {
+        **os.environ,
+        "ARTIFACT_PATTERN": "release-*",
+        "RELEASE_TAG": "v0.1.0",
+        "OCI_IMAGE_NAME": "",
+        "OCI_IMAGE_DIGEST": "",
+        "CHECKSUM_FILENAME": "SHA256SUMS",
+        "REQUIRE_DEFAULT_BRANCH": "true",
+        "ALLOWED_BRANCH": "main",
+        "REQUIRE_CHANGELOG_ENTRY": "false",
+        "CHANGELOG_PATH": "CHANGELOG.md",
+    }
+    ok_validate = subprocess.run(
+        ["bash", "-c", validate_script],
+        env=base_validate_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_validate.returncode == 0, ok_validate.stdout + ok_validate.stderr
+
+    for bad_key, bad_val in (
+        ("ALLOWED_BRANCH", "../main"),
+        ("ALLOWED_BRANCH", "/main"),
+        ("CHANGELOG_PATH", "../CHANGELOG.md"),
+        ("CHANGELOG_PATH", "/etc/passwd"),
+    ):
+        bad_proc = subprocess.run(
+            ["bash", "-c", validate_script],
+            env={**base_validate_env, bad_key: bad_val},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad_proc.returncode != 0, f"{bad_key}={bad_val!r} deveria falhar fechado"
+
+    # Consumer test: execute extracted guard script against a real temporary git repo.
+    origin_dir = tmp_path / "origin.git"
+    work_dir = tmp_path / "work"
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+
+    def _git(cwd: Path, *args: str) -> str:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env=git_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin_dir)], check=True)
+    subprocess.run(["git", "clone", str(origin_dir), str(work_dir)], check=True)
+    _write(
+        work_dir / "CHANGELOG.md",
+        "# Changelog\n\n## [v0.1.0] - 2026-12-29\n- Initial release\n",
+    )
+    _git(work_dir, "add", "CHANGELOG.md")
+    _git(work_dir, "commit", "-m", "initial release")
+    _git(work_dir, "push", "-u", "origin", "main")
+    main_sha = _git(work_dir, "rev-parse", "HEAD")
+
+    _git(work_dir, "checkout", "-b", "feature/unmerged")
+    _write(work_dir / "side.txt", "unmerged\n")
+    _git(work_dir, "add", "side.txt")
+    _git(work_dir, "commit", "-m", "unmerged commit")
+    side_sha = _git(work_dir, "rev-parse", "HEAD")
+
+    guard_script = guard_step["run"]
+
+    # 1. Ancestor of origin/main + matching CHANGELOG entry -> passes.
+    proc_pass = subprocess.run(
+        ["bash", "-c", guard_script],
+        cwd=work_dir,
+        env={
+            **git_env,
+            "GITHUB_SHA": main_sha,
+            "REQUIRE_DEFAULT_BRANCH": "true",
+            "ALLOWED_BRANCH": "main",
+            "REQUIRE_CHANGELOG_ENTRY": "true",
+            "CHANGELOG_PATH": "CHANGELOG.md",
+            "RELEASE_TAG": "v0.1.0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_pass.returncode == 0, proc_pass.stdout + proc_pass.stderr
+
+    # 2. Commit NOT an ancestor of origin/main -> fails closed.
+    proc_non_ancestor = subprocess.run(
+        ["bash", "-c", guard_script],
+        cwd=work_dir,
+        env={
+            **git_env,
+            "GITHUB_SHA": side_sha,
+            "REQUIRE_DEFAULT_BRANCH": "true",
+            "ALLOWED_BRANCH": "main",
+            "REQUIRE_CHANGELOG_ENTRY": "false",
+            "CHANGELOG_PATH": "CHANGELOG.md",
+            "RELEASE_TAG": "v0.1.0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_non_ancestor.returncode != 0
+
+    # 3. Missing version heading in CHANGELOG.md when require_changelog_entry=true -> fails closed.
+    proc_missing_changelog = subprocess.run(
+        ["bash", "-c", guard_script],
+        cwd=work_dir,
+        env={
+            **git_env,
+            "GITHUB_SHA": main_sha,
+            "REQUIRE_DEFAULT_BRANCH": "true",
+            "ALLOWED_BRANCH": "main",
+            "REQUIRE_CHANGELOG_ENTRY": "true",
+            "CHANGELOG_PATH": "CHANGELOG.md",
+            "RELEASE_TAG": "v9.9.9",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_missing_changelog.returncode != 0
+
