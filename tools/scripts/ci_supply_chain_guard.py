@@ -39,6 +39,47 @@ RULE_AI_MISSING_DIGEST_PIN = "ai-missing-digest-pin"
 RULE_AI_UNSIGNED_MANIFEST = "ai-unsigned-manifest"
 RULE_AI_UNSAFE_PICKLE = "ai-unsafe-pickle"
 RULE_AI_CORRUPT_SAFETENSORS = "ai-corrupt-safetensors"
+RULE_LANG_UNREGISTERED_KT = "lang-inventory-unregistered-kt"
+RULE_LANG_I06_MISSING_GO_SUM = "lang-i06-missing-go-sum"
+RULE_LANG_I06_EMPTY_GO_SUM = "lang-i06-empty-go-sum-with-requires"
+RULE_LANG_I06_MISSING_UV_LOCK = "lang-i06-missing-uv-lock"
+RULE_LANG_I06_UNHASHED_PYTHON_REQ = "lang-i06-unhashed-python-requirements"
+
+LANG_INVENTORY_KT_ALLOWLIST_BY_REPO: dict[str, frozenset[str]] = {
+    "rafael-arkhe/arkhe-chain": frozenset(
+        {
+            "mobile/arkhe-field/android/app/src/main/java/space/safecore/arkhe/field/MainActivity.kt",
+            "mobile/arkhe-field/android/app/src/main/java/space/safecore/arkhe/field/MainApplication.kt",
+            "p2p/mobile/app/src/main/java/space/arkhe/mobile/attestation/StrongBoxAttestation.kt",
+            "p2p/mobile/app/src/main/java/space/arkhe/mobile/mmr/LocalMmr.kt",
+            "p2p/mobile/app/src/main/java/space/arkhe/mobile/wer/MobileWerManager.kt",
+        }
+    ),
+}
+LANG_INVENTORY_SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "target",
+        "vendor",
+        "archive",
+        "__pycache__",
+        ".ci-supply-chain-tools",
+        ".guardrail-hub-tools",
+    }
+)
+LANG_I06_SKIP_PREFIXES: tuple[str, ...] = (
+    "cognition/arkhe-main/DeepInfer-main/",
+    "packaging/skills/claims-ledger-workspace/",
+)
+PYTHON_PINNED_REQ_RE = re.compile(
+    r"^[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+$"
+)
+PYTHON_SHA256_HASH_RE = re.compile(r"^--hash=sha256:[0-9a-f]{64}$")
+GO_MOD_REQUIRE_RE = re.compile(r"^\s*require(?:\s+\(|\s+\S+\s+v\S+)")
+
 AI_SUPPLY_CHAIN_VIOLATION_CODES: tuple[str, ...] = (
     RULE_AI_UNPINNED_HF_REF,
     RULE_AI_MISSING_DIGEST_PIN,
@@ -1486,6 +1527,195 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
     return external_uses, pinned_uses, findings
 
 
+def _is_skipped_lang_path(rel_posix: str) -> bool:
+    parts = rel_posix.split("/")
+    if any(part in LANG_INVENTORY_SKIP_DIRS for part in parts[:-1]):
+        return True
+    return any(rel_posix.startswith(prefix) for prefix in LANG_I06_SKIP_PREFIXES)
+
+
+def _go_mod_has_requires(go_mod_path: Path) -> bool:
+    in_require_block = False
+    for raw in go_mod_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if in_require_block:
+            if line == ")":
+                in_require_block = False
+                continue
+            return True
+        if line == "require (" or line.startswith("require ("):
+            in_require_block = True
+            continue
+        if GO_MOD_REQUIRE_RE.match(line):
+            return True
+    return False
+
+
+def _audit_python_requirements_file(repo_root: Path, req_path: Path) -> list[Finding]:
+    rel_path = req_path.relative_to(repo_root).as_posix()
+    raw_lines = req_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    logical_entries: list[tuple[int, str]] = []
+    buf: list[str] = []
+    entry_start = 1
+
+    for lineno, raw in enumerate(raw_lines, start=1):
+        code_only = raw.split("#", 1)[0].strip()
+        if not code_only:
+            if buf:
+                logical_entries.append((entry_start, " ".join(buf)))
+                buf = []
+            continue
+        if not buf:
+            entry_start = lineno
+        if code_only.endswith("\\"):
+            buf.append(code_only[:-1].strip())
+        else:
+            buf.append(code_only)
+            logical_entries.append((entry_start, " ".join(buf)))
+            buf = []
+    if buf:
+        logical_entries.append((entry_start, " ".join(buf)))
+
+    findings: list[Finding] = []
+    for lineno, entry in logical_entries:
+        tokens = entry.split()
+        if not tokens:
+            continue
+        if tokens[0].startswith("-"):
+            findings.append(
+                Finding(
+                    file=rel_path,
+                    line=lineno,
+                    rule=RULE_LANG_I06_UNHASHED_PYTHON_REQ,
+                    message=(
+                        f"Diretiva não fixada por hash em `{rel_path}` (`{tokens[0]}`); "
+                        "compile com `uv pip compile --generate-hashes`."
+                    ),
+                )
+            )
+            continue
+        first_hash_idx = next(
+            (i for i, tok in enumerate(tokens) if tok.startswith("--hash=")),
+            None,
+        )
+        if first_hash_idx is None:
+            findings.append(
+                Finding(
+                    file=rel_path,
+                    line=lineno,
+                    rule=RULE_LANG_I06_UNHASHED_PYTHON_REQ,
+                    message=(
+                        f"Dependência Python sem `--hash=sha256:` em `{rel_path}`: `{tokens[0]}` "
+                        "(LANG-I06 exige lockfile com hashes SHA-256 ou consolidação no `uv.lock` raiz)."
+                    ),
+                )
+            )
+            continue
+        spec_part = " ".join(tokens[:first_hash_idx]).split(";", 1)[0].strip()
+        if not PYTHON_PINNED_REQ_RE.match(spec_part):
+            findings.append(
+                Finding(
+                    file=rel_path,
+                    line=lineno,
+                    rule=RULE_LANG_I06_UNHASHED_PYTHON_REQ,
+                    message=(
+                        f"Especificação Python não fixada com versão exata `pkg==ver`: `{spec_part}`."
+                    ),
+                )
+            )
+            continue
+        hash_tokens = tokens[first_hash_idx:]
+        invalid_hashes = [tok for tok in hash_tokens if not PYTHON_SHA256_HASH_RE.match(tok)]
+        if invalid_hashes:
+            findings.append(
+                Finding(
+                    file=rel_path,
+                    line=lineno,
+                    rule=RULE_LANG_I06_UNHASHED_PYTHON_REQ,
+                    message=(
+                        f"Token de hash inválido para `{spec_part}` em `{rel_path}`: "
+                        f"`{invalid_hashes[0]}` (esperado `--hash=sha256:<64-hex>`)."
+                    ),
+                )
+            )
+    return findings
+
+
+def audit_lang_inventory_and_lockfiles(
+    repo_root: Path,
+    repository_name: str = "",
+) -> list[Finding]:
+    """Audita conformidade LANG-001..015 (.kt) e fronteira F6 / LANG-I06 (go.sum e hashes Python)."""
+    findings: list[Finding] = []
+    repo_key = repository_name.strip() or repo_root.name
+    allowed_kt = LANG_INVENTORY_KT_ALLOWLIST_BY_REPO.get(repo_key, frozenset())
+
+    for path in sorted(repo_root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel_posix = path.relative_to(repo_root).as_posix()
+        if _is_skipped_lang_path(rel_posix):
+            continue
+
+        if path.suffix == ".kt":
+            if rel_posix not in allowed_kt:
+                findings.append(
+                    Finding(
+                        file=rel_posix,
+                        line=1,
+                        rule=RULE_LANG_UNREGISTERED_KT,
+                        message=(
+                            "Arquivo Kotlin (`.kt`) fora do inventário oficial `LANG-001..015` "
+                            "e sem admissão excepcional registrada em ADR."
+                        ),
+                    )
+                )
+        elif path.name == "go.mod":
+            go_sum = path.with_name("go.sum")
+            if not go_sum.is_file():
+                findings.append(
+                    Finding(
+                        file=rel_posix,
+                        line=1,
+                        rule=RULE_LANG_I06_MISSING_GO_SUM,
+                        message=(
+                            f"Módulo Go `{rel_posix}` sem arquivo irmão `go.sum` versionado "
+                            "(violação LANG-I06 / fronteira F6)."
+                        ),
+                    )
+                )
+            elif _go_mod_has_requires(path) and not go_sum.read_text(encoding="utf-8", errors="replace").strip():
+                findings.append(
+                    Finding(
+                        file=go_sum.relative_to(repo_root).as_posix(),
+                        line=1,
+                        rule=RULE_LANG_I06_EMPTY_GO_SUM,
+                        message=(
+                            f"`{go_sum.relative_to(repo_root).as_posix()}` está vazio embora "
+                            f"`{rel_posix}` declare diretivas `require`."
+                        ),
+                    )
+                )
+        elif path.name.startswith("requirements") and path.suffix == ".txt":
+            findings.extend(_audit_python_requirements_file(repo_root, path))
+
+    if (repo_root / "pyproject.toml").is_file() and not (repo_root / "uv.lock").is_file():
+        findings.append(
+            Finding(
+                file="pyproject.toml",
+                line=1,
+                rule=RULE_LANG_I06_MISSING_UV_LOCK,
+                message=(
+                    "`pyproject.toml` na raiz requer `uv.lock` versionado (fronteira F6 / LANG-I06)."
+                ),
+            )
+        )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audita fixação de SHAs e etapas shell em workflows do GitHub Actions."
@@ -1529,6 +1759,13 @@ def main(argv: list[str] | None = None) -> int:
 
     for script_path in ai_script_files:
         all_findings.extend(audit_ai_script(repo_root, script_path))
+
+    all_findings.extend(
+        audit_lang_inventory_and_lockfiles(
+            repo_root,
+            repository_name=args.repository_name or repo_root.name,
+        )
+    )
 
     report = {
         "repository": args.repository_name or repo_root.name,
