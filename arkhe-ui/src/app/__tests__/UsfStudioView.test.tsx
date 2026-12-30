@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
 import { sha256Hex } from '../ovb-export';
+import { parseStrictJsonF01 } from '../strict-json';
 import { AgiModal, UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
 import { UsfStudioView } from '../UsfStudioView';
 import {
@@ -3590,5 +3591,105 @@ describe('UsfStudioView — contrato ?usfView=, lookup O(1) e navegação por te
 
     expect(badge()?.textContent).toBe('MISSING');
     expect(banner()).toBeNull();
+  });
+});
+
+describe('parseStrictJsonF01 — contrato JSON estrito AACA-F0.1 (UTF-8 NFC, chaves únicas, números finitos e sem conteúdo excedente)', () => {
+  it('rejeita chaves duplicadas (raiz, aninhadas e via escape Unicode \\uXXXX)', () => {
+    expect(() =>
+      parseStrictJsonF01(
+        '{"freeze_gate":"AUTHORIZED","freeze_gate":"Freeze Gate: NOT_AUTHORIZED"}',
+      ),
+    ).toThrow(/F0\.1/);
+
+    expect(() =>
+      parseStrictJsonF01('{"normative_gates":{"freeze_gate":"A","freeze_gate":"B"}}'),
+    ).toThrow(/F0\.1/);
+
+    expect(() => parseStrictJsonF01('{"a":1,"\\u0061":2}')).toThrow(/F0\.1/);
+  });
+
+  it('rejeita colisão Unicode NFC/NFD de chaves de objeto (literais e escapes)', () => {
+    // "café" em NFC (\u00e9) vs NFD (e + \u0301)
+    expect(() => parseStrictJsonF01('{"caf\u00e9":1,"cafe\u0301":2}')).toThrow(/NFC/);
+    expect(() => parseStrictJsonF01('{"caf\\u00e9":1,"caf\\u0065\\u0301":2}')).toThrow(/NFC/);
+  });
+
+  it('rejeita números não finitos, constantes não padronizadas e conteúdo excedente', () => {
+    expect(() => parseStrictJsonF01('{"n":1e309}')).toThrow(/não finito/);
+    expect(() => parseStrictJsonF01('{"n":-1e309}')).toThrow(/não finito/);
+    expect(() => parseStrictJsonF01('{"n":NaN}')).toThrow(/F0\.1/);
+    expect(() => parseStrictJsonF01('{"n":Infinity}')).toThrow(/F0\.1/);
+    expect(() => parseStrictJsonF01('{"n":-Infinity}')).toThrow(/F0\.1/);
+    expect(() => parseStrictJsonF01('{"a":1}{"b":2}')).toThrow(/conteúdo excedente/);
+    expect(() => parseStrictJsonF01('{"a":1} trailing')).toThrow(/conteúdo excedente/);
+  });
+
+  it('rejeita surrogates UTF-16 isolados e aceita JSON válido complexo com pares de surrogates', () => {
+    expect(() => parseStrictJsonF01('{"s":"\\uD800"}')).toThrow(/surrogate/);
+    expect(() => parseStrictJsonF01('{"s":"\\uDC00"}')).toThrow(/surrogate/);
+    expect(() => parseStrictJsonF01(`{"s":"\uD800"}`)).toThrow(/surrogate/);
+
+    const parsed = parseStrictJsonF01(
+      '{"ok":true,"n":-42.5,"emoji":"\\uD83D\\uDE00","nested":[null,false,0]}',
+    );
+    expect(parsed).toEqual({
+      ok: true,
+      n: -42.5,
+      emoji: '😀',
+      nested: [null, false, 0],
+    });
+  });
+
+  it('evaluateUsfAcMatrixTelemetry rejeita fail-closed (FAIL_CLOSED_INVALID) chave duplicada sombreada, colisão NFC/NFD e conteúdo excedente', () => {
+    const validTelemetry = makeValidAcMatrixTelemetry();
+    const validRaw = JSON.stringify(validTelemetry);
+    expect(evaluateUsfAcMatrixTelemetry(validRaw, TELEMETRY_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    const shadowedFreezeGateRaw = validRaw.replace(
+      `"freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+      `"freeze_gate":"AUTHORIZED","freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+    );
+    expect(shadowedFreezeGateRaw).not.toBe(validRaw);
+    const dupEval = evaluateUsfAcMatrixTelemetry(shadowedFreezeGateRaw, TELEMETRY_FRESH_NOW_UTC);
+    expect(dupEval.status).toBe('FAIL_CLOSED_INVALID');
+    expect(dupEval.snapshot).toBeNull();
+
+    const nfcCollisionRaw = validRaw.replace(
+      '"schema_version":',
+      '"caf\u00e9":1,"cafe\u0301":2,"schema_version":',
+    );
+    expect(evaluateUsfAcMatrixTelemetry(nfcCollisionRaw, TELEMETRY_FRESH_NOW_UTC).status).toBe(
+      'FAIL_CLOSED_INVALID',
+    );
+
+    expect(
+      evaluateUsfAcMatrixTelemetry(`${validRaw}{"extra":true}`, TELEMETRY_FRESH_NOW_UTC).status,
+    ).toBe('FAIL_CLOSED_INVALID');
+  });
+
+  it('evaluateUsfAgiSnapshot rejeita fail-closed (INVALID) chave duplicada sombreada, colisão NFC/NFD e conteúdo excedente', () => {
+    const validAgi = makeValidAgiSnapshot();
+    const validRaw = JSON.stringify(validAgi);
+    expect(evaluateUsfAgiSnapshot(validRaw, AGI_FRESH_NOW_UTC).status).toBe('VERIFIED');
+
+    const shadowedFreezeGateRaw = validRaw.replace(
+      `"freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+      `"freeze_gate":"AUTHORIZED","freeze_gate":"${USF_TELEMETRY_FREEZE_GATE_STATUS}"`,
+    );
+    expect(shadowedFreezeGateRaw).not.toBe(validRaw);
+    const dupEval = evaluateUsfAgiSnapshot(shadowedFreezeGateRaw, AGI_FRESH_NOW_UTC);
+    expect(dupEval.status).toBe('INVALID');
+    expect(dupEval.snapshot).toBeNull();
+
+    const nfcCollisionRaw = validRaw.replace(
+      '"schema_version":',
+      '"caf\u00e9":1,"cafe\u0301":2,"schema_version":',
+    );
+    expect(evaluateUsfAgiSnapshot(nfcCollisionRaw, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+
+    expect(evaluateUsfAgiSnapshot(`${validRaw}{"extra":true}`, AGI_FRESH_NOW_UTC).status).toBe(
+      'INVALID',
+    );
   });
 });
