@@ -3,8 +3,10 @@ import type { FormEvent } from "react";
 import type {
   ArkheCapabilityEntry,
   ArkheCreatorReceipt,
+  ArkheCreatorReceiptStatus,
   ArkheCreatorReceiptStore,
   ArkheStatusResponse,
+  EpistemicTauLabelPtBr,
 } from "../../lib/contracts";
 import {
   safeParseJsonResponse,
@@ -28,6 +30,14 @@ const CREATOR_RECEIPT_SCHEMA = "arkhe.creator.receipt.v1" as const;
 const MAX_STORED_RECEIPTS = 20;
 
 const BASE58_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{32,88}$/;
+
+export function projectCreatorEpistemicTauPtBr(
+  status: ArkheCreatorReceiptStatus,
+): EpistemicTauLabelPtBr {
+  return mapEpistemicStatusToCanonicalTauPtBr(
+    status === "CONFIRMED_DEVNET" ? "VERIFIED" : "HOLD",
+  );
+}
 const BASE58_HASH_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BASE58_ALPHABET =
   "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -294,6 +304,19 @@ function isValidStoredReceipt(value: unknown): value is ArkheCreatorReceipt {
   );
 }
 
+function normalizeStoredReceipt(
+  receipt: ArkheCreatorReceipt,
+): ArkheCreatorReceipt {
+  const canonicalTau = projectCreatorEpistemicTauPtBr(receipt.status);
+  if (receipt.epistemicTauLabelPtBr === canonicalTau) {
+    return receipt;
+  }
+  return {
+    ...receipt,
+    epistemicTauLabelPtBr: projectCreatorEpistemicTauPtBr(receipt.status),
+  };
+}
+
 function loadPersistedReceipts(): ArkheCreatorReceipt[] {
   if (typeof window === "undefined") {
     return [];
@@ -311,12 +334,7 @@ function loadPersistedReceipts(): ArkheCreatorReceipt[] {
     return parsed.receipts
       .filter(isValidStoredReceipt)
       .slice(0, MAX_STORED_RECEIPTS)
-      .map((item) => ({
-        ...item,
-        epistemicTauLabelPtBr: isCanonicalTauLabelPtBr(item.epistemicTauLabelPtBr)
-          ? item.epistemicTauLabelPtBr
-          : mapEpistemicStatusToCanonicalTauPtBr(item.epistemicStatus),
-      }));
+      .map(normalizeStoredReceipt);
   } catch {
     return [];
   }
@@ -696,15 +714,15 @@ export function CreatorPanel({
         }
       }
 
-      const epistemicStatus: ArkheCreatorReceipt["epistemicStatus"] =
-        verifyConfirmed ? "VERIFIED" : "HOLD";
+      const receiptStatus: ArkheCreatorReceiptStatus = verifyConfirmed
+        ? "CONFIRMED_DEVNET"
+        : "UNCONFIRMED_HOLD";
       const receipt: ArkheCreatorReceipt = {
         schema: CREATOR_RECEIPT_SCHEMA,
         operationId,
-        status: verifyConfirmed ? "CONFIRMED_DEVNET" : "UNCONFIRMED_HOLD",
-        epistemicStatus,
-        epistemicTauLabelPtBr:
-          mapEpistemicStatusToCanonicalTauPtBr(epistemicStatus),
+        status: receiptStatus,
+        epistemicStatus: verifyConfirmed ? "VERIFIED" : "HOLD",
+        epistemicTauLabelPtBr: projectCreatorEpistemicTauPtBr(receiptStatus),
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
@@ -781,12 +799,14 @@ export function CreatorPanel({
       const signed = await walletProvider.signMessage(encoded, "utf8");
       const hex = bytesToHex(signed.signature);
       setSignatureProofHex(hex);
+      const fallbackStatus: ArkheCreatorReceiptStatus =
+        "SIGNED_OFFCHAIN_UNVERIFIED";
       const receipt: ArkheCreatorReceipt = {
         schema: CREATOR_RECEIPT_SCHEMA,
         operationId,
-        status: "SIGNED_OFFCHAIN_UNVERIFIED",
+        status: fallbackStatus,
         epistemicStatus: "HOLD",
-        epistemicTauLabelPtBr: mapEpistemicStatusToCanonicalTauPtBr("HOLD"),
+        epistemicTauLabelPtBr: projectCreatorEpistemicTauPtBr(fallbackStatus),
         createdAtUtc: new Date().toISOString(),
         network: "devnet",
         custody: "client-wallet-only",
