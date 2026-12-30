@@ -5,6 +5,10 @@ Estimador CORRETO de S2 (Renyi-2) via randomized Pauli measurements
 Baseado em: Brydges et al. (2019), Elben et al. (2018, 2020)
 v2.2-correcao-P1 -- 2026-08-11
 
+NOTA DE ESCOPO: Script de referencia mantido em `rafael-arkhe/arkhe`.
+A toolchain Python/Qiskit governada (pinada em `uv.lock` com `qiskit==2.6.3` e
+validada em CI) reside em `rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator`.
+
 NOTA DE CORRECAO (v2.0 -> v2.1 -> v2.2):
 v2.0 usava fator 2^(-D_ss') (distancia de Hamming) -> errado.
 v2.1 usava "coincidence counting": purity = 2^k * n_match / n_pairs.
