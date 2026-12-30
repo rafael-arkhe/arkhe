@@ -201,9 +201,6 @@ jobs:
                 arkhe-monorepo/arkhe_snapshot_contract.py|\
                 arkhe-monorepo/arkhe_core.py|\
                 arkhe-monorepo/arkhe_v52.py|\
-                arkhe-monorepo/circuit_513_encoding.py|\
-                arkhe-monorepo/estimator_s2_brydges_elben.py|\
-                arkhe-monorepo/emulator_s2_validation.py|\
                 *docker-compose*.yml|\
                 *docker-compose*.yaml|\
                 *Dockerfile*|\
