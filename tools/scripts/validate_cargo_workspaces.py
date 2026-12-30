@@ -310,6 +310,12 @@ def validate_cargo_metadata(
             f"::error file={rel_ws},line=1::cargo metadata failed (exit {proc.returncode}): {detail}"
         ], 0
 
+    if "{{project-name}}" in proc.stderr or "invalid character `{` in package name" in proc.stderr:
+        detail = proc.stderr.strip()
+        return [
+            f"::error file={rel_ws},line=1::cargo metadata reported invalid template package name in stderr: {detail}"
+        ], 0
+
     try:
         data = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:

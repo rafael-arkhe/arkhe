@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import tomllib
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -295,6 +300,128 @@ class ValidateCargoWorkspacesTest(unittest.TestCase):
                     build_rs,
                     f"{rel_dir}/build.rs não deve chamar tonic_build::configure()",
                 )
+
+    def test_cargo_metadata_rejects_template_placeholder_stderr(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_files(
+                root,
+                {
+                    "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n',
+                    "crates/a/Cargo.toml": '[package]\nname = "crate-a"\nversion = "0.1.0"\n',
+                },
+            )
+            fake_proc = mock.Mock(
+                returncode=0,
+                stdout=json.dumps({"packages": [{"name": "crate-a"}]}),
+                stderr=(
+                    "error: invalid character `{` in package name: `{{project-name}}`, "
+                    "the first character must be a Unicode XID start character"
+                ),
+            )
+            with mock.patch.object(validator.subprocess, "run", return_value=fake_proc):
+                errors, _, _ = validator.validate_repository(
+                    root,
+                    run_cargo_metadata=True,
+                    locked=True,
+                )
+            self.assertEqual(len(errors), 1)
+            self.assertIn("invalid template package name", errors[0])
+
+    def test_arkhe_chain_pin_converged_post_liquid_template_fix(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        obsolete_pre_liquid_rev = "d792d8093628cef84e9e736d8f5b7ddffd7f0ed8"
+        expected_git_url = "https://github.com/rafael-arkhe/arkhe-chain"
+
+        root_manifest = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+        ws_deps = root_manifest["workspace"]["dependencies"]
+        verifier_manifest = tomllib.loads(
+            (repo_root / "safe-core-monorepo/verifier-workspace/Cargo.toml").read_text(
+                encoding="utf-8"
+            )
+        )
+        verifier_deps = verifier_manifest["dependencies"]
+
+        pinned_revs: dict[str, str] = {}
+        for dep_name in ("arkhe-federation-proto", "arkhe-l10n", "arkhe-runtime-client"):
+            spec = ws_deps.get(dep_name)
+            self.assertIsInstance(spec, dict, f"Cargo.toml: {dep_name} deve ser tabela git")
+            self.assertEqual(spec.get("git"), expected_git_url)
+            rev = spec.get("rev")
+            self.assertIsInstance(rev, str)
+            pinned_revs[f"Cargo.toml:{dep_name}"] = rev
+
+        verifier_spec = verifier_deps.get("arkhe-l10n")
+        self.assertIsInstance(
+            verifier_spec,
+            dict,
+            "safe-core-monorepo/verifier-workspace/Cargo.toml: arkhe-l10n deve ser tabela git",
+        )
+        self.assertEqual(verifier_spec.get("git"), expected_git_url)
+        verifier_rev = verifier_spec.get("rev")
+        self.assertIsInstance(verifier_rev, str)
+        pinned_revs["safe-core-monorepo/verifier-workspace/Cargo.toml:arkhe-l10n"] = verifier_rev
+
+        unique_revs = set(pinned_revs.values())
+        self.assertEqual(
+            len(unique_revs),
+            1,
+            f"Pins de rafael-arkhe/arkhe-chain devem convergir em um único SHA: {pinned_revs}",
+        )
+        active_rev = next(iter(unique_revs))
+        self.assertRegex(
+            active_rev,
+            re.compile(r"^[0-9a-f]{40}$"),
+            f"Pin de rafael-arkhe/arkhe-chain deve ser SHA completo de 40 hex: {active_rev!r}",
+        )
+        self.assertNotEqual(
+            active_rev,
+            obsolete_pre_liquid_rev,
+            "Pin de rafael-arkhe/arkhe-chain ainda aponta para SHA pré-0b2ebaa37 "
+            "(templates/rust-crate/Cargo.toml com {{project-name}})",
+        )
+
+        lock_text = (repo_root / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertNotIn(
+            obsolete_pre_liquid_rev,
+            lock_text,
+            "Cargo.lock não deve conter referências ao SHA obsoleto pré-0b2ebaa37",
+        )
+        expected_lock_source = f'source = "git+{expected_git_url}?rev={active_rev}#{active_rev}"'
+        self.assertIn(
+            expected_lock_source,
+            lock_text,
+            f"Cargo.lock deve registrar {expected_lock_source}",
+        )
+
+    def test_cargo_metadata_locked_has_no_template_placeholder_error(self) -> None:
+        if shutil.which("cargo") is None:
+            self.skipTest("cargo não disponível no ambiente")
+
+        repo_root = Path(__file__).resolve().parents[3]
+        proc = subprocess.run(
+            ["cargo", "metadata", "--locked", "--format-version", "1", "--offline"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotIn(
+            "{{project-name}}",
+            proc.stderr,
+            f"cargo metadata --locked emitiu erro de template Cargo.toml:\n{proc.stderr}",
+        )
+        self.assertNotIn(
+            "invalid character `{` in package name",
+            proc.stderr,
+            f"cargo metadata --locked emitiu erro de pacote inválido:\n{proc.stderr}",
+        )
+        if proc.returncode != 0:
+            if "offline" in proc.stderr.lower() or "failed to get" in proc.stderr.lower():
+                self.skipTest(
+                    "cache Cargo offline indisponível neste ambiente para cargo metadata --locked"
+                )
+            self.fail(f"cargo metadata --locked falhou (exit {proc.returncode}):\n{proc.stderr}")
 
 
 if __name__ == "__main__":
