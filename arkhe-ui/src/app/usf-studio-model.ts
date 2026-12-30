@@ -3876,13 +3876,270 @@ export function validateUsfAcMatrixTelemetryV1(
   return { ok: true, snapshot: validatedSnapshot };
 }
 
+const MAX_STRICT_JSON_DEPTH = 128;
+
 /**
  * Faz o parse estrito F0.1 de um payload JSON USF P7 em modo *fail-closed*,
  * rejeitando chaves duplicadas após normalização Unicode NFC, caracteres de controle
  * não escapados, números não finitos e conteúdo excedente após o valor raiz.
  */
 export function parseStrictUsfJson(raw: string): unknown {
-  return JSON.parse(raw) as unknown;
+  if (typeof raw !== 'string') {
+    throw new SyntaxError('Payload JSON estrito F0.1 deve ser uma string.');
+  }
+
+  const len = raw.length;
+  let pos = 0;
+
+  const isDigit = (code: number): boolean => code >= 0x30 && code <= 0x39;
+  const isHexDigit = (code: number): boolean =>
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x46) ||
+    (code >= 0x61 && code <= 0x66);
+
+  const skipWhitespace = (): void => {
+    while (pos < len) {
+      const ch = raw.charCodeAt(pos);
+      if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d) {
+        pos += 1;
+      } else {
+        break;
+      }
+    }
+  };
+
+  const parseString = (): string => {
+    if (pos >= len || raw.charCodeAt(pos) !== 0x22) {
+      throw new SyntaxError(`Esperado início de string JSON na posição ${pos}.`);
+    }
+    pos += 1;
+    let out = '';
+    let chunkStart = pos;
+
+    while (pos < len) {
+      const ch = raw.charCodeAt(pos);
+      if (ch === 0x22) {
+        out += raw.slice(chunkStart, pos);
+        pos += 1;
+        return out;
+      }
+      if (ch <= 0x1f) {
+        throw new SyntaxError(
+          `Caractere de controle não escapado (0x${ch.toString(16).padStart(2, '0')}) na posição ${pos}.`,
+        );
+      }
+      if (ch === 0x5c) {
+        out += raw.slice(chunkStart, pos);
+        pos += 1;
+        if (pos >= len) {
+          throw new SyntaxError('Sequência de escape JSON incompleta no fim da entrada.');
+        }
+        const esc = raw.charCodeAt(pos);
+        pos += 1;
+        switch (esc) {
+          case 0x22:
+            out += '"';
+            break;
+          case 0x5c:
+            out += '\\';
+            break;
+          case 0x2f:
+            out += '/';
+            break;
+          case 0x62:
+            out += '\b';
+            break;
+          case 0x66:
+            out += '\f';
+            break;
+          case 0x6e:
+            out += '\n';
+            break;
+          case 0x72:
+            out += '\r';
+            break;
+          case 0x74:
+            out += '\t';
+            break;
+          case 0x75: {
+            if (pos + 4 > len) {
+              throw new SyntaxError('Escape Unicode \\uXXXX incompleto em string JSON.');
+            }
+            for (let i = 0; i < 4; i += 1) {
+              if (!isHexDigit(raw.charCodeAt(pos + i))) {
+                throw new SyntaxError(`Escape Unicode \\uXXXX inválido na posição ${pos + i}.`);
+              }
+            }
+            const codeUnit = Number.parseInt(raw.slice(pos, pos + 4), 16);
+            out += String.fromCharCode(codeUnit);
+            pos += 4;
+            break;
+          }
+          default:
+            throw new SyntaxError(`Sequência de escape JSON inválida na posição ${pos - 1}.`);
+        }
+        chunkStart = pos;
+        continue;
+      }
+      pos += 1;
+    }
+
+    throw new SyntaxError('String JSON não terminada.');
+  };
+
+  const parseNumber = (): number => {
+    const start = pos;
+    if (pos < len && raw.charCodeAt(pos) === 0x2d) {
+      pos += 1;
+    }
+    if (pos >= len || !isDigit(raw.charCodeAt(pos))) {
+      throw new SyntaxError(`Número JSON inválido na posição ${pos}.`);
+    }
+    if (raw.charCodeAt(pos) === 0x30) {
+      pos += 1;
+      if (pos < len && isDigit(raw.charCodeAt(pos))) {
+        throw new SyntaxError(`Zero à esquerda não permitido em número JSON na posição ${pos}.`);
+      }
+    } else {
+      while (pos < len && isDigit(raw.charCodeAt(pos))) {
+        pos += 1;
+      }
+    }
+    if (pos < len && raw.charCodeAt(pos) === 0x2e) {
+      pos += 1;
+      if (pos >= len || !isDigit(raw.charCodeAt(pos))) {
+        throw new SyntaxError(`Parte fracionária inválida em número JSON na posição ${pos}.`);
+      }
+      while (pos < len && isDigit(raw.charCodeAt(pos))) {
+        pos += 1;
+      }
+    }
+    if (pos < len && (raw.charCodeAt(pos) === 0x65 || raw.charCodeAt(pos) === 0x45)) {
+      pos += 1;
+      if (pos < len && (raw.charCodeAt(pos) === 0x2b || raw.charCodeAt(pos) === 0x2d)) {
+        pos += 1;
+      }
+      if (pos >= len || !isDigit(raw.charCodeAt(pos))) {
+        throw new SyntaxError(`Expoente inválido em número JSON na posição ${pos}.`);
+      }
+      while (pos < len && isDigit(raw.charCodeAt(pos))) {
+        pos += 1;
+      }
+    }
+    const num = Number(raw.slice(start, pos));
+    if (!Number.isFinite(num)) {
+      throw new SyntaxError(`Número JSON não finito rejeitado na posição ${start}.`);
+    }
+    return num;
+  };
+
+  const parseArray = (depth: number): unknown[] => {
+    if (depth > MAX_STRICT_JSON_DEPTH) {
+      throw new SyntaxError('Profundidade máxima de aninhamento JSON excedida.');
+    }
+    pos += 1; // '['
+    skipWhitespace();
+    const arr: unknown[] = [];
+    if (pos < len && raw.charCodeAt(pos) === 0x5d) {
+      pos += 1;
+      return arr;
+    }
+    while (pos < len) {
+      arr.push(parseValue(depth + 1));
+      skipWhitespace();
+      if (pos < len && raw.charCodeAt(pos) === 0x2c) {
+        pos += 1;
+        skipWhitespace();
+        continue;
+      }
+      if (pos < len && raw.charCodeAt(pos) === 0x5d) {
+        pos += 1;
+        return arr;
+      }
+      throw new SyntaxError(`Esperado ',' ou ']' em array JSON na posição ${pos}.`);
+    }
+    throw new SyntaxError('Array JSON não terminado.');
+  };
+
+  const parseObject = (depth: number): Record<string, unknown> => {
+    if (depth > MAX_STRICT_JSON_DEPTH) {
+      throw new SyntaxError('Profundidade máxima de aninhamento JSON excedida.');
+    }
+    pos += 1; // '{'
+    skipWhitespace();
+    const obj: Record<string, unknown> = Object.create(null);
+    if (pos < len && raw.charCodeAt(pos) === 0x7d) {
+      pos += 1;
+      return obj;
+    }
+    const seenKeys = new Set<string>();
+    while (pos < len) {
+      if (raw.charCodeAt(pos) !== 0x22) {
+        throw new SyntaxError(`Esperada chave string em objeto JSON na posição ${pos}.`);
+      }
+      const key = parseString();
+      const normalizedKey = key.normalize('NFC');
+      if (seenKeys.has(normalizedKey)) {
+        throw new SyntaxError(
+          `Chave JSON duplicada após normalização Unicode NFC ('${normalizedKey}').`,
+        );
+      }
+      seenKeys.add(normalizedKey);
+      skipWhitespace();
+      if (pos >= len || raw.charCodeAt(pos) !== 0x3a) {
+        throw new SyntaxError(`Esperado ':' após chave JSON na posição ${pos}.`);
+      }
+      pos += 1;
+      skipWhitespace();
+      obj[key] = parseValue(depth + 1);
+      skipWhitespace();
+      if (pos < len && raw.charCodeAt(pos) === 0x2c) {
+        pos += 1;
+        skipWhitespace();
+        continue;
+      }
+      if (pos < len && raw.charCodeAt(pos) === 0x7d) {
+        pos += 1;
+        return obj;
+      }
+      throw new SyntaxError(`Esperado ',' ou '}' em objeto JSON na posição ${pos}.`);
+    }
+    throw new SyntaxError('Objeto JSON não terminado.');
+  };
+
+  const parseValue = (depth: number): unknown => {
+    if (pos >= len) {
+      throw new SyntaxError('Fim inesperado da entrada JSON.');
+    }
+    const ch = raw.charCodeAt(pos);
+    if (ch === 0x7b) return parseObject(depth);
+    if (ch === 0x5b) return parseArray(depth);
+    if (ch === 0x22) return parseString();
+    if (ch === 0x74 && raw.startsWith('true', pos)) {
+      pos += 4;
+      return true;
+    }
+    if (ch === 0x66 && raw.startsWith('false', pos)) {
+      pos += 5;
+      return false;
+    }
+    if (ch === 0x6e && raw.startsWith('null', pos)) {
+      pos += 4;
+      return null;
+    }
+    if (ch === 0x2d || isDigit(ch)) {
+      return parseNumber();
+    }
+    throw new SyntaxError(`Token JSON inesperado na posição ${pos}.`);
+  };
+
+  skipWhitespace();
+  const value = parseValue(0);
+  skipWhitespace();
+  if (pos !== len) {
+    throw new SyntaxError(`Conteúdo excedente após valor JSON na posição ${pos}.`);
+  }
+  return value;
 }
 
 /**
@@ -3926,7 +4183,7 @@ export function evaluateUsfAcMatrixTelemetry(
   let parsedCandidate: unknown = snapshot;
   if (typeof snapshot === 'string') {
     try {
-      parsedCandidate = JSON.parse(snapshot) as unknown;
+      parsedCandidate = parseStrictUsfJson(snapshot);
     } catch {
       return {
         status: 'FAIL_CLOSED_INVALID',
