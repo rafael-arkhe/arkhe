@@ -1177,9 +1177,9 @@ mod tests {
 
     #[test]
     fn an_unknown_field_in_the_attestation_is_not_a_rejection() {
-        // Um campo a mais não é rejeitado na fronteira MCP: o pipeline roda e o
-        // core (com `#[serde(deny_unknown_fields)]`, F0.1) retorna um relatório
-        // fail-closed com `ok = false` indicando o campo desconhecido.
+        // Um campo desconhecido não é rejeição de fronteira MCP: o core roda e
+        // retorna veredito estruturado `ok: false` com erro de desserialização
+        // estrita (`deny_unknown_fields`, F0.1).
         let (attestation_json, trust_root) = passing_attestation();
         let mut doc: Value = serde_json::from_str(&attestation_json).expect("parse");
         doc["campo_que_ninguem_le"] = json!("ignorado");

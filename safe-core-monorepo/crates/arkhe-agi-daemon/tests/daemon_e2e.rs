@@ -1270,7 +1270,7 @@ async fn full_five_layer_cycle_with_signed_attestations_replay_and_tamper_guards
             metric_attestation: Some(att_lean_fail),
         })
         .await
-        .expect_err("Lean 4 deve rejeitar entropy > max_entropy (1.50)");
+        .expect_err("Lean 4 deve rejeitar entropia fora dos limites do daemon");
     assert_eq!(lean_err.code(), Code::FailedPrecondition);
     assert!(lean_err.message().contains("ERR_ENTROPY_BOUNDS"));
     assert_eq!(tool_runs.load(Ordering::SeqCst), 2);

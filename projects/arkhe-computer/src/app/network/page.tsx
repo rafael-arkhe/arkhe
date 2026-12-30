@@ -363,7 +363,7 @@ export function NetworkPage() {
             <tbody>
               {ALLOWED_P2_RELAYS.length === 0 ? (
                 <tr>
-                  <td colSpan={4}>
+                  <td colSpan={4} data-testid="no-relays-configured-row">
                     Nenhum relay P2 configurado em <code>VITE_ARKHE_P2_RELAYS</code> (modo
                     fail-closed: configure endpoints <code>wss://.../p2p/browser-handshake</code>{" "}
                     com PeerID Ed25519 real).
