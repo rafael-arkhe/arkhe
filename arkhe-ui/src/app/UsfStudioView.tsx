@@ -423,7 +423,9 @@ export function UsfStudioView({
   const [gcAlertOpen, setGcAlertOpen] = useState(false);
   const [, setWormSeq] = useState(91);
   const [pubName, setPubName] = useState('kernel-patch-v0.3.bin');
-  const [pubDigest, setPubDigest] = useState('sha256:4a91f0c2e8b1...90aa');
+  const [pubDigest, setPubDigest] = useState(
+    'sha256:4a91f0c2e8b173d495a6e2c1840f3b7d9a2c5e8f1b4d6a9c0e3f7b2a5d8c90aa',
+  );
   const [pubMode, setPubMode] = useState<UsfPublishSimulationMode>('SUCCESS');
   const [pubResultBadge, setPubResultBadge] = useState<'PUBLISHED' | 'REJECTED' | 'UNKNOWN' | null>(
     null,

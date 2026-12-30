@@ -64,6 +64,7 @@ import {
   type UsfAcMatrixTelemetryV1,
   type UsfLabTelemetryEntry,
   type UsfStudioAuditBundle,
+  validateUsfAtomicPublishForm,
 } from '../usf-studio-model';
 
 const AGI_MEASURED_UTC = '2026-12-27T12:00:00Z';
@@ -3751,5 +3752,171 @@ describe('parseStrictJsonF01 — contrato JSON estrito AACA-F0.1 (UTF-8 NFC, cha
     expect(evaluateUsfAgiSnapshot(`${validRaw}{"extra":true}`, AGI_FRESH_NOW_UTC).status).toBe(
       'INVALID',
     );
+  });
+});
+
+describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumidores USF)', () => {
+  const FORBIDDEN_DIGESTS = [
+    `sha256:${'0'.repeat(64)}`,
+    `sha256:${'a'.repeat(64)}`,
+    `sha256:${'f'.repeat(64)}`,
+    `sha256:${'g'.repeat(64)}`,
+    'sha256:0000...',
+    'sha256:nao-hexadecimal',
+    'sem-prefixo-sha256',
+  ] as const;
+
+  it.each(FORBIDDEN_DIGESTS)(
+    'evaluateUsfAcMatrixTelemetry rejeita digest placeholder ou não-hex (%s) em evidence_digest e probe_digest mesmo com JCS recalculado',
+    (badDigest) => {
+      const valid = makeValidAcMatrixTelemetry();
+      const { jcs_sha256: _ignoredGateHash, ...gateBase } = valid;
+      const badGateBase = {
+        ...gateBase,
+        ac_gates: gateBase.ac_gates.map((entry, idx) =>
+          idx === 0 ? { ...entry, evidence_digest: badDigest } : entry,
+        ),
+      };
+      const badGateSnapshot: UsfAcMatrixTelemetryV1 = {
+        ...badGateBase,
+        jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(badGateBase),
+      };
+      const gateEval = evaluateUsfAcMatrixTelemetry(badGateSnapshot, TELEMETRY_FRESH_NOW_UTC);
+      expect(gateEval.status).toBe('FAIL_CLOSED_INVALID');
+      expect(gateEval.snapshot).toBeNull();
+
+      const badLabBase = {
+        ...gateBase,
+        labs: gateBase.labs.map((lab, idx) =>
+          idx === 0 ? { ...lab, probe_digest: badDigest } : lab,
+        ),
+      };
+      const badLabSnapshot: UsfAcMatrixTelemetryV1 = {
+        ...badLabBase,
+        jcs_sha256: computeUsfAcMatrixTelemetryJcsSha256(badLabBase),
+      };
+      const labEval = evaluateUsfAcMatrixTelemetry(badLabSnapshot, TELEMETRY_FRESH_NOW_UTC);
+      expect(labEval.status).toBe('FAIL_CLOSED_INVALID');
+      expect(labEval.snapshot).toBeNull();
+    },
+  );
+
+  it.each(FORBIDDEN_DIGESTS)(
+    'evaluateUsfAgiSnapshot rejeita digest placeholder ou não-hex (%s) em asm_invariants, containment_controls, model_registry, agievm_replays e demais campos',
+    (badDigest) => {
+      const valid = makeValidAgiSnapshot();
+      const { jcs_sha256: _ignoredHash, ...base } = valid;
+
+      const mutatedSnapshots: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>[] = [
+        {
+          ...base,
+          cognition: {
+            ...base.cognition,
+            asm_invariants: base.cognition.asm_invariants.map((inv, idx) =>
+              idx === 0 ? { ...inv, evidence_digest: badDigest } : inv,
+            ),
+          },
+        },
+        {
+          ...base,
+          cognition: {
+            ...base.cognition,
+            dream_rsi_cycles: base.cognition.dream_rsi_cycles.map((cycle, idx) =>
+              idx === 0 ? { ...cycle, receipt_digest: badDigest } : cycle,
+            ),
+          },
+        },
+        {
+          ...base,
+          cognition: {
+            ...base.cognition,
+            acal_evidence: base.cognition.acal_evidence.map((item, idx) =>
+              idx === 0 ? { ...item, jcs_receipt_digest: badDigest } : item,
+            ),
+          },
+        },
+        {
+          ...base,
+          execution: {
+            ...base.execution,
+            containment_controls: base.execution.containment_controls.map((ctl, idx) =>
+              idx === 0 ? { ...ctl, evidence_digest: badDigest } : ctl,
+            ),
+          },
+        },
+        {
+          ...base,
+          evaluation: {
+            ...base.evaluation,
+            formal_invariants: base.evaluation.formal_invariants.map((inv, idx) =>
+              idx === 0 ? { ...inv, proof_digest: badDigest } : inv,
+            ),
+          },
+        },
+        {
+          ...base,
+          governance: {
+            ...base.governance,
+            model_registry: base.governance.model_registry.map((entry, idx) =>
+              idx === 0 ? { ...entry, pinned_digest: badDigest } : entry,
+            ),
+          },
+        },
+        {
+          ...base,
+          governance: {
+            ...base.governance,
+            agievm_replays: base.governance.agievm_replays.map((replay, idx) =>
+              idx === 0 ? { ...replay, wormgraph_root: badDigest } : replay,
+            ),
+          },
+        },
+        {
+          ...base,
+          governance: {
+            ...base.governance,
+            agievm_replays: base.governance.agievm_replays.map((replay, idx) =>
+              idx === 0 ? { ...replay, receipt_digest: badDigest } : replay,
+            ),
+          },
+        },
+      ];
+
+      for (const mutatedBase of mutatedSnapshots) {
+        const snapshot: UsfAgiSnapshotV1 = {
+          ...mutatedBase,
+          jcs_sha256: computeUsfAgiSnapshotJcsSha256(mutatedBase),
+        };
+        const evaluation = evaluateUsfAgiSnapshot(snapshot, AGI_FRESH_NOW_UTC);
+        expect(evaluation.status).toBe('INVALID');
+        expect(evaluation.snapshot).toBeNull();
+      }
+    },
+  );
+
+  it('validateUsfAtomicPublishForm rejeita placeholders e strings não-hex e aceita digest SHA-256 canônico real', () => {
+    for (const badDigest of FORBIDDEN_DIGESTS) {
+      const result = validateUsfAtomicPublishForm({
+        name: 'kernel-patch-v0.3.bin',
+        digest: badDigest,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.fieldErrors.digest).toContain('não-placeholder');
+      }
+    }
+
+    const validDigest = `sha256:${sha256Hex('kernel-patch-v0.3.bin')}`;
+    const okResult = validateUsfAtomicPublishForm({
+      name: 'kernel-patch-v0.3.bin',
+      digest: validDigest,
+    });
+    expect(okResult).toEqual({
+      ok: true,
+      values: {
+        name: 'kernel-patch-v0.3.bin',
+        digest: validDigest,
+      },
+    });
   });
 });
