@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -3052,6 +3054,168 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             )
             self.assertEqual(rc_sync, 0)
             self.assertIn(f"{release_reusable}@{latest_release_sha}", stale_wf.read_text("utf-8"))
+
+    def test_orphan_post_squash_diagnostic_and_origin_main_ancestry_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            _, _, latest_ptbr_sha, head_sha = _init_hub_repo_with_multi_workflow_paths(hub)
+            # Materialize canonical refs/remotes/origin/main pointing at main HEAD.
+            _git(hub, "update-ref", "refs/remotes/origin/main", head_sha)
+            default_branch = _git(hub, "rev-parse", "--abbrev-ref", "HEAD")
+
+            # Create a pre-squash feature branch commit NOT ancestral of origin/main.
+            _git(hub, "checkout", "-b", "feature-pre-squash")
+            _write(hub / "tools" / "scripts" / "ptbr_guard.py", "# pre-squash branch commit\n")
+            _git(hub, "add", "tools/scripts/ptbr_guard.py")
+            _git(hub, "commit", "-m", "pre-squash commit outside origin/main")
+            pre_squash_sha = _git(hub, "rev-parse", "HEAD")
+            _git(hub, "checkout", default_branch)
+
+            # Also test an unknown 40-char pre-squash SHA absent from local git history.
+            unknown_pre_squash_sha = "5e9d2a19aad9431538063826d5559981913efbb7"
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/repo-consumer"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/ptbr-governance.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+                        ),
+                        "ref_input": "glossary_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [
+                            ".github/workflows/reusable-ptbr-guard.yml",
+                            "tools/scripts/ptbr_guard.py",
+                        ],
+                    }
+                ],
+            )
+            consumer_wf = ws / "repo-consumer" / ".github" / "workflows" / "ptbr-governance.yml"
+            initial_consumer_content = _ptbr_workflow_text(
+                unknown_pre_squash_sha, glossary_ref=unknown_pre_squash_sha
+            )
+            _write(consumer_wf, initial_consumer_content)
+
+            # 1) Auditing a consumer pinned to a post-squash orphan SHA emits explicit diagnostic
+            #    pointing to the origin/main recovery command.
+            report_audit = ws / "report-orphan-audit.json"
+            audit_buf = io.StringIO()
+            with contextlib.redirect_stdout(audit_buf):
+                rc_audit = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--workflow",
+                        ".github/workflows/ptbr-governance.yml",
+                        "--report-out",
+                        str(report_audit),
+                    ]
+                )
+            self.assertEqual(rc_audit, 1)
+            audit_data = json.loads(report_audit.read_text(encoding="utf-8"))
+            self.assertEqual(audit_data["violation_count"], 1)
+            finding_msg = audit_data["findings"][0]["message"]
+            self.assertIn("SHA órfão pós-squash", finding_msg)
+            self.assertIn("origin/main", finding_msg)
+            self.assertIn("--hub-ref origin/main", finding_msg)
+
+            # 2) --sync-local with --target-sha, --hub-sha, or --hub-ref outside origin/main
+            #    must fail closed BEFORE mutating any consumer file.
+            for extra_args in (
+                ["--target-sha", pre_squash_sha, "--sync-local"],
+                ["--hub-sha", unknown_pre_squash_sha, "--sync-local"],
+                ["--hub-ref", "feature-pre-squash", "--sync-local"],
+                ["--target-sha", pre_squash_sha],
+                ["--hub-ref", "feature-pre-squash"],
+            ):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc_reject = drift.main(
+                        [
+                            "--repo-root",
+                            str(hub),
+                            "--workspace-root",
+                            str(ws),
+                            "--manifest",
+                            str(manifest),
+                            "--source",
+                            "local",
+                            "--workflow",
+                            ".github/workflows/ptbr-governance.yml",
+                            *extra_args,
+                        ]
+                    )
+                output = buf.getvalue()
+                self.assertEqual(rc_reject, 1, f"expected fail-closed for {extra_args}")
+                self.assertIn("SHA órfão pós-squash", output)
+                self.assertIn("--hub-ref origin/main", output)
+                self.assertEqual(
+                    consumer_wf.read_text(encoding="utf-8"),
+                    initial_consumer_content,
+                    f"consumer file must remain untouched for {extra_args}",
+                )
+
+            # 3) --sync-local when HEAD itself is on a branch ahead of origin/main must also
+            #    fail closed without touching consumer files.
+            _git(hub, "checkout", "feature-pre-squash")
+            try:
+                head_buf = io.StringIO()
+                with contextlib.redirect_stdout(head_buf):
+                    rc_head = drift.main(
+                        [
+                            "--repo-root",
+                            str(hub),
+                            "--workspace-root",
+                            str(ws),
+                            "--manifest",
+                            str(manifest),
+                            "--source",
+                            "local",
+                            "--workflow",
+                            ".github/workflows/ptbr-governance.yml",
+                            "--sync-local",
+                        ]
+                    )
+                self.assertEqual(rc_head, 1)
+                self.assertIn("SHA órfão pós-squash", head_buf.getvalue())
+                self.assertIn("--hub-ref origin/main", head_buf.getvalue())
+                self.assertEqual(consumer_wf.read_text(encoding="utf-8"), initial_consumer_content)
+
+                # 4) Recovering explicitly via --hub-ref origin/main --sync-local succeeds
+                #    even while HEAD is checked out on the feature branch.
+                rc_recover = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--workflow",
+                        ".github/workflows/ptbr-governance.yml",
+                        "--hub-ref",
+                        "origin/main",
+                        "--sync-local",
+                    ]
+                )
+                self.assertEqual(rc_recover, 0)
+                recovered_text = consumer_wf.read_text(encoding="utf-8")
+                self.assertIn(f"reusable-ptbr-guard.yml@{latest_ptbr_sha}", recovered_text)
+                self.assertIn(f"glossary_ref: {latest_ptbr_sha}", recovered_text)
+            finally:
+                _git(hub, "checkout", default_branch)
 
 
 if __name__ == "__main__":
