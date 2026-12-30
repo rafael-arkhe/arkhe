@@ -76,9 +76,7 @@ def assert_non_authority_envelope(envelope: Mapping[str, Any]) -> QuantumExecuti
     obrigatórios ou declarar regime/ruído incoerente falha com `ValueError`.
     """
     if not isinstance(envelope, Mapping):
-        raise ValueError(
-            "FAIL_CLOSED: QuantumExecutionEnvelope deve ser um mapeamento válido."
-        )
+        raise ValueError("FAIL_CLOSED: QuantumExecutionEnvelope deve ser um mapeamento válido.")
 
     missing = sorted(_ENVELOPE_REQUIRED_KEYS - set(envelope.keys()))
     if missing:
@@ -113,12 +111,8 @@ def assert_non_authority_envelope(envelope: Mapping[str, Any]) -> QuantumExecuti
         raise ValueError(f"FAIL_CLOSED: seed deve ser int ou None, obtido {seed!r}.")
 
     shots = envelope["shots"]
-    if shots is not None and (
-        isinstance(shots, bool) or not isinstance(shots, int) or shots <= 0
-    ):
-        raise ValueError(
-            f"FAIL_CLOSED: shots deve ser inteiro positivo ou None, obtido {shots!r}."
-        )
+    if shots is not None and (isinstance(shots, bool) or not isinstance(shots, int) or shots <= 0):
+        raise ValueError(f"FAIL_CLOSED: shots deve ser inteiro positivo ou None, obtido {shots!r}.")
 
     noise_model = envelope["noise_model"]
     if not isinstance(noise_model, str) or not noise_model.strip():
@@ -187,7 +181,11 @@ def build_depolarizing_readout_noise_model(
         "readout_error": readout_error,
     }
     for name, value in params.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
             raise ValueError(f"{name} deve ser número finito em [0.0, 1.0], obtido {value!r}.")
         if value < 0.0 or value > 1.0:
             raise ValueError(f"{name} fora do intervalo [0.0, 1.0]: {value!r}.")
@@ -389,6 +387,8 @@ class QuantumResilienceValidatorV3:
         iters: int = 6,
         seed: int | None = 42,
         target: str | None = None,
+        noise_model: NoiseModel | None = None,
+        noise_model_name: str | None = None,
     ) -> dict:
         """Executa a validação quântica de resiliência via busca de Grover.
 
@@ -402,11 +402,23 @@ class QuantumResilienceValidatorV3:
         - Quando ``use_ancilla=False``, propaga ``marked=target`` para o circuito corrigido.
         - ``seed`` (padrão ``42``; quando informado) garante determinismo na transpilação e na
           simulação.
+        - ``noise_model`` (opcional, ``qiskit_aer.noise.NoiseModel``) alterna explicitamente
+          o regime de ``ideal_simulator`` para ``noisy_simulator``, qualificando a resiliência
+          via ``ideal_resilient`` vs ``noisy_resilient`` (nunca ``qpu_resilient``) e emitindo
+          ``execution_envelope`` com ``authority_eligible=False``.
         """
         if shots <= 0:
             raise ValueError(f"shots deve ser positivo, obtido {shots}.")
         if iters <= 0:
             raise ValueError(f"iters deve ser positivo, obtido {iters}.")
+        if noise_model is not None and not isinstance(noise_model, NoiseModel):
+            raise ValueError(
+                "FAIL_CLOSED: noise_model inválido; esperado qiskit_aer.noise.NoiseModel ou None."
+            )
+        if noise_model is None and noise_model_name is not None:
+            raise ValueError(
+                "FAIL_CLOSED: noise_model_name não pode ser informado quando noise_model é None."
+            )
 
         resolved_target = self._resolve_target(latent_vector, target)
 
@@ -423,24 +435,51 @@ class QuantumResilienceValidatorV3:
             seed_transpiler=seed,
         )
         qc_t = pm.run(qc)
-        counts = (
-            AerSimulator(seed_simulator=seed)
-            .run(qc_t, shots=shots, seed_simulator=seed)
-            .result()
-            .get_counts()
-        )
+
+        if noise_model is None:
+            execution_regime: ExecutionRegime = "ideal_simulator"
+            resolved_noise_name = "none"
+            simulator = AerSimulator(seed_simulator=seed)
+        else:
+            execution_regime = "noisy_simulator"
+            if isinstance(noise_model_name, str) and noise_model_name.strip():
+                resolved_noise_name = noise_model_name.strip()
+            else:
+                gates = ",".join(sorted(noise_model.noise_instructions)) or "custom"
+                resolved_noise_name = f"qiskit_aer.NoiseModel(gates={gates})"
+            simulator = AerSimulator(noise_model=noise_model, seed_simulator=seed)
+
+        counts = simulator.run(qc_t, shots=shots, seed_simulator=seed).result().get_counts()
         fidelity = counts.get(resolved_target, 0) / shots
         qasm_src = qasm2.dumps(qc_t)
+
+        envelope = build_quantum_execution_envelope(
+            execution_regime=execution_regime,
+            backend="aer_simulator",
+            seed=seed,
+            shots=shots,
+            noise_model=resolved_noise_name,
+        )
+
+        ideal_resilient = execution_regime == "ideal_simulator" and fidelity > 0.9
+        noisy_resilient = execution_regime == "noisy_simulator" and fidelity > 0.9
+        qpu_resilient: Literal[False] = False
+        is_resilient = ideal_resilient if execution_regime == "ideal_simulator" else noisy_resilient
 
         return {
             "marked_state": resolved_target,
             "fidelity": fidelity,
-            "is_resilient": fidelity > 0.9,
+            "is_resilient": is_resilient,
+            "ideal_resilient": ideal_resilient,
+            "noisy_resilient": noisy_resilient,
+            "qpu_resilient": qpu_resilient,
+            "resilience_regime": execution_regime,
             "circuit_hash": hashlib.sha3_256(qasm_src.encode()).hexdigest()[:16],
             "backend": "aer_simulator",
             "decomposition": "ancilla" if self.use_ancilla else "qiskit",
             "shots": shots,
             "counts_total": len(counts),
+            "execution_envelope": envelope,
         }
 
 

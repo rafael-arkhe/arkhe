@@ -243,4 +243,3 @@ def test_validator_v3_distinguishes_ideal_vs_noisy_regime_and_blocks_authority()
         assert_non_authority_envelope({**noisy_env, "authority_eligible": True})
     with pytest.raises(ValueError):
         validator.validate(target="1010", shots=256, iters=2, noise_model="not_a_noise_model")  # type: ignore[arg-type]
-
