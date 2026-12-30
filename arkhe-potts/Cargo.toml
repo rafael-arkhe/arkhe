@@ -8,3 +8,6 @@ description = "Potts-model energy, exact partition/probability, and MAP inferenc
 # Membro do workspace raiz unificado.
 
 [dependencies]
+
+[lints]
+workspace = true

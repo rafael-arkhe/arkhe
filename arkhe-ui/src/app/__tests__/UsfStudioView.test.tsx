@@ -1,4 +1,5 @@
 import {
+  isCanonicalNonPlaceholderSha256Digest,
   isCanonicalTauLabel,
   LiveAnnouncerProvider,
   LocaleProvider,
@@ -3765,6 +3766,19 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
     'sha256:nao-hexadecimal',
     'sem-prefixo-sha256',
   ] as const;
+
+  it('isCanonicalNonPlaceholderSha256Digest aceita digest canônico real e rejeita malformados e placeholders repetidos', () => {
+    const canonicalDigest = `sha256:${sha256Hex('usf-canonical-non-placeholder-artifact')}`;
+    expect(isCanonicalNonPlaceholderSha256Digest(canonicalDigest)).toBe(true);
+    expect(isCanonicalNonPlaceholderSha256Digest('sha256:fake')).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'A'.repeat(64)}`)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'1'.repeat(63)}`)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(`sha256:${'5'.repeat(64)}`)).toBe(false);
+    expect(isCanonicalNonPlaceholderSha256Digest(null)).toBe(false);
+    for (const badDigest of FORBIDDEN_DIGESTS) {
+      expect(isCanonicalNonPlaceholderSha256Digest(badDigest)).toBe(false);
+    }
+  });
 
   it.each(FORBIDDEN_DIGESTS)(
     'evaluateUsfAcMatrixTelemetry rejeita digest placeholder ou não-hex (%s) em evidence_digest e probe_digest mesmo com JCS recalculado',
