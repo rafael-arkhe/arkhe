@@ -3,7 +3,6 @@
   "git": {
     "deploymentEnabled": false
   },
-  "ignoreCommand": "git rev-parse --verify HEAD^ >/dev/null 2>&1 && git diff --quiet HEAD^ HEAD -- . ../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz || exit 1",
   "functions": {
     "api/*.js": {
       "maxDuration": 30
