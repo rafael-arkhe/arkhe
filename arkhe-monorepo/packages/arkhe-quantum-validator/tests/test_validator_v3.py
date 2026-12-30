@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import importlib
+import json
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
+from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector
+from qiskit_aer import AerSimulator
 
-_SRC_DIR = Path(__file__).resolve().parents[1] / "src"
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+_PACKAGE_DIR = Path(__file__).resolve().parents[1]
+_MONOREPO_DIR = Path(__file__).resolve().parents[3]
+_SRC_DIR = _PACKAGE_DIR / "src"
+_GROVER_SRC_DIR = _MONOREPO_DIR / "packages" / "arkhe-grover" / "src"
+for _path in (_SRC_DIR, _GROVER_SRC_DIR, _MONOREPO_DIR):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 from arkhe_quantum_validator.validator_v3 import QuantumResilienceValidatorV3  # noqa: E402
 
@@ -149,3 +158,132 @@ def test_validate_rejects_invalid_inputs_fail_closed() -> None:
         validator.validate(target="011001", shots=0)
     with pytest.raises(ValueError):
         validator.validate(target="011001", iters=0)
+
+
+def test_grover_corrected_import_has_no_side_effects_and_is_deterministic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Importar grover_corrected não grava .qasm no cwd; run_grover(seed=42) é determinístico."""
+    monkeypatch.chdir(tmp_path)
+    sys.modules.pop("grover_corrected", None)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        grover_corrected = importlib.import_module("grover_corrected")
+
+    assert list(tmp_path.iterdir()) == [], (
+        "Importar grover_corrected não deve criar arquivos no diretório de trabalho."
+    )
+    assert hasattr(grover_corrected, "run_grover")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        first = grover_corrected.run_grover(seed=42)
+        second = grover_corrected.run_grover(seed=42)
+
+    assert list(tmp_path.iterdir()) == [], (
+        "run_grover(write_qasm_path=None) não deve gravar arquivo .qasm."
+    )
+    assert first["marked"] == "011001"
+    assert first["marked_count"] > first["shots"] * 0.9
+    assert first["counts"] == second["counts"]
+    assert first["marked_count"] == second["marked_count"]
+    assert first["qasm"] == second["qasm"]
+
+    out_qasm = tmp_path / "grover_explicit.qasm"
+    written = grover_corrected.run_grover(seed=42, write_qasm_path=out_qasm)
+    assert out_qasm.is_file()
+    assert "OPENQASM 2.0;" in out_qasm.read_text(encoding="utf-8")
+    assert written["counts"] == first["counts"]
+
+
+def test_validator_v3_zero_qiskit_deprecation_warnings() -> None:
+    """QuantumResilienceValidatorV3 não deve emitir DeprecationWarning nem manter script_path morto."""
+    for use_ancilla in (False, True):
+        validator = QuantumResilienceValidatorV3(use_ancilla=use_ancilla)
+        assert not hasattr(validator, "script_path")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            result = validator.validate(target="011001", shots=1024, iters=6, seed=42)
+        assert result["marked_state"] == "011001"
+        assert result["fidelity"] > 0.9
+        assert result["is_resilient"] is True
+
+
+def test_circuit_513_stabilizers_eigenvalues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """circuit_513_encoding não grava .qasm no import e prepara |0_L> / |1_L> exatos."""
+    monkeypatch.chdir(tmp_path)
+    sys.modules.pop("circuit_513_encoding", None)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        circuit_513 = importlib.import_module("circuit_513_encoding")
+        qc_zero = circuit_513.build_513_encoder()
+        res_zero = circuit_513.verify_513_stabilizers(qc_zero)
+        qc_one = circuit_513.build_513_logical_state(logical_bit=1)
+        res_one = circuit_513.verify_513_stabilizers(qc_one)
+
+    assert list(tmp_path.iterdir()) == [], (
+        "Importar circuit_513_encoding não deve gravar .qasm no cwd."
+    )
+    assert all(entry["pass"] for entry in res_zero.values())
+    assert all(
+        abs(entry["expectation"] - 1.0) < 1e-8
+        for label, entry in res_one.items()
+        if label.startswith("g")
+    )
+    assert abs(res_one["Z_L"]["expectation"] + 1.0) < 1e-8
+    assert abs(res_one["X_L"]["expectation"]) < 1e-8
+
+
+def test_estimator_s2_brydges_elben_deterministic_with_seed() -> None:
+    """estimator_s2_brydges_elben propaga seed_simulator/seed_transpiler e é determinístico."""
+    import estimator_s2_brydges_elben as s2_est
+
+    qc_bell = QuantumCircuit(2)
+    qc_bell.h(0)
+    qc_bell.cx(0, 1)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        res1 = s2_est.estimate_purity_randomized_pauli(
+            qc_bell, [0], 200, AerSimulator(), seed=42
+        )
+        res2 = s2_est.estimate_purity_randomized_pauli(
+            qc_bell, [0], 200, AerSimulator(), seed=42
+        )
+        res_wrapper = s2_est.estimate_s2_v2_2(
+            qc_bell, [0], 200, AerSimulator(), seed=42
+        )
+
+    assert res1 == res2 == res_wrapper
+    assert 0.3 <= res1["purity_est"] <= 0.7
+    assert 0.5 <= res1["S2_est"] <= 1.5
+
+
+def test_emulator_s2_small_budget_smoke(tmp_path: Path) -> None:
+    """emulator_s2_validation executa de forma determinística com orçamento reduzido (--n4 256)."""
+    import emulator_s2_validation as emu
+
+    report1_path = tmp_path / "report1.json"
+    report2_path = tmp_path / "report2.json"
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        rc1 = emu.main(
+            ["--n2", "128", "--n3", "128", "--n4", "256", "--n-boot", "10", "--seed", "42", "--json", str(report1_path)]
+        )
+        rc2 = emu.main(
+            ["--n2", "128", "--n3", "128", "--n4", "256", "--n-boot", "10", "--seed", "42", "--json", str(report2_path)]
+        )
+
+    assert rc1 == 0
+    assert rc2 == 0
+    data1 = json.loads(report1_path.read_text(encoding="utf-8"))
+    data2 = json.loads(report2_path.read_text(encoding="utf-8"))
+    assert data1 == data2
+    assert data1["all_ok"] is True
+    assert [row["k"] for row in data1["rows"]] == [1, 2, 3, 4]
+
