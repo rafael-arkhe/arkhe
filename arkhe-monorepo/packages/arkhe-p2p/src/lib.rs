@@ -2,12 +2,14 @@
 
 pub mod behaviour;
 pub mod identity;
+pub mod kad_store;
 pub mod messages;
 pub mod network;
 pub mod policy;
 
 pub use behaviour::{Behaviour, BehaviourEvent};
 pub use identity::{Identity, PeerInfo};
+pub use kad_store::{KadStoreError, PersistentKadStore, PersistentKadStoreConfig};
 pub use messages::{Handshake, P2PMessage, Payload, Query, Response, Transaction};
 pub use network::{Network, NetworkConfig};
 pub use policy::{
