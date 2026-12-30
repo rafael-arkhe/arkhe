@@ -729,4 +729,165 @@ describe('check-css-tokens static validation', () => {
       rmSync(goodDir, { recursive: true, force: true });
     }
   });
+
+  it('slop:gate --strict reprova aria-prohibited-attr (<div>/<span> com aria-label/aria-labelledby sem role) e aprova quando role é explícito', async () => {
+    const craft = await import('../src/tokens/craft.ts');
+    const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const scriptPath = path.join(uiRoot, 'scripts', 'check-css-tokens.mjs');
+    const vendorTgz = path.join(uiRoot, 'vendor', 'arkhe-tokens-0.1.0.tgz');
+
+    // (a) Scanner unitário cobre <div>/<span>, aria-label/aria-labelledby, arrow functions e role proibido
+    const violations = checkCssTokens.findAriaProhibitedAttrViolations(
+      [
+        'export function Sample() {',
+        '  return (',
+        '    <section>',
+        '      <div className="kpi" aria-label="Resumo sem role" />',
+        '      <span onClick={() => 1 > 0} aria-labelledby="heading-id">UNAVAILABLE</span>',
+        '      <div role="presentation" aria-label="Role proibido" />',
+        '      <div role="group" aria-label="Resumo com role" />',
+        '      <div role="region" aria-labelledby="heading-id" />',
+        '      <span role="status" aria-label="Estado acessível">OK</span>',
+        '      {/* <div aria-label="Comentado" /> */}',
+        '    </section>',
+        '  );',
+        '}',
+      ].join('\n'),
+    );
+    assert.deepEqual(
+      violations.map((v) => ({ tag: v.tag, line: v.line, attribute: v.attribute })),
+      [
+        { tag: 'div', line: 4, attribute: 'aria-label' },
+        { tag: 'span', line: 5, attribute: 'aria-labelledby' },
+        { tag: 'div', line: 6, attribute: 'aria-label' },
+      ],
+    );
+
+    // (b) Fixture sintética: --slop-gate --strict reprova <div aria-label="..."> sem role e aprova <div role="group" aria-label="...">
+    const createMinimalFixture = (prefix, componentSource) => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+      mkdirSync(path.join(dir, 'src'), { recursive: true });
+      mkdirSync(path.join(dir, 'test'), { recursive: true });
+      writeFileSync(
+        path.join(dir, 'package.json'),
+        JSON.stringify({
+          name: prefix,
+          dependencies: { '@arkhe/tokens': `file:${vendorTgz}` },
+        }),
+        'utf8',
+      );
+      writeFileSync(path.join(dir, 'README.md'), '# Aria Fixture\nTeste sintético.\n', 'utf8');
+      writeFileSync(
+        path.join(dir, 'src', 'index.ts'),
+        'export { AriaPanel } from "./AriaPanel";\n',
+        'utf8',
+      );
+      writeFileSync(
+        path.join(dir, 'src', 'styles.css'),
+        [
+          ':root {',
+          '  --type-floor: 13px;',
+          '  --space-unit: 8px;',
+          '  --shape-lock-max-radii: 3;',
+          '  --radius-sm: 4px;',
+          '  --radius-md: 8px;',
+          '  --radius-lg: 12px;',
+          '  --motion-duration-instant: 90ms;',
+          '  --motion-duration-fast: 140ms;',
+          '  --motion-duration-base: 180ms;',
+          '  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);',
+          '  --motion-ease-tactile: cubic-bezier(0.25, 1, 0.5, 1);',
+          '  --motion-press-scale: 0.985;',
+          '  --elevation-flat: none;',
+          '  --elevation-surface: 0 1px 2px var(--arkhe-border);',
+          '  --elevation-raised: 0 4px 12px var(--arkhe-border);',
+          '}',
+          '@media (prefers-reduced-motion: reduce) {',
+          '  :root {',
+          '    --motion-duration-instant: 0ms;',
+          '    --motion-duration-fast: 0ms;',
+          '    --motion-duration-base: 0ms;',
+          '  }',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(path.join(dir, 'src', 'AriaPanel.tsx'), componentSource, 'utf8');
+      writeFileSync(
+        path.join(dir, 'test', 'AriaPanel.test.tsx'),
+        'import { AriaPanel } from "../src/AriaPanel";\nconsole.log(typeof AriaPanel);\n',
+        'utf8',
+      );
+      return dir;
+    };
+
+    const badDir = createMinimalFixture(
+      'arkhe-aria-bad-',
+      [
+        'export function AriaPanel() {',
+        '  return (',
+        '    <section>',
+        '      <h1>Painel</h1>',
+        '      <div aria-label="Resumo operacional">OK</div>',
+        '    </section>',
+        '  );',
+        '}',
+      ].join('\n'),
+    );
+    const goodDir = createMinimalFixture(
+      'arkhe-aria-good-',
+      [
+        'export function AriaPanel() {',
+        '  return (',
+        '    <section>',
+        '      <h1>Painel</h1>',
+        '      <div role="group" aria-label="Resumo operacional">OK</div>',
+        '    </section>',
+        '  );',
+        '}',
+      ].join('\n'),
+    );
+
+    try {
+      const badStrict = checkCssTokens.evaluateTargetSlopGate(craft, badDir, { strict: true });
+      assert.equal(badStrict.passed, false, '<div aria-label="..."> sem role deve falhar --strict');
+      assert.equal(badStrict.currentCounters.aria_prohibited_attr, 1);
+      assert.match(String(badStrict.reason), /aria_prohibited_attr=1 > 0/);
+
+      const badCli = spawnSync(
+        process.execPath,
+        [scriptPath, '--slop-gate', '--strict', '--target', badDir],
+        { encoding: 'utf8' },
+      );
+      assert.equal(
+        badCli.status,
+        1,
+        'CLI --slop-gate --strict deve sair com código 1 para <div aria-label> sem role',
+      );
+      assert.match(badCli.stderr, /aria_prohibited_attr=1 > 0/);
+
+      const goodStrict = checkCssTokens.evaluateTargetSlopGate(craft, goodDir, { strict: true });
+      assert.equal(
+        goodStrict.passed,
+        true,
+        `<div role="group" aria-label="..."> deve aprovar --strict (reason=${goodStrict.reason})`,
+      );
+      assert.equal(goodStrict.currentCounters.aria_prohibited_attr, 0);
+
+      const goodCli = spawnSync(
+        process.execPath,
+        [scriptPath, '--slop-gate', '--strict', '--target', goodDir],
+        { encoding: 'utf8' },
+      );
+      assert.equal(
+        goodCli.status,
+        0,
+        `CLI --slop-gate --strict deve aprovar <div role="group" aria-label="...">: ${goodCli.stderr || goodCli.stdout}`,
+      );
+      assert.match(goodCli.stdout, /status=PASS/);
+    } finally {
+      rmSync(badDir, { recursive: true, force: true });
+      rmSync(goodDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -29,6 +29,7 @@ path = "src/bin/arkhe-witness.rs"
 [[test]]
 name = "isolated_witness_processes"
 path = "tests/isolated_witness_processes.rs"
+required-features = ["local-dev-simulator"]
 
 [[test]]
 name = "kms_mtls_witness_e2e"

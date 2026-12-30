@@ -150,9 +150,7 @@ export type UpdateInstallResult =
  * `tauri-plugin-process` (`plugin:process|restart`).
  */
 export type UpdateRelaunchResult =
-  | { kind: 'relaunching' }
-  | { kind: 'unavailable' }
-  | { kind: 'failed'; message: string };
+  { kind: 'relaunching' } | { kind: 'unavailable' } | { kind: 'failed'; message: string };
 
 /**
  * Liga cada `UpdateInfo` plano devolvido por `checkForUpdate` à instância

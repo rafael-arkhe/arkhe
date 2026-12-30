@@ -16,6 +16,9 @@ on:
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/**"
+      - "scripts/check_reality_compiler_gate.py"
+      - "scripts/tests/test_check_reality_compiler_gate.py"
+      - "lean-llm-agi/acal_epistemic_vectors.json"
       - ".github/repo-hygiene-allowlist.txt"
       - ".gitmodules"
       - "**/.github/workflows/**"
@@ -26,6 +29,9 @@ on:
       - ".github/workflows/workspace-hygiene.yml"
       - ".github/workspace-hygiene-expected.txt"
       - "tools/scripts/**"
+      - "scripts/check_reality_compiler_gate.py"
+      - "scripts/tests/test_check_reality_compiler_gate.py"
+      - "lean-llm-agi/acal_epistemic_vectors.json"
       - ".github/repo-hygiene-allowlist.txt"
       - ".gitmodules"
       - "**/.github/workflows/**"
@@ -65,7 +71,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install PyYAML
-        run: python3 -m pip install --no-cache-dir pyyaml==6.0.2
+      - name: Install PyYAML and pinned pytest
+        run: python3 -m pip install --no-cache-dir pyyaml==6.0.2 pytest==9.2.0
       - name: Run Guardrail Hub script unit tests
         run: python3 -m unittest discover -s tools/scripts/tests -p 'test_*.py' -v
+      - name: Run Reality Compiler gate tests and JSON smoke check
+        run: |
+          pytest -v scripts/tests/test_check_reality_compiler_gate.py
+          python3 scripts/check_reality_compiler_gate.py --json

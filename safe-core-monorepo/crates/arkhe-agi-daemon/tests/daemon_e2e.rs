@@ -425,31 +425,40 @@ impl Drop for EvidenceProcessGuard {
     }
 }
 
+fn find_cargo_workspace_root(start: &Path) -> PathBuf {
+    for ancestor in start.ancestors() {
+        let manifest = ancestor.join("Cargo.toml");
+        if let Ok(contents) = std::fs::read_to_string(&manifest) {
+            if contents.contains("[workspace]") {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    start
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .to_path_buf()
+}
+
 fn ensure_evidence_binaries() -> (PathBuf, PathBuf) {
     static BINARIES: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
     BINARIES
         .get_or_init(|| {
             let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let workspace_root = manifest_dir
-                .parent()
-                .and_then(Path::parent)
-                .and_then(Path::parent)
-                .expect("workspace root");
-            let base_target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            let workspace_root = find_cargo_workspace_root(&manifest_dir);
+            let target_dir = std::env::var_os("CARGO_TARGET_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| workspace_root.join("target"));
-            let sim_target_dir = base_target_dir.join("daemon-e2e-sim");
-            let evidence_bin = sim_target_dir.join("debug").join("arkhe-evidence-service");
-            let witness_bin = sim_target_dir.join("debug").join("arkhe-witness-node");
+            let evidence_bin = target_dir.join("debug").join("arkhe-evidence-service");
+            let witness_bin = target_dir.join("debug").join("arkhe-witness-node");
 
             let status = Command::new("cargo")
-                .current_dir(workspace_root)
+                .current_dir(&workspace_root)
                 .args([
                     "build",
-                    "--locked",
                     "--quiet",
-                    "--target-dir",
-                    sim_target_dir.to_str().expect("utf-8 target dir"),
+                    "--locked",
                     "-p",
                     "arkhe-evidence-service",
                     "--features",
