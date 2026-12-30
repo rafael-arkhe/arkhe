@@ -13,6 +13,10 @@ Checks all git-tracked files in the repository and fails with exit code 1 if:
    explicitly audited ``unsafe-pickle:`` allowlist.
 5. Any tracked ``Dockerfile`` / ``Dockerfile.*`` / ``*.Dockerfile`` omits a non-root ``USER``
    instruction in its final build stage outside the ``dockerfile-nonroot:`` allowlist.
+6. Any tracked root Python script in ``arkhe-monorepo/*.py`` invokes ``yfinance.download``
+   (e.g. ``yf.download(...)``) without a snapshot/contract allowlist entry or loads modules
+   via CWD-relative ``importlib.util.spec_from_file_location(..., "<relative>.py")`` outside
+   the ``unpinned-backtest:`` allowlist.
 
 Uses only the Python 3 standard library (offline, no external dependencies).
 
@@ -81,6 +85,11 @@ _UNSAFE_DESERIALIZATION_FAST_TOKENS: tuple[str, ...] = (
     "dill",
 )
 
+FORBIDDEN_UNPINNED_YFINANCE_CALLS: frozenset[str] = frozenset({"yfinance.download"})
+SPEC_FROM_FILE_LOCATION_CALLS: frozenset[str] = frozenset(
+    {"importlib.util.spec_from_file_location"}
+)
+
 
 def list_tracked_files(root: Path) -> list[str]:
     """Return sorted repository-relative paths of all git-tracked files."""
@@ -95,14 +104,15 @@ def list_tracked_files(root: Path) -> list[str]:
 
 def load_allowlist(
     allowlist_path: Path | None,
-) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
-    """Load (zero_byte, forbidden_dir, unsafe_pickle, dockerfile_nonroot) allowlists."""
+) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
+    """Load (zero_byte, forbidden_dir, unsafe_pickle, dockerfile_nonroot, unpinned_backtest) allowlists."""
     zero_byte: set[str] = set()
     forbidden_dir: set[str] = set()
     unsafe_pickle: set[str] = set()
     dockerfile_nonroot: set[str] = set()
+    unpinned_backtest: set[str] = set()
     if allowlist_path is None or not allowlist_path.is_file():
-        return frozenset(), frozenset(), frozenset(), frozenset()
+        return frozenset(), frozenset(), frozenset(), frozenset(), frozenset()
 
     for raw_line in allowlist_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
@@ -116,6 +126,8 @@ def load_allowlist(
             unsafe_pickle.add(line.removeprefix("unsafe-pickle:").strip())
         elif line.startswith("dockerfile-nonroot:"):
             dockerfile_nonroot.add(line.removeprefix("dockerfile-nonroot:").strip())
+        elif line.startswith("unpinned-backtest:"):
+            unpinned_backtest.add(line.removeprefix("unpinned-backtest:").strip())
         else:
             zero_byte.add(line)
 
@@ -124,6 +136,7 @@ def load_allowlist(
         frozenset(forbidden_dir),
         frozenset(unsafe_pickle),
         frozenset(dockerfile_nonroot),
+        frozenset(unpinned_backtest),
     )
 
 
@@ -529,6 +542,103 @@ def find_bi_dashboard_hygiene_violations(
     return violations
 
 
+def _is_arkhe_monorepo_root_python_path(rel: str) -> bool:
+    """Return True for tracked root-level Python scripts directly under arkhe-monorepo/."""
+    parts = Path(rel).parts
+    return len(parts) == 2 and parts[0] == "arkhe-monorepo" and parts[1].endswith(".py")
+
+
+def _extract_spec_location_arg(node: ast.Call) -> ast.AST | None:
+    """Return the location argument expression passed to spec_from_file_location."""
+    if len(node.args) >= 2:
+        return node.args[1]
+    for kw in node.keywords:
+        if kw.arg == "location":
+            return kw.value
+    return None
+
+
+def find_unpinned_backtest_violations_in_source(
+    source: str,
+    filename: str = "<string>",
+) -> list[tuple[int, str]]:
+    """Return sorted ``(lineno, rule)`` tuples for unpinned yfinance or CWD-relative spec loads."""
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError as exc:
+        return [(exc.lineno or 1, f"invalid Python syntax: {exc.msg}")]
+
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    top = alias.name.split(".", 1)[0]
+                    aliases[top] = top
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local_name = alias.asname or alias.name
+                aliases[local_name] = f"{node.module}.{alias.name}"
+
+    violations: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        lineno = getattr(node, "lineno", 1)
+        chain = _resolve_attr_chain(node.func)
+        if not chain:
+            continue
+        resolved_head = aliases.get(chain[0], chain[0])
+        resolved_full = ".".join([resolved_head, *chain[1:]])
+
+        if resolved_full in FORBIDDEN_UNPINNED_YFINANCE_CALLS:
+            violations.append((lineno, "unpinned yfinance.download in arkhe-monorepo root script"))
+        elif resolved_full in SPEC_FROM_FILE_LOCATION_CALLS:
+            location_arg = _extract_spec_location_arg(node)
+            if (
+                isinstance(location_arg, ast.Constant)
+                and isinstance(location_arg.value, str)
+                and not Path(location_arg.value).is_absolute()
+            ):
+                violations.append(
+                    (
+                        lineno,
+                        f"CWD-relative spec_from_file_location({location_arg.value!r}) "
+                        "in arkhe-monorepo root script",
+                    )
+                )
+
+    violations.sort()
+    return violations
+
+
+def find_unpinned_backtest_scripts(
+    root: Path,
+    files: list[str],
+    allowlist: frozenset[str] = frozenset(),
+) -> list[tuple[str, int, str]]:
+    """Return ``(rel_path, lineno, reason)`` for unpinned root backtests in arkhe-monorepo/."""
+    violations: list[tuple[str, int, str]] = []
+    for rel in files:
+        if not _is_arkhe_monorepo_root_python_path(rel) or rel in allowlist:
+            continue
+        full = root / rel
+        if full.is_symlink() or not full.is_file():
+            continue
+        try:
+            source = full.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            violations.append((rel, 1, "unable to read arkhe-monorepo Python file as UTF-8"))
+            continue
+        for lineno, reason in find_unpinned_backtest_violations_in_source(source, filename=rel):
+            violations.append((rel, lineno, reason))
+    return violations
+
+
 def check_repo(
     root: Path,
     allowlist_file: Path | None = None,
@@ -539,18 +649,28 @@ def check_repo(
     list[tuple[str, int, str]],
     list[tuple[str, str]],
     list[tuple[str, int, str]],
+    list[tuple[str, int, str]],
     int,
     int,
 ]:
     """Run all hygiene checks and return violations plus scan counts."""
     files = list_tracked_files(root)
-    zero_allow, dir_allow, unsafe_pickle_allow, dockerfile_allow = load_allowlist(allowlist_file)
+    (
+        zero_allow,
+        dir_allow,
+        unsafe_pickle_allow,
+        dockerfile_allow,
+        unpinned_backtest_allow,
+    ) = load_allowlist(allowlist_file)
     zero_offending, zero_allowlisted = find_zero_byte_files(root, files, zero_allow)
     dir_offending = find_forbidden_dir_files(files, FORBIDDEN_TOP_LEVEL_DIRS, dir_allow)
     invalid_submodules = find_invalid_gitmodules(root)
     unsafe_pickle_calls = find_unsafe_pickle_calls(root, files, unsafe_pickle_allow)
     unhardened_dockerfiles = find_unhardened_dockerfiles(root, files, dockerfile_allow)
     bi_dashboard_violations = find_bi_dashboard_hygiene_violations(root, files)
+    unpinned_backtest_violations = find_unpinned_backtest_scripts(
+        root, files, unpinned_backtest_allow
+    )
     return (
         zero_offending,
         dir_offending,
@@ -558,6 +678,7 @@ def check_repo(
         unsafe_pickle_calls,
         unhardened_dockerfiles,
         bi_dashboard_violations,
+        unpinned_backtest_violations,
         len(files),
         len(zero_allowlisted),
     )
@@ -568,7 +689,7 @@ def main(argv: list[str] | None = None) -> int:
         description=(
             "Validate repository hygiene (zero-byte files, forbidden dirs, "
             ".gitmodules, unsafe pickle/torch deserialization AST guard, "
-            "non-root Dockerfile hardening)."
+            "non-root Dockerfile hardening, unpinned root backtest guard)."
         )
     )
     parser.add_argument(
@@ -594,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
         unsafe_pickle_calls,
         unhardened_dockerfiles,
         bi_dashboard_violations,
+        unpinned_backtest_violations,
         total_files,
         total_allowlisted,
     ) = check_repo(root, allowlist_path)
@@ -605,6 +727,7 @@ def main(argv: list[str] | None = None) -> int:
         and not unsafe_pickle_calls
         and not unhardened_dockerfiles
         and not bi_dashboard_violations
+        and not unpinned_backtest_violations
     ):
         print(
             f"ok: repo hygiene guard passed ({total_files} tracked file(s) scanned; "
@@ -674,6 +797,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {rel}:{lineno}: {reason}")
         if len(bi_dashboard_violations) > 20:
             print(f"  ... and {len(bi_dashboard_violations) - 20} more.")
+
+    if unpinned_backtest_violations:
+        print(
+            f"repo hygiene FAILED: found {len(unpinned_backtest_violations)} unpinned "
+            "backtest / CWD-relative import violation(s) in arkhe-monorepo/:"
+        )
+        for rel, lineno, reason in unpinned_backtest_violations[:20]:
+            print(
+                f"::error file={rel},line={lineno}::FAIL_CLOSED: {reason} "
+                f"(use pinned dataset snapshots/contracts or audit in {DEFAULT_ALLOWLIST_FILE} "
+                f"with `unpinned-backtest:{rel}`)"
+            )
+            print(f"  - {rel}:{lineno}: {reason}")
+        if len(unpinned_backtest_violations) > 20:
+            print(f"  ... and {len(unpinned_backtest_violations) - 20} more.")
 
     return 1
 
