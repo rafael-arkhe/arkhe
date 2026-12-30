@@ -6,6 +6,10 @@ Estabilizadores: <XZZXI, IXZZX, XIXZZ, ZXIXZ>
 Referencia: Laflamme et al. (1996), Gottesman (1997)
 v2.2-correcao-P2 -- 2026-08-11
 
+NOTA DE ESCOPO: Script de referencia mantido em `rafael-arkhe/arkhe`.
+A toolchain Python/Qiskit governada (pinada em `uv.lock` com `qiskit==2.6.3` e
+validada em CI) reside em `rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator`.
+
 NOTA DE CORRECAO (v2.0/v2.1 -> v2.2):
 As versoes anteriores usavam circuitos escritos a mao (H + cadeia de CNOT/CZ
 arbitraria) que NAO preparavam |0_L>. A verificacao via Statevector retornava

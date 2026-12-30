@@ -27,18 +27,18 @@ git ls-files '*Cargo.toml' | sed 's#/[^/]*$##' | sort -u | wc -l   # → 151
 | `crates/` (raiz do repo) | 3 | 2 | 1 (`crates/crates/`) |
 | `crates/crates/` (aninhado) | 2 | 2 | 0 |
 | `safe-core-monorepo/crates/` | 62 | 60 | 2 |
-| `arkhe-monorepo/packages/` | 64 | 56 | 8 |
-| **Total das três raízes** | **131** | **120** | **11** |
+| `arkhe-monorepo/packages/` | 62 | 56 | 6 |
+| **Total das três raízes** | **129** | **120** | **9** |
 
 Fora dessas três raízes existem ainda **31 diretórios com `Cargo.toml` rastreado** (detalhados no Anexo A). Total repo-wide: **120 + 31 = 151**.
 
-Os 11 diretórios sem manifesto, por raiz:
+Os 9 diretórios sem manifesto, por raiz:
 
 - `crates/crates/` — contêiner puro (os dois crates estão um nível abaixo)
 - `safe-core-monorepo/crates/arkhe-buzz` — **zero arquivos rastreados**; `safe-core-monorepo/crates/arkhe-input-validation` — 1 arquivo rastreado (`src/lib.rs`), sem manifesto
-- `arkhe-monorepo/packages/arkhe-grover`, `arkhe-photonics`, `arkhe-quantum-validator`, `arkhe-reveng`, `arkhe-sft-orchestrator`, `arkhe-sft`, `arkhe-smeasure`, `arkhe-web3-bounty` — **estes 8 não estão vazios**: contêm projetos Lean (`lakefile.toml`, `lean-toolchain`, `*.lean`) e/ou Python rastreados. São diretórios de *pacote* que não são crates Rust, não diretórios mortos.
+- `arkhe-monorepo/packages/arkhe-photonics`, `arkhe-reveng`, `arkhe-sft-orchestrator`, `arkhe-sft`, `arkhe-smeasure`, `arkhe-web3-bounty` — **estes 6 não estão vazios**: contêm projetos Lean (`lakefile.toml`, `lean-toolchain`, `*.lean`) e/ou Python rastreados. São diretórios de *pacote* que não são crates Rust, não diretórios mortos. (`arkhe-grover` e `arkhe-quantum-validator` foram migrados para `rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator` no workspace `uv` com `qiskit==2.6.3` e removidos desta árvore.)
 
-Nenhum dos 11 aparece em `members` de nenhum workspace — logo não participam de `cargo check`.
+Nenhum dos 9 aparece em `members` de nenhum workspace — logo não participam de `cargo check`.
 
 ### 0.3 Os 14 declarados: quais existem como caminho
 
@@ -218,7 +218,7 @@ Veredictos possíveis: **EXISTE COM ESSE NOME** · **candidato: X (não confirma
 | `arkhe-firmware-consciousness` | **FDS** | `Cargo.toml` → `"ARKHE Firmware Consciousness v0.1.0 — no_std consciousness governance for embedded devices..."` |
 | `arkhe-gap` | **FDS** | `Cargo.toml` → `"ARKHE-VSEPR Núcleo 3 — Gap de Proteção (Camada 3). Selo #2 (Robust Quantum Extremal Numbers, arXiv:2608.13907)..."` |
 | `arkhe-gpu` | **FDS** | `Cargo.toml` → `"Camada GPU da Catedral (bloco 1011, v390.2): governança de lançamentos ... Track real Tile (crate cutile, feature tile) e SIMT (feature simt) off por default; nenhuma das tracks compila neste ambiente"`. §29 menciona "mercados de GPU" de forma aspiracional; não declara este crate. |
-| `arkhe-grover` | **SEM MANIFESTO** | Sem `Cargo.toml`. Contém **3 arquivos rastreados**: `src/grover_corrected.py`, `src/grover_6_011001_ancilla.qasm`, `src/qft_5q_rf_tone.qasm` — projeto Python/QASM, não um crate Rust. Função não declarada → FDS. |
+| `arkhe-grover` | **MIGRADO (`arkhe-chain`)** | Removido de `arkhe-monorepo/packages/` (delete-first). Migrado para `rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator` (`grover_corrected.py` determinístico/seeded e QASM de referência), governado por `uv.lock` (`qiskit==2.6.3`) e validado no job `arkhe-rf-ml-quantum-tests`. |
 | `arkhe-haselgrove` | **FDS** | `Cargo.toml` → `"ARKHE Haselgrove ray tracer v3.2 — Hamiltonian radio-ray tracing in spherical coordinates (Jones & Stephenson OT 75-76)..."` — ionosfera. |
 | `arkhe-hypergraph` | **FDS** | `Cargo.toml` → `"ARKHE Hypergraph Portal Gun: S01-S15 validator agents, hyperedges, and evolution operations (pure Rust)."` |
 | `arkhe-ia-dtn` | **FDS** | `Cargo.toml` → `"ARKHE IA DTN — deep-space Delay/Disruption Tolerant Networking agent: BPv7 beacon discovery, CGR routing..."`; **excluído** do workspace: `arkhe-monorepo/Cargo.toml:7` → `exclude = ["packages/arkhe-ia-dtn", "packages/arkhe-core"]` |
@@ -236,7 +236,7 @@ Veredictos possíveis: **EXISTE COM ESSE NOME** · **candidato: X (não confirma
 | `arkhe-photonics` | **SEM MANIFESTO** | Sem `Cargo.toml`. **5 arquivos rastreados**, incluindo um projeto Lean: `PhotonicCore.lean`, `lakefile.toml`, `lake-manifest.json`, `lean-toolchain`, `photonics_sim.py`. Função não declarada → FDS. |
 | `arkhe-pott` | P4 — recibos de trânsito Bitcoin | `Cargo.toml` → `"Proof-of-Transit Timestamping (PoTT) — hop-timed custody receipts for interplanetary Bitcoin over DTN (arXiv:2508.20591)..."` |
 | `arkhe-qhttp` | **FDS** | `Cargo.toml` → `"ARKHE-VSEPR Núcleo 3 — qhttp (Camada 4, Processamento de Sinais de Fase). Selo #5 (arXiv:2608.14387)..."` |
-| `arkhe-quantum-validator` | **SEM MANIFESTO** | Sem `Cargo.toml`. **1 arquivo rastreado**: `src/arkhe_quantum_validator/validator_v3.py` (Python). FDS. |
+| `arkhe-quantum-validator` | **MIGRADO (`arkhe-chain`)** | Removido de `arkhe-monorepo/packages/` (delete-first). Migrado para `rafael-arkhe/arkhe-chain/python/packages/arkhe-quantum-validator` (`validator_v3.py` + `test_validator_v3.py`), governado por `uv.lock` (`qiskit==2.6.3`) e validado no job `arkhe-rf-ml-quantum-tests`. |
 | `arkhe-recurrency-daemon` | **FDS** | `Cargo.toml` → `"gRPC transport for the ARKHE Recurrency engine (491-AGI-CORTEX)..."` |
 | `arkhe-recurrency-temporal` | **FDS** | `Cargo.toml` → `"v0.4.3 cyber-physical safety layer for 491-AGI-CORTEX — TemporalStateDaemon (EWMA history), MissionSafetyKernel (iGuard webhook)..."` |
 | `arkhe-recurrency` | **FDS** | `Cargo.toml` → `"ARKHE Recurrency (491-AGI-CORTEX) — functional simulation of 4-level recurrency (cellular/local/global/lateral)..."` |

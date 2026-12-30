@@ -74,9 +74,7 @@ LANG_I06_SKIP_PREFIXES: tuple[str, ...] = (
     "cognition/arkhe-main/DeepInfer-main/",
     "packaging/skills/claims-ledger-workspace/",
 )
-PYTHON_PINNED_REQ_RE = re.compile(
-    r"^[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+$"
-)
+PYTHON_PINNED_REQ_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+$")
 PYTHON_SHA256_HASH_RE = re.compile(r"^--hash=sha256:[0-9a-f]{64}$")
 GO_MOD_REQUIRE_RE = re.compile(r"^\s*require(?:\s+\(|\s+\S+\s+v\S+)")
 
@@ -1686,7 +1684,10 @@ def audit_lang_inventory_and_lockfiles(
                         ),
                     )
                 )
-            elif _go_mod_has_requires(path) and not go_sum.read_text(encoding="utf-8", errors="replace").strip():
+            elif (
+                _go_mod_has_requires(path)
+                and not go_sum.read_text(encoding="utf-8", errors="replace").strip()
+            ):
                 findings.append(
                     Finding(
                         file=go_sum.relative_to(repo_root).as_posix(),
