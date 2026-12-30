@@ -21,9 +21,12 @@ impl Analyte {
         }
     }
 
-    /// Clean-air reference layer (no analyte deposited).
+    /// Clean-air reference layer (no analyte deposited; preserves zero thickness).
     pub fn air() -> Self {
-        Self::new(1.0, 0.0)
+        Self {
+            refractive_index: 1.0,
+            thickness_um: 0.0,
+        }
     }
 
     /// Effective RI contrast against air, `n - 1`.
@@ -46,7 +49,8 @@ mod tests {
     fn air_has_zero_contrast() {
         let air = Analyte::air();
         assert_eq!(air.delta_ri(), 0.0);
-        assert_eq!(air.thickness_factor(), 0.1);
+        assert_eq!(air.thickness_um, 0.0);
+        assert_eq!(air.thickness_factor(), 0.0);
     }
 
     #[test]
