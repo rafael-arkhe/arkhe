@@ -1214,3 +1214,255 @@ def test_release_arkhe_pqc_core_uses_reusable_publish_and_cache() -> None:
         "release_tag": "${{ github.ref_name }}",
         "release_name": "arkhe-pqc-core v${{ needs.test-and-package.outputs.crate_version }}",
     }
+
+
+def _load_reusable_release_publish_workflow() -> dict:
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    wf_path = repo_root / ".github" / "workflows" / "reusable-release-publish.yml"
+    return yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+
+
+def _find_step_by_name(steps: list[dict], name: str) -> tuple[int, dict]:
+    for idx, step in enumerate(steps):
+        if step.get("name") == name:
+            return idx, step
+    raise AssertionError(f"Step {name!r} not found in reusable-release-publish.yml")
+
+
+def test_reusable_release_publish_contract_inputs_and_step_ordering() -> None:
+    workflow = _load_reusable_release_publish_workflow()
+    on_block = workflow.get("on") or workflow.get(True)
+    assert isinstance(on_block, dict)
+    inputs = on_block["workflow_call"]["inputs"]
+
+    assert inputs["require_default_branch"]["type"] == "boolean"
+    assert inputs["require_default_branch"]["required"] is False
+    assert inputs["require_default_branch"]["default"] is True
+
+    assert inputs["allowed_branch"]["type"] == "string"
+    assert inputs["allowed_branch"]["required"] is False
+    assert inputs["allowed_branch"]["default"] == ""
+
+    assert inputs["require_changelog_entry"]["type"] == "boolean"
+    assert inputs["require_changelog_entry"]["required"] is False
+    assert inputs["require_changelog_entry"]["default"] is True
+
+    assert inputs["changelog_path"]["type"] == "string"
+    assert inputs["changelog_path"]["required"] is False
+    assert inputs["changelog_path"]["default"] == "CHANGELOG.md"
+
+    steps = workflow["jobs"]["publish"]["steps"]
+    checkout_idx, checkout_step = _find_step_by_name(
+        steps, "Checkout repository for release guards"
+    )
+    branch_idx, branch_step = _find_step_by_name(
+        steps, "Enforce default branch guard (fail-closed)"
+    )
+    changelog_idx, changelog_step = _find_step_by_name(
+        steps, "Enforce CHANGELOG.md entry (fail-closed)"
+    )
+    publish_idx, _ = _find_step_by_name(steps, "Publish GitHub Release")
+
+    assert checkout_step["uses"].startswith("actions/checkout@")
+    assert checkout_step["with"]["fetch-depth"] == 0
+    assert checkout_step["with"]["persist-credentials"] is False
+    assert "inputs.require_default_branch" in str(checkout_step.get("if", ""))
+    assert "inputs.require_changelog_entry" in str(checkout_step.get("if", ""))
+    assert "inputs.require_default_branch" in str(branch_step.get("if", ""))
+    assert "inputs.require_changelog_entry" in str(changelog_step.get("if", ""))
+
+    assert checkout_idx < branch_idx < publish_idx
+    assert checkout_idx < changelog_idx < publish_idx
+
+
+def test_reusable_release_publish_default_branch_guard_behavior(tmp_path: Path) -> None:
+    import os
+
+    workflow = _load_reusable_release_publish_workflow()
+    steps = workflow["jobs"]["publish"]["steps"]
+    _, branch_step = _find_step_by_name(steps, "Enforce default branch guard (fail-closed)")
+    script = branch_step["run"]
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def _git(*args: str) -> str:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    _git("init", "-b", "main")
+    _git("config", "user.name", "Test")
+    _git("config", "user.email", "test@example.com")
+    _write(repo / "README.md", "v1\n")
+    _git("add", "README.md")
+    _git("commit", "-m", "initial")
+    main_sha = _git("rev-parse", "HEAD")
+    _git("update-ref", "refs/remotes/origin/main", main_sha)
+
+    _git("checkout", "-b", "feature/off-main")
+    _write(repo / "README.md", "feature\n")
+    _git("add", "README.md")
+    _git("commit", "-m", "off-main commit")
+    feature_sha = _git("rev-parse", "HEAD")
+    _git("update-ref", "refs/remotes/origin/feature/off-main", feature_sha)
+
+    def _run_guard(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.update(extra_env)
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. Push/dispatch on default branch main passes.
+    res_main = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "main",
+            "GITHUB_SHA": main_sha,
+        }
+    )
+    assert res_main.returncode == 0, res_main.stdout + res_main.stderr
+
+    # 2. Tag pointing to commit on default branch passes.
+    res_tag_ok = _run_guard(
+        {
+            "ALLOWED_BRANCH": "",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/v1.0.0",
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": "v1.0.0",
+            "GITHUB_SHA": main_sha,
+        }
+    )
+    assert res_tag_ok.returncode == 0, res_tag_ok.stdout + res_tag_ok.stderr
+
+    # 3. Non-default branch fails closed.
+    res_wrong_branch = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REF": "refs/heads/feature/off-main",
+            "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "feature/off-main",
+            "GITHUB_SHA": feature_sha,
+        }
+    )
+    assert res_wrong_branch.returncode == 1
+    assert "FAIL_CLOSED:" in res_wrong_branch.stdout
+
+    # 4. Tag on off-main commit fails closed.
+    res_tag_off_main = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/v1.0.1",
+            "GITHUB_REF_TYPE": "tag",
+            "GITHUB_REF_NAME": "v1.0.1",
+            "GITHUB_SHA": feature_sha,
+        }
+    )
+    assert res_tag_off_main.returncode == 1
+    assert "FAIL_CLOSED:" in res_tag_off_main.stdout
+
+    # 5. Pull request event fails closed even if commit is on main.
+    res_pr = _run_guard(
+        {
+            "ALLOWED_BRANCH": "main",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REF": "refs/pull/42/merge",
+            "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "42/merge",
+            "GITHUB_SHA": main_sha,
+        }
+    )
+    assert res_pr.returncode == 1
+    assert "FAIL_CLOSED:" in res_pr.stdout
+
+
+def test_reusable_release_publish_changelog_guard_behavior(tmp_path: Path) -> None:
+    import os
+
+    workflow = _load_reusable_release_publish_workflow()
+    steps = workflow["jobs"]["publish"]["steps"]
+    _, changelog_step = _find_step_by_name(steps, "Enforce CHANGELOG.md entry (fail-closed)")
+    script = changelog_step["run"]
+
+    def _run_changelog_guard(release_tag: str, changelog_path: str = "CHANGELOG.md"):
+        env = os.environ.copy()
+        env.update(
+            {
+                "RELEASE_TAG": release_tag,
+                "CHANGELOG_PATH": changelog_path,
+            }
+        )
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. Missing CHANGELOG.md fails closed.
+    res_missing = _run_changelog_guard("v1.0.0")
+    assert res_missing.returncode == 1
+    assert "FAIL_CLOSED:" in res_missing.stdout
+
+    # 2. Valid CHANGELOG.md with matching entries (semver and prefixed tag) passes.
+    _write(
+        tmp_path / "CHANGELOG.md",
+        """# Changelog
+
+## [v1.2.3] - 2026-12-29
+
+### Adicionado
+- Guarda fail-closed de branch padrão e changelog.
+
+## [0.1.0-alpha.1] - 2026-12-20
+
+### Adicionado
+- Release inicial do verificador.
+
+## [v2.0.0] - 2026-12-30
+
+---
+""",
+    )
+    res_ok_semver = _run_changelog_guard("v1.2.3")
+    assert res_ok_semver.returncode == 0, res_ok_semver.stdout + res_ok_semver.stderr
+
+    res_ok_prefixed = _run_changelog_guard("arkhe-verify-v0.1.0-alpha.1")
+    assert res_ok_prefixed.returncode == 0, res_ok_prefixed.stdout + res_ok_prefixed.stderr
+
+    # 3. Unlisted tag fails closed.
+    res_unlisted = _run_changelog_guard("v9.9.9")
+    assert res_unlisted.returncode == 1
+    assert "FAIL_CLOSED:" in res_unlisted.stdout
+
+    # 4. Empty section (only separator/whitespace) fails closed.
+    res_empty = _run_changelog_guard("v2.0.0")
+    assert res_empty.returncode == 1
+    assert "FAIL_CLOSED:" in res_empty.stdout
+

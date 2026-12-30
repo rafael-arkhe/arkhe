@@ -51,6 +51,26 @@ on:
         type: boolean
         required: false
         default: false
+      require_default_branch:
+        description: "Exigir que o commit/tag da release pertença à branch padrão permitida (fail-closed)"
+        type: boolean
+        required: false
+        default: true
+      allowed_branch:
+        description: "Branch padrão permitida para publicação de release (padrão: default_branch do repositório ou main)"
+        type: string
+        required: false
+        default: ""
+      require_changelog_entry:
+        description: "Exigir entrada correspondente em CHANGELOG.md para a tag da release (fail-closed)"
+        type: boolean
+        required: false
+        default: true
+      changelog_path:
+        description: "Caminho relativo do arquivo de changelog validado quando require_changelog_entry=true"
+        type: string
+        required: false
+        default: "CHANGELOG.md"
 
 concurrency:
   group: reusable-release-publish-${{ github.ref }}
@@ -77,6 +97,9 @@ jobs:
           OCI_IMAGE_NAME: ${{ inputs.oci_image_name }}
           OCI_IMAGE_DIGEST: ${{ inputs.oci_image_digest }}
           CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          ALLOWED_BRANCH: ${{ inputs.allowed_branch }}
+          REQUIRE_CHANGELOG_ENTRY: ${{ inputs.require_changelog_entry }}
+          CHANGELOG_PATH: ${{ inputs.changelog_path }}
         run: |
           set -euo pipefail
 
@@ -95,6 +118,20 @@ jobs:
             exit 1
           fi
 
+          if [[ -n "$ALLOWED_BRANCH" ]]; then
+            if [[ "$ALLOWED_BRANCH" == -* || "$ALLOWED_BRANCH" == *".."* || ! "$ALLOWED_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::FAIL_CLOSED: allowed_branch invalido."
+              exit 1
+            fi
+          fi
+
+          if [[ "$REQUIRE_CHANGELOG_ENTRY" == "true" ]]; then
+            if [[ -z "$CHANGELOG_PATH" || "$CHANGELOG_PATH" == /* || "$CHANGELOG_PATH" == -* || "$CHANGELOG_PATH" == *".."* || ! "$CHANGELOG_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::FAIL_CLOSED: changelog_path invalido."
+              exit 1
+            fi
+          fi
+
           if [[ -n "$OCI_IMAGE_NAME" || -n "$OCI_IMAGE_DIGEST" ]]; then
             if [[ -z "$OCI_IMAGE_NAME" || -z "$OCI_IMAGE_DIGEST" ]]; then
               echo "::error::oci_image_name e oci_image_digest devem ser informados juntos."
@@ -109,6 +146,146 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: Checkout repository for release guards
+        if: inputs.require_default_branch || inputs.require_changelog_entry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enforce default branch guard (fail-closed)
+        if: inputs.require_default_branch
+        shell: bash
+        env:
+          ALLOWED_BRANCH: ${{ inputs.allowed_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$GITHUB_EVENT_NAME" == "pull_request_target" ]]; then
+            echo "::error::FAIL_CLOSED: publicação de release bloqueada em evento '${GITHUB_EVENT_NAME}'."
+            exit 1
+          fi
+
+          TARGET_BRANCH="${ALLOWED_BRANCH:-${DEFAULT_BRANCH:-main}}"
+          if [[ -z "$TARGET_BRANCH" || "$TARGET_BRANCH" == -* || "$TARGET_BRANCH" == *".."* || ! "$TARGET_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::FAIL_CLOSED: branch padrão alvo inválida ('${TARGET_BRANCH}')."
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == "branch" || "$GITHUB_REF" == refs/heads/* ]]; then
+            ACTUAL_BRANCH="${GITHUB_REF_NAME:-${GITHUB_REF#refs/heads/}}"
+            if [[ "$ACTUAL_BRANCH" != "$TARGET_BRANCH" ]]; then
+              echo "::error::FAIL_CLOSED: publicação de release permitida somente na branch '${TARGET_BRANCH}' (atual: '${ACTUAL_BRANCH}')."
+              exit 1
+            fi
+          fi
+
+          if [[ -z "$GITHUB_SHA" ]]; then
+            echo "::error::FAIL_CLOSED: GITHUB_SHA ausente para validação de ancestralidade na branch '${TARGET_BRANCH}'."
+            exit 1
+          fi
+
+          REMOTE_REF="refs/remotes/origin/${TARGET_BRANCH}"
+          if ! git rev-parse --verify "${REMOTE_REF}^{commit}" >/dev/null 2>&1; then
+            echo "::error::FAIL_CLOSED: referência remota '${REMOTE_REF}' não encontrada no checkout local para validar ancestralidade."
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "${REMOTE_REF}^{commit}"; then
+            echo "::error::FAIL_CLOSED: commit '${GITHUB_SHA}' não é ancestral de '${REMOTE_REF}'."
+            exit 1
+          fi
+
+          echo "ok: guarda de branch padrão validada (${GITHUB_SHA:0:12} em ${TARGET_BRANCH})."
+
+      - name: Enforce CHANGELOG.md entry (fail-closed)
+        if: inputs.require_changelog_entry
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CHANGELOG_PATH: ${{ inputs.changelog_path }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! -f "$CHANGELOG_PATH" || ! -s "$CHANGELOG_PATH" ]]; then
+            echo "::error::FAIL_CLOSED: arquivo de changelog '${CHANGELOG_PATH}' ausente ou vazio."
+            exit 1
+          fi
+
+          CANDIDATES=("$RELEASE_TAG")
+          if [[ "$RELEASE_TAG" == v* ]]; then
+            CANDIDATES+=("${RELEASE_TAG#v}")
+          fi
+          if [[ "$RELEASE_TAG" == *-v* ]]; then
+            SEMVER_PART="v${RELEASE_TAG##*-v}"
+            CANDIDATES+=("$SEMVER_PART" "${SEMVER_PART#v}")
+          fi
+
+          CANDIDATES_JOINED="$(printf '%s\n' "${CANDIDATES[@]}" | awk '!seen[$0]++' | paste -sd '|' -)"
+
+          if ! awk -v targets="$CANDIDATES_JOINED" '
+            BEGIN {
+              n = split(targets, arr, "|")
+              for (i = 1; i <= n; i++) {
+                if (arr[i] != "") {
+                  wanted[arr[i]] = 1
+                }
+              }
+              found = 0
+              in_section = 0
+              content_lines = 0
+            }
+            /^##[[:space:]]+\[/ {
+              if (in_section) {
+                in_section = 0
+              }
+              line = $0
+              sub(/^##[[:space:]]+\[/, "", line)
+              idx = index(line, "]")
+              if (idx > 1) {
+                ver = substr(line, 1, idx - 1)
+                if (ver in wanted) {
+                  found = 1
+                  in_section = 1
+                  next
+                }
+              }
+              next
+            }
+            /^##[[:space:]]+/ {
+              if (in_section) {
+                in_section = 0
+              }
+              next
+            }
+            {
+              if (in_section) {
+                trimmed = $0
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
+                if (trimmed != "" && trimmed !~ /^---+$/) {
+                  content_lines++
+                }
+              }
+            }
+            END {
+              if (found == 1 && content_lines > 0) {
+                exit 0
+              }
+              exit 1
+            }
+          ' "$CHANGELOG_PATH"; then
+            echo "::error::FAIL_CLOSED: nenhuma seção não vazia correspondente a '${RELEASE_TAG}' encontrada em '${CHANGELOG_PATH}'."
+            exit 1
+          fi
+
+          echo "ok: entrada de changelog validada para '${RELEASE_TAG}' em '${CHANGELOG_PATH}'."
 
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
