@@ -8,3 +8,6 @@ description = "ARKHE Wasm bindings"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+
+[lints]
+workspace = true
