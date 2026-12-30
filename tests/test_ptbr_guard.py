@@ -2182,7 +2182,7 @@ class TestPtBrGuard(unittest.TestCase):
                 ("inicio.md", "a carregar o sistema.\n", "a carregar", 1),
                 ("genuina.md", "O painel está a aguardar resposta.\n", "a aguardar", 1),
                 ("prefixo_parcial.md", "O serviço repassa a auditar o lote.\n", "a auditar", 1),
-                ("underscore.md", "O fluxo _passa a consultar o cache.\n", "a consultar", 1),
+                ("underscore.md", "O fluxo _passa a auditar o cache.\n", "a auditar", 1),
                 ("espaco_duplo.md", "O fluxo passa  a carregar o cache.\n", "a carregar", 1),
                 (
                     "misto_legitimo_e_proibido.md",
@@ -2386,6 +2386,100 @@ class TestPtBrGuard(unittest.TestCase):
                     f"obtido {counting_re_second.compile_calls}"
                 ),
             )
+
+    def test_a_consultar_requires_progressive_context_and_allows_pt_br_regency(self) -> None:
+        glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            docs = repo / "docs"
+            docs.mkdir(parents=True)
+
+            # 1. Regência verbal padrão em pt-BR (sem auxiliar progressivo pt-PT) deve passar sem falso positivo
+            regency_doc = docs / "regencia_ptbr.md"
+            regency_doc.write_text(
+                "# Regência Verbal pt-BR\n\n"
+                "Falha de cache levando clientes a consultar diretamente a origem.\n"
+                "Queda do Unbound levando `systemd-resolved` ou clientes DHCP a consultar "
+                "resolvers externos silenciosamente.\n"
+                "A política obriga o cliente a consultar a raiz de confiança.\n"
+                "O serviço continua a consultar o índice canônico e passa a consultar a réplica.\n"
+                "Fronteira negativa _está a consultar não é auxiliar progressivo.\n",
+                encoding="utf-8",
+            )
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+
+            # Também no caminho fallback (Unicode cujo casefold altera tamanho, ex.: ß -> ss)
+            regency_unicode_doc = docs / "regencia_unicode.md"
+            regency_unicode_doc.write_text(
+                "# Nota Técnica (Maßstab)\n\n"
+                "Falha levando clientes a consultar resolvers externos.\n",
+                encoding="utf-8",
+            )
+            unicode_ok_findings, _ = ptbr_guard.check_pt_pt_lexicon(
+                [regency_unicode_doc], repo, glossary
+            )
+            self.assertEqual(unicode_ok_findings, [])
+
+            # 2. Contexto progressivo pt-PT (estar/ficar/andar + a consultar) deve falhar com [pt-pt-term]
+            progressive_cases = [
+                ("esta_consultar.md", "O painel está a consultar a API.\n", 1),
+                ("estava_consultar.md", "O serviço estava a consultar o registro.\n", 1),
+                ("fica_consultar.md", "O cliente fica a consultar o servidor.\n", 1),
+                ("anda_consultar_ctx.md", "O agente anda a consultar a fila.\n", 1),
+                ("caixa_alta_consultar.md", "O PAINEL ESTÁ A CONSULTAR O ÍNDICE.\n", 1),
+                ("quebra_linha_consultar.md", "O painel está\na consultar o índice.\n", 2),
+                (
+                    "regencia_depois_progressivo.md",
+                    "Queda levando clientes a consultar o cache.\n"
+                    "Agora o painel está a consultar a réplica.\n",
+                    2,
+                ),
+                (
+                    "unicode_progressivo.md",
+                    "Referência Maßstab: o painel está a consultar o servidor.\n",
+                    1,
+                ),
+            ]
+            for filename, content, expected_line in progressive_cases:
+                with self.subTest(case=filename):
+                    fpath = docs / filename
+                    fpath.write_text(content, encoding="utf-8")
+                    findings, _ = ptbr_guard.check_pt_pt_lexicon([fpath], repo, glossary)
+                    pt_terms = [f for f in findings if f.rule == "pt-pt-term"]
+                    self.assertEqual(
+                        len(pt_terms), 1, msg=f"Esperado 1 finding em {filename}, obtido {pt_terms}"
+                    )
+                    self.assertEqual(pt_terms[0].line, expected_line)
+                    self.assertEqual(
+                        pt_terms[0].fingerprint,
+                        f"pt-pt-term:docs/{filename}:a consultar",
+                    )
+
+            # 3. Verificação via CLI confirmando anotação ::error ... [pt-pt-term] para "está a consultar"
+            cli_repo = Path(tmp) / "cli_check"
+            cli_repo.mkdir(parents=True)
+            (cli_repo / "README.md").write_text(
+                "# Diagnóstico\n\nO serviço está a consultar o endpoint.\n",
+                encoding="utf-8",
+            )
+            rc_fail, out_fail = self._run_guard(
+                [
+                    "--repo-root",
+                    str(cli_repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_fail, 1)
+            self.assertIn("::error file=README.md,line=3::[pt-pt-term]", out_fail)
 
 
 if __name__ == "__main__":
