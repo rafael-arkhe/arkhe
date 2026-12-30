@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
 function isAllowedHermeticUrl(rawUrl: string): boolean {
@@ -575,5 +576,141 @@ test.describe("Verdade Funcional (I-07, Registro de Capacidades, /creator, Respo
         await page.screenshot({ path: "/tmp/e2e-functional-truth-mobile-360.png", fullPage: true });
       }
     }
+  });
+
+  test("emite recibo I-10 em /creator com window.solana injetado (conexão, revisão, rejeição, signMessage, exportação JSON e persistência pós-reload sem violar CSP)", async ({
+    page,
+    browserName,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const injectedPubkey = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+    const expectedSigHex = "ab".repeat(64);
+    const validSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await installCspCollector(page);
+    await page.addInitScript((pubkey: string) => {
+      const win = window as Window & {
+        __arkheTestRejectSign?: boolean;
+        __arkheTestSignedMessages?: string[];
+        solana?: {
+          isPhantom: boolean;
+          publicKey: { toBase58(): string } | null;
+          connect(): Promise<{ publicKey: { toBase58(): string } }>;
+          disconnect(): Promise<void>;
+          signMessage(message: Uint8Array, display?: string): Promise<{ signature: Uint8Array }>;
+        };
+      };
+      win.__arkheTestRejectSign = false;
+      win.__arkheTestSignedMessages = [];
+      const keyObj = { toBase58: () => pubkey };
+      win.solana = {
+        isPhantom: true,
+        publicKey: null,
+        async connect() {
+          this.publicKey = keyObj;
+          return { publicKey: keyObj };
+        },
+        async disconnect() {
+          this.publicKey = null;
+        },
+        async signMessage(message: Uint8Array) {
+          if (win.__arkheTestRejectSign) {
+            throw new Error("Usuário rejeitou a assinatura na carteira");
+          }
+          const decoded = new TextDecoder().decode(message);
+          win.__arkheTestSignedMessages?.push(decoded);
+          const signature = new Uint8Array(64);
+          signature.fill(0xab);
+          return { signature };
+        },
+      };
+    }, injectedPubkey);
+
+    const externalRequests = await setupHermeticApiRoutes(page, { devnetReachable: true });
+
+    // 1. Navega para /creator e conecta carteira Solana injetada
+    await page.goto("/creator", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Arkhe Creator: Preparação e Revisão Pré-Assinatura" }),
+    ).toBeVisible();
+    await expect(page.getByText("Provedor Solana detectado no navegador")).toBeVisible();
+    await page.getByRole("button", { name: "Conectar carteira Solana" }).click();
+    await expect(page.getByText(`Chave pública ativa: ${injectedPubkey}`)).toBeVisible();
+
+    // 2. Prepara revisão pré-assinatura
+    await page.getByLabel("Título do artefato:").fill("Especificação I-10 Creator");
+    await page.getByLabel("Digest SHA-256 do conteúdo (64 hex):").fill(validSha256);
+    await page.getByLabel("Nota técnica opcional (máx. 240 caracteres):").fill("Prova off-chain Devnet");
+    await page.getByRole("button", { name: "Preparar revisão pré-assinatura" }).click();
+    await expect(page.getByRole("button", { name: "Assinar payload de revisão" })).toBeVisible();
+
+    // 3. Fluxo negativo: rejeição de assinatura pela carteira (fail-closed, zero recibo emitido)
+    await page.evaluate(() => {
+      (window as Window & { __arkheTestRejectSign?: boolean }).__arkheTestRejectSign = true;
+    });
+    await page.getByRole("button", { name: "Assinar payload de revisão" }).click();
+    await expect(page.getByRole("alert")).toContainText("Assinatura rejeitada pela carteira");
+    await expect(page.getByTestId("creator-signed-receipt")).toHaveCount(0);
+
+    // 4. Fluxo positivo: signMessage bem-sucedido emite OperationID + Status + Evidence
+    await page.evaluate(() => {
+      (window as Window & { __arkheTestRejectSign?: boolean }).__arkheTestRejectSign = false;
+    });
+    await page.getByRole("button", { name: "Assinar payload de revisão" }).click();
+
+    const receiptCard = page.getByTestId("creator-signed-receipt");
+    await expect(receiptCard).toBeVisible();
+    const receiptHeading = await receiptCard.getByRole("heading", { level: 3 }).textContent();
+    expect(receiptHeading).toMatch(/ARK-CRT-/);
+    await expect(page.getByTestId("creator-receipt-status")).toHaveText("SIGNED_OFFCHAIN_PRECHECK");
+    await expect(page.getByTestId("creator-receipt-signer")).toHaveText(injectedPubkey);
+    await expect(page.getByTestId("creator-receipt-digest")).toHaveText(validSha256);
+    await expect(page.getByTestId("creator-receipt-signature")).toHaveText(expectedSigHex);
+
+    if (process.env.ARKHE_E2E_SCREENSHOTS && browserName === "chromium") {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.screenshot({ path: "/tmp/e2e-functional-truth-creator-receipt.png", fullPage: true });
+    }
+
+    // 5. Exportação JSON fail-closed via triggerJsonBlobDownload sem violar CSP
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Exportar recibo JSON" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^arkhe-creator-ARK-CRT-.*\.json$/);
+    const downloadPath = await download.path();
+    expect(downloadPath).not.toBeNull();
+    const exportedJson = JSON.parse(fs.readFileSync(downloadPath as string, "utf8"));
+    expect(exportedJson.schema).toBe("arkhe.creator.receipt.v1");
+    expect(exportedJson.operationId).toMatch(/^ARK-CRT-/);
+    expect(exportedJson.status).toBe("SIGNED_OFFCHAIN_PRECHECK");
+    expect(exportedJson.onchainSubmission).toBe("PROPOSED_OUT_OF_SCOPE");
+    expect(exportedJson.legalOwnershipClaim).toBe(false);
+    expect(exportedJson.evidence.signerPublicKey).toBe(injectedPubkey);
+    expect(exportedJson.evidence.contentDigestSha256).toBe(validSha256);
+    expect(exportedJson.evidence.signatureHex).toBe(expectedSigHex);
+
+    // 6. Persistência pós-reload em localStorage (I-03 / I-10)
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(receiptCard).toBeVisible();
+    await expect(receiptCard.getByRole("heading", { level: 3 })).toHaveText(receiptHeading ?? "");
+    await expect(page.getByTestId("creator-receipt-signature")).toHaveText(expectedSigHex);
+    await expect(page.getByTestId("creator-receipt-history")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 3, name: "Histórico Local de Recibos Creator (1)" }),
+    ).toBeVisible();
+
+    const cspViolations = await page.evaluate(
+      () => (window as InstrumentedWindow).__arkheFunctionalTruthCspViolations ?? [],
+    );
+    expect(externalRequests).toEqual([]);
+    expect(cspViolations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 });
