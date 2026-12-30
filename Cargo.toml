@@ -148,7 +148,7 @@ hex = "0.4"
 sha2 = "0.11"
 sha3 = "0.10"
 hkdf = "0.13"
-rand = "0.8"
+rand = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2.0"
 tracing = "0.1"
@@ -176,7 +176,7 @@ syn = { version = "3.0", features = ["full", "extra-traits"] }
 quote = "1.0"
 proc-macro2 = "1.0"
 wasmtime = { version = "52.0.1" }
-ed25519-dalek = { version = "2.2" }
+ed25519-dalek = { version = "3.0" }
 zeroize = { version = "1.8", features = ["derive"] }
 subtle = "2.6"
 bs58 = "0.5"

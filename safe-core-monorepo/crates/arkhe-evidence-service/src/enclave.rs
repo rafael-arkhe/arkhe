@@ -18,7 +18,8 @@ use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey};
 use arkhe_tee::{derive_report_data, generate_tdx_quote, parse_tdx_quote, REPORT_DATA_LEN};
 #[cfg(any(test, feature = "local-dev-simulator"))]
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng as _;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
@@ -220,7 +221,9 @@ impl SealedKeyBlob {
         seed: &[u8; 32],
     ) -> Result<Self, EvidenceClientError> {
         let mut nonce = [0u8; 24];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        SysRng.try_fill_bytes(&mut nonce).map_err(|e| {
+            EvidenceClientError::Crypto(format!("falha ao gerar nonce aleatório do SO: {e}"))
+        })?;
 
         let mut keystream = derive_keystream(sealing_key, &nonce);
         let mut ciphertext = [0u8; 32];
@@ -339,7 +342,9 @@ impl TdxEnclaveSigner {
         quote_provider: &dyn TdxQuoteProvider,
     ) -> Result<Self, EvidenceClientError> {
         let mut seed = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut seed);
+        SysRng.try_fill_bytes(&mut seed).map_err(|e| {
+            EvidenceClientError::Crypto(format!("falha ao gerar semente aleatória do SO: {e}"))
+        })?;
         let res = Self::from_seed_and_quote_provider(&seed, quote_provider);
         seed.zeroize();
         res
@@ -374,7 +379,10 @@ impl TdxEnclaveSigner {
             unsealed?
         } else {
             let mut fresh_seed = [0u8; 32];
-            rand::rngs::OsRng.fill_bytes(&mut fresh_seed);
+            SysRng.try_fill_bytes(&mut fresh_seed).map_err(|e| {
+                sealing_key.zeroize();
+                EvidenceClientError::Crypto(format!("falha ao gerar semente aleatória do SO: {e}"))
+            })?;
             let blob = SealedKeyBlob::seal(&sealing_key, aad, &fresh_seed);
             sealing_key.zeroize();
             let blob = match blob {
