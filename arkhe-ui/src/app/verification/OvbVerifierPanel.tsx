@@ -2129,7 +2129,7 @@ function OvbVerifierPanelView({
             }
             tamperedReceiptIndex={selectedEntry?.tamperedReceiptIndex ?? null}
             catalog={catalog}
-            suppressVerdictLiveRegion={hasLiveAnnouncer}
+            suppressVerdictLiveRegion={hasLiveAnnouncer || Boolean(onAnnounceResult)}
             onSimulateTamper={onSimulateTamper}
             onRestoreOriginal={onRestoreSelected}
           />
