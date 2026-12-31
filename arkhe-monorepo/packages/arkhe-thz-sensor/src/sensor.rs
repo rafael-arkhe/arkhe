@@ -19,7 +19,8 @@ use crate::spectrum::{
 
 /// A measured spectrum reduced to a sensor-side anomaly verdict with mandatory
 /// epistemic provenance.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ThzMeasurement {
     /// Proveniência epistêmica dos dados que originaram esta medição.
     pub origin: EpistemicOrigin,
