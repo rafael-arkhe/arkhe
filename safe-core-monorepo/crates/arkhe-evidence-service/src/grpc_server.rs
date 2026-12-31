@@ -30,6 +30,9 @@ use crate::service::MtlsServerConfig;
 /// Tempo limite máximo permitido para conclusão do handshake mTLS no lado servidor.
 const SERVER_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Limite máximo de handshakes mTLS simultâneos em andamento no lado servidor.
+pub const MAX_CONCURRENT_TLS_HANDSHAKES: usize = 64;
+
 /// Capacidade do canal de conexões TLS autenticadas entregues ao `tonic::transport::Server`.
 const ACCEPTED_CONN_CHANNEL_CAPACITY: usize = 256;
 

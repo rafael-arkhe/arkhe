@@ -28,6 +28,9 @@ use crate::witness::RemoteWitness;
 /// Tempo limite padrão de E/S para chamadas RPC à testemunha via socket local.
 pub const DEFAULT_WITNESS_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Número máximo padrão de conexões UDS atendidas simultaneamente pelo servidor da testemunha.
+pub const DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS: usize = 64;
+
 /// Tamanho máximo (em bytes) aceito para um frame RPC NDJSON da testemunha via socket local.
 pub const MAX_WITNESS_RPC_LINE_BYTES: usize = 256 * 1024;
 
@@ -114,6 +117,10 @@ pub struct WitnessServerConfig {
     pub allowed_peer_uids: Vec<u32>,
     /// Permissões POSIX aplicadas ao arquivo do socket (padrão: `0o600`; aceita `0o660` para grupo dedicado).
     pub socket_mode: u32,
+    /// Número máximo de conexões UDS atendidas simultaneamente (padrão: `64`).
+    pub max_concurrent_connections: usize,
+    /// Tempo limite máximo de leitura de uma requisição RPC no lado servidor (padrão: `5s`).
+    pub read_timeout: Duration,
 }
 
 /// Handle de controle de um servidor de testemunha em execução.
@@ -815,6 +822,8 @@ mod tests {
             state_path: state_path.clone(),
             allowed_peer_uids: vec![uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("spawn witness");
@@ -876,6 +885,8 @@ mod tests {
             state_path: state_path.clone(),
             allowed_peer_uids: vec![uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("respawn witness");
@@ -929,6 +940,8 @@ mod tests {
             state_path,
             allowed_peer_uids: vec![disallowed_uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("spawn witness");
@@ -1008,6 +1021,8 @@ mod tests {
             state_path,
             allowed_peer_uids: vec![uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("spawn witness");
