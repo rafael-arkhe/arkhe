@@ -10,7 +10,7 @@ use arkhe_recurrency::{
 };
 use arkhe_thz_sensor::{
     AbsorptionSpectrum, Analyte, ComplexAmp, EpistemicEnvelope, EpistemicOrigin, SParameterPoint,
-    ThzError, ThzMetamaterialSensor, ThzSensorError,
+    ThzError, ThzMeasurement, ThzMetamaterialSensor, ThzSensorError,
 };
 
 fn engine(n: usize) -> RecurrencyEngine {
@@ -230,8 +230,8 @@ fn test_sparam_passivity_and_pcr_rejects_unverified_simulation_authority() {
             .expect("tabela CST passiva deve ser ingerida");
     let sim_current = sim_baseline.clone();
 
-    assert_eq!(sim_baseline.origin, EpistemicOrigin::FullWaveSimulation);
-    assert!(!sim_baseline.authority_eligible);
+    assert_eq!(sim_baseline.origin(), EpistemicOrigin::FullWaveSimulation);
+    assert!(!sim_baseline.is_authority_eligible());
     // A(1.20 THz) = 1 - 0.10² - 0.10² = 0.98
     assert!((sim_baseline.absorption[0] - 0.98).abs() < 1e-12);
     // PCR(1.20 THz) = 0.96² / (0.08² + 0.96²)
@@ -251,9 +251,9 @@ fn test_sparam_passivity_and_pcr_rejects_unverified_simulation_authority() {
         }
     ));
 
-    // Mesmo com adulteração manual de authority_eligible = true, a trava epistêmica bloqueia.
+    // Mesmo com adulteração manual de provenance.authority_eligible = true, a trava epistêmica bloqueia.
     let mut tampered_sim = sim_baseline;
-    tampered_sim.authority_eligible = true;
+    tampered_sim.provenance.authority_eligible = true;
     assert!(matches!(
         tampered_sim.require_operational_authority(),
         Err(ThzSensorError::AuthorityPromotionRejected {
@@ -265,10 +265,10 @@ fn test_sparam_passivity_and_pcr_rejects_unverified_simulation_authority() {
     let air = Analyte::air();
     let surrogate_measurement = sensor.measure(&air, &air);
     assert_eq!(
-        surrogate_measurement.origin,
+        surrogate_measurement.origin(),
         EpistemicOrigin::AnalyticalSurrogate
     );
-    assert!(!surrogate_measurement.authority_eligible);
+    assert!(!surrogate_measurement.is_authority_eligible());
     assert!(matches!(
         surrogate_measurement.require_operational_authority(),
         Err(ThzSensorError::AuthorityPromotionRejected {
@@ -299,10 +299,10 @@ fn test_sparam_passivity_and_pcr_rejects_unverified_simulation_authority() {
         .detect_operational_anomaly(&mut eng, vna_baseline, vna_current, "vna_hw_verified")
         .expect("medição física VNA/THz-TDS deve ser aceita");
     assert_eq!(
-        op_result.measurement.origin,
+        op_result.measurement.origin(),
         EpistemicOrigin::HardwareMeasurement
     );
-    assert!(op_result.measurement.authority_eligible);
+    assert!(op_result.measurement.is_authority_eligible());
     assert!(op_result
         .measurement
         .require_experimental_for_authority()
@@ -326,11 +326,169 @@ fn test_analyte_air_preserves_zero_thickness() {
     // O espectro do substituto para ar puro preserva parâmetros S passivos e trava epistêmica.
     let sensor = ThzMetamaterialSensor::new();
     let spec = sensor.calculate_spectrum(&air);
-    assert_eq!(spec.origin, EpistemicOrigin::AnalyticalSurrogate);
-    assert!(!spec.authority_eligible);
+    assert_eq!(spec.origin(), EpistemicOrigin::AnalyticalSurrogate);
+    assert!(!spec.is_authority_eligible());
     assert_eq!(spec.s_parameters.len(), spec.frequencies.len());
     for pt in &spec.s_parameters {
         pt.validate_passivity()
             .expect("todos os pontos S do substituto devem ser passivos");
     }
+}
+
+#[test]
+fn test_single_provenance_envelope_blocks_simulation_and_empty_instrument() {
+    let sensor = ThzMetamaterialSensor::new();
+    let mut eng = engine(8);
+    let table = "\
+# freq_thz, s11_re, s11_im, s21_re, s21_im
+2.92, 0.10, 0.00, 0.00, 0.00
+9.02, 0.10, 0.00, 0.00, 0.00
+";
+    let hw_spec =
+        AbsorptionSpectrum::from_sparam_table(EpistemicOrigin::HardwareMeasurement, table)
+            .expect("tabela VNA passiva deve ser ingerida");
+    let hw_measurement = sensor.measure_from_spectra(hw_spec.clone(), hw_spec.clone());
+
+    // 1. O schema JSON serializado não deve duplicar `origin` nem `authority_eligible` na raiz.
+    let spec_json = serde_json::to_value(&hw_spec).expect("espectro deve serializar em JSON");
+    let spec_obj = spec_json
+        .as_object()
+        .expect("espectro serializado deve ser objeto JSON");
+    assert!(
+        !spec_obj.contains_key("origin"),
+        "AbsorptionSpectrum não deve serializar campo raiz duplicado `origin`"
+    );
+    assert!(
+        !spec_obj.contains_key("authority_eligible"),
+        "AbsorptionSpectrum não deve serializar campo raiz duplicado `authority_eligible`"
+    );
+    assert!(spec_obj.contains_key("provenance"));
+
+    let meas_json = serde_json::to_value(&hw_measurement).expect("medição deve serializar em JSON");
+    let meas_obj = meas_json
+        .as_object()
+        .expect("medição serializada deve ser objeto JSON");
+    assert!(
+        !meas_obj.contains_key("origin"),
+        "ThzMeasurement não deve serializar campo raiz duplicado `origin`"
+    );
+    assert!(
+        !meas_obj.contains_key("authority_eligible"),
+        "ThzMeasurement não deve serializar campo raiz duplicado `authority_eligible`"
+    );
+    assert!(meas_obj.contains_key("provenance"));
+
+    // 2. Campos legados na raiz (`origin` / `authority_eligible`) devem ser rejeitados por `deny_unknown_fields`.
+    let mut split_brain_spec_json = spec_json.clone();
+    split_brain_spec_json
+        .as_object_mut()
+        .expect("objeto JSON")
+        .insert(
+            "origin".to_string(),
+            serde_json::json!("HardwareMeasurement"),
+        );
+    split_brain_spec_json
+        .as_object_mut()
+        .expect("objeto JSON")
+        .insert("authority_eligible".to_string(), serde_json::json!(true));
+    assert!(
+        serde_json::from_value::<AbsorptionSpectrum>(split_brain_spec_json).is_err(),
+        "campos raiz duplicados devem ser rejeitados na desserialização de AbsorptionSpectrum"
+    );
+
+    let mut split_brain_meas_json = meas_json.clone();
+    split_brain_meas_json
+        .as_object_mut()
+        .expect("objeto JSON")
+        .insert("authority_eligible".to_string(), serde_json::json!(true));
+    assert!(
+        serde_json::from_value::<ThzMeasurement>(split_brain_meas_json).is_err(),
+        "campos raiz duplicados devem ser rejeitados na desserialização de ThzMeasurement"
+    );
+
+    // 3. Simulação full-wave adulterada via JSON (`authority_eligible: true`) falha fechado.
+    let mut sim_json = spec_json.clone();
+    sim_json["provenance"] = serde_json::json!({
+        "origin": "FullWaveSimulation",
+        "authority_eligible": true,
+        "solver_or_instrument": "CST-MWS-2026"
+    });
+    let tampered_sim: AbsorptionSpectrum =
+        serde_json::from_value(sim_json).expect("envelope JSON de simulação deve desserializar");
+    assert_eq!(tampered_sim.origin(), EpistemicOrigin::FullWaveSimulation);
+    assert!(!tampered_sim.is_authority_eligible());
+    assert_eq!(
+        tampered_sim.require_operational_authority(),
+        Err(ThzSensorError::AuthorityPromotionRejected {
+            origin: EpistemicOrigin::FullWaveSimulation,
+        })
+    );
+    let sim_op_err = sensor
+        .detect_operational_anomaly(&mut eng, hw_spec.clone(), tampered_sim, "json_sim_bypass")
+        .expect_err("simulação adulterada via JSON deve ser bloqueada");
+    assert_eq!(
+        sim_op_err,
+        ThzSensorError::AuthorityPromotionRejected {
+            origin: EpistemicOrigin::FullWaveSimulation,
+        }
+    );
+
+    // 4. Medição experimental com `solver_or_instrument` vazio ou em branco falha fechado.
+    let mut empty_inst_json = spec_json.clone();
+    empty_inst_json["provenance"] = serde_json::json!({
+        "origin": "HardwareMeasurement",
+        "authority_eligible": true,
+        "solver_or_instrument": "   "
+    });
+    let empty_inst_spec: AbsorptionSpectrum = serde_json::from_value(empty_inst_json)
+        .expect("envelope JSON com instrumento vazio deve desserializar");
+    assert_eq!(
+        empty_inst_spec.origin(),
+        EpistemicOrigin::HardwareMeasurement
+    );
+    assert!(!empty_inst_spec.is_authority_eligible());
+    assert_eq!(
+        empty_inst_spec.require_operational_authority(),
+        Err(ThzSensorError::AuthorityPromotionRejected {
+            origin: EpistemicOrigin::HardwareMeasurement,
+        })
+    );
+
+    let empty_inst_meas = sensor.measure_from_spectra(hw_spec.clone(), empty_inst_spec.clone());
+    assert!(!empty_inst_meas.is_authority_eligible());
+    assert_eq!(
+        empty_inst_meas.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+    assert_eq!(
+        empty_inst_meas.require_operational_authority(),
+        Err(ThzSensorError::AuthorityPromotionRejected {
+            origin: EpistemicOrigin::HardwareMeasurement,
+        })
+    );
+    let empty_inst_op_err = sensor
+        .detect_operational_anomaly(
+            &mut eng,
+            hw_spec.clone(),
+            empty_inst_spec,
+            "json_empty_instrument",
+        )
+        .expect_err("instrumento vazio deve ser bloqueado na porta operacional");
+    assert_eq!(
+        empty_inst_op_err,
+        ThzSensorError::AuthorityPromotionRejected {
+            origin: EpistemicOrigin::HardwareMeasurement,
+        }
+    );
+
+    // 5. Medição experimental válida com instrumento identificado realiza round-trip JSON e passa.
+    let roundtrip_meas: ThzMeasurement =
+        serde_json::from_value(meas_json).expect("medição válida deve realizar round-trip JSON");
+    assert_eq!(
+        roundtrip_meas.origin(),
+        EpistemicOrigin::HardwareMeasurement
+    );
+    assert!(roundtrip_meas.is_authority_eligible());
+    assert!(roundtrip_meas.require_operational_authority().is_ok());
+    assert!(roundtrip_meas.require_experimental_for_authority().is_ok());
 }

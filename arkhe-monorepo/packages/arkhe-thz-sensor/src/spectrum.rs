@@ -612,8 +612,6 @@ mod tests {
     #[test]
     fn peak_shift_is_in_ghz() {
         let mut a = AbsorptionSpectrum {
-            origin: EpistemicOrigin::AnalyticalSurrogate,
-            authority_eligible: false,
             s_parameters: Vec::new(),
             polarization: PolarizationMetrics::default(),
             frequencies: vec![0.0],
@@ -654,8 +652,8 @@ mod tests {
         let spec = AbsorptionSpectrum::from_sparameters(EpistemicOrigin::FullWaveSimulation, pts)
             .expect("espectro passivo deve ser aceito");
 
-        assert_eq!(spec.origin, EpistemicOrigin::FullWaveSimulation);
-        assert!(!spec.authority_eligible);
+        assert_eq!(spec.origin(), EpistemicOrigin::FullWaveSimulation);
+        assert!(!spec.is_authority_eligible());
         // A(1.0) = 1 - 0.04 - 0.01 = 0.95; A(1.5) = 1 - 0.09 - 0.16 = 0.75
         assert!((spec.absorption[0] - 0.95).abs() < 1e-12);
         assert!((spec.absorption[1] - 0.75).abs() < 1e-12);
@@ -689,7 +687,7 @@ mod tests {
         let spec =
             AbsorptionSpectrum::from_sparam_table(EpistemicOrigin::HardwareMeasurement, table)
                 .expect("tabela VNA válida");
-        assert!(spec.authority_eligible);
+        assert!(spec.is_authority_eligible());
         assert!(spec.require_operational_authority().is_ok());
         assert_eq!(spec.s_parameters.len(), 2);
         assert!((spec.absorption[0] - 0.99).abs() < 1e-12);
