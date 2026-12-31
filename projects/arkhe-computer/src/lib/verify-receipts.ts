@@ -1,4 +1,6 @@
+import type { EpistemicTauLabelPtBr } from "../../lib/contracts";
 import { BLAKE3_HEX_RE, type DigestComparisonVerdict } from "./blake3.ts";
+import { mapEpistemicStatusToCanonicalTauPtBr } from "./epistemic-tau.ts";
 
 export const ARKHE_VERIFY_RECEIPT_SCHEMA = "arkhe.verify.receipt.v1" as const;
 export const ARKHE_VERIFY_STORE_SCHEMA = "arkhe.verify.receipt-store.v1" as const;
@@ -52,6 +54,7 @@ export interface ArkheVerifyReceipt {
   readonly solanaDevnet: ArkheVerifySolanaEvidence;
   readonly layers: readonly ArkheVerifyCryptoLayer[];
   readonly epistemicStatus: "VERIFIED_LOCAL" | "MISMATCH" | "HOLD";
+  readonly epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
 }
 
 export interface ArkheVerifyReceiptStore {
@@ -92,6 +95,14 @@ export function generateOperationId(): string {
     .join("")
     .toUpperCase();
   return `ARK-VRF-${ts}-${suffix}`;
+}
+
+export function projectVerifyEpistemicTauPtBr(
+  epistemicStatus: ArkheVerifyReceipt["epistemicStatus"],
+): EpistemicTauLabelPtBr {
+  return mapEpistemicStatusToCanonicalTauPtBr(
+    epistemicStatus === "VERIFIED_LOCAL" ? "VERIFIED" : "HOLD",
+  );
 }
 
 export function buildDefaultSolanaEvidence(): ArkheVerifySolanaEvidence {
@@ -185,6 +196,7 @@ export function createVerifyReceipt(
     solanaDevnet: solana,
     layers,
     epistemicStatus,
+    epistemicTauLabelPtBr: projectVerifyEpistemicTauPtBr(epistemicStatus),
   };
 }
 

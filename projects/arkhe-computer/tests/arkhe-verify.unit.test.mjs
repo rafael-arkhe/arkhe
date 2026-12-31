@@ -12,6 +12,7 @@ import {
   compareBlake3Digests,
   hashBytesBlake3,
   hashFileInChunksBlake3,
+  isValidBlake3Hex,
   normalizeExpectedBlake3,
   validateVerifyFile,
 } from "../src/lib/blake3.ts";
@@ -26,9 +27,12 @@ import {
 import {
   ARKHE_VERIFY_RECEIPT_SCHEMA,
   ARKHE_VERIFY_STORAGE_KEY,
+  ARKHE_VERIFY_STORE_SCHEMA,
   clearReceiptHistory,
   createVerifyReceipt,
+  isValidVerifyReceipt,
   loadReceiptHistory,
+  projectVerifyEpistemicTauPtBr,
   saveReceiptToHistory,
 } from "../src/lib/verify-receipts.ts";
 import {
@@ -313,6 +317,106 @@ test("Arkhe Verify receipts separate all 5 cryptographic layers and persist acro
   const afterClear = loadReceiptHistory(storage);
   assert.equal(afterClear.ok, true);
   assert.deepEqual(afterClear.receipts, []);
+});
+
+test("consumer-failing: /verify rejeita digests placeholder em blake3.ts/verify-receipts.ts, hidrata epistemicTauLabelPtBr em recibos legados e renderiza disciplina tau na UI", () => {
+  // 1. normalizeExpectedBlake3 e isValidBlake3Hex rejeitam placeholders triviais (fail-closed)
+  for (const placeholder of ["0".repeat(64), "a".repeat(64), "f".repeat(64), `  ${"A".repeat(64)}  `]) {
+    assert.equal(
+      isValidBlake3Hex(placeholder),
+      false,
+      `isValidBlake3Hex deve rejeitar placeholder '${placeholder.trim().slice(0, 8)}...'`,
+    );
+    const norm = normalizeExpectedBlake3(placeholder);
+    assert.equal(
+      norm.ok,
+      false,
+      `normalizeExpectedBlake3 deve falhar fechado para placeholder '${placeholder.trim().slice(0, 8)}...'`,
+    );
+    if (!norm.ok) {
+      assert.equal(norm.code, "INVALID_DIGEST_FORMAT");
+      assert.match(norm.message, /placeholder/i);
+    }
+  }
+
+  // 2. isValidVerifyReceipt rejeita recibos com blake3Hex ou expectedBlake3Hex placeholder
+  const validBase = createVerifyReceipt({
+    fileName: "valid.bin",
+    fileSizeBytes: 3,
+    fileMimeType: "application/octet-stream",
+    blake3Hex: BLAKE3_ABC_VECTOR,
+    expectedBlake3Hex: BLAKE3_ABC_VECTOR,
+    comparisonVerdict: "MATCH",
+  });
+  assert.equal(validBase.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(validBase.epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.equal(isValidVerifyReceipt(validBase), true);
+  assert.equal(
+    isValidVerifyReceipt({ ...validBase, blake3Hex: "0".repeat(64) }),
+    false,
+    "isValidVerifyReceipt deve rejeitar blake3Hex placeholder",
+  );
+  assert.equal(
+    isValidVerifyReceipt({ ...validBase, expectedBlake3Hex: "a".repeat(64) }),
+    false,
+    "isValidVerifyReceipt deve rejeitar expectedBlake3Hex placeholder",
+  );
+  assert.equal(
+    isValidVerifyReceipt({ ...validBase, epistemicTauLabelPtBr: "PROVADO" }),
+    false,
+    "isValidVerifyReceipt deve rejeitar epistemicTauLabelPtBr fora da taxonomia canônica pt-BR",
+  );
+
+  // 3. loadReceiptHistory hidrata recibos legados (sem epistemicTauLabelPtBr) com projeção canônica pt-BR
+  const storage = createMemoryStorage();
+  const { epistemicTauLabelPtBr: _omittedVerified, ...legacyVerified } = validBase;
+  const holdReceipt = createVerifyReceipt({
+    fileName: "solana-unverified.bin",
+    fileSizeBytes: 3,
+    fileMimeType: "application/octet-stream",
+    blake3Hex: BLAKE3_ABC_VECTOR,
+    expectedBlake3Hex: BLAKE3_ABC_VECTOR,
+    comparisonVerdict: "MATCH",
+    solanaDevnet: {
+      provided: true,
+      signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      status: "NOT_VERIFIED",
+      mode: "offline_fallback",
+      checkedAtUtc: "2026-12-31T12:00:00.000Z",
+      reason: "Fallback offline fail-closed.",
+    },
+  });
+  assert.equal(holdReceipt.epistemicStatus, "HOLD");
+  assert.equal(holdReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+  const { epistemicTauLabelPtBr: _omittedHold, ...legacyHold } = holdReceipt;
+
+  storage.setItem(
+    ARKHE_VERIFY_STORAGE_KEY,
+    JSON.stringify({
+      schema: ARKHE_VERIFY_STORE_SCHEMA,
+      updatedAtUtc: "2026-12-31T12:00:00.000Z",
+      receipts: [legacyVerified, legacyHold],
+    }),
+  );
+
+  const hydrated = loadReceiptHistory(storage);
+  assert.equal(hydrated.ok, true);
+  assert.equal(hydrated.receipts.length, 2);
+  assert.equal(hydrated.receipts[0].epistemicTauLabelPtBr, projectVerifyEpistemicTauPtBr("VERIFIED_LOCAL"));
+  assert.equal(hydrated.receipts[0].epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.equal(hydrated.receipts[1].epistemicTauLabelPtBr, projectVerifyEpistemicTauPtBr("HOLD"));
+  assert.equal(hydrated.receipts[1].epistemicTauLabelPtBr, "HIPÓTESE");
+
+  // 4. Consumer wiring: ArkheVerifyWorkbench.tsx deve exibir badge canônico disciplina tau
+  const workbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    workbenchSource,
+    /disciplina tau:\s*\{activeReceipt\.epistemicTauLabelPtBr\}/,
+    "ArkheVerifyWorkbench.tsx deve renderizar disciplina tau: {activeReceipt.epistemicTauLabelPtBr}",
+  );
 });
 
 test("consumer-failing: triggerBlobDownload e triggerJsonBlobDownload falham fechado sem URL.createObjectURL ou quando createObjectURL/click lançam erro, e limpam DOM/URL determinísticamente", () => {

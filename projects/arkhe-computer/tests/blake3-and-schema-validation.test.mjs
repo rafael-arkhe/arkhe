@@ -16,6 +16,7 @@ import {
   ARKHE_VERIFY_RECEIPT_SCHEMA,
   createVerifyReceipt,
   generateOperationId,
+  projectVerifyEpistemicTauPtBr,
   serializeReceiptJson,
 } from "../src/lib/verify-receipts.ts";
 
@@ -180,6 +181,74 @@ test("createVerifyReceipt includes OperationID and separates BLAKE3, Solana Devn
     },
   });
   assert.equal(degradedReceipt.epistemicStatus, "HOLD");
+  assert.equal(degradedReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+});
+
+test("consumer-failing: /verify fail-closed retém HOLD/HIPÓTESE quando Solana Devnet é fornecida mas NOT_VERIFIED, projeta tau pt-BR e bloqueia digests placeholder", () => {
+  const computedDigest = blake3Hex("arkhe-epistemic-tau-test");
+
+  // 1. Projeção canônica tau em pt-BR
+  assert.equal(projectVerifyEpistemicTauPtBr("VERIFIED_LOCAL"), "CONFIRMADO");
+  assert.equal(projectVerifyEpistemicTauPtBr("HOLD"), "HIPÓTESE");
+  assert.equal(projectVerifyEpistemicTauPtBr("MISMATCH"), "HIPÓTESE");
+
+  // 2. VERIFIED_LOCAL (sem assinatura Solana ou com Solana VERIFIED) -> CONFIRMADO
+  const localOnlyReceipt = createVerifyReceipt({
+    fileName: "local-only.bin",
+    fileSizeBytes: 12,
+    fileMimeType: "application/octet-stream",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: computedDigest,
+    comparisonVerdict: "MATCH",
+  });
+  assert.equal(localOnlyReceipt.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(localOnlyReceipt.epistemicTauLabelPtBr, "CONFIRMADO");
+
+  // 3. Fail-closed: solana.provided === true com status === "NOT_VERIFIED" nunca promove para VERIFIED_LOCAL
+  const notVerifiedSolanaReceipt = createVerifyReceipt({
+    fileName: "unverified-solana.bin",
+    fileSizeBytes: 12,
+    fileMimeType: "application/octet-stream",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: computedDigest,
+    comparisonVerdict: "MATCH",
+    solanaDevnet: {
+      provided: true,
+      signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      status: "NOT_VERIFIED",
+      mode: "live",
+      checkedAtUtc: "2026-12-31T12:00:00.000Z",
+      reason: "Assinatura não confirmada na Solana Devnet.",
+    },
+  });
+  assert.equal(notVerifiedSolanaReceipt.epistemicStatus, "HOLD");
+  assert.equal(notVerifiedSolanaReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+
+  // 4. MISMATCH -> HIPÓTESE
+  const mismatchReceipt = createVerifyReceipt({
+    fileName: "mismatch.bin",
+    fileSizeBytes: 12,
+    fileMimeType: "application/octet-stream",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: blake3Hex("other-payload"),
+    comparisonVerdict: "MISMATCH",
+  });
+  assert.equal(mismatchReceipt.epistemicStatus, "MISMATCH");
+  assert.equal(mismatchReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+
+  // 5. Bloqueio de digests placeholder triviais (0000..., aaaa..., ffff...)
+  for (const placeholder of ["0".repeat(64), "a".repeat(64), "f".repeat(64), "F".repeat(64)]) {
+    assert.equal(
+      isValidBlake3Hex(placeholder),
+      false,
+      `isValidBlake3Hex deve rejeitar digest placeholder ${placeholder.slice(0, 8)}...`,
+    );
+    assert.equal(
+      compareBlake3Digest(computedDigest, placeholder),
+      "INVALID_EXPECTED",
+      `compareBlake3Digest deve retornar INVALID_EXPECTED para placeholder ${placeholder.slice(0, 8)}...`,
+    );
+  }
 });
 
 test("validateVerifyApiResponse accepts valid payloads and fails closed on malformed or unsafe payloads", () => {
