@@ -30,6 +30,7 @@ pub enum EpistemicOrigin {
 
 /// Mandatory epistemic provenance envelope attached to every spectrum and measurement.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EpistemicEnvelope {
     /// Epistemic origin of the spectral data.
     pub origin: EpistemicOrigin,
@@ -144,11 +145,8 @@ pub struct PolarizationMetrics {
 
 /// Envelope espectral completo com parâmetros S, métricas PCR e proveniência epistêmica.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AbsorptionSpectrum {
-    /// Proveniência epistêmica dos dados espectrais.
-    pub origin: EpistemicOrigin,
-    /// Elegibilidade para autoridade operacional (`false` para simulações e substitutos analíticos).
-    pub authority_eligible: bool,
     /// Pontos de parâmetros S e coeficientes de reflexão co-/cross-polarizados.
     pub s_parameters: Vec<SParameterPoint>,
     /// Métricas de conversão de polarização (PCR).
@@ -165,7 +163,7 @@ pub struct AbsorptionSpectrum {
     pub peak2_freq: f64,
     /// Absorção de pico interpolada da banda 2.
     pub peak2_abs: f64,
-    /// Epistemic provenance of this spectrum.
+    /// Envelope único de proveniência epistêmica deste espectro.
     pub provenance: EpistemicEnvelope,
 }
 
@@ -425,8 +423,6 @@ impl AbsorptionSpectrum {
         let provenance = EpistemicEnvelope::for_origin(origin, default_source);
 
         Ok(Self {
-            origin,
-            authority_eligible: origin.is_authority_eligible(),
             s_parameters: points,
             polarization: PolarizationMetrics {
                 pcr,
@@ -496,12 +492,25 @@ impl AbsorptionSpectrum {
         Self::from_sparameters(origin, points)
     }
 
-    /// Trava epistêmica fail-closed: rejeita promoção de simulações ou substitutos analíticos
-    /// para autoridade operacional mesmo em caso de tentativa de adulteração da flag.
+    /// Retorna a origem epistêmica registrada no envelope `provenance`.
+    pub const fn origin(&self) -> EpistemicOrigin {
+        self.provenance.origin
+    }
+
+    /// Retorna `true` somente quando o envelope `provenance` é elegível para
+    /// autoridade operacional em modo fail-closed (origem experimental,
+    /// `authority_eligible == true` e `solver_or_instrument` não vazio).
+    pub fn is_authority_eligible(&self) -> bool {
+        self.provenance.is_authority_eligible()
+    }
+
+    /// Trava epistêmica fail-closed: rejeita promoção de simulações, substitutos
+    /// analíticos ou envelopes sem instrumento identificado para autoridade
+    /// operacional, mesmo em caso de tentativa de adulteração da flag.
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
-        if !self.authority_eligible || !self.origin.is_authority_eligible() {
+        if !self.is_authority_eligible() {
             return Err(ThzSensorError::AuthorityPromotionRejected {
-                origin: self.origin,
+                origin: self.origin(),
             });
         }
         Ok(())
