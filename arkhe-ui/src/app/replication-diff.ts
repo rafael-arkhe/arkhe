@@ -437,6 +437,30 @@ export function compareReplicationBundle(
   const externalSeed = normalizeSeed(bundle.seed);
   const localSha = normalizeHash(localRun.modelSha256);
 
+  const localPlaceholderReasons: string[] = [];
+  if (isPlaceholderSha256Digest(localManifest)) {
+    localPlaceholderReasons.push(
+      'Referência local "manifestHash" contém digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.',
+    );
+  }
+  if (isPlaceholderSha256Digest(localSha)) {
+    localPlaceholderReasons.push(
+      'Referência local "modelSha256" contém digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.',
+    );
+  }
+  if (localPlaceholderReasons.length > 0) {
+    return {
+      status: 'INVALID_BUNDLE',
+      tau: 'NÃO ENCONTRADO',
+      degraded: true,
+      sourceLabel: bundle.sourceLabel ?? options?.sourceName?.trim() ?? null,
+      integrityChecks: [],
+      metricDeltas: [],
+      reasons: localPlaceholderReasons,
+      defaultTolerance,
+    };
+  }
+
   const integrityChecks: ReplicationFieldComparison[] = [
     {
       field: 'manifestHash',
