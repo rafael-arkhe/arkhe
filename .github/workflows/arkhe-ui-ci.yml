@@ -172,6 +172,7 @@ jobs:
           cargo clippy --locked -p arkhe-safe-verify-wasm --features full --all-targets -- -D warnings
           cargo test -p arkhe-mmr --no-fail-fast
           cargo test -p arkhe-safe-verify-wasm --no-fail-fast
+          cargo test --locked -p arkhe-safe-verify-wasm --features full --no-fail-fast
           cargo test -p arkhe-safe-verify-wasm --no-default-features --no-fail-fast
           cargo test --locked -p arkhe-safe-verify-wasm --features full --no-fail-fast
 

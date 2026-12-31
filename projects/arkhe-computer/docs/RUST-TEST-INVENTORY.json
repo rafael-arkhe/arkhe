@@ -8,7 +8,7 @@
     {
       "crate": "arkhe-verify-wasm",
       "path": "safe-core-monorepo/crates/arkhe-verify-wasm",
-      "expectedCount": 149
+      "expectedCount": 150
     },
     {
       "crate": "arkhe-ui-tauri",
@@ -17,21 +17,21 @@
     }
   ],
   "metrics": {
-    "totalRustTests": 177,
-    "arkheVerifyWasmCount": 149,
+    "totalRustTests": 178,
+    "arkheVerifyWasmCount": 150,
     "arkheUiTauriCount": 28,
-    "accountedCount": 177,
+    "accountedCount": 178,
     "arkhe-webapp-rust-ts-parity-pct": 100,
     "byDisposition": {
       "COVERED_BY_SHARED_CONFORMANCE_TEST": 9,
-      "NOT_PORTED_WITH_JUSTIFICATION": 44,
+      "NOT_PORTED_WITH_JUSTIFICATION": 45,
       "PORTED_WITH_EQUIVALENT_ASSERTIONS": 2,
       "RUST_SPECIFIC_TEST_RETAINED": 122
     },
     "byPortalCapabilityState": {
       "AVAILABLE": 11,
       "LOCAL_BUILD": 162,
-      "UNAVAILABLE": 4
+      "UNAVAILABLE": 5
     }
   },
   "tests": [
@@ -447,7 +447,7 @@
       "file": "safe-core-monorepo/crates/arkhe-verify-wasm/src/c2pa.rs",
       "module": "c2pa.rs",
       "testName": "verifies_ml_dsa_65_c2pa_claim_with_canonical_context_and_rejects_tampering",
-      "line": 414,
+      "line": 515,
       "disposition": "NOT_PORTED_WITH_JUSTIFICATION",
       "secondaryDispositions": [],
       "portalCapabilityState": "UNAVAILABLE",
@@ -2124,6 +2124,20 @@
       "tsTarget": null,
       "testTarget": null,
       "justification": "Rejeição fail-closed de CRC corrompido e arquivo ZIP truncado pertence ao kernel Rust/WASM local (LOCAL_BUILD)."
+    },
+    {
+      "id": "WASM-150",
+      "crate": "arkhe-verify-wasm",
+      "file": "safe-core-monorepo/crates/arkhe-verify-wasm/src/c2pa.rs",
+      "module": "c2pa.rs",
+      "testName": "rejects_duplicate_json_keys_in_c2pa_claim_and_trust_roots",
+      "line": 564,
+      "disposition": "NOT_PORTED_WITH_JUSTIFICATION",
+      "secondaryDispositions": [],
+      "portalCapabilityState": "UNAVAILABLE",
+      "tsTarget": null,
+      "testTarget": null,
+      "justification": "Verificação de manifestos C2PA/JUMBF e rejeição fail-closed de chaves JSON duplicadas permanecem exclusivas do kernel Rust/WASM local (@arkhe/ui); o portal serverless declara explicitamente a camada c2pa_manifest como UNAVAILABLE (fail-closed)."
     },
     {
       "id": "TAURI-001",
