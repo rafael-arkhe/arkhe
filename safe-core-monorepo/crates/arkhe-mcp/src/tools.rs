@@ -22,6 +22,7 @@
 //! [`arkhe_verify::TrustRoot::parse`] rodar. A forma do core é preservada; o que
 //! muda é só não obrigar quem chama a escapar JSON dentro de JSON.
 
+use arkhe_core::strict_json::{parse_json_value_no_duplicate_keys, StrictJsonError};
 use arkhe_prompt_detector::{PromptGuardPolicy, PromptInjectionDetector};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -230,8 +231,11 @@ pub trait UpstreamResponseSanitizer: Send + Sync + std::fmt::Debug {
     /// - Retorna `Err(Value)` em modo fail-closed quando `raw` viola o parse
     ///   estrito F0.1 (chave duplicada / colisão Unicode NFC, profundidade acima
     ///   do teto) ou é rejeitado por [`Self::sanitize_json`].
-    fn sanitize_json_str(&self, _field: &str, _raw: &str) -> Result<Option<Value>, Value> {
-        Ok(None)
+    fn sanitize_json_str(&self, field: &str, raw: &str) -> Result<Option<Value>, Value> {
+        match parse_strict_json_for_sanitizer(field, raw, MAX_MCP_RESPONSE_DEPTH)? {
+            Some(parsed) => self.sanitize_json(parsed).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Valida e sanitiza um [`ToolOutcome`] em modo fail-closed.
@@ -441,6 +445,34 @@ impl PromptDetectorResponseSanitizer {
     }
 }
 
+fn parse_strict_json_for_sanitizer(
+    field: &str,
+    raw: &str,
+    max_depth: usize,
+) -> Result<Option<Value>, Value> {
+    match parse_json_value_no_duplicate_keys(raw.as_bytes(), max_depth) {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(StrictJsonError::DuplicateKey { .. }) => Err(json!({
+            "ok": false,
+            "stage": "upstream_response",
+            "error": "duplicate_json_key",
+            "field": field,
+        })),
+        Err(StrictJsonError::MaxDepthExceeded { max_depth }) => Err(json!({
+            "ok": false,
+            "stage": "upstream_response",
+            "error": "response_nesting_exceeded",
+            "field": field,
+            "max_depth": max_depth,
+        })),
+        Err(
+            StrictJsonError::Syntax(_)
+            | StrictJsonError::TrailingData(_)
+            | StrictJsonError::Deserialization(_),
+        ) => Ok(None),
+    }
+}
+
 impl UpstreamResponseSanitizer for PromptDetectorResponseSanitizer {
     fn sanitize_text(&self, field: &str, text: &str) -> Result<String, Value> {
         sanitize_text_with_spec(&self.policy, self.guard_spec(), field, text)
@@ -448,6 +480,13 @@ impl UpstreamResponseSanitizer for PromptDetectorResponseSanitizer {
 
     fn sanitize_json(&self, value: Value) -> Result<Value, Value> {
         sanitize_json_with_spec(&self.policy, self.guard_spec(), "", value, 0)
+    }
+
+    fn sanitize_json_str(&self, field: &str, raw: &str) -> Result<Option<Value>, Value> {
+        match parse_strict_json_for_sanitizer(field, raw, self.max_depth)? {
+            Some(parsed) => self.sanitize_json(parsed).map(Some),
+            None => Ok(None),
+        }
     }
 }
 
