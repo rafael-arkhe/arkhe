@@ -358,7 +358,7 @@ pub fn load_witness_state(
             path.display()
         )));
     }
-    let state: WitnessPersistedState = serde_json::from_slice(&bytes).map_err(|e| {
+    let state: WitnessPersistedState = crate::decode_strict_json(&bytes).map_err(|e| {
         EvidenceClientError::Serialization(format!(
             "estado persistido da testemunha '{}' corrompido: {e}",
             path.display()
@@ -588,7 +588,7 @@ async fn handle_witness_connection(
         Ok(Err(_)) | Err(_) => return,
     };
 
-    let resp = match serde_json::from_str::<WitnessRpcRequest>(line.trim()) {
+    let resp = match crate::decode_strict_json::<WitnessRpcRequest>(line.trim().as_bytes()) {
         Ok(req) => runtime.handle_request(req).await,
         Err(e) => WitnessRpcResponse::Error {
             kind: WitnessErrorKind::Rejected,
@@ -820,7 +820,7 @@ async fn send_witness_rpc(
             }
         };
 
-        serde_json::from_str::<WitnessRpcResponse>(line.trim()).map_err(|e| {
+        crate::decode_strict_json::<WitnessRpcResponse>(line.trim().as_bytes()).map_err(|e| {
             EvidenceClientError::Serialization(format!(
                 "resposta JSON inválida da testemunha '{}': {e}",
                 socket_path.display()

@@ -420,8 +420,7 @@ impl KmsEnclaveSigner {
             }
         };
 
-        serde_json::from_str::<KmsSignResponse>(line.trim())
-            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
+        crate::decode_strict_json::<KmsSignResponse>(line.trim().as_bytes())
     }
 }
 
@@ -912,6 +911,126 @@ mod tests {
         assert!(
             matches!(err_oversized, EvidenceClientError::Rejected(_)),
             "esperado EvidenceClientError::Rejected para resposta acima do limite, obtido {err_oversized:?}"
+        );
+
+        server_thread.join().expect("server thread");
+    }
+
+    #[test]
+    fn kms_sign_response_rejects_nfc_duplicate_keys_f01() {
+        // 1. Colisão Unicode NFC ("é" U+00E9 vs "e\u{0301}" U+0065 U+0301) deve ser rejeitada sob F0.1.
+        let nfc_collision = "{\"caf\u{00e9}\":1,\"cafe\u{0301}\":2}";
+        let err_nfc = crate::decode_strict_json::<KmsSignResponse>(nfc_collision.as_bytes())
+            .expect_err("colisão NFC deve falhar fechado sob F0.1");
+        assert!(
+            matches!(&err_nfc, EvidenceClientError::Serialization(msg) if msg.contains("F0.1") && msg.contains("NFC")),
+            "esperado erro de colisão NFC F0.1, obtido {err_nfc:?}"
+        );
+
+        // 2. Escape Unicode duplicado em chave de resposta KMS deve ser rejeitado sob F0.1.
+        let escaped_dup = br#"{"Signature":{"signature_hex":"aa","signature\u005fhex":"bb"}}"#;
+        let err_dup = crate::decode_strict_json::<KmsSignResponse>(escaped_dup)
+            .expect_err("chave duplicada por escape Unicode deve falhar fechado sob F0.1");
+        assert!(
+            matches!(&err_dup, EvidenceClientError::Serialization(msg) if msg.contains("F0.1") && msg.contains("signature_hex")),
+            "esperado erro de chave duplicada F0.1, obtido {err_dup:?}"
+        );
+
+        // 3. Caminho real mTLS: resposta do servidor KMS com colisão NFC deve ser rejeitada por F0.1.
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, "Arkhe KMS F0.1 NFC Test CA");
+        let ca_key = KeyPair::generate().expect("ca key");
+        let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+        let sign_leaf = |cn: &str, spiffe: &str| -> (Vec<u8>, Vec<u8>) {
+            let mut params = CertificateParams::default();
+            params.distinguished_name.push(DnType::CommonName, cn);
+            params.subject_alt_names = vec![
+                SanType::DnsName("localhost".try_into().expect("dns")),
+                SanType::URI(spiffe.try_into().expect("uri")),
+            ];
+            let key = KeyPair::generate().expect("leaf key");
+            let cert = params.signed_by(&key, &ca_issuer).expect("sign leaf");
+            (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
+        };
+
+        let kms_spiffe = "spiffe://arkhe.local/ns/kms/sa/hsm-f01";
+        let svc_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-f01";
+        let (kms_cert, kms_key) = sign_leaf("kms-f01", kms_spiffe);
+        let (svc_cert, svc_key) = sign_leaf("svc-f01", svc_spiffe);
+        let ca_pem = ca_cert.pem().into_bytes();
+
+        let (kms_pk, _kms_sk) = generate_ml_dsa_65_keypair().expect("ml-dsa-65");
+        let kms_pk_bytes = kms_pk.to_bytes();
+        let kms_pk_hex = hex::encode(kms_pk_bytes);
+        let measurement = "kms-f01-measurement".to_string();
+        let report_data_hex = hex::encode(derive_report_data(&kms_pk_bytes));
+
+        let att_root = SigningKey::from_bytes(&[0x55u8; 32]);
+        let att_msg = TeeAttestationEvidence::signing_bytes(
+            TeePlatform::HsmKms,
+            &measurement,
+            &report_data_hex,
+        );
+        let att_sig = att_root.sign(&att_msg);
+        let attestation = TeeAttestationEvidence {
+            platform: TeePlatform::HsmKms,
+            enclave_measurement_hex: measurement,
+            report_data_hex,
+            attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+            tdx_quote_bytes: None,
+        };
+
+        let server_cfg = MtlsServerConfig {
+            server_cert_chain_pem: kms_cert,
+            server_private_key_pem: kms_key,
+            client_ca_cert_pem: ca_pem.clone(),
+            allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(svc_spiffe).unwrap()],
+        };
+        let rustls_server = server_cfg.build_rustls_config().expect("server tls");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind kms f01 mock");
+        let addr = listener.local_addr().expect("kms addr");
+
+        let server_thread = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().expect("accept");
+            let conn =
+                rustls::ServerConnection::new(Arc::clone(&rustls_server)).expect("server conn");
+            let mut stream = BufReader::new(StreamOwned::new(conn, tcp));
+            let mut line = String::new();
+            let n = stream.read_line(&mut line).expect("read req");
+            assert!(n > 0);
+            let resp = "{\"caf\u{00e9}\":1,\"cafe\u{0301}\":2}\n";
+            let _ = stream.get_mut().write_all(resp.as_bytes());
+            let _ = stream.get_mut().flush();
+        });
+
+        let signer = KmsEnclaveSigner::new(KmsSignerConfig {
+            endpoint: addr.to_string(),
+            server_name: "localhost".to_string(),
+            workload_spiffe_id: SpiffeIdentity::parse(svc_spiffe).unwrap(),
+            expected_kms_spiffe_id: SpiffeIdentity::parse(kms_spiffe).unwrap(),
+            client_cert_pem: svc_cert,
+            client_key_pem: svc_key,
+            ca_bundle_pem: ca_pem,
+            key_id: "kms-f01-key".to_string(),
+            public_key_hex: kms_pk_hex,
+            attestation,
+            attestation_root_public_key_hex: hex::encode(att_root.verifying_key().to_bytes()),
+            connect_timeout: Duration::from_secs(5),
+            rpc_timeout: Duration::from_secs(5),
+        })
+        .expect("kms signer");
+
+        let err_mtls = signer
+            .sign_checkpoint_bytes(b"checkpoint-nfc-f01")
+            .expect_err("resposta KMS mTLS com colisão NFC deve falhar sob F0.1");
+        assert!(
+            matches!(&err_mtls, EvidenceClientError::Serialization(msg) if msg.contains("F0.1") && msg.contains("NFC")),
+            "esperado erro de colisão NFC F0.1 no cliente KMS, obtido {err_mtls:?}"
         );
 
         server_thread.join().expect("server thread");

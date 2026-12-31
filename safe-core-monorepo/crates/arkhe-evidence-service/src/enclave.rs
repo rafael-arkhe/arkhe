@@ -370,7 +370,7 @@ impl TdxEnclaveSigner {
             .inspect_err(|_| {
                 sealing_key.zeroize();
             })?;
-            let blob: SealedKeyBlob = serde_json::from_slice(&raw).map_err(|e| {
+            let blob: SealedKeyBlob = crate::decode_strict_json(&raw).map_err(|e| {
                 sealing_key.zeroize();
                 EvidenceClientError::Serialization(format!("blob de chave selada inválido: {e}"))
             })?;

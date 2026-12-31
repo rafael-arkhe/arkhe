@@ -524,8 +524,7 @@ fn load_wal_records_sync_bounded(
             if line.trim().is_empty() {
                 continue;
             }
-            let rec: EvidenceRecord = serde_json::from_str(line)
-                .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+            let rec: EvidenceRecord = crate::decode_strict_json(line.as_bytes())?;
             max_ts = max_ts.max(rec.timestamp);
             mmr.push(&rec.mmr_leaf_bytes());
             records.push(rec);

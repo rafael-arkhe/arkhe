@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
-    load_ed25519_signing_key_from_path, load_secret_bytes_strict, read_file_bounded,
-    spawn_witness_mtls_server_with_config, sync_parent_dir, GrpcTransportConfig, MtlsServerConfig,
-    WitnessNodeService, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
+    decode_strict_json, load_ed25519_signing_key_from_path, load_secret_bytes_strict,
+    read_file_bounded, spawn_witness_mtls_server_with_config, sync_parent_dir, GrpcTransportConfig,
+    MtlsServerConfig, WitnessNodeService, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
 };
 use serde::Serialize;
 
@@ -164,7 +164,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pinned_trust_path.display()
         )
     })?;
-    let enclave_trust: PinnedEnclaveTrust = serde_json::from_slice(&trust_bytes)
+    let enclave_trust: PinnedEnclaveTrust = decode_strict_json(&trust_bytes)
         .map_err(|e| format!("JSON de PinnedEnclaveTrust inválido: {e}"))?;
 
     let node = Arc::new(
