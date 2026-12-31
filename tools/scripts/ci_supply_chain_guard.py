@@ -1815,7 +1815,12 @@ def audit_polyglot_cbor_corpus(
         )
 
     docs: dict[str, dict[str, object]] = {}
-    for fname in ("manifest.json", "error-registry.json", "traceability.json", "generation-report.json"):
+    for fname in (
+        "manifest.json",
+        "error-registry.json",
+        "traceability.json",
+        "generation-report.json",
+    ):
         rel = f"{CBOR_CORPUS_REL}/{fname}"
         doc, err_finding = _load_strict_cbor_json(corpus_dir / fname, rel)
         if err_finding is not None:
@@ -1889,7 +1894,10 @@ def audit_polyglot_cbor_corpus(
         or tr_rec.get("aos_cp_vectors_sha256") != CBOR_CORPUS_AOS_VECTORS_SHA256
         or tr_rec.get("aos_core_cddl_sha256") != CBOR_CORPUS_AOS_CDDL_SHA256
     ):
-        _add("traceability.json", "Bloco `aos_cbor_c14n_1_reconciliation` divergiu do SSOT `arkhe-os`.")
+        _add(
+            "traceability.json",
+            "Bloco `aos_cbor_c14n_1_reconciliation` divergiu do SSOT `arkhe-os`.",
+        )
 
     amendments = manifest.get("normative_amendments")
     if not isinstance(amendments, dict):
@@ -1991,9 +1999,15 @@ def audit_polyglot_cbor_corpus(
             )
 
     if pos_ids != CBOR_CORPUS_POSITIVE_IDS:
-        _add("manifest.json", "Conjunto de fixtures positivas deve ser exatamente `CBOR-V001..CBOR-V015`.")
+        _add(
+            "manifest.json",
+            "Conjunto de fixtures positivas deve ser exatamente `CBOR-V001..CBOR-V015`.",
+        )
     if neg_ids != CBOR_CORPUS_NEGATIVE_IDS:
-        _add("manifest.json", "Conjunto de fixtures negativas deve ser exatamente `CBOR-N001..CBOR-N019`.")
+        _add(
+            "manifest.json",
+            "Conjunto de fixtures negativas deve ser exatamente `CBOR-N001..CBOR-N019`.",
+        )
 
     n002_fx = manifest_by_id.get("CBOR-N002")
     if (
@@ -2046,8 +2060,14 @@ def audit_polyglot_cbor_corpus(
                 "error-registry.json",
                 "`CBOR-N018` deve estar em `schema_profile_validation` e ausente de `cbor_parser_syntax`.",
             )
-        if not syntax_ids.isdisjoint(schema_ids) or (syntax_ids | schema_ids) != CBOR_CORPUS_NEGATIVE_IDS:
-            _add("error-registry.json", "Camadas devem particionar exatamente `CBOR-N001..CBOR-N019`.")
+        if (
+            not syntax_ids.isdisjoint(schema_ids)
+            or (syntax_ids | schema_ids) != CBOR_CORPUS_NEGATIVE_IDS
+        ):
+            _add(
+                "error-registry.json",
+                "Camadas devem particionar exatamente `CBOR-N001..CBOR-N019`.",
+            )
 
     norm_rules = error_registry.get("normative_rules")
     if not isinstance(norm_rules, list):
@@ -2133,7 +2153,12 @@ def audit_polyglot_cbor_corpus(
             row = traced_by_id.get(fx_id)
             if not isinstance(row, dict):
                 continue
-            for field in ("classification", "expected_result", "expected_error_code", "error_layer"):
+            for field in (
+                "classification",
+                "expected_result",
+                "expected_error_code",
+                "error_layer",
+            ):
                 if row.get(field) != fx.get(field):
                     _add(
                         "traceability.json",
