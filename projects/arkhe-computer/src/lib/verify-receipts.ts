@@ -1,4 +1,15 @@
+import type {
+  ArkheVerifyEpistemicScope,
+  ArkheVerifyEpistemicStatus,
+  EpistemicTauLabelPtBr,
+} from "../../lib/contracts";
 import { BLAKE3_HEX_RE, type DigestComparisonVerdict } from "./blake3.ts";
+
+export type {
+  ArkheVerifyEpistemicScope,
+  ArkheVerifyEpistemicStatus,
+  EpistemicTauLabelPtBr,
+};
 
 export const ARKHE_VERIFY_RECEIPT_SCHEMA = "arkhe.verify.receipt.v1" as const;
 export const ARKHE_VERIFY_STORE_SCHEMA = "arkhe.verify.receipt-store.v1" as const;
@@ -51,7 +62,9 @@ export interface ArkheVerifyReceipt {
   readonly comparisonVerdict: DigestComparisonVerdict;
   readonly solanaDevnet: ArkheVerifySolanaEvidence;
   readonly layers: readonly ArkheVerifyCryptoLayer[];
-  readonly epistemicStatus: "VERIFIED_LOCAL" | "MISMATCH" | "HOLD";
+  readonly epistemicStatus: ArkheVerifyEpistemicStatus;
+  readonly epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  readonly epistemicScope: ArkheVerifyEpistemicScope;
 }
 
 export interface ArkheVerifyReceiptStore {
