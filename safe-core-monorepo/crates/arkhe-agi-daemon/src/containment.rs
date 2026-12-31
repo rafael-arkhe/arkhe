@@ -197,7 +197,7 @@ fn parse_tool_arguments_object(arguments_json: &str) -> Result<Value, DaemonErro
     if trimmed.is_empty() {
         return Ok(Value::Object(serde_json::Map::new()));
     }
-    let parsed: Value = serde_json::from_str(trimmed).map_err(|e| {
+    let parsed: Value = parse_json_no_duplicate_keys(trimmed.as_bytes()).map_err(|e| {
         DaemonError::ContainmentDenied(format!("JSON de argumentos malformado: {e}"))
     })?;
     if !parsed.is_object() {
