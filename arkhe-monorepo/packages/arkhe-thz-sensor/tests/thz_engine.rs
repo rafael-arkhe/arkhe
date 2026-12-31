@@ -9,8 +9,9 @@ use arkhe_recurrency::{
     ArousalRegime, GlobalWorkspace, PerceptionLoop, RecurrencyEngine, StateDaemon,
 };
 use arkhe_thz_sensor::{
-    AbsorptionSpectrum, Analyte, ComplexAmp, EpistemicEnvelope, EpistemicOrigin, SParameterPoint,
-    ThzError, ThzMetamaterialSensor, ThzSensorError,
+    AbsorptionSpectrum, Analyte, ComplexAmp, EpistemicEnvelope, EpistemicOrigin,
+    PolarizationMetrics, SParameterPoint, ThzError, ThzMeasurement, ThzMetamaterialSensor,
+    ThzSensorError, UnitCellGeometry,
 };
 
 fn engine(n: usize) -> RecurrencyEngine {
@@ -153,12 +154,27 @@ fn test_surrogate_measurement_tags_origin_and_blocks_authority_promotion() {
         Err(ThzError::NonExperimentalAuthorityRejected)
     );
 
-    // Only when measurement and both spectra are experimentally grounded does
-    // the authority gate succeed.
+    // Promoting only `provenance` while `origin`/`authority_eligible` remain
+    // surrogate is a split-brain state and must still fail closed.
     measurement.spectrum.provenance = EpistemicEnvelope::experimental_vna("Keysight-PNA-X-N5247B");
     measurement.baseline_spectrum.provenance =
         EpistemicEnvelope::experimental_thz_tds("Menlo-TERA-K15");
+    assert_eq!(
+        measurement.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+    assert!(measurement.require_operational_authority().is_err());
+
+    // Only when measurement and both spectra have consistent experimental
+    // `origin`, `authority_eligible`, and `provenance` do both authority gates succeed.
+    measurement.origin = EpistemicOrigin::ExperimentalVna;
+    measurement.authority_eligible = true;
+    measurement.spectrum.origin = EpistemicOrigin::ExperimentalVna;
+    measurement.spectrum.authority_eligible = true;
+    measurement.baseline_spectrum.origin = EpistemicOrigin::ExperimentalThzTds;
+    measurement.baseline_spectrum.authority_eligible = true;
     assert!(measurement.require_experimental_for_authority().is_ok());
+    assert!(measurement.require_operational_authority().is_ok());
 }
 
 #[test]
@@ -333,4 +349,159 @@ fn test_analyte_air_preserves_zero_thickness() {
         pt.validate_passivity()
             .expect("todos os pontos S do substituto devem ser passivos");
     }
+}
+
+#[test]
+fn test_deserialized_split_brain_provenance_fails_closed() {
+    let sensor = ThzMetamaterialSensor::new();
+    let mut eng = engine(8);
+
+    let vna_table = "\
+# freq_thz, s11_re, s11_im, s21_re, s21_im, rxx_re, rxx_im, rxy_re, rxy_im
+1.20, 0.10, 0.00, 0.10, 0.00, 0.08, 0.00, 0.96, 0.00
+1.60, 0.20, 0.00, 0.10, 0.00, 0.05, 0.00, 0.98, 0.00
+";
+    let valid_vna =
+        AbsorptionSpectrum::from_sparam_table(EpistemicOrigin::HardwareMeasurement, vna_table)
+            .expect("tabela VNA válida");
+    let base_json = serde_json::to_value(&valid_vna).expect("serialização JSON do espectro");
+
+    // Caso 1: JSON split-brain com origin = HardwareMeasurement e authority_eligible = true,
+    // mas provenance.origin = FullWaveSimulation.
+    let mut split_origin_json = base_json.clone();
+    split_origin_json["origin"] = serde_json::json!("HardwareMeasurement");
+    split_origin_json["authority_eligible"] = serde_json::json!(true);
+    split_origin_json["provenance"]["origin"] = serde_json::json!("FullWaveSimulation");
+    split_origin_json["provenance"]["authority_eligible"] = serde_json::json!(false);
+
+    let split_origin_spec: AbsorptionSpectrum =
+        serde_json::from_value(split_origin_json).expect("desserialização de JSON split-brain");
+    assert!(matches!(
+        split_origin_spec.require_operational_authority(),
+        Err(ThzSensorError::AuthorityPromotionRejected {
+            origin: EpistemicOrigin::FullWaveSimulation
+        })
+    ));
+
+    let split_origin_meas =
+        sensor.measure_from_spectra(valid_vna.clone(), split_origin_spec.clone());
+    assert!(split_origin_meas.require_operational_authority().is_err());
+    assert_eq!(
+        split_origin_meas.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+    assert!(sensor
+        .detect_operational_anomaly(
+            &mut eng,
+            valid_vna.clone(),
+            split_origin_spec.clone(),
+            "split_origin_current"
+        )
+        .is_err());
+    assert!(sensor
+        .detect_operational_anomaly(
+            &mut eng,
+            split_origin_spec,
+            valid_vna.clone(),
+            "split_origin_baseline"
+        )
+        .is_err());
+
+    // Caso 2: JSON com origin = HardwareMeasurement e authority_eligible = true,
+    // mas provenance.solver_or_instrument vazio ou só espaços.
+    for blank_instrument in ["", "   "] {
+        let mut empty_instr_json = base_json.clone();
+        empty_instr_json["origin"] = serde_json::json!("HardwareMeasurement");
+        empty_instr_json["authority_eligible"] = serde_json::json!(true);
+        empty_instr_json["provenance"]["origin"] = serde_json::json!("HardwareMeasurement");
+        empty_instr_json["provenance"]["authority_eligible"] = serde_json::json!(true);
+        empty_instr_json["provenance"]["solver_or_instrument"] =
+            serde_json::json!(blank_instrument);
+
+        let empty_instr_spec: AbsorptionSpectrum =
+            serde_json::from_value(empty_instr_json).expect("desserialização sem instrumento");
+        assert!(matches!(
+            empty_instr_spec.require_operational_authority(),
+            Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: EpistemicOrigin::HardwareMeasurement
+            })
+        ));
+
+        let empty_instr_meas =
+            sensor.measure_from_spectra(valid_vna.clone(), empty_instr_spec.clone());
+        assert!(empty_instr_meas.require_operational_authority().is_err());
+        assert_eq!(
+            empty_instr_meas.require_experimental_for_authority(),
+            Err(ThzError::NonExperimentalAuthorityRejected)
+        );
+        assert!(sensor
+            .detect_operational_anomaly(
+                &mut eng,
+                valid_vna.clone(),
+                empty_instr_spec,
+                "empty_instrument"
+            )
+            .is_err());
+    }
+
+    // Nenhuma das chamadas rejeitadas acima pode ter acionado o motor: a primeira
+    // chamada experimental consistente deve emitir tick == 1.
+    let first_valid = sensor
+        .detect_operational_anomaly(&mut eng, valid_vna.clone(), valid_vna.clone(), "vna_ok")
+        .expect("medição experimental consistente deve ser aceita");
+    assert_eq!(
+        first_valid.ticket.tick, 1,
+        "rejeições fail-closed anteriores não podem ter avançado o motor"
+    );
+
+    // Caso 3: ThzMeasurement desserializado diretamente com split-brain no topo.
+    let valid_meas = sensor.measure_from_spectra(valid_vna.clone(), valid_vna.clone());
+    assert!(valid_meas.require_operational_authority().is_ok());
+    assert!(valid_meas.require_experimental_for_authority().is_ok());
+
+    let mut split_meas_json =
+        serde_json::to_value(&valid_meas).expect("serialização de ThzMeasurement");
+    split_meas_json["origin"] = serde_json::json!("HardwareMeasurement");
+    split_meas_json["authority_eligible"] = serde_json::json!(true);
+    split_meas_json["provenance"]["origin"] = serde_json::json!("FullWaveSimulation");
+    let split_meas: ThzMeasurement =
+        serde_json::from_value(split_meas_json).expect("desserialização de ThzMeasurement");
+    assert!(split_meas.require_operational_authority().is_err());
+    assert_eq!(
+        split_meas.require_experimental_for_authority(),
+        Err(ThzError::NonExperimentalAuthorityRejected)
+    );
+
+    // Caso 4: #[serde(deny_unknown_fields)] rejeita campos desconhecidos em todos os tipos públicos.
+    let mut env_json = serde_json::to_value(&valid_vna.provenance).unwrap();
+    env_json["extra_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<EpistemicEnvelope>(env_json).is_err());
+
+    let mut amp_json = serde_json::to_value(ComplexAmp::new(0.1, 0.2)).unwrap();
+    amp_json["extra_field"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<ComplexAmp>(amp_json).is_err());
+
+    let mut pt_json = serde_json::to_value(valid_vna.s_parameters[0]).unwrap();
+    pt_json["extra_field"] = serde_json::json!("bypass");
+    assert!(serde_json::from_value::<SParameterPoint>(pt_json).is_err());
+
+    let mut pol_json = serde_json::to_value(&valid_vna.polarization).unwrap();
+    pol_json["extra_field"] = serde_json::json!(0.99);
+    assert!(serde_json::from_value::<PolarizationMetrics>(pol_json).is_err());
+
+    let mut spec_unknown = base_json;
+    spec_unknown["extra_field"] = serde_json::json!("smuggled");
+    assert!(serde_json::from_value::<AbsorptionSpectrum>(spec_unknown).is_err());
+
+    let mut analyte_json = serde_json::to_value(Analyte::air()).unwrap();
+    analyte_json["extra_field"] = serde_json::json!(42);
+    assert!(serde_json::from_value::<Analyte>(analyte_json).is_err());
+
+    let mut geom_json = serde_json::to_value(UnitCellGeometry::default()).unwrap();
+    geom_json["extra_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<UnitCellGeometry>(geom_json).is_err());
+
+    let mut meas_unknown = serde_json::to_value(&valid_meas).unwrap();
+    meas_unknown["extra_field"] = serde_json::json!("smuggled");
+    assert!(serde_json::from_value::<ThzMeasurement>(meas_unknown).is_err());
 }

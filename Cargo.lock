@@ -1623,6 +1623,7 @@ dependencies = [
  "arkhe-recurrency",
  "nalgebra 0.35.0",
  "serde",
+ "serde_json",
  "thiserror 2.0.24",
  "tracing",
 ]

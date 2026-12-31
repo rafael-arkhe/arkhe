@@ -30,6 +30,7 @@ pub enum EpistemicOrigin {
 
 /// Mandatory epistemic provenance envelope attached to every spectrum and measurement.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EpistemicEnvelope {
     /// Epistemic origin of the spectral data.
     pub origin: EpistemicOrigin,
@@ -103,10 +104,53 @@ impl EpistemicEnvelope {
             && self.authority_eligible
             && !self.solver_or_instrument.trim().is_empty()
     }
+
+    /// Valida consistência fail-closed entre os campos espelhados (`origin`, `authority_eligible`)
+    /// e o envelope de proveniência canônico (`self`), exigindo concordância estrita e
+    /// identificador de instrumento/solver não vazio.
+    pub fn validate_consistency(
+        &self,
+        origin: EpistemicOrigin,
+        authority_eligible: bool,
+    ) -> Result<(), ThzSensorError> {
+        if self.origin != origin || self.authority_eligible != authority_eligible {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: origin.combine(self.origin),
+            });
+        }
+        if !self.origin.is_experimental() && self.authority_eligible {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        if self.solver_or_instrument.trim().is_empty() {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        Ok(())
+    }
+
+    /// Trava epistêmica fail-closed: exige consistência estrita com `(origin, authority_eligible)`
+    /// e elegibilidade experimental completa (`is_authority_eligible()`).
+    pub fn require_operational_authority(
+        &self,
+        origin: EpistemicOrigin,
+        authority_eligible: bool,
+    ) -> Result<(), ThzSensorError> {
+        self.validate_consistency(origin, authority_eligible)?;
+        if !self.is_authority_eligible() {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Amplitude complexa (`re + j·im`) para parâmetros de espalhamento S e coeficientes de reflexão.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ComplexAmp {
     /// Parte real da amplitude complexa.
     pub re: f64,
@@ -116,6 +160,7 @@ pub struct ComplexAmp {
 
 /// Ponto espectral com parâmetros de espalhamento (`S11`, `S21`) e reflexão polarizada (`r_xx`, `r_xy`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SParameterPoint {
     /// Frequência da amostra em THz.
     pub freq_thz: f64,
@@ -131,6 +176,7 @@ pub struct SParameterPoint {
 
 /// Métricas de conversão de polarização (PCR) derivadas de `r_xx` e `r_xy`.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolarizationMetrics {
     /// Razão de conversão de polarização `PCR(ω) = |r_xy|² / (|r_xx|² + |r_xy|²)` em cada frequência, `[0, 1]`.
     pub pcr: Vec<f64>,
@@ -144,6 +190,7 @@ pub struct PolarizationMetrics {
 
 /// Envelope espectral completo com parâmetros S, métricas PCR e proveniência epistêmica.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AbsorptionSpectrum {
     /// Proveniência epistêmica dos dados espectrais.
     pub origin: EpistemicOrigin,
@@ -496,15 +543,12 @@ impl AbsorptionSpectrum {
         Self::from_sparameters(origin, points)
     }
 
-    /// Trava epistêmica fail-closed: rejeita promoção de simulações ou substitutos analíticos
-    /// para autoridade operacional mesmo em caso de tentativa de adulteração da flag.
+    /// Trava epistêmica fail-closed: exige concordância estrita entre `origin`/`authority_eligible`
+    /// e `provenance` (`EpistemicEnvelope`), rejeitando simulações, substitutos analíticos ou
+    /// envelopes sem instrumento físico identificado.
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
-        if !self.authority_eligible || !self.origin.is_authority_eligible() {
-            return Err(ThzSensorError::AuthorityPromotionRejected {
-                origin: self.origin,
-            });
-        }
-        Ok(())
+        self.provenance
+            .require_operational_authority(self.origin, self.authority_eligible)
     }
 
     /// Peak-frequency shift of the given band relative to `other`, in GHz.
