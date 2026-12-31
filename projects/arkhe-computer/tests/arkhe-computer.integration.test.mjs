@@ -5649,7 +5649,7 @@ test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foun
   const { default: handler } = await import("../api/lab.js");
   const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
 
-  const validHash64 = "a".repeat(64);
+  const validHash64 = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
   const validAblation = {
     experimentId: "exp-acal-2026-01",
     hypothesis: "A ablação do barramento global degrada calibração multi-seed acima de 15%.",
@@ -5789,6 +5789,35 @@ test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foun
   );
   assert.equal(driftHoldRes._dump().json.valid, true);
   assert.equal(driftHoldRes._dump().json.verdict, "HOLD");
+
+  // 4b. asm_trace negativo: workingMemoryHash placeholder trivial -> REJECT com code PLACEHOLDER_DIGEST
+  for (const placeholderHash of ["0".repeat(64), "a".repeat(64), "f".repeat(64), "A".repeat(64)]) {
+    const placeholderRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/lab",
+        body: {
+          kind: "asm_trace",
+          payload: { ...validAsm, workingMemoryHash: placeholderHash },
+        },
+      }),
+      placeholderRes,
+    );
+    const placeholderOut = placeholderRes._dump();
+    assert.equal(placeholderOut.statusCode, 200);
+    assert.equal(placeholderOut.json.valid, false);
+    assert.equal(placeholderOut.json.verdict, "REJECT");
+    assert.ok(
+      placeholderOut.json.errors.some(
+        (e) =>
+          e.field === "workingMemoryHash" &&
+          e.code === "PLACEHOLDER_DIGEST" &&
+          e.severity === "REJECT",
+      ),
+      `workingMemoryHash=${placeholderHash.slice(0, 8)}... deve retornar erro estruturado PLACEHOLDER_DIGEST`,
+    );
+  }
 
   // 5. foundry_lineage negativo: syntheticRatio > 0.5 sem quarentena ativa -> REJECT
   const synthFailRes = createMockRes();
@@ -7802,11 +7831,43 @@ test("consumer-failing: CreatorPanel, GovernanceWorkbench e contracts.d.ts conso
     "GovernanceWorkbench.tsx não deve duplicar CANONICAL_TAU_LABELS_PT_BR localmente",
   );
 
-  // 3. contracts.d.ts declara epistemicTauLabelPtBr em ArkheCreatorReceipt
+  // 3. contracts.d.ts declara epistemicTauLabelPtBr em ArkheCreatorReceipt e PLACEHOLDER_DIGEST no contrato de /api/lab
   assert.match(
     contractsSource,
     /export\s+interface\s+ArkheCreatorReceipt\s*\{[\s\S]*?epistemicTauLabelPtBr:\s*EpistemicTauLabelPtBr;/,
     "lib/contracts.d.ts deve declarar epistemicTauLabelPtBr: EpistemicTauLabelPtBr em ArkheCreatorReceipt",
+  );
+  assert.match(
+    contractsSource,
+    /export\s+type\s+LabAuditErrorCode\s*=[\s\S]*?["']PLACEHOLDER_DIGEST["']/,
+    "lib/contracts.d.ts deve declarar PLACEHOLDER_DIGEST em LabAuditErrorCode",
+  );
+  assert.match(
+    contractsSource,
+    /export\s+interface\s+LabAuditError\s*\{[\s\S]*?code:\s*LabAuditErrorCode;/,
+    "lib/contracts.d.ts deve tipar LabAuditError.code como LabAuditErrorCode",
+  );
+
+  // 4. ExperimentLabWorkbench consome isPlaceholderSha256Hex de src/lib/epistemic-tau.ts para bloqueio pré-envio
+  const labWorkbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ExperimentLabWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    labWorkbenchSource,
+    /from\s+["']\.\.\/lib\/epistemic-tau(?:\.ts)?["']/,
+    "ExperimentLabWorkbench.tsx deve importar isPlaceholderSha256Hex de src/lib/epistemic-tau.ts",
+  );
+  assert.match(
+    labWorkbenchSource,
+    /\bisPlaceholderSha256Hex\s*\(/,
+    "ExperimentLabWorkbench.tsx deve chamar isPlaceholderSha256Hex() para bloquear submissão pré-envio de digest placeholder",
+  );
+  const placeholderGuardIdx = labWorkbenchSource.search(/\bisPlaceholderSha256Hex\s*\(/);
+  const postLabFetchIdx = labWorkbenchSource.indexOf('fetch("/api/lab", {\n        method: "POST"');
+  assert.ok(
+    placeholderGuardIdx > -1 && postLabFetchIdx > -1 && placeholderGuardIdx < postLabFetchIdx,
+    "ExperimentLabWorkbench.tsx deve executar isPlaceholderSha256Hex() antes de fetch('/api/lab', { method: 'POST' })",
   );
 });
 

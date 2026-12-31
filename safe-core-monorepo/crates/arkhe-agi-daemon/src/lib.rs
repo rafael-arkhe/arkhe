@@ -52,8 +52,9 @@ pub use cognition::{
     DEFAULT_SAFETY_BATCH_CONCURRENCY, DEFAULT_SAFETY_CACHE_MAX_ENTRIES, DEFAULT_SAFETY_CACHE_TTL,
 };
 pub use containment::{
-    canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
-    ContainmentDecision, DeterministicContainment, ToolArgumentDigest, MAX_TOOL_ARGUMENTS_BYTES,
+    canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, parse_json_no_duplicate_keys,
+    CapabilityToken, ContainmentDecision, DeterministicContainment, ToolArgumentDigest,
+    MAX_TOOL_ARGUMENTS_BYTES,
 };
 pub use error::DaemonError;
 pub use execution::{
