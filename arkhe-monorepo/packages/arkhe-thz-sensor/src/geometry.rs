@@ -5,6 +5,7 @@
 /// Values extracted from the article: 20.5 × 20.5 × 14 µm³ with a 7 µm gold
 /// disk.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnitCellGeometry {
     /// Lattice period (µm).
     pub period: f64,

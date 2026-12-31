@@ -58,15 +58,11 @@ impl ThzMeasurement {
             && self.baseline_spectrum.is_authority_eligible()
     }
 
-    /// Fail-closed authority gate: rejects any measurement whose provenance is
-    /// not an authority-eligible experimental VNA or THz-TDS observation, or
-    /// whose underlying spectra carry non-experimental provenance.
+    /// Fail-closed authority gate: delegates to [`Self::require_operational_authority`]
+    /// so both gates share a single validation core without split-brain divergence.
     pub fn require_experimental_for_authority(&self) -> Result<(), ThzSensorError> {
-        if self.is_authority_eligible() {
-            Ok(())
-        } else {
-            Err(ThzSensorError::NonExperimentalAuthorityRejected)
-        }
+        self.require_operational_authority()
+            .map_err(|_| ThzSensorError::NonExperimentalAuthorityRejected)
     }
 
     /// Trava epistêmica fail-closed: rejeita promoção de medições derivadas de
@@ -309,10 +305,10 @@ impl ThzMetamaterialSensor {
             (q2 / 60.0).min(1.0),
         ];
 
-        let provenance_origin = baseline_spectrum.origin().combine(spectrum.origin());
-        let provenance_eligible = baseline_spectrum.is_authority_eligible()
+        let origin = baseline_spectrum.origin().combine(spectrum.origin());
+        let authority_eligible = baseline_spectrum.is_authority_eligible()
             && spectrum.is_authority_eligible()
-            && provenance_origin.is_authority_eligible();
+            && origin.is_authority_eligible();
         let solver_or_instrument = if baseline_spectrum.provenance.solver_or_instrument
             == spectrum.provenance.solver_or_instrument
         {
@@ -325,8 +321,8 @@ impl ThzMetamaterialSensor {
             )
         };
         let provenance = EpistemicEnvelope {
-            origin: provenance_origin,
-            authority_eligible: provenance_eligible,
+            origin,
+            authority_eligible,
             solver_or_instrument,
         };
 
