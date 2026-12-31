@@ -115,7 +115,7 @@ CANONICAL_LANGUAGE_INVENTORY: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "LANG-015": (
         "Integration/Domain-DSL",
-        frozenset({".cls", ".trigger", ".php", ".gd", ".shader", ".rhai", ".gradle", ".kts"}),
+        frozenset({".cls", ".trigger", ".php", ".gd", ".shader", ".rhai", ".gradle"}),
     ),
 }
 
@@ -140,10 +140,14 @@ MONITORED_OUT_OF_INVENTORY_EXTENSIONS: frozenset[str] = frozenset(
         ".java",
         ".jl",
         ".kt",
+        ".kts",
         ".lua",
         ".ml",
+        ".mli",
         ".nim",
         ".pas",
+        ".r",
+        ".R",
         ".rb",
         ".scala",
         ".swift",

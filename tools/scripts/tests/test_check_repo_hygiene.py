@@ -594,6 +594,37 @@ class TestCheckRepoHygiene(unittest.TestCase):
             )
             self.assertEqual(hygiene.main(["--root", str(root)]), 1)
 
+    def test_polyglot_inventory_rejects_kts_r_and_mli_extensions(self) -> None:
+        self.assertNotIn(".kts", hygiene.CANONICAL_LANGUAGE_INVENTORY["LANG-015"][1])
+        self.assertNotIn(".kts", hygiene.CANONICAL_LANGUAGE_EXTENSIONS)
+        for ext in (".kts", ".r", ".R", ".mli"):
+            self.assertIn(ext, hygiene.MONITORED_OUT_OF_INVENTORY_EXTENSIONS)
+
+        rejected_cases = [
+            ("kotlin_script", "gradle/build.gradle.kts", 'plugins { id("base") }\n'),
+            ("r_lower", "analytics/model.r", "x <- c(1, 2, 3)\n"),
+            ("r_upper", "analytics/model.R", "x <- c(1, 2, 3)\n"),
+            ("ocaml_interface", "ocaml/types.mli", "val verify : string -> bool\n"),
+        ]
+        for case_name, rel, content in rejected_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                _git_add(root, rel)
+
+                violations = hygiene.find_polyglot_inventory_drift([rel])
+                self.assertEqual(len(violations), 1, f"expected drift violation for {rel}")
+                self.assertEqual(violations[0][0], rel)
+                self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+                allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+                allowlist.parent.mkdir(parents=True, exist_ok=True)
+                allowlist.write_text(f"lang-inventory:{rel}\n", encoding="utf-8")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
 
