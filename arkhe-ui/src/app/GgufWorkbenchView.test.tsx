@@ -35,14 +35,12 @@ import { useGgufSessionState } from './useGgufSessionState';
 import type { VerifyApi } from './verify-adapter';
 import type { OvbVerificationReport } from './verify-protocol';
 
-const VALID_LOCAL_MODEL_DIGEST =
-  '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809';
+const VALID_LOCAL_MODEL_DIGEST = '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809';
 const VALID_LOCAL_MANIFEST_HASH =
   '2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a';
 const VALID_DRIFT_MANIFEST_HASH =
   '3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b';
-const VALID_DRIFT_MODEL_DIGEST =
-  '4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c';
+const VALID_DRIFT_MODEL_DIGEST = '4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c';
 
 function makeSessionModel(
   tensorCount: number | null,
@@ -1133,10 +1131,7 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
     const parsedPlaceholderModel = parseReplicationBundle(placeholderModelBundle);
     expect(parsedPlaceholderModel.ok).toBe(false);
 
-    const verdictPlaceholderModel = compareReplicationBundle(
-      validLocalRun,
-      placeholderModelBundle,
-    );
+    const verdictPlaceholderModel = compareReplicationBundle(validLocalRun, placeholderModelBundle);
     expect(verdictPlaceholderModel.status).toBe('INVALID_BUNDLE');
     expect(verdictPlaceholderModel.tau).toBe('NÃO ENCONTRADO');
     expect(verdictPlaceholderModel.degraded).toBe(true);
