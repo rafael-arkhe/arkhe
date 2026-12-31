@@ -34,9 +34,10 @@ pub use grpc_server::{
     DEFAULT_MAX_CONCURRENT_TLS_HANDSHAKES, DEFAULT_SERVER_TLS_HANDSHAKE_TIMEOUT,
 };
 pub use keys::{
-    load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
-    load_secret_bytes_strict, read_file_bounded, read_file_to_string_bounded, sync_parent_dir,
-    MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES, MAX_SECRET_FILE_BYTES,
+    decode_strict_json, load_auth_token_file, load_ed25519_signing_key_file,
+    load_ml_dsa_65_signing_key_file, load_secret_bytes_strict, read_file_bounded,
+    read_file_to_string_bounded, sync_parent_dir, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
+    MAX_SECRET_FILE_BYTES,
 };
 pub use kms::{
     KmsEnclaveSigner, KmsSessionConfig, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
