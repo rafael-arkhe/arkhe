@@ -96,4 +96,7 @@ pub use arkhe_core::egress;
 pub use arkhe_core::egress::{validate_egress_ip, validate_outbound_ip, SafeEgressResolver};
 pub use browser::{BrowserEgressResolver, BrowserSandboxManager};
 pub use server::ArkheMcp;
-pub use tools::{BrowserSandboxConfig, PromptDetectorResponseSanitizer, UpstreamResponseSanitizer};
+pub use tools::{
+    BrowserSandboxConfig, ParserRejection, ParserRejectionCode, PromptDetectorResponseSanitizer,
+    UpstreamPayloadClassification, UpstreamResponseSanitizer,
+};
