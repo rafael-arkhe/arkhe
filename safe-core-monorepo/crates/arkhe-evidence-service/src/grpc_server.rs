@@ -17,7 +17,7 @@ use std::time::Duration;
 use arkhe_evidence_client::{EvidenceClientError, GrpcTransportConfig, SpiffeIdentity};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio::time::{Instant as TokioInstant, Sleep};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
@@ -150,6 +150,7 @@ pub fn spawn_spiffe_tls_incoming(
     let tls_config = Arc::new(tls_config);
     let (conn_tx, conn_rx) =
         mpsc::channel::<io::Result<SpiffeTlsStream>>(ACCEPTED_CONN_CHANNEL_CAPACITY);
+    let handshake_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_TLS_HANDSHAKES));
 
     let accept_task = tokio::spawn(async move {
         loop {
@@ -161,6 +162,10 @@ pub fn spawn_spiffe_tls_incoming(
                     let Ok((tcp_stream, peer_addr)) = accept_res else {
                         continue;
                     };
+                    let Ok(permit) = Arc::clone(&handshake_semaphore).try_acquire_owned() else {
+                        drop(tcp_stream);
+                        continue;
+                    };
                     let _ = tcp_stream.set_nodelay(true);
                     let acceptor = acceptor.clone();
                     let tls_config = Arc::clone(&tls_config);
@@ -169,6 +174,7 @@ pub fn spawn_spiffe_tls_incoming(
                     let max_age = transport_config.max_connection_age;
 
                     tokio::spawn(async move {
+                        let _permit = permit;
                         let Ok(Ok(tls_stream)) = tokio::time::timeout(
                             SERVER_TLS_HANDSHAKE_TIMEOUT,
                             acceptor.accept(tcp_stream),
@@ -210,4 +216,110 @@ pub fn spawn_spiffe_tls_incoming(
     });
 
     Ok((ReceiverStream::new(conn_rx), accept_task))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
+    use tokio::io::AsyncReadExt;
+
+    fn build_test_mtls_server_config() -> MtlsServerConfig {
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, "Arkhe Grpc Server Test CA");
+        let ca_key = KeyPair::generate().expect("ca key");
+        let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+        let mut srv_params = CertificateParams::default();
+        srv_params
+            .distinguished_name
+            .push(DnType::CommonName, "arkhe-grpc-test");
+        srv_params.subject_alt_names = vec![
+            SanType::DnsName("localhost".try_into().expect("dns")),
+            SanType::URI(
+                "spiffe://arkhe.local/ns/evidence/sa/server"
+                    .try_into()
+                    .expect("uri"),
+            ),
+        ];
+        let srv_key = KeyPair::generate().expect("srv key");
+        let srv_cert = srv_params
+            .signed_by(&srv_key, &ca_issuer)
+            .expect("sign srv");
+
+        MtlsServerConfig {
+            server_cert_chain_pem: srv_cert.pem().into_bytes(),
+            server_private_key_pem: srv_key.serialize_pem().into_bytes(),
+            client_ca_cert_pem: ca_cert.pem().into_bytes(),
+            allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(
+                "spiffe://arkhe.local/ns/evidence/sa/client",
+            )
+            .expect("client spiffe")],
+        }
+    }
+
+    #[tokio::test]
+    async fn spiffe_tls_incoming_bounds_concurrent_handshakes() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind tcp listener");
+        let addr = listener.local_addr().expect("local addr");
+
+        let tls_config = build_test_mtls_server_config();
+        let handshake_count = Arc::new(AtomicU64::new(0));
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+        let (_incoming, accept_task) = spawn_spiffe_tls_incoming(
+            listener,
+            tls_config,
+            GrpcTransportConfig::default(),
+            Arc::clone(&handshake_count),
+            shutdown_rx,
+        )
+        .expect("spawn spiffe tls incoming");
+
+        // Abre exatamente MAX_CONCURRENT_TLS_HANDSHAKES conexões TCP ociosas (sem ClientHello)
+        // para ocupar todos os permits do semáforo de handshakes mTLS.
+        let mut idle_conns = Vec::with_capacity(MAX_CONCURRENT_TLS_HANDSHAKES);
+        for _ in 0..MAX_CONCURRENT_TLS_HANDSHAKES {
+            idle_conns.push(TcpStream::connect(addr).await.expect("connect idle tcp"));
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        // A conexão excedente (MAX_CONCURRENT_TLS_HANDSHAKES + 1) deve ser descartada
+        // imediatamente pelo laço de aceitação (muito antes de SERVER_TLS_HANDSHAKE_TIMEOUT = 10s).
+        let mut excess = TcpStream::connect(addr).await.expect("connect excess tcp");
+        let mut buf = [0u8; 16];
+        let excess_read = tokio::time::timeout(Duration::from_secs(2), excess.read(&mut buf))
+            .await
+            .expect("conexão excedente deve ser encerrada imediatamente pelo semáforo");
+        match excess_read {
+            Ok(0) => {}
+            Err(_) => {}
+            Ok(n) => panic!("esperado fechamento imediato da conexão excedente, lidos {n} bytes"),
+        }
+        assert_eq!(handshake_count.load(Ordering::Relaxed), 0);
+
+        // Após liberar as conexões ociosas, os permits retornam ao semáforo e uma nova
+        // conexão permanece aberta aguardando o handshake TLS.
+        drop(idle_conns);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        let probe = TcpStream::connect(addr).await.expect("connect probe tcp");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let mut probe_buf = [0u8; 16];
+        let probe_res = probe.try_read(&mut probe_buf);
+        assert!(
+            matches!(probe_res, Err(ref e) if e.kind() == io::ErrorKind::WouldBlock),
+            "após liberação dos permits, nova conexão deve aguardar handshake TLS (WouldBlock), obtido {probe_res:?}"
+        );
+        drop(probe);
+
+        let _ = shutdown_tx.send(());
+        accept_task.await.expect("accept task shutdown");
+    }
 }
