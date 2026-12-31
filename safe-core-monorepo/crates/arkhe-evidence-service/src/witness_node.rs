@@ -63,7 +63,7 @@ fn load_disk_state(path: &Path) -> Result<WitnessDiskState, EvidenceClientError>
         crate::witness_socket::MAX_WITNESS_STATE_BYTES,
         "estado persistido da testemunha",
     )?;
-    serde_json::from_slice(&bytes).map_err(|e| {
+    crate::decode_strict_json(&bytes).map_err(|e| {
         EvidenceClientError::Serialization(format!(
             "estado persistido da testemunha '{}' inválido: {e}",
             path.display()
