@@ -48,28 +48,18 @@ pub struct ThzMeasurement {
 const ANALYTICAL_SURROGATE_SOLVER: &str = "arkhe-thz-sensor::lorentzian-drude-v1";
 
 impl ThzMeasurement {
-    /// Fail-closed authority gate: rejects any measurement whose provenance is
-    /// not an authority-eligible experimental VNA or THz-TDS observation, or
-    /// whose underlying spectra carry non-experimental provenance.
+    /// Fail-closed authority gate: delegates to [`Self::require_operational_authority`]
+    /// so both gates share a single validation core without split-brain divergence.
     pub fn require_experimental_for_authority(&self) -> Result<(), ThzSensorError> {
-        if self.provenance.is_authority_eligible()
-            && self.spectrum.provenance.is_authority_eligible()
-            && self.baseline_spectrum.provenance.is_authority_eligible()
-        {
-            Ok(())
-        } else {
-            Err(ThzSensorError::NonExperimentalAuthorityRejected)
-        }
+        self.require_operational_authority()
+            .map_err(|_| ThzSensorError::NonExperimentalAuthorityRejected)
     }
 
-    /// Trava epistêmica fail-closed: rejeita promoção de medições derivadas de
-    /// `AnalyticalSurrogate` ou `FullWaveSimulation` para autoridade operacional.
+    /// Trava epistêmica fail-closed: exige concordância estrita entre `origin`/`authority_eligible`
+    /// e `provenance`, além de validar ambos os espectros (`baseline_spectrum` e `spectrum`).
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
-        if !self.authority_eligible || !self.origin.is_authority_eligible() {
-            return Err(ThzSensorError::AuthorityPromotionRejected {
-                origin: self.origin,
-            });
-        }
+        self.provenance
+            .require_operational_authority(self.origin, self.authority_eligible)?;
         self.baseline_spectrum.require_operational_authority()?;
         self.spectrum.require_operational_authority()?;
         Ok(())
@@ -303,19 +293,14 @@ impl ThzMetamaterialSensor {
             (q2 / 60.0).min(1.0),
         ];
 
-        let origin = baseline_spectrum.origin.combine(spectrum.origin);
-        let authority_eligible = baseline_spectrum.authority_eligible
-            && spectrum.authority_eligible
-            && origin.is_authority_eligible();
-        let provenance_origin = baseline_spectrum
-            .provenance
+        let origin = baseline_spectrum
             .origin
-            .combine(spectrum.provenance.origin)
-            .combine(origin);
-        let provenance_eligible = authority_eligible
-            && baseline_spectrum.provenance.is_authority_eligible()
-            && spectrum.provenance.is_authority_eligible()
-            && provenance_origin.is_authority_eligible();
+            .combine(spectrum.origin)
+            .combine(baseline_spectrum.provenance.origin)
+            .combine(spectrum.provenance.origin);
+        let authority_eligible = baseline_spectrum.require_operational_authority().is_ok()
+            && spectrum.require_operational_authority().is_ok()
+            && origin.is_authority_eligible();
         let solver_or_instrument = if baseline_spectrum.provenance.solver_or_instrument
             == spectrum.provenance.solver_or_instrument
         {
@@ -328,8 +313,8 @@ impl ThzMetamaterialSensor {
             )
         };
         let provenance = EpistemicEnvelope {
-            origin: provenance_origin,
-            authority_eligible: provenance_eligible,
+            origin,
+            authority_eligible,
             solver_or_instrument,
         };
 

@@ -543,15 +543,12 @@ impl AbsorptionSpectrum {
         Self::from_sparameters(origin, points)
     }
 
-    /// Trava epistêmica fail-closed: rejeita promoção de simulações ou substitutos analíticos
-    /// para autoridade operacional mesmo em caso de tentativa de adulteração da flag.
+    /// Trava epistêmica fail-closed: exige concordância estrita entre `origin`/`authority_eligible`
+    /// e `provenance` (`EpistemicEnvelope`), rejeitando simulações, substitutos analíticos ou
+    /// envelopes sem instrumento físico identificado.
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
-        if !self.authority_eligible || !self.origin.is_authority_eligible() {
-            return Err(ThzSensorError::AuthorityPromotionRejected {
-                origin: self.origin,
-            });
-        }
-        Ok(())
+        self.provenance
+            .require_operational_authority(self.origin, self.authority_eligible)
     }
 
     /// Peak-frequency shift of the given band relative to `other`, in GHz.
