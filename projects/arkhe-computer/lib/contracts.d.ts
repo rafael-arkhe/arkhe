@@ -781,9 +781,25 @@ export type LabArtifactKind = "ablation_protocol" | "asm_trace" | "foundry_linea
 
 export type LabAuditVerdict = "VALIDATED_CONTRACT" | "HOLD" | "REJECT";
 
+export type LabAuditErrorCode =
+  | "INVALID_EXPERIMENT_ID"
+  | "INVALID_HYPOTHESIS"
+  | "INSUFFICIENT_SEEDS"
+  | "MISSING_CONTROL_BASELINE"
+  | "MISSING_FALSIFICATION_CRITERION"
+  | "NOT_PREREGISTERED"
+  | "INVALID_PREREGISTERED"
+  | "INVALID_EPISODE_ID"
+  | "INVALID_WORKING_MEMORY_HASH"
+  | "PLACEHOLDER_DIGEST"
+  | "INVALID_OOD_DRIFT_SCORE"
+  | "INVALID_TAU_STATUS"
+  | "OOD_DRIFT_WITHOUT_HOLD"
+  | (string & {});
+
 export interface LabAuditError {
   field: string;
-  code: string;
+  code: LabAuditErrorCode;
   severity: "HOLD" | "REJECT";
   message: string;
 }

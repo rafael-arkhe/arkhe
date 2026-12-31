@@ -5647,9 +5647,9 @@ test("consumer-failing: GET /api/lab retorna catálogo ancorado em arquivos reai
 
 test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foundry_lineage em modo fail-closed com RFC 8785 JCS e guardas HTTP 400/403/405/413", async () => {
   const { default: handler } = await import("../api/lab.js");
-  const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
+  const { auditLabArtifact, canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
 
-  const validHash64 = "a".repeat(64);
+  const validHash64 = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809";
   const validAblation = {
     experimentId: "exp-acal-2026-01",
     hypothesis: "A ablação do barramento global degrada calibração multi-seed acima de 15%.",
@@ -5789,6 +5789,48 @@ test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foun
   );
   assert.equal(driftHoldRes._dump().json.valid, true);
   assert.equal(driftHoldRes._dump().json.verdict, "HOLD");
+
+  // 4b. asm_trace negativo: workingMemoryHash placeholder trivial (0000..., aaaa..., ffff...) -> REJECT fail-closed
+  for (const placeholderHash of ["0".repeat(64), "a".repeat(64), "f".repeat(64)]) {
+    const directAudit = auditLabArtifact({
+      kind: "asm_trace",
+      payload: { ...validAsm, workingMemoryHash: placeholderHash },
+    });
+    assert.equal(directAudit.ok, true);
+    assert.equal(directAudit.data.valid, false);
+    assert.equal(directAudit.data.verdict, "REJECT");
+    assert.ok(
+      directAudit.data.errors.some(
+        (e) =>
+          e.field === "workingMemoryHash" &&
+          e.code === "PLACEHOLDER_DIGEST" &&
+          e.severity === "REJECT",
+      ),
+      `auditLabArtifact deve rejeitar workingMemoryHash placeholder (${placeholderHash.slice(0, 8)}...)`,
+    );
+
+    const placeholderRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/lab",
+        body: {
+          kind: "asm_trace",
+          payload: { ...validAsm, workingMemoryHash: placeholderHash },
+        },
+      }),
+      placeholderRes,
+    );
+    const placeholderOut = placeholderRes._dump();
+    assert.equal(placeholderOut.statusCode, 200);
+    assert.equal(placeholderOut.json.valid, false);
+    assert.equal(placeholderOut.json.verdict, "REJECT");
+    assert.ok(
+      placeholderOut.json.errors.some(
+        (e) => e.field === "workingMemoryHash" && e.code === "PLACEHOLDER_DIGEST",
+      ),
+    );
+  }
 
   // 5. foundry_lineage negativo: syntheticRatio > 0.5 sem quarentena ativa -> REJECT
   const synthFailRes = createMockRes();

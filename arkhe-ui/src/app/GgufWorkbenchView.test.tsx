@@ -29,10 +29,20 @@ import {
 } from './gguf-demo-fixture';
 import * as ggufExport from './gguf-export';
 import { OvbAuditConsole } from './OvbAuditConsole';
+import { compareReplicationBundle, parseReplicationBundle } from './replication-diff';
 import { TrustRootProvider } from './TrustRootProvider';
 import { useGgufSessionState } from './useGgufSessionState';
 import type { VerifyApi } from './verify-adapter';
 import type { OvbVerificationReport } from './verify-protocol';
+
+const VALID_LOCAL_MODEL_DIGEST =
+  '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809';
+const VALID_LOCAL_MANIFEST_HASH =
+  '2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a';
+const VALID_DRIFT_MANIFEST_HASH =
+  '3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b';
+const VALID_DRIFT_MODEL_DIGEST =
+  '4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c';
 
 function makeSessionModel(
   tensorCount: number | null,
@@ -43,7 +53,7 @@ function makeSessionModel(
     inspection: {
       path: '/models/llama-3-8b.gguf',
       bytes: 4_096,
-      digest_hex: 'a'.repeat(64),
+      digest_hex: VALID_LOCAL_MODEL_DIGEST,
       header: {
         ok: true,
         magic_ok: true,
@@ -286,8 +296,8 @@ describe('GgufWorkbenchView locale formatting', () => {
         ok: true,
         binding_mode: 'full_payload',
         header: makeSessionModel(10, 5).inspection.header,
-        model_digest_hex: 'a'.repeat(64),
-        declared_payload_digest_hex: 'a'.repeat(64),
+        model_digest_hex: VALID_LOCAL_MODEL_DIGEST,
+        declared_payload_digest_hex: VALID_LOCAL_MODEL_DIGEST,
         link: 'matches',
         attestation: {
           verdict: 'verified',
@@ -297,7 +307,7 @@ describe('GgufWorkbenchView locale formatting', () => {
             inclusion: { ok: true, error: null },
             quorum: { ok: true, error: null },
           },
-          payload_digest_hex: 'a'.repeat(64),
+          payload_digest_hex: VALID_LOCAL_MODEL_DIGEST,
           merkle_root_hex: 'b'.repeat(64),
           witnesses_verified: 2,
           witnesses_required: 2,
@@ -634,7 +644,7 @@ describe('GgufWorkbenchView demo attestation in Tauri & stale export guard', () 
 
     const verifyGgufAttestationDigest = vi
       .fn()
-      .mockResolvedValue(makeVerifiedReport('a'.repeat(64)));
+      .mockResolvedValue(makeVerifiedReport(VALID_LOCAL_MODEL_DIGEST));
     const verifyApi: VerifyApi = {
       verifyAttestation: vi.fn(),
       validateTrustRoot: vi.fn(),
@@ -646,7 +656,7 @@ describe('GgufWorkbenchView demo attestation in Tauri & stale export guard', () 
 
     const initialModel: GgufSessionModel = {
       ...makeSessionModel(10, 2),
-      attestationReport: makeVerifiedReport('a'.repeat(64)),
+      attestationReport: makeVerifiedReport(VALID_LOCAL_MODEL_DIGEST),
       attestationJson: DEMO_GGUF_ATTESTATION_JSON,
       verifiedSnapshot: {
         attestationJson: DEMO_GGUF_ATTESTATION_JSON,
@@ -942,8 +952,8 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
   }
 
   it('renders_third_party_replication_diff_verdict', async () => {
-    const localDigest = 'a'.repeat(64);
-    const localManifest = 'c'.repeat(64);
+    const localDigest = VALID_LOCAL_MODEL_DIGEST;
+    const localManifest = VALID_LOCAL_MANIFEST_HASH;
     const model: GgufSessionModel = {
       ...makeSessionModel(12, 4),
       inspection: {
@@ -1048,9 +1058,9 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
       'external-drift.json',
       JSON.stringify({
         sourceLabel: 'auditoria-externa-drift',
-        manifestHash: 'd'.repeat(64),
+        manifestHash: VALID_DRIFT_MANIFEST_HASH,
         seed: 99,
-        modelSha256: 'e'.repeat(64),
+        modelSha256: VALID_DRIFT_MODEL_DIGEST,
         metrics: {
           bytes: 4_096,
           perplexity: 6.5,
@@ -1103,5 +1113,74 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
     expect(clearBtn).not.toBeNull();
     click(clearBtn as HTMLElement);
     expect(container.querySelector('[data-testid="gguf-replication-verdict"]')).toBeNull();
+  });
+
+  it('rejects_trivial_placeholder_sha256_digests_in_replication_bundle_and_local_run', () => {
+    const validLocalRun = {
+      manifestHash: VALID_LOCAL_MANIFEST_HASH,
+      seed: 42,
+      modelSha256: VALID_LOCAL_MODEL_DIGEST,
+      metrics: { bytes: 4_096, perplexity: 5.125 },
+    };
+
+    const placeholderModelBundle = JSON.stringify({
+      sourceLabel: 'bundle-placeholder-model',
+      manifestHash: VALID_LOCAL_MANIFEST_HASH,
+      seed: 42,
+      modelSha256: '0'.repeat(64),
+      metrics: { bytes: 4_096, perplexity: 5.125 },
+    });
+    const parsedPlaceholderModel = parseReplicationBundle(placeholderModelBundle);
+    expect(parsedPlaceholderModel.ok).toBe(false);
+
+    const verdictPlaceholderModel = compareReplicationBundle(
+      validLocalRun,
+      placeholderModelBundle,
+    );
+    expect(verdictPlaceholderModel.status).toBe('INVALID_BUNDLE');
+    expect(verdictPlaceholderModel.tau).toBe('NÃO ENCONTRADO');
+    expect(verdictPlaceholderModel.degraded).toBe(true);
+
+    const placeholderManifestBundle = JSON.stringify({
+      sourceLabel: 'bundle-placeholder-manifest',
+      manifestHash: 'a'.repeat(64),
+      seed: 42,
+      modelSha256: VALID_LOCAL_MODEL_DIGEST,
+      metrics: { bytes: 4_096, perplexity: 5.125 },
+    });
+    const parsedPlaceholderManifest = parseReplicationBundle(placeholderManifestBundle);
+    expect(parsedPlaceholderManifest.ok).toBe(false);
+
+    const verdictPlaceholderManifest = compareReplicationBundle(
+      validLocalRun,
+      placeholderManifestBundle,
+    );
+    expect(verdictPlaceholderManifest.status).toBe('INVALID_BUNDLE');
+    expect(verdictPlaceholderManifest.tau).toBe('NÃO ENCONTRADO');
+    expect(verdictPlaceholderManifest.degraded).toBe(true);
+
+    const validExternalBundle = {
+      sourceLabel: 'bundle-valid-external',
+      manifestHash: VALID_LOCAL_MANIFEST_HASH,
+      seed: 42,
+      modelSha256: VALID_LOCAL_MODEL_DIGEST,
+      metrics: { bytes: 4_096, perplexity: 5.125 },
+    };
+
+    const verdictLocalPlaceholderSha = compareReplicationBundle(
+      { ...validLocalRun, modelSha256: '0'.repeat(64) },
+      validExternalBundle,
+    );
+    expect(verdictLocalPlaceholderSha.status).toBe('INVALID_BUNDLE');
+    expect(verdictLocalPlaceholderSha.tau).toBe('NÃO ENCONTRADO');
+    expect(verdictLocalPlaceholderSha.degraded).toBe(true);
+
+    const verdictLocalPlaceholderManifest = compareReplicationBundle(
+      { ...validLocalRun, manifestHash: 'f'.repeat(64) },
+      validExternalBundle,
+    );
+    expect(verdictLocalPlaceholderManifest.status).toBe('INVALID_BUNDLE');
+    expect(verdictLocalPlaceholderManifest.tau).toBe('NÃO ENCONTRADO');
+    expect(verdictLocalPlaceholderManifest.degraded).toBe(true);
   });
 });
