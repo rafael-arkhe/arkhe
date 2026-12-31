@@ -6,9 +6,9 @@ os 4 adaptadores de proxy reais (`TravisTorrent`, `Perfherder`, `GHALogs`, `SQua
 e a trava epistêmica fail-closed anti-overclaim que impede a promoção de telemetria
 proxy, de fixture ou sintética em afirmações de uptime/SLA em produção.
 
-Alinhamento normativo com `rafael-arkhe/arkhe-chain/python/reality_compiler/ir_contracts.py`:
-- `RC-I01` (Separação Epistêmica)
-- `RC-I15` (Afirmações Delimitadas pelo Escopo)
+Alinhamento normativo com `rafael-arkhe/arkhe-chain`:
+- `python/reality_compiler/ir_contracts.py`: `RC-I01` (Separação Epistêmica) e `RC-I15` (Afirmações Delimitadas pelo Escopo)
+- `python/reality_compiler/presto_telemetry_contract.py`: fonte canônica única das 8 fases SDLC (`SdlcPhase`), contagens (`PRESTO_PHASE_METRIC_COUNTS`, soma = 164) e mapa DORA (`DORA_TO_PRESTO_PHASE_MAP`)
 """
 
 from __future__ import annotations
@@ -34,14 +34,14 @@ class PrestoEpistemicOverclaimError(ValueError):
 class PrestoSdlcPhase(str, Enum):
     """As 8 fases canônicas do ciclo de vida de software (SDLC) na taxonomia PRESTO."""
 
-    REQUIREMENTS = "requirements"
+    PLANNING = "planning"
     DESIGN = "design"
     IMPLEMENTATION = "implementation"
-    BUILD = "build"
-    TESTING = "testing"
-    RELEASE = "release"
-    DEPLOYMENT = "deployment"
-    OPERATIONS = "operations"
+    CODE_REVIEW = "code_review"
+    BUILD_CI = "build_ci"
+    TESTING_QA = "testing_qa"
+    RELEASE_DEPLOYMENT = "release_deployment"
+    OPERATIONS_MAINTENANCE = "operations_maintenance"
 
 
 class PrestoProxyAdapter(str, Enum):
@@ -72,26 +72,27 @@ class ProductionUptimeClaimStatus(str, Enum):
 
 
 CANONICAL_SDLC_PHASES: tuple[PrestoSdlcPhase, ...] = (
-    PrestoSdlcPhase.REQUIREMENTS,
+    PrestoSdlcPhase.PLANNING,
     PrestoSdlcPhase.DESIGN,
     PrestoSdlcPhase.IMPLEMENTATION,
-    PrestoSdlcPhase.BUILD,
-    PrestoSdlcPhase.TESTING,
-    PrestoSdlcPhase.RELEASE,
-    PrestoSdlcPhase.DEPLOYMENT,
-    PrestoSdlcPhase.OPERATIONS,
+    PrestoSdlcPhase.CODE_REVIEW,
+    PrestoSdlcPhase.BUILD_CI,
+    PrestoSdlcPhase.TESTING_QA,
+    PrestoSdlcPhase.RELEASE_DEPLOYMENT,
+    PrestoSdlcPhase.OPERATIONS_MAINTENANCE,
 )
 
-# Distribuição das 164 métricas do catálogo PRESTO pelas 8 fases do SDLC (soma exata = 164).
+# Distribuição canônica das 164 métricas do catálogo PRESTO pelas 8 fases do SDLC
+# (18 + 18 + 24 + 20 + 22 + 22 + 20 + 20 = 164; espelha `presto_telemetry_contract.py`).
 PRESTO_PHASE_METRIC_COUNTS: Mapping[PrestoSdlcPhase, int] = {
-    PrestoSdlcPhase.REQUIREMENTS: 18,
-    PrestoSdlcPhase.DESIGN: 16,
+    PrestoSdlcPhase.PLANNING: 18,
+    PrestoSdlcPhase.DESIGN: 18,
     PrestoSdlcPhase.IMPLEMENTATION: 24,
-    PrestoSdlcPhase.BUILD: 22,
-    PrestoSdlcPhase.TESTING: 26,
-    PrestoSdlcPhase.RELEASE: 18,
-    PrestoSdlcPhase.DEPLOYMENT: 18,
-    PrestoSdlcPhase.OPERATIONS: 22,
+    PrestoSdlcPhase.CODE_REVIEW: 20,
+    PrestoSdlcPhase.BUILD_CI: 22,
+    PrestoSdlcPhase.TESTING_QA: 22,
+    PrestoSdlcPhase.RELEASE_DEPLOYMENT: 20,
+    PrestoSdlcPhase.OPERATIONS_MAINTENANCE: 20,
 }
 
 CANONICAL_PROXY_ADAPTERS: tuple[str, ...] = tuple(
@@ -111,12 +112,13 @@ FORBIDDEN_PRODUCTION_CLAIM_ORIGINS: tuple[str, ...] = tuple(
     sorted(origin.value for origin in NON_PRODUCTION_ORIGINS)
 )
 
-# Mapeamento determinístico das 4 métricas DORA para suas fases PRESTO primárias.
+# Mapeamento determinístico das 4 métricas DORA para suas fases PRESTO primárias
+# (alinhado a `DORA_TO_PRESTO_PHASE_MAP` em `presto_telemetry_contract.py`).
 DORA_TO_PRESTO_PHASE_MAP: Mapping[str, PrestoSdlcPhase] = {
-    "lead_time": PrestoSdlcPhase.IMPLEMENTATION,
-    "change_failure_rate": PrestoSdlcPhase.TESTING,
-    "deployment_frequency": PrestoSdlcPhase.DEPLOYMENT,
-    "mttr": PrestoSdlcPhase.OPERATIONS,
+    "lead_time": PrestoSdlcPhase.CODE_REVIEW,
+    "change_failure_rate": PrestoSdlcPhase.BUILD_CI,
+    "deployment_frequency": PrestoSdlcPhase.RELEASE_DEPLOYMENT,
+    "mttr": PrestoSdlcPhase.OPERATIONS_MAINTENANCE,
 }
 
 CANONICAL_DORA_METRICS: tuple[str, ...] = tuple(DORA_TO_PRESTO_PHASE_MAP.keys())
