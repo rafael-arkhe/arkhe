@@ -132,6 +132,14 @@ class ProofOfCleanHands:
         sanctions_feed: SanctionsFeed | None = None,
         sanctioned_addresses: Iterable[str] | None = None,
     ) -> None:
+        """
+        Inicializa o verificador de sanções sobre a fonte única `SanctionsFeed`.
+
+        `sanctioned_addresses` é mantido apenas como atalho de compatibilidade e
+        deve converter internamente para `StaticSanctionsFeed(source_name="EXPLICIT_SANCTIONS_LIST",
+        version="inline", sanctioned_addresses=frozenset(...))`, preservando o
+        contrato fail-closed de `sanctions_feed`.
+        """
         if sanctions_feed is not None and sanctioned_addresses is not None:
             raise ValueError("Configure apenas sanctions_feed ou sanctioned_addresses, não ambos")
         self.sanctions_feed: SanctionsFeed | None = sanctions_feed
