@@ -24,13 +24,19 @@ from passport_gateway import (
     _validate_base_url,
 )
 
+DEFAULT_TEST_SANCTIONED_ADDR = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
+
 
 @pytest.fixture
 def gateway():
     return PassportGateway(
         api_key="test-key",
         scorer_id="42",
-        clean_hands=ProofOfCleanHands(sanctioned_addresses=set()),
+        sanctions_feed=StaticSanctionsFeed(
+            sanctioned_addresses=frozenset({DEFAULT_TEST_SANCTIONED_ADDR}),
+            version="2026.12.30",
+            source_name="OFAC/UN",
+        ),
     )
 
 
@@ -1115,7 +1121,7 @@ from proof_of_clean_hands import (  # noqa: E402
 
 @pytest.fixture
 def clean_hands():
-    return ProofOfCleanHands(sanctioned_addresses=set())
+    return ProofOfCleanHands(sanctioned_addresses={DEFAULT_TEST_SANCTIONED_ADDR})
 
 
 @pytest.mark.asyncio
@@ -1224,7 +1230,7 @@ async def test_sanctioned_address_blocked_case_insensitive_in_gateway():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("blocked_jurisdiction", ["kp", " KP ", "ir", " ru "])
 async def test_high_risk_jurisdiction_blocked_case_insensitive_in_gateway(blocked_jurisdiction):
-    screener = ProofOfCleanHands(sanctioned_addresses=set())
+    screener = ProofOfCleanHands(sanctioned_addresses={DEFAULT_TEST_SANCTIONED_ADDR})
     gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
 
     with (
@@ -1247,7 +1253,7 @@ async def test_high_risk_jurisdiction_blocked_case_insensitive_in_gateway(blocke
 
 @pytest.mark.asyncio
 async def test_jurisdiction_normalization_allows_clean_and_rejects_invalid():
-    screener = ProofOfCleanHands(sanctioned_addresses=set())
+    screener = ProofOfCleanHands(sanctioned_addresses={DEFAULT_TEST_SANCTIONED_ADDR})
     gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
 
     with (
@@ -1262,8 +1268,10 @@ async def test_jurisdiction_normalization_allows_clean_and_rejects_invalid():
 
         # Código ISO-3166-1 alpha-2 inválido deve falhar fechado
         for invalid_code in ("", "   ", "KPR", "12"):
-            with pytest.raises(ValueError):
-                await screener.check_address(VALID_ADDR_ALICE, jurisdiction=invalid_code)
+            check = await screener.check_address(VALID_ADDR_ALICE, jurisdiction=invalid_code)
+            assert check.risk_level == RiskLevel.HIGH
+            assert screener.can_vote_dao(VALID_ADDR_ALICE) is False
+            assert screener.can_operate_node(VALID_ADDR_ALICE) is False
             assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=invalid_code) is False
             treasury_bad = await gw.axiarchy_validate(
                 VALID_ADDR_ALICE, "treasury", jurisdiction=invalid_code
