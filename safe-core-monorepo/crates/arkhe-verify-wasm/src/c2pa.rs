@@ -4,11 +4,108 @@
 //! Migrado de `arkhe-chain/verification/crates/arkhe-verify-wasm` para o pacote WASM canônico
 //! único (`arkhe-verify-wasm`) sob a feature opcional `c2pa`.
 
+use std::fmt;
+
 use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, verify_ml_dsa_65, Fips204Context, ED25519_PUBLIC_KEY_LEN,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{json, Map, Number, Value};
+
+struct StrictJsonValue(Value);
+
+impl<'de> Deserialize<'de> for StrictJsonValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct StrictJsonVisitor;
+
+        impl<'de> Visitor<'de> for StrictJsonVisitor {
+            type Value = StrictJsonValue;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("qualquer valor JSON válido sem chaves duplicadas")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Bool(v)))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Number(v.into())))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Number(v.into())))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Number::from_f64(v)
+                    .map(Value::Number)
+                    .map(StrictJsonValue)
+                    .ok_or_else(|| E::custom("número JSON não finito"))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(StrictJsonValue(Value::String(v.to_owned())))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::String(v)))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Null))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Null))
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut items = Vec::new();
+                while let Some(elem) = seq.next_element::<StrictJsonValue>()? {
+                    items.push(elem.0);
+                }
+                Ok(StrictJsonValue(Value::Array(items)))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut obj = Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if obj.contains_key(&key) {
+                        return Err(de::Error::custom(format!("chave JSON duplicada: '{key}'")));
+                    }
+                    let val = map.next_value::<StrictJsonValue>()?;
+                    obj.insert(key, val.0);
+                }
+                Ok(StrictJsonValue(Value::Object(obj)))
+            }
+        }
+
+        deserializer.deserialize_any(StrictJsonVisitor)
+    }
+}
+
+fn parse_json_no_duplicate_keys(input: &str) -> Result<Value, String> {
+    serde_json::from_str::<StrictJsonValue>(input)
+        .map(|strict| strict.0)
+        .map_err(|e| e.to_string())
+}
 
 use crate::cbor::{encode_canonical, CborValue, MAX_CBOR_DEPTH};
 use crate::hash::{blake3_hex, sha256_hex};
@@ -225,7 +322,9 @@ pub fn verify_c2pa_claim_signature_inner(
         );
     }
 
-    let envelope: C2paEnvelope = match serde_json::from_str(envelope_json) {
+    let envelope: C2paEnvelope = match parse_json_no_duplicate_keys(envelope_json)
+        .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
+    {
         Ok(e) => e,
         Err(e) => {
             return rejected(
@@ -250,7 +349,9 @@ pub fn verify_c2pa_claim_signature_inner(
         );
     }
 
-    let trust_roots: C2paTrustRoots = match serde_json::from_str(trust_roots_json) {
+    let trust_roots: C2paTrustRoots = match parse_json_no_duplicate_keys(trust_roots_json)
+        .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
+    {
         Ok(r) => r,
         Err(e) => {
             return rejected(
@@ -457,5 +558,100 @@ mod tests {
             verify_c2pa_claim_signature_inner(&bad_env.to_string(), &roots.to_string());
         assert!(!bad_report.ok);
         assert!(!bad_report.signature_verified);
+    }
+
+    #[test]
+    fn rejects_duplicate_json_keys_in_c2pa_claim_and_trust_roots() {
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x42u8; 32]);
+        let pk_hex = hex::encode(pk.to_bytes());
+
+        // Assina o valor final {"a": 2} para garantir que um parser last-key-wins
+        // aceitaria silenciosamente {"a": 1, "a": 2}.
+        let claim = json!({ "a": 2 });
+        let payload =
+            build_c2pa_signing_payload(&claim, "k-pqc-dup", "arkhe-issuer", "ML-DSA-65").unwrap();
+        let sig_hex = hex::encode(
+            sk.sign_deterministic(&payload, Fips204Context::C2paClaimV1.as_bytes())
+                .expect("sign c2pa"),
+        );
+
+        let valid_roots_json = json!({
+            "schema": 1,
+            "profile": C2PA_PROFILE,
+            "roots": [{
+                "kid": "k-pqc-dup",
+                "issuer": "arkhe-issuer",
+                "public_key_hex": pk_hex,
+                "status": "active"
+            }]
+        })
+        .to_string();
+
+        // 1. Chave duplicada diretamente em `claim` ({"a":1,"a":2}) deve ser rejeitada.
+        let dup_claim_envelope = format!(
+            r#"{{"schema":1,"profile":"{C2PA_PROFILE}","claim":{{"a":1,"a":2}},"signer":{{"kid":"k-pqc-dup","issuer":"arkhe-issuer","alg":"ML-DSA-65"}},"signature_hex":"{sig_hex}"}}"#
+        );
+        let report_dup_claim =
+            verify_c2pa_claim_signature_inner(&dup_claim_envelope, &valid_roots_json);
+        assert!(!report_dup_claim.ok);
+        assert!(!report_dup_claim.signature_verified);
+        assert_eq!(report_dup_claim.trust_root_status, "INVALID_ENVELOPE");
+        assert!(
+            report_dup_claim
+                .findings
+                .iter()
+                .any(|f| f.contains("chave JSON duplicada")),
+            "esperava achado de chave duplicada, obteve: {:?}",
+            report_dup_claim.findings
+        );
+
+        // 2. Chave duplicada em objeto aninhado dentro de array em `claim` deve ser rejeitada.
+        let dup_nested_envelope = format!(
+            r#"{{"schema":1,"profile":"{C2PA_PROFILE}","claim":{{"items":[{{"k":1,"k":2}}]}},"signer":{{"kid":"k-pqc-dup","issuer":"arkhe-issuer","alg":"ML-DSA-65"}},"signature_hex":"{sig_hex}"}}"#
+        );
+        let report_dup_nested =
+            verify_c2pa_claim_signature_inner(&dup_nested_envelope, &valid_roots_json);
+        assert!(!report_dup_nested.ok);
+        assert_eq!(report_dup_nested.trust_root_status, "INVALID_ENVELOPE");
+        assert!(report_dup_nested
+            .findings
+            .iter()
+            .any(|f| f.contains("chave JSON duplicada")));
+
+        // 3. Envelope válido com `trust_roots_json` contendo chaves repetidas deve ser rejeitado.
+        let valid_envelope_json = json!({
+            "schema": 1,
+            "profile": C2PA_PROFILE,
+            "claim": claim,
+            "signer": {
+                "kid": "k-pqc-dup",
+                "issuer": "arkhe-issuer",
+                "alg": "ML-DSA-65"
+            },
+            "signature_hex": sig_hex
+        })
+        .to_string();
+
+        let dup_roots_json = format!(
+            r#"{{"schema":1,"profile":"{C2PA_PROFILE}","roots":[{{"kid":"k-pqc-dup","issuer":"arkhe-issuer","public_key_hex":"{pk_hex}","status":"revoked","status":"active"}}]}}"#
+        );
+        let report_dup_roots =
+            verify_c2pa_claim_signature_inner(&valid_envelope_json, &dup_roots_json);
+        assert!(!report_dup_roots.ok);
+        assert!(!report_dup_roots.signature_verified);
+        assert_eq!(report_dup_roots.trust_root_status, "INVALID_TRUST_ROOTS");
+        assert!(
+            report_dup_roots
+                .findings
+                .iter()
+                .any(|f| f.contains("chave JSON duplicada")),
+            "esperava achado de chave duplicada em trust_roots, obteve: {:?}",
+            report_dup_roots.findings
+        );
+
+        // Controle positivo: o mesmo envelope e trust roots sem chaves duplicadas são aceitos.
+        let ok_report = verify_c2pa_claim_signature_inner(&valid_envelope_json, &valid_roots_json);
+        assert!(ok_report.ok);
+        assert!(ok_report.signature_verified);
     }
 }

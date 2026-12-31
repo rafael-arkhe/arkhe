@@ -24,18 +24,18 @@ from passport_gateway import (
     _validate_base_url,
 )
 
-DEFAULT_TEST_SANCTIONED_ADDR = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
-
 
 @pytest.fixture
 def gateway():
     return PassportGateway(
         api_key="test-key",
         scorer_id="42",
-        sanctions_feed=StaticSanctionsFeed(
-            sanctioned_addresses=frozenset({DEFAULT_TEST_SANCTIONED_ADDR}),
-            version="2026.12.30",
-            source_name="OFAC/UN",
+        clean_hands=ProofOfCleanHands(
+            sanctions_feed=StaticSanctionsFeed(
+                sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+                version="2026.12.30",
+                source_name="OFAC/UN",
+            )
         ),
     )
 
@@ -1121,7 +1121,13 @@ from proof_of_clean_hands import (  # noqa: E402
 
 @pytest.fixture
 def clean_hands():
-    return ProofOfCleanHands(sanctioned_addresses={DEFAULT_TEST_SANCTIONED_ADDR})
+    return ProofOfCleanHands(
+        sanctions_feed=StaticSanctionsFeed(
+            sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+            version="2026.12.30",
+            source_name="OFAC/UN",
+        )
+    )
 
 
 @pytest.mark.asyncio
@@ -1230,7 +1236,13 @@ async def test_sanctioned_address_blocked_case_insensitive_in_gateway():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("blocked_jurisdiction", ["kp", " KP ", "ir", " ru "])
 async def test_high_risk_jurisdiction_blocked_case_insensitive_in_gateway(blocked_jurisdiction):
-    screener = ProofOfCleanHands(sanctioned_addresses={DEFAULT_TEST_SANCTIONED_ADDR})
+    screener = ProofOfCleanHands(
+        sanctions_feed=StaticSanctionsFeed(
+            sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+            version="2026.12.30",
+            source_name="OFAC/UN",
+        )
+    )
     gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
 
     with (
@@ -1253,7 +1265,13 @@ async def test_high_risk_jurisdiction_blocked_case_insensitive_in_gateway(blocke
 
 @pytest.mark.asyncio
 async def test_jurisdiction_normalization_allows_clean_and_rejects_invalid():
-    screener = ProofOfCleanHands(sanctioned_addresses={DEFAULT_TEST_SANCTIONED_ADDR})
+    screener = ProofOfCleanHands(
+        sanctions_feed=StaticSanctionsFeed(
+            sanctioned_addresses=frozenset({"0x098b716b8aaf21512996dc57eb0615e2383e2f96"}),
+            version="2026.12.30",
+            source_name="OFAC/UN",
+        )
+    )
     gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
 
     with (
@@ -1266,10 +1284,10 @@ async def test_jurisdiction_normalization_allows_clean_and_rejects_invalid():
         assert treasury_ok["approved"] is True
         assert treasury_ok["sanctions_clear"] is True
 
-        # Código ISO-3166-1 alpha-2 inválido deve falhar fechado
+        # Código ISO-3166-1 alpha-2 inválido deve falhar fechado retornando RiskLevel.HIGH
         for invalid_code in ("", "   ", "KPR", "12"):
-            check = await screener.check_address(VALID_ADDR_ALICE, jurisdiction=invalid_code)
-            assert check.risk_level == RiskLevel.HIGH
+            check_bad = await screener.check_address(VALID_ADDR_ALICE, jurisdiction=invalid_code)
+            assert check_bad.risk_level == RiskLevel.HIGH
             assert screener.can_vote_dao(VALID_ADDR_ALICE) is False
             assert screener.can_operate_node(VALID_ADDR_ALICE) is False
             assert await gw.verify_dao_voter(VALID_ADDR_ALICE, jurisdiction=invalid_code) is False
@@ -1453,23 +1471,58 @@ async def test_unconfigured_sanctions_feed_fails_closed_without_hash_heuristic()
 
 @pytest.mark.asyncio
 async def test_clean_hands_empty_sanctioned_addresses_fails_closed():
+    ofac_addr = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
     screener = ProofOfCleanHands(sanctioned_addresses=set())
-    check = await screener.check_address(VALID_ADDR_ALICE)
+    check = await screener.check_address(ofac_addr)
     assert check.risk_level == RiskLevel.HIGH
     assert check.is_sanctioned is False
-    assert screener.can_vote_dao(VALID_ADDR_ALICE) is False
-    assert screener.can_operate_node(VALID_ADDR_ALICE) is False
+    assert screener.can_vote_dao(ofac_addr) is False
+    assert screener.can_operate_node(ofac_addr) is False
 
+
+@pytest.mark.asyncio
+async def test_passport_gateway_treasury_rejects_empty_sanctions_list():
+    ofac_addr = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
+    screener = ProofOfCleanHands(sanctioned_addresses=set())
     gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=screener)
     with (
         patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
         patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
     ):
-        assert await gw.verify_dao_voter(VALID_ADDR_ALICE) is False
-        assert await gw.verify_node_access(VALID_ADDR_ALICE) is False
-        treasury = await gw.axiarchy_validate(VALID_ADDR_ALICE, "treasury")
+        assert await gw.verify_dao_voter(ofac_addr) is False
+        assert await gw.verify_node_access(ofac_addr) is False
+        treasury = await gw.axiarchy_validate(ofac_addr, "treasury")
         assert treasury["approved"] is False
         assert treasury["sanctions_clear"] is False
+
+
+@pytest.mark.asyncio
+async def test_clean_hands_invalid_evm_address_and_jurisdiction_fail_closed_in_both_modes():
+    ofac_addr = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
+    screeners = (
+        ProofOfCleanHands(
+            sanctions_feed=StaticSanctionsFeed(
+                sanctioned_addresses=frozenset({ofac_addr}),
+                version="2026.12.30",
+                source_name="OFAC/UN",
+            )
+        ),
+        ProofOfCleanHands(sanctioned_addresses={ofac_addr}),
+    )
+
+    for screener in screeners:
+        bad_addr_check = await screener.check_address("not-even-an-evm-address")
+        assert bad_addr_check.risk_level == RiskLevel.HIGH
+        assert screener.can_vote_dao("not-even-an-evm-address") is False
+        assert screener.can_operate_node("not-even-an-evm-address") is False
+
+        for invalid_jurisdiction in ("USA", "12"):
+            bad_jur_check = await screener.check_address(
+                VALID_ADDR_ALICE, jurisdiction=invalid_jurisdiction
+            )
+            assert bad_jur_check.risk_level == RiskLevel.HIGH
+            assert screener.can_vote_dao(VALID_ADDR_ALICE) is False
+            assert screener.can_operate_node(VALID_ADDR_ALICE) is False
 
 
 @pytest.mark.asyncio
