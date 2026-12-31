@@ -147,6 +147,7 @@ function SessionProfileHarness({ api }: { api: VerifyApi }) {
 
 describe('Shared Trust Roots tab & Unified VerifierShell', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     window.localStorage.clear();
     window.history.replaceState(null, '', '/');
     mockVerifyOvbBundle.mockReset();
@@ -463,6 +464,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     const usfStudioTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="nav-tab-usf-studio"]',
     );
+    expect(container.querySelectorAll('header[data-slot="top-nav"] [role="tab"]').length).toBe(5);
     expect(ovbTab?.getAttribute('role')).toBe('tab');
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
     expect(ggufTab?.getAttribute('role')).toBe('tab');
@@ -514,7 +516,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).toBeNull();
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
 
-    // Keyboard ArrowRight switches deterministically OVB -> GGUF -> Legacy JSON while keeping topbar pill visible
+    // Keyboard ArrowRight switches deterministically: OVB -> GGUF -> Legacy JSON while keeping topbar pill visible
     ovbTab?.focus();
     act(() => {
       ovbTab?.dispatchEvent(
@@ -580,7 +582,8 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
 
-    // All 6 workflow tabs exist
+    // All 6 workflow tabs exist on DesktopApp
+    expect(container.querySelectorAll('header[data-slot="top-nav"] [role="tab"]').length).toBe(6);
     expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-legacy-json"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-gguf"]')).not.toBeNull();
@@ -657,6 +660,7 @@ describe('Legacy trust root draft state & report exports', () => {
   }
 
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     window.localStorage.clear();
     window.history.replaceState(null, '', '/');
     mockVerifyOvbBundle.mockReset();
@@ -831,7 +835,9 @@ describe('Legacy trust root draft state & report exports', () => {
         '[data-testid="nav-tab-legacy-json"]',
       );
       click(legacyTab as HTMLButtonElement);
-      await flushMicrotasks();
+      await waitForCondition(
+        () => container.querySelector('[data-testid="legacy-active-trust-root-strip"]') !== null,
+      );
 
       // DesktopApp opens manual editor by default, with standalone #trust-root hidden
       expect(container.querySelector('#trust-root')).toBeNull();

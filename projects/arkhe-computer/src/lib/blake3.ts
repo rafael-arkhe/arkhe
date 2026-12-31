@@ -1,10 +1,13 @@
 import { blake3 as nobleBlake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex as nobleBytesToHex } from "@noble/hashes/utils.js";
+import {
+  isCanonicalNonPlaceholderSha256Hex,
+  isPlaceholderSha256Hex,
+} from "./epistemic-tau.ts";
 
 export const MAX_VERIFY_FILE_BYTES = 50 * 1024 * 1024; // 50 MiB
 export const HASH_CHUNK_BYTES = 1024 * 1024; // 1 MiB
 export const BLAKE3_HEX_RE = /^[0-9a-f]{64}$/;
-const BLAKE3_HEX_CASE_INSENSITIVE_RE = /^[0-9a-fA-F]{64}$/;
 
 export interface VerifyFileLike {
   readonly name: string;
@@ -23,7 +26,7 @@ export type NormalizedDigestResult =
   | { readonly ok: true; readonly value: string | null }
   | {
       readonly ok: false;
-      readonly code: "INVALID_DIGEST_FORMAT";
+      readonly code: "INVALID_DIGEST_FORMAT" | "PLACEHOLDER_DIGEST";
       readonly message: string;
     };
 
@@ -43,7 +46,7 @@ export type DigestComparisonResult =
     }
   | {
       readonly ok: false;
-      readonly code: "INVALID_DIGEST_FORMAT";
+      readonly code: "INVALID_DIGEST_FORMAT" | "PLACEHOLDER_DIGEST";
       readonly message: string;
     };
 
@@ -75,7 +78,7 @@ export function blake3Hex(input: Uint8Array | string): string {
 }
 
 export function isValidBlake3Hex(value: string): boolean {
-  return BLAKE3_HEX_CASE_INSENSITIVE_RE.test(value.trim());
+  return isCanonicalNonPlaceholderSha256Hex(value);
 }
 
 export function formatBytes(bytes: number): string {
@@ -123,6 +126,14 @@ export function normalizeExpectedBlake3(raw: string): NormalizedDigestResult {
       code: "INVALID_DIGEST_FORMAT",
       message:
         "Digest BLAKE3 esperado inválido. Informe exatamente 64 caracteres hexadecimais (0-9, a-f).",
+    };
+  }
+  if (isPlaceholderSha256Hex(trimmed)) {
+    return {
+      ok: false,
+      code: "PLACEHOLDER_DIGEST",
+      message:
+        "Digest BLAKE3 esperado placeholder trivial (64 dígitos hexadecimais idênticos) rejeitado em modo fail-closed. Informe o digest BLAKE3 real do artefato.",
     };
   }
   return { ok: true, value: trimmed };
@@ -175,6 +186,13 @@ export function compareBlake3Digests(
       ok: false,
       code: "INVALID_DIGEST_FORMAT",
       message: "Digest BLAKE3 calculado fora do formato canônico de 64 caracteres hexadecimais.",
+    };
+  }
+  if (isPlaceholderSha256Hex(normalizedComputed)) {
+    return {
+      ok: false,
+      code: "PLACEHOLDER_DIGEST",
+      message: "Digest BLAKE3 calculado placeholder trivial rejeitado em modo fail-closed.",
     };
   }
   const matched = constantTimeHexEqual(normalizedComputed, normalizedExpected.value);

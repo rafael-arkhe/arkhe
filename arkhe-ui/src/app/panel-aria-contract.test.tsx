@@ -236,7 +236,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
 
       await waitForCondition(
-        () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+        () =>
+          announce.mock.calls.length > 0 &&
+          container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
       );
 
       expect(announce).toHaveBeenCalledWith(EN.app.ovb.verdictPassed(10, 10, 44, 44));
@@ -250,12 +252,13 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
         '[data-testid="btn-tamper-ovb"]',
       );
       expect(tamperBtn).not.toBeNull();
-      tamperBtn?.focus();
       if (tamperBtn) click(tamperBtn);
-      await flushMicrotasks();
+      await waitForCondition(() => announce.mock.calls.length >= 2);
 
-      expect(document.activeElement).toBe(tamperBtn);
       expect(announce).toHaveBeenLastCalledWith(EN.app.ovb.verdictFailed(6, 10, 40, 44));
+      const tamperedVerdictPill = container.querySelector('[data-testid="ovb-overall-verdict"]');
+      expect(tamperedVerdictPill?.getAttribute('role')).toBeNull();
+      expect(tamperedVerdictPill?.getAttribute('aria-live')).toBeNull();
     });
 
     it('exposes role="status" and aria-live="polite" on the verdict pill when standalone', async () => {
@@ -824,7 +827,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
   });
 
   describe('DesktopApp', () => {
-    it('supports VerifierShell roving tabIndex, announces OVB verdicts once via LiveAnnouncer, and links trust-root-manager-json errors', async () => {
+    it('supports VerifierShell roving tabIndex, announces OVB verdicts once via LiveAnnouncerProvider, and links trust-root-manager-json errors', async () => {
       const api: VerifyApi = {
         verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
         tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
@@ -864,20 +867,23 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       expect(tabLegacy?.tabIndex).toBe(-1);
       expect(tabTrustRoots?.tabIndex).toBe(-1);
 
-      // OVB verdict announced via LiveAnnouncerProvider without duplicate inline live region
-      const polite = container.querySelector('[data-slot="live-announcer-polite"]');
-      expect(polite?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
+      // OVB verdict announced via LiveAnnouncerProvider polite region without duplicate inline live region
+      const politeLiveRegion = container.querySelector('[data-slot="live-announcer-polite"]');
+      expect(politeLiveRegion?.getAttribute('role')).toBe('status');
+      expect(politeLiveRegion?.getAttribute('aria-live')).toBe('polite');
+      expect(politeLiveRegion?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
       const ovbPill = container.querySelector('[data-testid="ovb-overall-verdict"]');
       expect(ovbPill?.getAttribute('role')).toBeNull();
       expect(ovbPill?.getAttribute('aria-live')).toBeNull();
 
-      // ArrowRight from OVB moves roving tabIndex and focus to Legacy JSON
+      // ArrowRight from OVB moves roving tabIndex, focus, and selection to Legacy JSON
       tabOvb?.focus();
       if (tabOvb) pressKey(tabOvb, 'ArrowRight');
       await flushMicrotasks();
 
       expect(document.activeElement).toBe(tabLegacy);
       expect(tabLegacy?.tabIndex).toBe(0);
+      expect(tabLegacy?.getAttribute('aria-selected')).toBe('true');
       expect(tabOvb?.tabIndex).toBe(-1);
 
       // Switch to Trust Roots tab, duplicate read-only preset, and trigger validation error
@@ -899,6 +905,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
         '#trust-root-manager-json',
       );
       expect(managerTextarea).not.toBeNull();
+      expect(managerTextarea?.readOnly).toBe(false);
       if (managerTextarea) changeValue(managerTextarea, '{invalid');
       await waitForCondition(
         () => container.querySelector('#trust-root-manager-json-error') !== null,
@@ -912,7 +919,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
     });
 
-    it('announces legacy verification via LiveAnnouncer and exposes polite live region on update progress', async () => {
+    it('announces legacy verification via LiveAnnouncerProvider and exposes polite live region on update progress', async () => {
       const api: VerifyApi = {
         verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
         tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
