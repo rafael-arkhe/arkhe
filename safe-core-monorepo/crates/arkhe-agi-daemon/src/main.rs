@@ -202,8 +202,9 @@ fn build_attestation_verifier(cli: &Cli) -> Result<Arc<AttestationVerifier>, Str
 
     let raw = std::fs::read(keys_path)
         .map_err(|e| format!("falha ao ler arquivo JSON de chaves de avaliadores: {e}"))?;
-    let keys: Vec<PinnedEvaluatorKey> = serde_json::from_slice(&raw)
-        .map_err(|e| format!("JSON de chaves de avaliadores inválido: {e}"))?;
+    let keys: Vec<PinnedEvaluatorKey> =
+        arkhe_core::from_slice_strict(&raw, arkhe_core::DEFAULT_MAX_JSON_DEPTH)
+            .map_err(|e| format!("JSON de chaves de avaliadores inválido: {e}"))?;
 
     let verifier = AttestationVerifier::new(keys, config).map_err(|e| e.to_string())?;
     tracing::info!(
@@ -245,8 +246,9 @@ fn build_evidence_stage(cli: &Cli) -> Result<EvidenceStage, String> {
         std::fs::read(ca_path).map_err(|e| format!("falha ao ler CA bundle mTLS: {e}"))?;
     let trust_bytes = std::fs::read(trust_path)
         .map_err(|e| format!("falha ao ler PinnedEnclaveTrust JSON: {e}"))?;
-    let pinned_trust: PinnedEnclaveTrust = serde_json::from_slice(&trust_bytes)
-        .map_err(|e| format!("JSON de PinnedEnclaveTrust inválido: {e}"))?;
+    let pinned_trust: PinnedEnclaveTrust =
+        arkhe_core::from_slice_strict(&trust_bytes, arkhe_core::DEFAULT_MAX_JSON_DEPTH)
+            .map_err(|e| format!("JSON de PinnedEnclaveTrust inválido: {e}"))?;
 
     let workload_spiffe_id = SpiffeIdentity::parse(&cli.evidence_workload_spiffe)
         .map_err(|e| format!("SPIFFE ID da carga de trabalho inválido: {e}"))?;

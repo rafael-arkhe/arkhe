@@ -529,3 +529,78 @@ fn seam_advisory_only_request_with_tools_is_rejected_fail_closed() {
     enforce_inference_request_agency(Some(&executable), true, true)
         .expect("ExecutableWithTee com tools_enabled=true deve permitir request.tools");
 }
+
+#[test]
+fn model_registry_manifest_rejects_duplicate_keys() {
+    let dir = tempfile::tempdir().expect("tempdir para manifesto F0.1");
+    let weights_path = dir.path().join("model.gguf");
+    std::fs::write(&weights_path, b"arkhe-strict-json-weights").expect("gravar pesos");
+    let weights_str = weights_path.to_string_lossy().into_owned();
+    let model_id = ModelId::new("arkhe", "strict-manifest-model");
+    let entry = build_valid_mistral_entry(
+        model_id.clone(),
+        &weights_str,
+        AllowedInterface::AdvisoryOnly,
+    );
+    let entry_json = serde_json::to_string(&entry).expect("serializar entrada");
+
+    // 1. Chave duplicada na raiz do manifesto JSON (`"models"` repetida) deve falhar fechado.
+    let dup_root_path = dir.path().join("dup-root.json");
+    std::fs::write(
+        &dup_root_path,
+        format!(r#"{{"models":[{entry_json}],"models":[]}}"#),
+    )
+    .expect("gravar manifesto com chave raiz duplicada");
+    let err = match load_model_registry_from_manifest(&dup_root_path) {
+        Ok(_) => panic!("manifesto JSON com chave raiz duplicada deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(&err, DaemonError::Cognition(msg) if msg.contains("duplicada")),
+        "esperado DaemonError::Cognition mencionando chave duplicada, obtido: {err:?}"
+    );
+
+    // 2. Chave duplicada aninhada dentro de um ModelEntry deve falhar fechado.
+    let trimmed_entry = entry_json
+        .trim_end()
+        .strip_suffix('}')
+        .expect("entrada JSON deve terminar com '}'");
+    let dup_entry_path = dir.path().join("dup-entry.json");
+    std::fs::write(
+        &dup_entry_path,
+        format!(r#"{{"models":[{trimmed_entry},"backend":"MistralRs"}}]}}"#),
+    )
+    .expect("gravar manifesto com chave aninhada duplicada");
+    let err = match load_model_registry_from_manifest(&dup_entry_path) {
+        Ok(_) => panic!("manifesto JSON com chave aninhada duplicada deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(&err, DaemonError::Cognition(msg) if msg.contains("duplicada")),
+        "esperado DaemonError::Cognition mencionando chave duplicada aninhada, obtido: {err:?}"
+    );
+
+    // 3. Campo desconhecido no envelope do manifesto JSON deve falhar fechado.
+    let unknown_field_path = dir.path().join("unknown-field.json");
+    std::fs::write(
+        &unknown_field_path,
+        format!(r#"{{"models":[{entry_json}],"unexpected":true}}"#),
+    )
+    .expect("gravar manifesto com campo desconhecido");
+    let err = match load_model_registry_from_manifest(&unknown_field_path) {
+        Ok(_) => panic!("manifesto JSON com campo desconhecido deve falhar fechado"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(err, DaemonError::Cognition(_)),
+        "esperado DaemonError::Cognition para campo desconhecido, obtido: {err:?}"
+    );
+
+    // 4. Controle positivo: manifesto JSON limpo sem duplicatas nem campos extras deve carregar.
+    let clean_path = dir.path().join("clean.json");
+    std::fs::write(&clean_path, format!(r#"{{"models":[{entry_json}]}}"#))
+        .expect("gravar manifesto limpo");
+    let registry = load_model_registry_from_manifest(&clean_path)
+        .expect("manifesto JSON limpo deve ser aceito");
+    assert!(registry.get(&model_id).is_some());
+}

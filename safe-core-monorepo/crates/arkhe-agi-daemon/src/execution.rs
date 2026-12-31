@@ -521,12 +521,15 @@ impl ExecutionStage {
             ))
         })?;
 
-        let attested: CanonicalIntentEvidence = serde_json::from_slice(&receipt.record.payload)
-            .map_err(|e| {
-                DaemonError::Execution(format!(
-                    "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
-                ))
-            })?;
+        let attested: CanonicalIntentEvidence = arkhe_core::from_slice_strict(
+            &receipt.record.payload,
+            arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+        )
+        .map_err(|e| {
+            DaemonError::Execution(format!(
+                "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
+            ))
+        })?;
 
         if attested.tee_measurement_hex.trim().is_empty()
             || attested.tee_measurement_hex != trust.expected_measurement_hex
@@ -794,7 +797,11 @@ impl ExecutionStage {
                         let args: Value = if tool.arguments_json.trim().is_empty() {
                             Value::Object(serde_json::Map::new())
                         } else {
-                            serde_json::from_str(&tool.arguments_json).map_err(|e| {
+                            arkhe_core::parse_json_value_no_duplicate_keys(
+                                tool.arguments_json.as_bytes(),
+                                arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+                            )
+                            .map_err(|e| {
                                 DaemonError::InvalidRequest(format!(
                                     "JSON de argumentos inválido para ferramenta '{}': {e}",
                                     tool.name

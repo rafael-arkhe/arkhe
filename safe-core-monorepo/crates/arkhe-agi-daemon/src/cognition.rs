@@ -355,7 +355,10 @@ pub fn load_model_registry_from_manifest(path: &Path) -> Result<ModelRegistry, D
         })?;
         parsed.models
     } else {
-        match serde_json::from_str::<ModelRegistryManifest>(&raw) {
+        match arkhe_core::from_slice_strict::<ModelRegistryManifest>(
+            raw.as_bytes(),
+            arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+        ) {
             Ok(ModelRegistryManifest::Wrapped(WrappedModelRegistryManifest { models }))
             | Ok(ModelRegistryManifest::List(models)) => models,
             Err(json_err) => {

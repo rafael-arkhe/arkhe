@@ -71,9 +71,11 @@ fn parse_tool_arguments_object(arguments_json: &str) -> Result<Value, DaemonErro
     if trimmed.is_empty() {
         return Ok(Value::Object(serde_json::Map::new()));
     }
-    let parsed: Value = serde_json::from_str(trimmed).map_err(|e| {
-        DaemonError::ContainmentDenied(format!("JSON de argumentos malformado: {e}"))
-    })?;
+    let parsed: Value =
+        arkhe_core::parse_json_value_no_duplicate_keys(trimmed.as_bytes(), MAX_JSON_NESTING_DEPTH)
+            .map_err(|e| {
+                DaemonError::ContainmentDenied(format!("JSON de argumentos malformado: {e}"))
+            })?;
     if !parsed.is_object() {
         return Err(DaemonError::ContainmentDenied(
             "argumentos de ferramenta devem ser um objeto JSON".to_string(),

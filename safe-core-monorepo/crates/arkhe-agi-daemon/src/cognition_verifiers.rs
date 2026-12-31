@@ -630,7 +630,11 @@ impl AttestedDryRunVerifier {
             let parsed_args: Value = if tool.arguments_json.trim().is_empty() {
                 Value::Object(serde_json::Map::new())
             } else {
-                serde_json::from_str(&tool.arguments_json).map_err(|e| {
+                arkhe_core::parse_json_value_no_duplicate_keys(
+                    tool.arguments_json.as_bytes(),
+                    arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+                )
+                .map_err(|e| {
                     DaemonError::InvalidRequest(format!(
                         "JSON de argumentos inválido para dry-run da ferramenta '{}': {e}",
                         tool.name
