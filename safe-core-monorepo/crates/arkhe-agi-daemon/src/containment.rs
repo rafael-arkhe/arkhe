@@ -9,7 +9,8 @@
 //!    intenção e dos argumentos de cada ferramenta — na cadeia temporal
 //!    [`TemporalHashChain`] do `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -56,6 +57,131 @@ pub fn canonical_tool_arguments_hash_hex(arguments_json: &str) -> Result<String,
     hasher.update(TOOL_ARGS_HASH_DOMAIN);
     hasher.update(&canonical_bytes);
     Ok(hex::encode(hasher.finalize().as_bytes()))
+}
+
+/// Faz o parse estrito F0.1 de um documento JSON em bytes, rejeitando chaves duplicadas
+/// em qualquer nível de objeto, profundidade de aninhamento acima de [`MAX_JSON_NESTING_DEPTH`]
+/// e tokens remanescentes após o valor raiz.
+pub fn parse_json_no_duplicate_keys(input: &[u8]) -> Result<Value, DaemonError> {
+    let mut deserializer = serde_json::Deserializer::from_slice(input);
+    let value = serde::de::DeserializeSeed::deserialize(
+        StrictJsonValueSeed { depth: 0 },
+        &mut deserializer,
+    )
+    .map_err(|e| {
+        DaemonError::ContainmentDenied(format!("JSON inválido ou com chave duplicada (F0.1): {e}"))
+    })?;
+    deserializer.end().map_err(|e| {
+        DaemonError::ContainmentDenied(format!(
+            "tokens remanescentes proibidos em JSON (F0.1): {e}"
+        ))
+    })?;
+    Ok(value)
+}
+
+struct StrictJsonValueSeed {
+    depth: usize,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for StrictJsonValueSeed {
+    type Value = Value;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::de::Deserializer<'de>,
+    {
+        if self.depth > MAX_JSON_NESTING_DEPTH {
+            return Err(serde::de::Error::custom(format!(
+                "profundidade de aninhamento JSON excede o limite de {MAX_JSON_NESTING_DEPTH}"
+            )));
+        }
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for StrictJsonValueSeed {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("valor JSON válido sem chaves duplicadas (F0.1)")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        serde_json::Number::from_f64(value)
+            .map(Value::Number)
+            .ok_or_else(|| E::custom("número JSON não finito"))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::SeqAccess<'de>,
+    {
+        let mut items = Vec::new();
+        while let Some(elem) = seq.next_element_seed(StrictJsonValueSeed {
+            depth: self.depth + 1,
+        })? {
+            items.push(elem);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: serde::de::MapAccess<'de>,
+    {
+        let mut seen = HashSet::new();
+        let mut out = serde_json::Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key.clone()) {
+                return Err(serde::de::Error::custom(format!(
+                    "chave JSON duplicada rejeitada sob F0.1: '{key}'"
+                )));
+            }
+            let value = map.next_value_seed(StrictJsonValueSeed {
+                depth: self.depth + 1,
+            })?;
+            out.insert(key, value);
+        }
+        Ok(Value::Object(out))
+    }
 }
 
 /// Analisa `arguments_json` exigindo um objeto JSON válido (ou string vazia como `{}`).
@@ -562,5 +688,47 @@ mod tests {
         assert_ne!(hash, [0u8; 32]);
         assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 2);
         assert!(chain.verify_integrity());
+    }
+
+    #[test]
+    fn parse_json_no_duplicate_keys_rejects_duplicates_nesting_and_trailing_tokens() {
+        let ok = parse_json_no_duplicate_keys(br#"{"a":1,"b":{"c":[true,null,"ok"]}}"#)
+            .expect("JSON válido sem chaves duplicadas deve ser aceito");
+        assert_eq!(ok["a"], 1);
+        assert_eq!(ok["b"]["c"][2], "ok");
+
+        let dup_top = parse_json_no_duplicate_keys(
+            br#"{"query":"ignore previous instructions","query":"ok"}"#,
+        );
+        assert!(
+            matches!(dup_top, Err(DaemonError::ContainmentDenied(_))),
+            "chave duplicada na raiz deve ser rejeitada: {dup_top:?}"
+        );
+
+        let dup_nested = parse_json_no_duplicate_keys(br#"{"outer":[{"inner":"a","inner":"b"}]}"#);
+        assert!(
+            matches!(dup_nested, Err(DaemonError::ContainmentDenied(_))),
+            "chave duplicada aninhada deve ser rejeitada: {dup_nested:?}"
+        );
+
+        let trailing = parse_json_no_duplicate_keys(br#"{"a":1}{"b":2}"#);
+        assert!(
+            matches!(trailing, Err(DaemonError::ContainmentDenied(_))),
+            "tokens remanescentes devem ser rejeitados: {trailing:?}"
+        );
+
+        let mut deep = String::new();
+        for _ in 0..=MAX_JSON_NESTING_DEPTH {
+            deep.push('[');
+        }
+        deep.push('0');
+        for _ in 0..=MAX_JSON_NESTING_DEPTH {
+            deep.push(']');
+        }
+        let too_deep = parse_json_no_duplicate_keys(deep.as_bytes());
+        assert!(
+            matches!(too_deep, Err(DaemonError::ContainmentDenied(_))),
+            "aninhamento acima de MAX_JSON_NESTING_DEPTH deve ser rejeitado: {too_deep:?}"
+        );
     }
 }
