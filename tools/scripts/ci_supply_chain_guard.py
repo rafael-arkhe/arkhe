@@ -20,6 +20,7 @@ manifestos de modelos (`*model-manifest*.json`) e scripts (`tools/`, `scripts/`,
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import pickletools
@@ -44,6 +45,24 @@ RULE_LANG_I06_MISSING_GO_SUM = "lang-i06-missing-go-sum"
 RULE_LANG_I06_EMPTY_GO_SUM = "lang-i06-empty-go-sum-with-requires"
 RULE_LANG_I06_MISSING_UV_LOCK = "lang-i06-missing-uv-lock"
 RULE_LANG_I06_UNHASHED_PYTHON_REQ = "lang-i06-unhashed-python-requirements"
+RULE_CBOR_CORPUS_DRIFT = "cbor-corpus-integrity-drift"
+
+CBOR_CORPUS_REL = "docs/contracts/vectors/arkhe-polyglot-cbor-corpus-v0.1"
+CBOR_CORPUS_PACKAGE_ID = "ARKHE-POLYGLOT-CBOR-CONFORMANCE-CORPUS-v0.1"
+CBOR_CORPUS_STATUS = "FIXTURE_PACKAGE_DRAFT"
+CBOR_CORPUS_SSOT_REPO = "rafael-arkhe/arkhe-os"
+CBOR_CORPUS_SSOT_REF = "rafael-arkhe/arkhe-os#654@075fb299bf93a41eaa43e971ebcebeb29b73f0a0"
+CBOR_CORPUS_AOS_VECTORS_SHA256 = "187753cde13f297885bfa87de151adeb5d6142018fbe849489811f43030200d5"
+CBOR_CORPUS_AOS_CDDL_SHA256 = "256f2b8b2afe6ff326b3b443f5cdafdbcd544a81273b2213b8dd09fd1b924a5a"
+CBOR_CORPUS_REQUIRED_LOCKS: tuple[str, ...] = (
+    "PARSERS_NOT_AUTHORIZED",
+    "IMPLEMENTATION_NOT_AUTHORIZED",
+    "TESTS_NOT_RUN",
+    "HOMOLOGATION_NOT_ESTABLISHED",
+    "FREEZE_NOT_AUTHORIZED",
+)
+CBOR_CORPUS_POSITIVE_IDS: frozenset[str] = frozenset(f"CBOR-V{i:03d}" for i in range(1, 16))
+CBOR_CORPUS_NEGATIVE_IDS: frozenset[str] = frozenset(f"CBOR-N{i:03d}" for i in range(1, 20))
 
 LANG_INVENTORY_KT_ALLOWLIST_BY_REPO: dict[str, frozenset[str]] = {
     "rafael-arkhe/arkhe-chain": frozenset(
@@ -1717,6 +1736,433 @@ def audit_lang_inventory_and_lockfiles(
     return findings
 
 
+def _load_strict_cbor_json(
+    path: Path, rel_path: str
+) -> tuple[dict[str, object] | None, Finding | None]:
+    if not path.is_file():
+        return None, Finding(
+            file=rel_path,
+            line=1,
+            rule=RULE_CBOR_CORPUS_DRIFT,
+            message=f"FAIL_CLOSED: metadado obrigatório do corpus CBOR ausente (`{rel_path}`).",
+        )
+
+    def _reject_constant(token: str) -> object:
+        raise ValueError(f"constante JSON fora do padrão: {token!r}")
+
+    def _no_dup_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        obj: dict[str, object] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(f"chave JSON duplicada: {key!r}")
+            obj[key] = value
+        return obj
+
+    try:
+        parsed = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_no_dup_pairs,
+            parse_constant=_reject_constant,
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return None, Finding(
+            file=rel_path,
+            line=1,
+            rule=RULE_CBOR_CORPUS_DRIFT,
+            message=f"FAIL_CLOSED: JSON inválido em `{rel_path}`: {exc}.",
+        )
+    if not isinstance(parsed, dict):
+        return None, Finding(
+            file=rel_path,
+            line=1,
+            rule=RULE_CBOR_CORPUS_DRIFT,
+            message=f"FAIL_CLOSED: raiz de `{rel_path}` deve ser objeto JSON.",
+        )
+    return parsed, None
+
+
+def audit_polyglot_cbor_corpus(
+    repo_root: Path,
+    repository_name: str = "",
+) -> list[Finding]:
+    """Audita integridade do corpus CBOR v0.1 (4 JSONs, CBOR-N002/N018 e SHA-256 das 34 fixtures)."""
+    corpus_dir = repo_root / CBOR_CORPUS_REL
+    if not corpus_dir.exists():
+        return []
+
+    findings: list[Finding] = []
+    if not corpus_dir.is_dir():
+        return [
+            Finding(
+                file=CBOR_CORPUS_REL,
+                line=1,
+                rule=RULE_CBOR_CORPUS_DRIFT,
+                message=f"FAIL_CLOSED: `{CBOR_CORPUS_REL}` deve ser um diretório.",
+            )
+        ]
+
+    repo_key = repository_name.strip() or repo_root.name
+    is_ssot_repo = repo_key in {CBOR_CORPUS_SSOT_REPO, "arkhe-os"}
+
+    def _add(rel_subpath: str, msg: str) -> None:
+        findings.append(
+            Finding(
+                file=f"{CBOR_CORPUS_REL}/{rel_subpath}",
+                line=1,
+                rule=RULE_CBOR_CORPUS_DRIFT,
+                message=msg,
+            )
+        )
+
+    docs: dict[str, dict[str, object]] = {}
+    for fname in ("manifest.json", "error-registry.json", "traceability.json", "generation-report.json"):
+        rel = f"{CBOR_CORPUS_REL}/{fname}"
+        doc, err_finding = _load_strict_cbor_json(corpus_dir / fname, rel)
+        if err_finding is not None:
+            findings.append(err_finding)
+        elif doc is not None:
+            docs[fname] = doc
+    if findings:
+        return findings
+
+    manifest = docs["manifest.json"]
+    error_registry = docs["error-registry.json"]
+    traceability = docs["traceability.json"]
+    generation_report = docs["generation-report.json"]
+
+    for fname, doc in docs.items():
+        if doc.get("package_id") != CBOR_CORPUS_PACKAGE_ID:
+            _add(fname, f"`package_id` deve ser `{CBOR_CORPUS_PACKAGE_ID}`.")
+        if doc.get("status") != CBOR_CORPUS_STATUS:
+            _add(fname, f"`status` deve ser `{CBOR_CORPUS_STATUS}`.")
+        if not is_ssot_repo:
+            if doc.get("ssot_repository") != CBOR_CORPUS_SSOT_REPO:
+                _add(fname, f"`ssot_repository` deve ser `{CBOR_CORPUS_SSOT_REPO}`.")
+            if doc.get("ssot_reference") != CBOR_CORPUS_SSOT_REF:
+                _add(
+                    fname,
+                    f"Drift em `ssot_reference`: esperado `{CBOR_CORPUS_SSOT_REF}`, "
+                    f"encontrado `{doc.get('ssot_reference')!r}`.",
+                )
+        elif fname == "manifest.json" and doc.get("ssot_repository") != CBOR_CORPUS_SSOT_REPO:
+            _add(fname, f"`ssot_repository` deve ser `{CBOR_CORPUS_SSOT_REPO}`.")
+
+    gov_locks = manifest.get("governance_locks")
+    if not isinstance(gov_locks, dict):
+        _add("manifest.json", "Objeto `governance_locks` ausente.")
+    else:
+        for lock in CBOR_CORPUS_REQUIRED_LOCKS:
+            if gov_locks.get(lock) is not True:
+                _add("manifest.json", f"Trava obrigatória `{lock}` deve permanecer `true`.")
+
+    gen_locks = generation_report.get("governance_locks")
+    if (
+        generation_report.get("execution_status") != "NOT_RUN"
+        or generation_report.get("parsers_authorized") is not False
+        or generation_report.get("implementation_authorized") is not False
+        or generation_report.get("freeze_authorized") is not False
+        or generation_report.get("homologation_status") != "NOT_ESTABLISHED"
+        or generation_report.get("parser_runs") != []
+        or generation_report.get("interop_results") != []
+        or not isinstance(gen_locks, list)
+        or set(gen_locks) != set(CBOR_CORPUS_REQUIRED_LOCKS)
+    ):
+        _add(
+            "generation-report.json",
+            "Estado epistêmico e travas `NOT_RUN`/`NOT_ESTABLISHED` violados em `generation-report.json`.",
+        )
+
+    rec = manifest.get("reconciliation")
+    if (
+        not isinstance(rec, dict)
+        or rec.get("canonical_aos_cbor_profile") != "AOS-CBOR-C14N-1"
+        or rec.get("aos_cp_vectors_sha256") != CBOR_CORPUS_AOS_VECTORS_SHA256
+        or rec.get("aos_core_cddl_sha256") != CBOR_CORPUS_AOS_CDDL_SHA256
+        or rec.get("competing_standard_created") is not False
+        or rec.get("existing_vectors_modified") is not False
+    ):
+        _add("manifest.json", "Metadados de `reconciliation` divergiram do SSOT `arkhe-os`.")
+
+    tr_rec = traceability.get("aos_cbor_c14n_1_reconciliation")
+    if (
+        not isinstance(tr_rec, dict)
+        or tr_rec.get("aos_cp_vectors_sha256") != CBOR_CORPUS_AOS_VECTORS_SHA256
+        or tr_rec.get("aos_core_cddl_sha256") != CBOR_CORPUS_AOS_CDDL_SHA256
+    ):
+        _add("traceability.json", "Bloco `aos_cbor_c14n_1_reconciliation` divergiu do SSOT `arkhe-os`.")
+
+    amendments = manifest.get("normative_amendments")
+    if not isinstance(amendments, dict):
+        _add("manifest.json", "Objeto `normative_amendments` ausente.")
+    else:
+        n002 = amendments.get("CBOR-N002")
+        if (
+            not isinstance(n002, dict)
+            or n002.get("fixture_id") != "CBOR-N002"
+            or n002.get("subprofile") != "AOS-CBOR-C14N-1"
+            or n002.get("map_key_policy") != "int_only"
+            or n002.get("superset_profile") != "ARKHE-CBOR-C14N-1"
+            or n002.get("superset_map_key_policy") != "int_or_tstr"
+            or n002.get("expected_error_code") != "ERR_CBOR_NON_INTEGER_MAP_KEY"
+            or n002.get("error_layer") != "cbor_parser_syntax"
+        ):
+            _add(
+                "manifest.json",
+                "Emenda normativa `CBOR-N002` ausente ou inválida (deve vincular subperfil `AOS-CBOR-C14N-1` / `int_only`).",
+            )
+        n018 = amendments.get("CBOR-N018")
+        if (
+            not isinstance(n018, dict)
+            or n018.get("fixture_id") != "CBOR-N018"
+            or n018.get("expected_error_code") != "ERR_SCHEMA_INT_OUT_OF_RANGE"
+            or n018.get("error_layer") != "schema_profile_validation"
+            or n018.get("forbidden_error_layer") != "cbor_parser_syntax"
+        ):
+            _add(
+                "manifest.json",
+                "Emenda normativa `CBOR-N018` ausente ou inválida (deve vincular `schema_profile_validation`).",
+            )
+
+    if manifest.get("counts") != {"positive": 15, "negative": 19, "total": 34}:
+        _add("manifest.json", "`counts` deve ser `positive=15`, `negative=19`, `total=34`.")
+
+    fixtures = manifest.get("fixtures")
+    if not isinstance(fixtures, list) or len(fixtures) != 34:
+        _add("manifest.json", "`fixtures` deve listar exatamente 34 entradas.")
+        return findings
+
+    pos_ids: set[str] = set()
+    neg_ids: set[str] = set()
+    manifest_paths: set[str] = set()
+    manifest_by_id: dict[str, dict[str, object]] = {}
+
+    for fx in fixtures:
+        if not isinstance(fx, dict):
+            _add("manifest.json", "Entrada de `fixtures` deve ser objeto JSON.")
+            continue
+        fx_id = fx.get("id")
+        rel_path = fx.get("path")
+        if not isinstance(fx_id, str) or not isinstance(rel_path, str):
+            _add("manifest.json", "Fixture sem campos textuais `id` e `path`.")
+            continue
+        if fx_id in manifest_by_id:
+            _add("manifest.json", f"ID de fixture duplicado: `{fx_id}`.")
+            continue
+        manifest_by_id[fx_id] = fx
+        manifest_paths.add(rel_path)
+
+        cls = fx.get("classification")
+        if cls == "positive":
+            pos_ids.add(fx_id)
+            if (
+                fx.get("expected_result") != "ACCEPT"
+                or fx.get("expected_error_code") is not None
+                or fx.get("error_layer") is not None
+            ):
+                _add("manifest.json", f"Metadados inválidos para fixture positiva `{fx_id}`.")
+        elif cls == "negative":
+            neg_ids.add(fx_id)
+            if (
+                fx.get("expected_result") != "REJECT"
+                or not isinstance(fx.get("expected_error_code"), str)
+                or fx.get("error_layer") not in {"cbor_parser_syntax", "schema_profile_validation"}
+            ):
+                _add("manifest.json", f"Metadados inválidos para fixture negativa `{fx_id}`.")
+        else:
+            _add("manifest.json", f"Classificação inválida `{cls!r}` para `{fx_id}`.")
+
+        cbor_path = corpus_dir / rel_path
+        if not cbor_path.is_file():
+            _add(rel_path, f"Fixture binária ausente em disco para `{fx_id}`.")
+            continue
+        raw = cbor_path.read_bytes()
+        if len(raw) != fx.get("byte_length"):
+            _add(
+                rel_path,
+                f"Divergência de `byte_length` em `{fx_id}` (disco={len(raw)}, manifesto={fx.get('byte_length')!r}).",
+            )
+        if raw.hex() != fx.get("hex"):
+            _add(rel_path, f"Divergência de conteúdo hexadecimal em `{fx_id}`.")
+        actual_sha = hashlib.sha256(raw).hexdigest()
+        if actual_sha != fx.get("sha256"):
+            _add(
+                rel_path,
+                f"Divergência de SHA-256 em `{fx_id}` (disco={actual_sha}, manifesto={fx.get('sha256')!r}).",
+            )
+
+    if pos_ids != CBOR_CORPUS_POSITIVE_IDS:
+        _add("manifest.json", "Conjunto de fixtures positivas deve ser exatamente `CBOR-V001..CBOR-V015`.")
+    if neg_ids != CBOR_CORPUS_NEGATIVE_IDS:
+        _add("manifest.json", "Conjunto de fixtures negativas deve ser exatamente `CBOR-N001..CBOR-N019`.")
+
+    n002_fx = manifest_by_id.get("CBOR-N002")
+    if (
+        not isinstance(n002_fx, dict)
+        or n002_fx.get("subprofile") != "AOS-CBOR-C14N-1"
+        or n002_fx.get("map_key_policy") != "int_only"
+        or n002_fx.get("expected_error_code") != "ERR_CBOR_NON_INTEGER_MAP_KEY"
+        or n002_fx.get("error_layer") != "cbor_parser_syntax"
+    ):
+        _add(
+            "manifest.json",
+            "Fixture `CBOR-N002` deve declarar `subprofile=AOS-CBOR-C14N-1` e `map_key_policy=int_only`.",
+        )
+
+    n018_fx = manifest_by_id.get("CBOR-N018")
+    if (
+        not isinstance(n018_fx, dict)
+        or n018_fx.get("expected_error_code") != "ERR_SCHEMA_INT_OUT_OF_RANGE"
+        or n018_fx.get("error_layer") != "schema_profile_validation"
+    ):
+        _add(
+            "manifest.json",
+            "Fixture `CBOR-N018` deve declarar `error_layer=schema_profile_validation`.",
+        )
+
+    disk_paths: set[str] = set()
+    for subdir in ("fixtures/positive", "fixtures/negative"):
+        sub_path = corpus_dir / subdir
+        if not sub_path.is_dir():
+            _add(subdir, f"Diretório de fixtures ausente: `{subdir}`.")
+            continue
+        for entry in sorted(sub_path.iterdir()):
+            if entry.is_file():
+                disk_paths.add(f"{subdir}/{entry.name}")
+    if disk_paths != manifest_paths:
+        _add(
+            "manifest.json",
+            "Arquivos `.cbor` em disco divergem de `manifest.json` "
+            f"(faltantes={sorted(manifest_paths - disk_paths)}, extras={sorted(disk_paths - manifest_paths)}).",
+        )
+
+    layers = error_registry.get("layers")
+    if not isinstance(layers, dict):
+        _add("error-registry.json", "Objeto `layers` ausente.")
+    else:
+        syntax_ids = set((layers.get("cbor_parser_syntax") or {}).get("fixture_ids") or [])
+        schema_ids = set((layers.get("schema_profile_validation") or {}).get("fixture_ids") or [])
+        if "CBOR-N018" in syntax_ids or "CBOR-N018" not in schema_ids:
+            _add(
+                "error-registry.json",
+                "`CBOR-N018` deve estar em `schema_profile_validation` e ausente de `cbor_parser_syntax`.",
+            )
+        if not syntax_ids.isdisjoint(schema_ids) or (syntax_ids | schema_ids) != CBOR_CORPUS_NEGATIVE_IDS:
+            _add("error-registry.json", "Camadas devem particionar exatamente `CBOR-N001..CBOR-N019`.")
+
+    norm_rules = error_registry.get("normative_rules")
+    if not isinstance(norm_rules, list):
+        _add("error-registry.json", "Lista `normative_rules` ausente.")
+    else:
+        rules_by_id = {
+            r.get("rule_id"): r
+            for r in norm_rules
+            if isinstance(r, dict) and isinstance(r.get("rule_id"), str)
+        }
+        r_n002 = rules_by_id.get("CBOR-N002-AOS-SUBPROFILE-BOUNDARY")
+        if (
+            not isinstance(r_n002, dict)
+            or r_n002.get("fixture_id") != "CBOR-N002"
+            or r_n002.get("required_subprofile") != "AOS-CBOR-C14N-1"
+            or r_n002.get("map_key_policy") != "int_only"
+            or r_n002.get("required_error_code") != "ERR_CBOR_NON_INTEGER_MAP_KEY"
+            or r_n002.get("required_error_layer") != "cbor_parser_syntax"
+        ):
+            _add(
+                "error-registry.json",
+                "Regra `CBOR-N002-AOS-SUBPROFILE-BOUNDARY` ausente ou inválida.",
+            )
+        r_n018 = rules_by_id.get("CBOR-N018-SCHEMA-LAYER-BOUNDARY")
+        if (
+            not isinstance(r_n018, dict)
+            or r_n018.get("fixture_id") != "CBOR-N018"
+            or r_n018.get("required_error_code") != "ERR_SCHEMA_INT_OUT_OF_RANGE"
+            or r_n018.get("required_error_layer") != "schema_profile_validation"
+            or r_n018.get("forbidden_error_layer") != "cbor_parser_syntax"
+        ):
+            _add(
+                "error-registry.json",
+                "Regra `CBOR-N018-SCHEMA-LAYER-BOUNDARY` ausente ou inválida.",
+            )
+
+    err_codes = error_registry.get("error_codes")
+    if not isinstance(err_codes, list):
+        _add("error-registry.json", "Lista `error_codes` ausente.")
+    else:
+        code_entries = {
+            e.get("code"): e
+            for e in err_codes
+            if isinstance(e, dict) and isinstance(e.get("code"), str)
+        }
+        non_int_entry = code_entries.get("ERR_CBOR_NON_INTEGER_MAP_KEY")
+        if (
+            not isinstance(non_int_entry, dict)
+            or non_int_entry.get("subprofile") != "AOS-CBOR-C14N-1"
+            or non_int_entry.get("normative_rule") != "CBOR-N002-AOS-SUBPROFILE-BOUNDARY"
+            or non_int_entry.get("error_layer") != "cbor_parser_syntax"
+        ):
+            _add(
+                "error-registry.json",
+                "`ERR_CBOR_NON_INTEGER_MAP_KEY` deve vincular `subprofile=AOS-CBOR-C14N-1`.",
+            )
+        for fx_id in sorted(CBOR_CORPUS_NEGATIVE_IDS):
+            fx = manifest_by_id.get(fx_id)
+            if not isinstance(fx, dict):
+                continue
+            code = fx.get("expected_error_code")
+            layer = fx.get("error_layer")
+            code_entry = code_entries.get(code) if isinstance(code, str) else None
+            if not isinstance(code_entry, dict) or code_entry.get("error_layer") != layer:
+                _add(
+                    "error-registry.json",
+                    f"`error_layer` inconsistente para `{fx_id}` (`{code!r}`).",
+                )
+
+    trace_rows = traceability.get("fixture_traceability")
+    if not isinstance(trace_rows, list) or len(trace_rows) != 34:
+        _add("traceability.json", "`fixture_traceability` deve conter exatamente 34 entradas.")
+    else:
+        traced_by_id: dict[str, dict[str, object]] = {}
+        for row in trace_rows:
+            if not isinstance(row, dict) or not isinstance(row.get("fixture_id"), str):
+                _add("traceability.json", "Entrada malformada em `fixture_traceability`.")
+                continue
+            traced_by_id[row["fixture_id"]] = row
+        if set(traced_by_id.keys()) != (CBOR_CORPUS_POSITIVE_IDS | CBOR_CORPUS_NEGATIVE_IDS):
+            _add("traceability.json", "Conjunto de `fixture_id` diverge de `manifest.json`.")
+        for fx_id, fx in manifest_by_id.items():
+            row = traced_by_id.get(fx_id)
+            if not isinstance(row, dict):
+                continue
+            for field in ("classification", "expected_result", "expected_error_code", "error_layer"):
+                if row.get(field) != fx.get(field):
+                    _add(
+                        "traceability.json",
+                        f"Campo `{fx_id}.{field}` diverge de `manifest.json`.",
+                    )
+        tr_n002 = traced_by_id.get("CBOR-N002")
+        if (
+            not isinstance(tr_n002, dict)
+            or tr_n002.get("subprofile") != "AOS-CBOR-C14N-1"
+            or tr_n002.get("map_key_policy") != "int_only"
+        ):
+            _add(
+                "traceability.json",
+                "`CBOR-N002` deve declarar `subprofile=AOS-CBOR-C14N-1` e `map_key_policy=int_only`.",
+            )
+        tr_n018 = traced_by_id.get("CBOR-N018")
+        if (
+            not isinstance(tr_n018, dict)
+            or tr_n018.get("error_layer") != "schema_profile_validation"
+            or tr_n018.get("forbidden_layer_classification") != "cbor_parser_syntax"
+        ):
+            _add(
+                "traceability.json",
+                "`CBOR-N018` deve declarar `schema_profile_validation` e proibir `cbor_parser_syntax`.",
+            )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audita fixação de SHAs e etapas shell em workflows do GitHub Actions."
@@ -1763,6 +2209,12 @@ def main(argv: list[str] | None = None) -> int:
 
     all_findings.extend(
         audit_lang_inventory_and_lockfiles(
+            repo_root,
+            repository_name=args.repository_name or repo_root.name,
+        )
+    )
+    all_findings.extend(
+        audit_polyglot_cbor_corpus(
             repo_root,
             repository_name=args.repository_name or repo_root.name,
         )
