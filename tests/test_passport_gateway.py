@@ -1475,6 +1475,7 @@ async def test_clean_hands_empty_sanctioned_addresses_fails_closed():
     screener = ProofOfCleanHands(sanctioned_addresses=set())
     check = await screener.check_address(ofac_addr)
     assert check.risk_level == RiskLevel.HIGH
+    assert check.is_sanctioned is False
     assert screener.can_vote_dao(ofac_addr) is False
     assert screener.can_operate_node(ofac_addr) is False
 
@@ -1488,6 +1489,8 @@ async def test_passport_gateway_treasury_rejects_empty_sanctions_list():
         patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
         patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
     ):
+        assert await gw.verify_dao_voter(ofac_addr) is False
+        assert await gw.verify_node_access(ofac_addr) is False
         treasury = await gw.axiarchy_validate(ofac_addr, "treasury")
         assert treasury["approved"] is False
         assert treasury["sanctions_clear"] is False
@@ -1520,6 +1523,39 @@ async def test_clean_hands_invalid_evm_address_and_jurisdiction_fail_closed_in_b
             assert bad_jur_check.risk_level == RiskLevel.HIGH
             assert screener.can_vote_dao(VALID_ADDR_ALICE) is False
             assert screener.can_operate_node(VALID_ADDR_ALICE) is False
+
+
+@pytest.mark.asyncio
+async def test_clean_hands_non_evm_addresses_fail_closed():
+    valid_sanctioned = "0x098b716b8aaf21512996dc57eb0615e2383e2f96"
+    screener = ProofOfCleanHands(sanctioned_addresses={valid_sanctioned})
+    for bad_addr in ("0xClear1234567890abcdef", "not-an-evm-address", "0x" + "g" * 40, "", "   "):
+        check = await screener.check_address(bad_addr)
+        assert check.risk_level == RiskLevel.HIGH
+        assert check.is_sanctioned is False
+        assert screener.can_vote_dao(bad_addr) is False
+        assert screener.can_operate_node(bad_addr) is False
+
+    for invalid_list in (
+        {"not-an-evm-address"},
+        {valid_sanctioned, "0xshort"},
+        {""},
+    ):
+        bad_screener = ProofOfCleanHands(sanctioned_addresses=invalid_list)
+        check = await bad_screener.check_address(VALID_ADDR_ALICE)
+        assert check.risk_level == RiskLevel.HIGH
+        assert check.is_sanctioned is False
+        assert bad_screener.can_vote_dao(VALID_ADDR_ALICE) is False
+        assert bad_screener.can_operate_node(VALID_ADDR_ALICE) is False
+
+        gw = PassportGateway(api_key="test-key", scorer_id="1", clean_hands=bad_screener)
+        with (
+            patch.object(gw, "get_passport_score", AsyncMock(return_value={"score": "30.0"})),
+            patch.object(gw, "get_passport_stamps", AsyncMock(return_value=[])),
+        ):
+            treasury = await gw.axiarchy_validate(VALID_ADDR_ALICE, "treasury")
+            assert treasury["approved"] is False
+            assert treasury["sanctions_clear"] is False
 
 
 # ═══════════════════════════════════════════════════════════════════
