@@ -4,12 +4,41 @@ import type {
   EpistemicTauLabelPtBr,
 } from "../../lib/contracts";
 import { BLAKE3_HEX_RE, type DigestComparisonVerdict } from "./blake3.ts";
+import {
+  isCanonicalTauLabelPtBr,
+  isPlaceholderSha256Hex,
+  mapEpistemicStatusToCanonicalTauPtBr,
+} from "./epistemic-tau.ts";
 
 export type {
   ArkheVerifyEpistemicScope,
   ArkheVerifyEpistemicStatus,
   EpistemicTauLabelPtBr,
 };
+
+const VALID_VERIFY_EPISTEMIC_SCOPES: ReadonlySet<ArkheVerifyEpistemicScope> =
+  new Set<ArkheVerifyEpistemicScope>([
+    "LOCAL_BLAKE3_ONLY",
+    "LOCAL_AND_DEVNET_VERIFIED",
+    "UNVERIFIED_HOLD",
+  ]);
+
+export function isValidVerifyEpistemicScope(
+  value: unknown,
+): value is ArkheVerifyEpistemicScope {
+  return (
+    typeof value === "string" &&
+    VALID_VERIFY_EPISTEMIC_SCOPES.has(value as ArkheVerifyEpistemicScope)
+  );
+}
+
+export function projectVerifyEpistemicTauPtBr(
+  status: ArkheVerifyEpistemicStatus,
+): EpistemicTauLabelPtBr {
+  return mapEpistemicStatusToCanonicalTauPtBr(
+    status === "VERIFIED_LOCAL" ? "VERIFIED" : "HOLD",
+  );
+}
 
 export const ARKHE_VERIFY_RECEIPT_SCHEMA = "arkhe.verify.receipt.v1" as const;
 export const ARKHE_VERIFY_STORE_SCHEMA = "arkhe.verify.receipt-store.v1" as const;
@@ -171,15 +200,24 @@ export function createVerifyReceipt(
     },
   ];
 
-  let epistemicStatus: "VERIFIED_LOCAL" | "MISMATCH" | "HOLD" = "HOLD";
+  const solanaFailedClosed =
+    solana.status === "DEGRADED" ||
+    (solana.provided && solana.status !== "VERIFIED");
+
+  let epistemicStatus: ArkheVerifyEpistemicStatus = "HOLD";
+  let epistemicScope: ArkheVerifyEpistemicScope = "UNVERIFIED_HOLD";
   if (input.comparisonVerdict === "MISMATCH") {
     epistemicStatus = "MISMATCH";
-  } else if (
-    input.comparisonVerdict === "MATCH" &&
-    solana.status !== "DEGRADED"
-  ) {
+    epistemicScope = "UNVERIFIED_HOLD";
+  } else if (input.comparisonVerdict === "MATCH" && !solanaFailedClosed) {
     epistemicStatus = "VERIFIED_LOCAL";
+    epistemicScope =
+      solana.provided && solana.status === "VERIFIED"
+        ? "LOCAL_AND_DEVNET_VERIFIED"
+        : "LOCAL_BLAKE3_ONLY";
   }
+
+  const epistemicTauLabelPtBr = projectVerifyEpistemicTauPtBr(epistemicStatus);
 
   return {
     schema: ARKHE_VERIFY_RECEIPT_SCHEMA,
@@ -198,6 +236,8 @@ export function createVerifyReceipt(
     solanaDevnet: solana,
     layers,
     epistemicStatus,
+    epistemicTauLabelPtBr,
+    epistemicScope,
   };
 }
 
@@ -210,11 +250,18 @@ export function isValidVerifyReceipt(value: unknown): value is ArkheVerifyReceip
   if (value.schema !== ARKHE_VERIFY_RECEIPT_SCHEMA) return false;
   if (typeof value.operationId !== "string" || value.operationId.length === 0) return false;
   if (typeof value.createdAtUtc !== "string" || value.createdAtUtc.length === 0) return false;
-  if (typeof value.blake3Hex !== "string" || !BLAKE3_HEX_RE.test(value.blake3Hex)) return false;
+  if (
+    typeof value.blake3Hex !== "string" ||
+    !BLAKE3_HEX_RE.test(value.blake3Hex) ||
+    isPlaceholderSha256Hex(value.blake3Hex)
+  ) {
+    return false;
+  }
   if (
     value.expectedBlake3Hex !== null &&
     (typeof value.expectedBlake3Hex !== "string" ||
-      !BLAKE3_HEX_RE.test(value.expectedBlake3Hex))
+      !BLAKE3_HEX_RE.test(value.expectedBlake3Hex) ||
+      isPlaceholderSha256Hex(value.expectedBlake3Hex))
   ) {
     return false;
   }
@@ -236,6 +283,15 @@ export function isValidVerifyReceipt(value: unknown): value is ArkheVerifyReceip
   }
   if (!isPlainObject(value.solanaDevnet)) return false;
   if (!Array.isArray(value.layers) || value.layers.length < 5) return false;
+  if (
+    value.epistemicStatus !== "VERIFIED_LOCAL" &&
+    value.epistemicStatus !== "MISMATCH" &&
+    value.epistemicStatus !== "HOLD"
+  ) {
+    return false;
+  }
+  if (!isCanonicalTauLabelPtBr(value.epistemicTauLabelPtBr)) return false;
+  if (!isValidVerifyEpistemicScope(value.epistemicScope)) return false;
   return true;
 }
 
