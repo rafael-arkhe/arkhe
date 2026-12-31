@@ -863,6 +863,48 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         )
         kt_file.unlink()
 
+        # 1b. Todas as outras 8 linguagens excluídas (Julia, R, Java, Haskell, Erlang, Elixir, OCaml, Scala) falham fechado
+        excluded_samples = (
+            ("pkg/model.jl", "Julia"),
+            ("pkg/stats.R", "R"),
+            ("pkg/report.rmd", "R"),
+            ("pkg/Service.java", "Java"),
+            ("pkg/Proof.hs", "Haskell"),
+            ("pkg/Lit.lhs", "Haskell"),
+            ("pkg/worker.erl", "Erlang"),
+            ("pkg/header.hrl", "Erlang"),
+            ("pkg/app.ex", "Elixir"),
+            ("pkg/mix.exs", "Elixir"),
+            ("pkg/core.ml", "OCaml"),
+            ("pkg/core.mli", "OCaml"),
+            ("pkg/Job.scala", "Scala"),
+            ("pkg/build.sc", "Scala"),
+        )
+        for rel_sample, lang_label in excluded_samples:
+            sample_path = root / rel_sample
+            sample_path.parent.mkdir(parents=True, exist_ok=True)
+            sample_path.write_text("// excluded probe\n", encoding="utf-8")
+            findings_ex = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+            assert any(
+                f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE and lang_label in f.message
+                for f in findings_ex
+            ), (rel_sample, findings_ex)
+            sample_path.unlink()
+
+        # 1c. Allowlist ADR-033 vale apenas para rafael-arkhe/arkhe-chain, nunca para outros repos
+        adr033_rel = next(
+            iter(sorted(GUARD.LANG_INVENTORY_KT_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"]))
+        )
+        adr033_path = root / adr033_rel
+        adr033_path.parent.mkdir(parents=True, exist_ok=True)
+        adr033_path.write_text("package ok\n", encoding="utf-8")
+        assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe-chain") == []
+        findings_wrong_repo = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(f.rule == GUARD.RULE_LANG_UNREGISTERED_KT for f in findings_wrong_repo), (
+            findings_wrong_repo
+        )
+        adr033_path.unlink()
+
         # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
         go_dir = root / "svc"
         go_dir.mkdir(parents=True)
@@ -914,6 +956,75 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
 
 TestCiSupplyChainGuard.test_lang_inventory_and_lockfile_provenance_fail_closed = lambda self: (
     test_lang_inventory_and_lockfile_provenance_fail_closed()
+)
+
+
+def test_polyglot_cbor_corpus_integrity_and_fail_closed_drift() -> None:
+    """Falha fechado se qualquer JSON de metadados ou fixture .cbor divergir do manifest reconciliado."""
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[3]
+    assert GUARD.audit_polyglot_cbor_corpus(repo_root, "rafael-arkhe/arkhe") == []
+
+    def _mut_ssot_ref(corpus_dir: Path) -> None:
+        path = corpus_dir / "traceability.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["ssot_reference"] = (
+            "rafael-arkhe/arkhe-os#538@5f8dad4d8909d1e56a25f77ad8cd1ee557ba2539"
+        )
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _mut_drop_n002(corpus_dir: Path) -> None:
+        path = corpus_dir / "manifest.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["normative_amendments"].pop("CBOR-N002")
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _mut_n018_syntax(corpus_dir: Path) -> None:
+        path = corpus_dir / "error-registry.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["layers"]["schema_profile_validation"]["fixture_ids"].remove("CBOR-N018")
+        data["layers"]["cbor_parser_syntax"]["fixture_ids"].append("CBOR-N018")
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _mut_corrupt_cbor(corpus_dir: Path) -> None:
+        target = corpus_dir / "fixtures" / "negative" / "CBOR-N002.cbor"
+        target.write_bytes(b"\xa1\x61\x61\x02")
+
+    def _mut_orphan_cbor(corpus_dir: Path) -> None:
+        (corpus_dir / "fixtures" / "positive" / "CBOR-V999.cbor").write_bytes(b"\x00")
+
+    def _mut_dup_json_key(corpus_dir: Path) -> None:
+        path = corpus_dir / "generation-report.json"
+        raw = path.read_text(encoding="utf-8").rstrip()
+        path.write_text(raw[:-1] + ', "status": "FIXTURE_PACKAGE_DRAFT"}\n', encoding="utf-8")
+
+    for label, mutator in (
+        ("ssot_reference_drift", _mut_ssot_ref),
+        ("missing_cbor_n002_amendment", _mut_drop_n002),
+        ("cbor_n018_syntax_layer", _mut_n018_syntax),
+        ("corrupted_cbor_sha256", _mut_corrupt_cbor),
+        ("orphan_cbor_fixture", _mut_orphan_cbor),
+        ("duplicate_json_key", _mut_dup_json_key),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            dst = tmp_root / GUARD.CBOR_CORPUS_REL
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(repo_root / GUARD.CBOR_CORPUS_REL, dst)
+            mutator(dst)
+            findings = GUARD.audit_polyglot_cbor_corpus(tmp_root, "rafael-arkhe/arkhe")
+            assert any(f.rule == GUARD.RULE_CBOR_CORPUS_DRIFT for f in findings), (label, findings)
+            assert (
+                GUARD.main(
+                    ["--repo-root", str(tmp_root), "--repository-name", "rafael-arkhe/arkhe"]
+                )
+                == 1
+            ), label
+
+
+TestCiSupplyChainGuard.test_polyglot_cbor_corpus_integrity_and_fail_closed_drift = lambda self: (
+    test_polyglot_cbor_corpus_integrity_and_fail_closed_drift()
 )
 
 
