@@ -156,7 +156,7 @@ jobs:
           pytest --noconftest tests/test_arkhe_core_reproducibility.py tests/test_arkhe_trader_reproducibility.py -v
 
   dora-metrics-contract-tests:
-    name: Run DORA metrics and PRESTO taxonomy contract tests
+    name: Run DORA metrics and PRESTO SDLC contract tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -173,7 +173,7 @@ jobs:
         with:
           version: "0.13.10"
 
-      - name: Execute DORA metrics and PRESTO contract suite
+      - name: Execute DORA metrics and PRESTO SDLC contract suite
         run: >-
           uv run --no-project --with pytest
-          pytest --noconftest -v tests/test_dora_metrics_contract.py
+          pytest --noconftest tests/test_dora_metrics_contract.py -v

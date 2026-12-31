@@ -200,6 +200,7 @@ jobs:
                 scripts/dora_metrics.py|\
                 scripts/presto_sdlc_schema.py|\
                 tools/ledger_v0616/*|\
+                tools/scripts/audit_dora_satellite_pins.py|\
                 arkhe-monorepo/arkhe_snapshot_contract.py|\
                 arkhe-monorepo/arkhe_core.py|\
                 arkhe-monorepo/arkhe_v52.py|\
@@ -207,6 +208,7 @@ jobs:
                 *docker-compose*.yaml|\
                 *Dockerfile*|\
                 .github/root-python-phase1-triage.txt|\
+                .github/workflows/reusable-dora-metrics.yml|\
                 .github/workflows/root-python-tests.yml)
                   root_python=true
                   ;;
