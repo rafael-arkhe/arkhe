@@ -149,6 +149,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     mockVerifyOvbBundle.mockReset();
     mockVerifyOvbBundle.mockResolvedValue(buildOvbReport({ ok: true }));
     mockValidateTrustRoot.mockReset();
@@ -178,6 +179,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
 
   afterEach(() => {
     cleanupAll();
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
   });
 
@@ -422,7 +424,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
   });
 
-  it('renders App via VerifierShell with 5 tabs, opens TrustRootDrawer from untrusted warning, marks stale on profile switch, and passes axe', async () => {
+  it('renders App via VerifierShell with 5 tabs (including Trust Roots), opens TrustRootDrawer from untrusted warning, re-verifies on profile switch, and passes axe', async () => {
     mockVerifyOvbBundle.mockImplementation(async (_bytes, trustRootJson) =>
       trustRootJson === OFFICIAL_RELEASE_TRUST_ROOT_JSON
         ? buildOvbReport({ ok: false, verdictKind: 'untrusted_signer' })
@@ -450,7 +452,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
-    // Deterministic @arkhe/ui Tabs in TopNav (5 tabs: OVB, GGUF, Legacy JSON, Trust Roots, USF Studio)
+    // Deterministic @arkhe/ui Tabs in TopNav (5 tabs: OVB, GGUF, Legacy JSON, Trust Roots, USF P7 Studio)
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
     const legacyTab = container.querySelector<HTMLButtonElement>(
@@ -541,7 +543,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(results.violations).toEqual([]);
   });
 
-  it('renders DesktopApp via VerifierShell with 6 workflow tabs, opens TrustRootDrawer, validates JSON with DiagnosticText, and passes axe', async () => {
+  it('renders DesktopApp via VerifierShell with 6 workflow tabs (including Trust Roots & USF Studio), opens TrustRootDrawer, validates JSON with DiagnosticText, and passes axe', async () => {
     mockVerifyOvbBundle.mockResolvedValue(
       buildOvbReport({ ok: false, verdictKind: 'untrusted_signer' }),
     );
@@ -660,6 +662,7 @@ describe('Legacy trust root draft state & report exports', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     mockVerifyOvbBundle.mockReset();
     mockVerifyOvbBundle.mockResolvedValue(buildOvbReport({ ok: true }));
     mockValidateTrustRoot.mockReset();
@@ -684,6 +687,7 @@ describe('Legacy trust root draft state & report exports', () => {
 
   afterEach(() => {
     cleanupAll();
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
   });
 

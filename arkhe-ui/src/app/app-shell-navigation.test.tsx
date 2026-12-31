@@ -79,6 +79,7 @@ const {
   mockRelaunchApp,
   mockNativeInspectionAvailable,
   mockSubscribeGgufFileDrop,
+  mockDispose,
 } = vi.hoisted(() => ({
   mockVerifyOvbBundle:
     vi.fn<
@@ -117,6 +118,7 @@ const {
   mockRelaunchApp: vi.fn<() => Promise<UpdateRelaunchResult>>(),
   mockNativeInspectionAvailable: vi.fn<() => boolean>(() => true),
   mockSubscribeGgufFileDrop: vi.fn<() => () => void>(() => () => undefined),
+  mockDispose: vi.fn<() => void>(),
 }));
 
 vi.mock('./verify-adapter', () => ({
@@ -133,7 +135,7 @@ vi.mock('./verify-adapter', () => ({
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
       inspectGgufStream: (file: Blob) => mockInspectGgufStream(file),
       verifyGgufAttestationDigest: () => mockVerifyGgufAttestationDigest(),
-      dispose: () => undefined,
+      dispose: () => mockDispose(),
     }),
   ),
 }));
@@ -2077,5 +2079,102 @@ describe('USF P7 · Unified Studio (?mode=usf-studio) integration & fail-closed 
     // Sair de usf-studio para ovb no DesktopApp limpa usfView automaticamente
     click(desktop.container.querySelector('[data-testid="nav-tab-ovb"]') as HTMLElement);
     expect(window.location.search).toBe('');
+  });
+});
+
+describe('Browser vs Desktop capability parity and worker unmount cleanup', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    window.history.replaceState(null, '', '/');
+    mockValidateTrustRoot.mockResolvedValue({
+      ok: true,
+      keyCount: 1,
+      fingerprints: ['aaaa…aaaa'],
+      error: null,
+    });
+    mockVerifyOvbBundle.mockResolvedValue(makeOvbReport(true));
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('omits desktop-only Updates tab and tauri:dev hints in web App while exposing Updates tab in DesktopApp', async () => {
+    const web = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => web.container.querySelector('[data-testid="nav-tab-ovb"]') !== null,
+    );
+
+    expect(web.container.querySelector('[data-slot="theme-toggle"]')).not.toBeNull();
+    expect(web.container.querySelector('[data-testid="nav-tab-updates"]')).toBeNull();
+    expect(web.container.textContent).not.toContain('npm run tauri:dev');
+
+    cleanupAll();
+
+    const desktop = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => desktop.container.querySelector('[data-testid="nav-tab-updates"]') !== null,
+    );
+    expect(desktop.container.querySelector('[data-testid="nav-tab-updates"]')).not.toBeNull();
+  });
+
+  it('disposes the WASM worker on unmount during an in-flight verification and ignores late resolutions', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let resolveInFlight!: (report: OvbVerificationReport) => void;
+    mockVerifyOvbBundle.mockImplementationOnce(
+      () =>
+        new Promise<OvbVerificationReport>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+
+    try {
+      render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <DesktopApp />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      await waitForCondition(() => mockVerifyOvbBundle.mock.calls.length === 1);
+
+      cleanupAll();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveInFlight(makeOvbReport(true));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
