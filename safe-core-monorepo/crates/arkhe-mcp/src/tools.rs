@@ -452,24 +452,35 @@ fn parse_strict_json_for_sanitizer(
 ) -> Result<Option<Value>, Value> {
     match parse_json_value_no_duplicate_keys(raw.as_bytes(), max_depth) {
         Ok(parsed) => Ok(Some(parsed)),
-        Err(StrictJsonError::DuplicateKey { .. }) => Err(json!({
-            "ok": false,
-            "stage": "upstream_response",
-            "error": "duplicate_json_key",
-            "field": field,
-        })),
-        Err(StrictJsonError::MaxDepthExceeded { max_depth }) => Err(json!({
-            "ok": false,
-            "stage": "upstream_response",
-            "error": "response_nesting_exceeded",
-            "field": field,
-            "max_depth": max_depth,
-        })),
-        Err(
-            StrictJsonError::Syntax(_)
-            | StrictJsonError::TrailingData(_)
-            | StrictJsonError::Deserialization(_),
-        ) => Ok(None),
+        Err(StrictJsonError::Syntax(_)) => Ok(None),
+        Err(StrictJsonError::TrailingData(_)) if !raw.trim_start().starts_with(['{', '[']) => {
+            Ok(None)
+        }
+        Err(err) => {
+            let reason = match &err {
+                StrictJsonError::DuplicateKey { .. } => "duplicate_key",
+                StrictJsonError::MaxDepthExceeded { .. } => "max_depth_exceeded",
+                StrictJsonError::TrailingData(_) => "trailing_data",
+                StrictJsonError::Deserialization(_) => "deserialization",
+                StrictJsonError::Syntax(_) => unreachable!("Syntax tratado acima"),
+            };
+            let mut payload = Map::new();
+            payload.insert("ok".to_string(), Value::Bool(false));
+            payload.insert(
+                "stage".to_string(),
+                Value::String("upstream_response".to_string()),
+            );
+            payload.insert(
+                "error".to_string(),
+                Value::String("strict_json_rejected".to_string()),
+            );
+            payload.insert("reason".to_string(), Value::String(reason.to_string()));
+            payload.insert("field".to_string(), Value::String(field.to_string()));
+            if let StrictJsonError::MaxDepthExceeded { max_depth } = err {
+                payload.insert("max_depth".to_string(), json!(max_depth));
+            }
+            Err(Value::Object(payload))
+        }
     }
 }
 
