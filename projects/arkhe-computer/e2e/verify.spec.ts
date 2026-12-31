@@ -2,7 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 
 const BLAKE3_ABC_VECTOR =
   "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
-const BLAKE3_MISMATCH_VECTOR = "0".repeat(64);
+const BLAKE3_MISMATCH_VECTOR =
+  "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
 
 function isAllowedHermeticUrl(rawUrl: string): boolean {
   if (rawUrl.startsWith("data:") || rawUrl.startsWith("blob:")) {
@@ -117,6 +118,9 @@ test.describe("Arkhe Verify (/verify) — BLAKE3 local, camadas independentes, p
     await expect(receiptCard).toBeVisible();
     await expect(page.getByTestId("verify-computed-blake3")).toHaveText(BLAKE3_ABC_VECTOR);
     await expect(page.getByTestId("verify-comparison-verdict")).toHaveText("MATCH");
+    await expect(page.getByTestId("verify-epistemic-tau")).toHaveText(
+      "disciplina tau: CONFIRMADO",
+    );
 
     // Verifica separação explícita das 5 camadas criptográficas (I-05, I-06)
     await expect(page.getByTestId("verify-layer-blake3_local")).toContainText("AVAILABLE");
@@ -137,6 +141,9 @@ test.describe("Arkhe Verify (/verify) — BLAKE3 local, camadas independentes, p
     await page.getByRole("button", { name: "Calcular BLAKE3 e gerar recibo" }).click();
 
     await expect(page.getByTestId("verify-comparison-verdict")).toHaveText("MISMATCH");
+    await expect(page.getByTestId("verify-epistemic-tau")).toHaveText(
+      "disciplina tau: HIPÓTESE",
+    );
     await expect(page.getByTestId("verify-layer-digest_comparison")).toContainText("MISMATCH");
 
     const mismatchHeadingText = await receiptCard.getByRole("heading", { level: 3 }).textContent();

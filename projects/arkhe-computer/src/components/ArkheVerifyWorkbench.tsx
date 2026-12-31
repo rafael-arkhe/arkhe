@@ -50,6 +50,10 @@ function getVerdictBadgeClass(verdict: ArkheVerifyReceipt["comparisonVerdict"]):
   return "badge badge-info";
 }
 
+function getTauBadgeClass(label: ArkheVerifyReceipt["epistemicTauLabelPtBr"]): string {
+  return label === "CONFIRMADO" ? "badge badge-ok" : "badge badge-warn";
+}
+
 export function ArkheVerifyWorkbench() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [expectedDigest, setExpectedDigest] = useState<string>("");
@@ -510,6 +514,12 @@ export function ArkheVerifyWorkbench() {
           </div>
 
           <div className="meta-row">
+            <span
+              className={getTauBadgeClass(activeReceipt.epistemicTauLabelPtBr)}
+              data-testid="verify-epistemic-tau"
+            >
+              disciplina tau: {activeReceipt.epistemicTauLabelPtBr}
+            </span>
             <span>Arquivo: {activeReceipt.file.name}</span>
             <span>Tamanho: {formatBytes(activeReceipt.file.sizeBytes)}</span>
             <span>Tipo: {activeReceipt.file.mimeType}</span>

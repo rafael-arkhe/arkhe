@@ -1,6 +1,10 @@
 import type { EpistemicTauLabelPtBr } from "../../lib/contracts";
 import { BLAKE3_HEX_RE, type DigestComparisonVerdict } from "./blake3.ts";
-import { mapEpistemicStatusToCanonicalTauPtBr } from "./epistemic-tau.ts";
+import {
+  isCanonicalTauLabelPtBr,
+  isPlaceholderSha256Hex,
+  mapEpistemicStatusToCanonicalTauPtBr,
+} from "./epistemic-tau.ts";
 
 export const ARKHE_VERIFY_RECEIPT_SCHEMA = "arkhe.verify.receipt.v1" as const;
 export const ARKHE_VERIFY_STORE_SCHEMA = "arkhe.verify.receipt-store.v1" as const;
@@ -174,7 +178,8 @@ export function createVerifyReceipt(
     epistemicStatus = "MISMATCH";
   } else if (
     input.comparisonVerdict === "MATCH" &&
-    solana.status !== "DEGRADED"
+    solana.status !== "DEGRADED" &&
+    (!solana.provided || solana.status === "VERIFIED")
   ) {
     epistemicStatus = "VERIFIED_LOCAL";
   }
@@ -209,11 +214,18 @@ export function isValidVerifyReceipt(value: unknown): value is ArkheVerifyReceip
   if (value.schema !== ARKHE_VERIFY_RECEIPT_SCHEMA) return false;
   if (typeof value.operationId !== "string" || value.operationId.length === 0) return false;
   if (typeof value.createdAtUtc !== "string" || value.createdAtUtc.length === 0) return false;
-  if (typeof value.blake3Hex !== "string" || !BLAKE3_HEX_RE.test(value.blake3Hex)) return false;
+  if (
+    typeof value.blake3Hex !== "string" ||
+    !BLAKE3_HEX_RE.test(value.blake3Hex) ||
+    isPlaceholderSha256Hex(value.blake3Hex)
+  ) {
+    return false;
+  }
   if (
     value.expectedBlake3Hex !== null &&
     (typeof value.expectedBlake3Hex !== "string" ||
-      !BLAKE3_HEX_RE.test(value.expectedBlake3Hex))
+      !BLAKE3_HEX_RE.test(value.expectedBlake3Hex) ||
+      isPlaceholderSha256Hex(value.expectedBlake3Hex))
   ) {
     return false;
   }
@@ -235,7 +247,31 @@ export function isValidVerifyReceipt(value: unknown): value is ArkheVerifyReceip
   }
   if (!isPlainObject(value.solanaDevnet)) return false;
   if (!Array.isArray(value.layers) || value.layers.length < 5) return false;
+  if (
+    value.epistemicStatus !== "VERIFIED_LOCAL" &&
+    value.epistemicStatus !== "MISMATCH" &&
+    value.epistemicStatus !== "HOLD"
+  ) {
+    return false;
+  }
+  if (
+    value.epistemicTauLabelPtBr !== undefined &&
+    !isCanonicalTauLabelPtBr(value.epistemicTauLabelPtBr)
+  ) {
+    return false;
+  }
   return true;
+}
+
+function normalizeStoredReceipt(receipt: ArkheVerifyReceipt): ArkheVerifyReceipt {
+  const canonicalTau = projectVerifyEpistemicTauPtBr(receipt.epistemicStatus);
+  if (receipt.epistemicTauLabelPtBr === canonicalTau) {
+    return receipt;
+  }
+  return {
+    ...receipt,
+    epistemicTauLabelPtBr: canonicalTau,
+  };
 }
 
 function resolveStorage(storage?: StorageLike): StorageLike | null {
@@ -300,7 +336,9 @@ export function loadReceiptHistory(
     };
   }
 
-  const validReceipts = parsed.receipts.filter(isValidVerifyReceipt);
+  const validReceipts = parsed.receipts
+    .filter(isValidVerifyReceipt)
+    .map(normalizeStoredReceipt);
   if (validReceipts.length !== parsed.receipts.length) {
     return {
       ok: false,
