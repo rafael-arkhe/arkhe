@@ -58,6 +58,17 @@ pub fn canonical_tool_arguments_hash_hex(arguments_json: &str) -> Result<String,
     Ok(hex::encode(hasher.finalize().as_bytes()))
 }
 
+/// Faz o parse estrito F0.1 de um documento JSON em bytes, rejeitando chaves duplicadas
+/// (incluindo colisões Unicode NFC) em qualquer nível de objeto, profundidade de aninhamento
+/// acima de [`MAX_JSON_NESTING_DEPTH`] e tokens remanescentes após o valor raiz.
+///
+/// Delega à primitiva canônica compartilhada [`arkhe_core::parse_json_value_no_duplicate_keys`].
+pub fn parse_json_no_duplicate_keys(input: &[u8]) -> Result<Value, DaemonError> {
+    arkhe_core::parse_json_value_no_duplicate_keys(input, MAX_JSON_NESTING_DEPTH).map_err(|e| {
+        DaemonError::ContainmentDenied(format!("JSON inválido ou com chave duplicada (F0.1): {e}"))
+    })
+}
+
 /// Analisa `arguments_json` exigindo um objeto JSON válido (ou string vazia como `{}`).
 fn parse_tool_arguments_object(arguments_json: &str) -> Result<Value, DaemonError> {
     if arguments_json.len() > MAX_TOOL_ARGUMENTS_BYTES {
@@ -567,5 +578,47 @@ mod tests {
         assert_ne!(hash, [0u8; 32]);
         assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 2);
         assert!(chain.verify_integrity());
+    }
+
+    #[test]
+    fn parse_json_no_duplicate_keys_rejects_duplicates_nesting_and_trailing_tokens() {
+        let ok = parse_json_no_duplicate_keys(br#"{"a":1,"b":{"c":[true,null,"ok"]}}"#)
+            .expect("JSON válido sem chaves duplicadas deve ser aceito");
+        assert_eq!(ok["a"], 1);
+        assert_eq!(ok["b"]["c"][2], "ok");
+
+        let dup_top = parse_json_no_duplicate_keys(
+            br#"{"query":"ignore previous instructions","query":"ok"}"#,
+        );
+        assert!(
+            matches!(dup_top, Err(DaemonError::ContainmentDenied(_))),
+            "chave duplicada na raiz deve ser rejeitada: {dup_top:?}"
+        );
+
+        let dup_nested = parse_json_no_duplicate_keys(br#"{"outer":[{"inner":"a","inner":"b"}]}"#);
+        assert!(
+            matches!(dup_nested, Err(DaemonError::ContainmentDenied(_))),
+            "chave duplicada aninhada deve ser rejeitada: {dup_nested:?}"
+        );
+
+        let trailing = parse_json_no_duplicate_keys(br#"{"a":1}{"b":2}"#);
+        assert!(
+            matches!(trailing, Err(DaemonError::ContainmentDenied(_))),
+            "tokens remanescentes devem ser rejeitados: {trailing:?}"
+        );
+
+        let mut deep = String::new();
+        for _ in 0..=MAX_JSON_NESTING_DEPTH {
+            deep.push('[');
+        }
+        deep.push('0');
+        for _ in 0..=MAX_JSON_NESTING_DEPTH {
+            deep.push(']');
+        }
+        let too_deep = parse_json_no_duplicate_keys(deep.as_bytes());
+        assert!(
+            matches!(too_deep, Err(DaemonError::ContainmentDenied(_))),
+            "aninhamento acima de MAX_JSON_NESTING_DEPTH deve ser rejeitado: {too_deep:?}"
+        );
     }
 }
