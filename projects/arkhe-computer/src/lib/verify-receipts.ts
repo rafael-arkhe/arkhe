@@ -1,10 +1,44 @@
-import type { EpistemicTauLabelPtBr } from "../../lib/contracts";
+import type {
+  ArkheVerifyEpistemicScope,
+  ArkheVerifyEpistemicStatus,
+  EpistemicTauLabelPtBr,
+} from "../../lib/contracts";
 import { BLAKE3_HEX_RE, type DigestComparisonVerdict } from "./blake3.ts";
 import {
   isCanonicalTauLabelPtBr,
   isPlaceholderSha256Hex,
   mapEpistemicStatusToCanonicalTauPtBr,
 } from "./epistemic-tau.ts";
+
+export type {
+  ArkheVerifyEpistemicScope,
+  ArkheVerifyEpistemicStatus,
+  EpistemicTauLabelPtBr,
+};
+
+const VALID_VERIFY_EPISTEMIC_SCOPES: ReadonlySet<ArkheVerifyEpistemicScope> =
+  new Set<ArkheVerifyEpistemicScope>([
+    "LOCAL_BLAKE3_ONLY",
+    "LOCAL_AND_DEVNET_VERIFIED",
+    "UNVERIFIED_HOLD",
+  ]);
+
+export function isValidVerifyEpistemicScope(
+  value: unknown,
+): value is ArkheVerifyEpistemicScope {
+  return (
+    typeof value === "string" &&
+    VALID_VERIFY_EPISTEMIC_SCOPES.has(value as ArkheVerifyEpistemicScope)
+  );
+}
+
+export function projectVerifyEpistemicTauPtBr(
+  status: ArkheVerifyEpistemicStatus,
+): EpistemicTauLabelPtBr {
+  return mapEpistemicStatusToCanonicalTauPtBr(
+    status === "VERIFIED_LOCAL" ? "VERIFIED" : "HOLD",
+  );
+}
 
 export const ARKHE_VERIFY_RECEIPT_SCHEMA = "arkhe.verify.receipt.v1" as const;
 export const ARKHE_VERIFY_STORE_SCHEMA = "arkhe.verify.receipt-store.v1" as const;
@@ -57,8 +91,9 @@ export interface ArkheVerifyReceipt {
   readonly comparisonVerdict: DigestComparisonVerdict;
   readonly solanaDevnet: ArkheVerifySolanaEvidence;
   readonly layers: readonly ArkheVerifyCryptoLayer[];
-  readonly epistemicStatus: "VERIFIED_LOCAL" | "MISMATCH" | "HOLD";
+  readonly epistemicStatus: ArkheVerifyEpistemicStatus;
   readonly epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  readonly epistemicScope: ArkheVerifyEpistemicScope;
 }
 
 export interface ArkheVerifyReceiptStore {
@@ -99,14 +134,6 @@ export function generateOperationId(): string {
     .join("")
     .toUpperCase();
   return `ARK-VRF-${ts}-${suffix}`;
-}
-
-export function projectVerifyEpistemicTauPtBr(
-  epistemicStatus: ArkheVerifyReceipt["epistemicStatus"],
-): EpistemicTauLabelPtBr {
-  return mapEpistemicStatusToCanonicalTauPtBr(
-    epistemicStatus === "VERIFIED_LOCAL" ? "VERIFIED" : "HOLD",
-  );
 }
 
 export function buildDefaultSolanaEvidence(): ArkheVerifySolanaEvidence {
@@ -173,16 +200,24 @@ export function createVerifyReceipt(
     },
   ];
 
-  let epistemicStatus: "VERIFIED_LOCAL" | "MISMATCH" | "HOLD" = "HOLD";
+  const solanaFailedClosed =
+    solana.status === "DEGRADED" ||
+    (solana.provided && solana.status !== "VERIFIED");
+
+  let epistemicStatus: ArkheVerifyEpistemicStatus = "HOLD";
+  let epistemicScope: ArkheVerifyEpistemicScope = "UNVERIFIED_HOLD";
   if (input.comparisonVerdict === "MISMATCH") {
     epistemicStatus = "MISMATCH";
-  } else if (
-    input.comparisonVerdict === "MATCH" &&
-    solana.status !== "DEGRADED" &&
-    (!solana.provided || solana.status === "VERIFIED")
-  ) {
+    epistemicScope = "UNVERIFIED_HOLD";
+  } else if (input.comparisonVerdict === "MATCH" && !solanaFailedClosed) {
     epistemicStatus = "VERIFIED_LOCAL";
+    epistemicScope =
+      solana.provided && solana.status === "VERIFIED"
+        ? "LOCAL_AND_DEVNET_VERIFIED"
+        : "LOCAL_BLAKE3_ONLY";
   }
+
+  const epistemicTauLabelPtBr = projectVerifyEpistemicTauPtBr(epistemicStatus);
 
   return {
     schema: ARKHE_VERIFY_RECEIPT_SCHEMA,
@@ -201,7 +236,8 @@ export function createVerifyReceipt(
     solanaDevnet: solana,
     layers,
     epistemicStatus,
-    epistemicTauLabelPtBr: projectVerifyEpistemicTauPtBr(epistemicStatus),
+    epistemicTauLabelPtBr,
+    epistemicScope,
   };
 }
 
@@ -254,24 +290,9 @@ export function isValidVerifyReceipt(value: unknown): value is ArkheVerifyReceip
   ) {
     return false;
   }
-  if (
-    value.epistemicTauLabelPtBr !== undefined &&
-    !isCanonicalTauLabelPtBr(value.epistemicTauLabelPtBr)
-  ) {
-    return false;
-  }
+  if (!isCanonicalTauLabelPtBr(value.epistemicTauLabelPtBr)) return false;
+  if (!isValidVerifyEpistemicScope(value.epistemicScope)) return false;
   return true;
-}
-
-function normalizeStoredReceipt(receipt: ArkheVerifyReceipt): ArkheVerifyReceipt {
-  const canonicalTau = projectVerifyEpistemicTauPtBr(receipt.epistemicStatus);
-  if (receipt.epistemicTauLabelPtBr === canonicalTau) {
-    return receipt;
-  }
-  return {
-    ...receipt,
-    epistemicTauLabelPtBr: canonicalTau,
-  };
 }
 
 function resolveStorage(storage?: StorageLike): StorageLike | null {
@@ -336,9 +357,7 @@ export function loadReceiptHistory(
     };
   }
 
-  const validReceipts = parsed.receipts
-    .filter(isValidVerifyReceipt)
-    .map(normalizeStoredReceipt);
+  const validReceipts = parsed.receipts.filter(isValidVerifyReceipt);
   if (validReceipts.length !== parsed.receipts.length) {
     return {
       ok: false,

@@ -84,6 +84,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state_path,
         allowed_peer_uids,
         socket_mode,
+        max_concurrent_connections:
+            arkhe_evidence_service::witness_socket::DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+        read_timeout: arkhe_evidence_service::DEFAULT_WITNESS_IO_TIMEOUT,
     })
     .await
     .map_err(|e| format!("falha ao iniciar servidor da testemunha: {e}"))?;

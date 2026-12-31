@@ -147,6 +147,7 @@ function SessionProfileHarness({ api }: { api: VerifyApi }) {
 
 describe('Shared Trust Roots tab & Unified VerifierShell', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     window.localStorage.clear();
     mockVerifyOvbBundle.mockReset();
     mockVerifyOvbBundle.mockResolvedValue(buildOvbReport({ ok: true }));
@@ -421,7 +422,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
   });
 
-  it('renders App via VerifierShell with 2 tabs (no Trust Roots tab), opens TrustRootDrawer from untrusted warning, marks stale on profile switch, and passes axe', async () => {
+  it('renders App via VerifierShell with 5 tabs, opens TrustRootDrawer from untrusted warning, marks stale on profile switch, and passes axe', async () => {
     mockVerifyOvbBundle.mockImplementation(async (_bytes, trustRootJson) =>
       trustRootJson === OFFICIAL_RELEASE_TRUST_ROOT_JSON
         ? buildOvbReport({ ok: false, verdictKind: 'untrusted_signer' })
@@ -444,21 +445,34 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelectorAll('a[href="#ovb-main"]').length).toBe(1);
     expect(container.querySelectorAll('main#ovb-main').length).toBe(1);
 
-    // Retired legacy toggle and trust-roots tab are absent; topbar pill is present and drawer is closed by default
+    // Retired legacy toggle is absent; topbar pill is present and drawer is closed by default
     expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).toBeNull();
-    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
-    // Deterministic @arkhe/ui Tabs in TopNav (2 tabs: OVB, Legacy JSON)
+    // Deterministic @arkhe/ui Tabs in TopNav (5 tabs: OVB, GGUF, Legacy JSON, Trust Roots, USF Studio)
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
     const legacyTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="nav-tab-legacy-json"]',
     );
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    const usfStudioTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-usf-studio"]',
+    );
+    expect(container.querySelectorAll('header[data-slot="top-nav"] [role="tab"]').length).toBe(5);
     expect(ovbTab?.getAttribute('role')).toBe('tab');
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
+    expect(ggufTab?.getAttribute('role')).toBe('tab');
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('false');
     expect(legacyTab?.getAttribute('role')).toBe('tab');
     expect(legacyTab?.getAttribute('aria-selected')).toBe('false');
+    expect(trustRootsTab?.getAttribute('role')).toBe('tab');
+    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('false');
+    expect(usfStudioTab?.getAttribute('role')).toBe('tab');
+    expect(usfStudioTab?.getAttribute('aria-selected')).toBe('false');
 
     // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer over the current screen
     await waitForCondition(
@@ -500,10 +514,16 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).toBeNull();
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
 
-    // Keyboard ArrowRight switches deterministically to Legacy JSON tab while keeping topbar pill visible
+    // Keyboard ArrowRight switches deterministically: OVB -> GGUF -> Legacy JSON while keeping topbar pill visible
     ovbTab?.focus();
     act(() => {
       ovbTab?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    act(() => {
+      ggufTab?.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
       );
     });
@@ -521,7 +541,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(results.violations).toEqual([]);
   });
 
-  it('renders DesktopApp via VerifierShell with 4 workflow tabs (no Trust Roots tab), opens TrustRootDrawer, validates JSON with DiagnosticText, and passes axe', async () => {
+  it('renders DesktopApp via VerifierShell with 6 workflow tabs, opens TrustRootDrawer, validates JSON with DiagnosticText, and passes axe', async () => {
     mockVerifyOvbBundle.mockResolvedValue(
       buildOvbReport({ ok: false, verdictKind: 'untrusted_signer' }),
     );
@@ -560,12 +580,14 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
 
-    // 4 workflow tabs exist; trust-roots tab is removed
+    // All 6 workflow tabs exist on DesktopApp
+    expect(container.querySelectorAll('header[data-slot="top-nav"] [role="tab"]').length).toBe(6);
     expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-legacy-json"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-gguf"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-updates"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-tab-usf-studio"]')).not.toBeNull();
 
     // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer
     const untrustedManageBtn = container.querySelector<HTMLButtonElement>(
@@ -636,6 +658,7 @@ describe('Legacy trust root draft state & report exports', () => {
   }
 
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     window.localStorage.clear();
     mockVerifyOvbBundle.mockReset();
     mockVerifyOvbBundle.mockResolvedValue(buildOvbReport({ ok: true }));
@@ -808,7 +831,9 @@ describe('Legacy trust root draft state & report exports', () => {
         '[data-testid="nav-tab-legacy-json"]',
       );
       click(legacyTab as HTMLButtonElement);
-      await flushMicrotasks();
+      await waitForCondition(
+        () => container.querySelector('[data-testid="legacy-active-trust-root-strip"]') !== null,
+      );
 
       // DesktopApp opens manual editor by default, with standalone #trust-root hidden
       expect(container.querySelector('#trust-root')).toBeNull();
@@ -1005,6 +1030,7 @@ describe('Legacy trust root draft state & report exports', () => {
     expect(legacyStatusValid?.className).toContain('ovb-pill--verified');
     expect(mockValidateTrustRoot).toHaveBeenCalledTimes(1);
     cleanupAll();
+    window.history.replaceState(null, '', '/');
 
     // 3. On WASM load failure, strips show unverified (warning), never verified.
     mockLoadVerify.mockRejectedValueOnce(new Error('wasm init failed'));
