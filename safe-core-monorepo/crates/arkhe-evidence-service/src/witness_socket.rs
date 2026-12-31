@@ -28,6 +28,12 @@ use crate::witness::RemoteWitness;
 /// Tempo limite padrão de E/S para chamadas RPC à testemunha via socket local.
 pub const DEFAULT_WITNESS_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Tempo limite padrão de leitura/escrita por conexão aceita no servidor Unix da testemunha.
+pub const DEFAULT_WITNESS_READ_TIMEOUT: Duration = DEFAULT_WITNESS_IO_TIMEOUT;
+
+/// Número máximo padrão de conexões simultâneas atendidas pelo servidor Unix da testemunha.
+pub const DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS: usize = 64;
+
 /// Tamanho máximo (em bytes) aceito para um frame RPC NDJSON da testemunha via socket local.
 pub const MAX_WITNESS_RPC_LINE_BYTES: usize = 256 * 1024;
 
@@ -96,6 +102,24 @@ pub fn current_process_uid() -> Result<u32, EvidenceClientError> {
 #[cfg(not(unix))]
 pub fn current_process_uid() -> Result<u32, EvidenceClientError> {
     Ok(0)
+}
+
+/// Limites de proteção contra DoS aplicados ao servidor Unix da testemunha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WitnessServerLimits {
+    /// Limite máximo de conexões simultâneas atendidas (controlado por semáforo).
+    pub max_concurrent_connections: usize,
+    /// Tempo limite máximo de leitura/escrita por conexão antes de encerrá-la (fail-closed).
+    pub read_timeout: Duration,
+}
+
+impl Default for WitnessServerLimits {
+    fn default() -> Self {
+        Self {
+            max_concurrent_connections: DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
+        }
+    }
 }
 
 /// Configuração do servidor de testemunha independente sobre Unix domain socket.
@@ -374,10 +398,30 @@ fn save_witness_state_atomic(
 }
 
 /// Inicia um servidor de testemunha independente sobre Unix domain socket autenticado
-/// com `SO_PEERCRED`, permissões restritas (`0o600` por padrão) e estado persistido em disco.
+/// com `SO_PEERCRED`, permissões restritas (`0o600` por padrão), limites padrão de DoS
+/// e estado persistido em disco.
 pub async fn spawn_witness_unix_server(
     config: WitnessServerConfig,
 ) -> Result<WitnessServerHandle, EvidenceClientError> {
+    spawn_witness_unix_server_with_limits(config, WitnessServerLimits::default()).await
+}
+
+/// Inicia um servidor de testemunha independente sobre Unix domain socket com limites
+/// explícitos de concorrência e `read_timeout` ([`WitnessServerLimits`]).
+pub async fn spawn_witness_unix_server_with_limits(
+    config: WitnessServerConfig,
+    limits: WitnessServerLimits,
+) -> Result<WitnessServerHandle, EvidenceClientError> {
+    if limits.max_concurrent_connections == 0 {
+        return Err(EvidenceClientError::Rejected(
+            "max_concurrent_connections da testemunha deve ser maior que zero".to_string(),
+        ));
+    }
+    if limits.read_timeout.is_zero() {
+        return Err(EvidenceClientError::Rejected(
+            "read_timeout da testemunha deve ser maior que zero".to_string(),
+        ));
+    }
     if config.witness_id.trim().is_empty() {
         return Err(EvidenceClientError::Rejected(
             "witness_id não pode ser vazio".to_string(),

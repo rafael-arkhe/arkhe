@@ -27,8 +27,29 @@ use tonic::transport::Server;
 
 use crate::service::MtlsServerConfig;
 
-/// Tempo limite máximo permitido para conclusão do handshake mTLS no lado servidor.
-const SERVER_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Tempo limite máximo padrão permitido para conclusão do handshake mTLS no lado servidor.
+pub const DEFAULT_SERVER_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Número máximo padrão de handshakes mTLS simultâneos em voo no aceitador gRPC.
+pub const DEFAULT_MAX_CONCURRENT_TLS_HANDSHAKES: usize = 128;
+
+/// Limites de proteção contra DoS aplicados ao laço de aceitação mTLS + SPIFFE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TlsIncomingLimits {
+    /// Número máximo de handshakes mTLS simultâneos em voo (controlado por semáforo).
+    pub max_concurrent_handshakes: usize,
+    /// Tempo limite máximo permitido para cada handshake mTLS antes de encerrá-lo.
+    pub handshake_timeout: Duration,
+}
+
+impl Default for TlsIncomingLimits {
+    fn default() -> Self {
+        Self {
+            max_concurrent_handshakes: DEFAULT_MAX_CONCURRENT_TLS_HANDSHAKES,
+            handshake_timeout: DEFAULT_SERVER_TLS_HANDSHAKE_TIMEOUT,
+        }
+    }
+}
 
 /// Capacidade do canal de conexões TLS autenticadas entregues ao `tonic::transport::Server`.
 const ACCEPTED_CONN_CHANNEL_CAPACITY: usize = 256;
@@ -128,13 +149,13 @@ pub fn build_grpc_server_builder(transport_config: GrpcTransportConfig) -> Serve
 }
 
 /// Inicia o laço de aceitação TCP + handshake mTLS + autorização SPIFFE que alimenta
-/// `tonic::transport::Server::serve_with_incoming_shutdown`.
+/// `tonic::transport::Server::serve_with_incoming_shutdown`, usando [`TlsIncomingLimits::default`].
 pub fn spawn_spiffe_tls_incoming(
     listener: TcpListener,
     tls_config: MtlsServerConfig,
     transport_config: GrpcTransportConfig,
     handshake_count: Arc<AtomicU64>,
-    mut shutdown_rx: oneshot::Receiver<()>,
+    shutdown_rx: oneshot::Receiver<()>,
 ) -> Result<
     (
         ReceiverStream<io::Result<SpiffeTlsStream>>,
@@ -142,6 +163,43 @@ pub fn spawn_spiffe_tls_incoming(
     ),
     EvidenceClientError,
 > {
+    spawn_spiffe_tls_incoming_with_limits(
+        listener,
+        tls_config,
+        transport_config,
+        handshake_count,
+        shutdown_rx,
+        TlsIncomingLimits::default(),
+    )
+}
+
+/// Inicia o laço de aceitação TCP + handshake mTLS + autorização SPIFFE com limites
+/// explícitos de concorrência de handshakes e timeout ([`TlsIncomingLimits`]).
+pub fn spawn_spiffe_tls_incoming_with_limits(
+    listener: TcpListener,
+    tls_config: MtlsServerConfig,
+    transport_config: GrpcTransportConfig,
+    handshake_count: Arc<AtomicU64>,
+    mut shutdown_rx: oneshot::Receiver<()>,
+    limits: TlsIncomingLimits,
+) -> Result<
+    (
+        ReceiverStream<io::Result<SpiffeTlsStream>>,
+        tokio::task::JoinHandle<()>,
+    ),
+    EvidenceClientError,
+> {
+    if limits.max_concurrent_handshakes == 0 {
+        return Err(EvidenceClientError::Rejected(
+            "max_concurrent_handshakes do servidor mTLS deve ser maior que zero".to_string(),
+        ));
+    }
+    if limits.handshake_timeout.is_zero() {
+        return Err(EvidenceClientError::Rejected(
+            "handshake_timeout do servidor mTLS deve ser maior que zero".to_string(),
+        ));
+    }
+    let handshake_timeout = limits.handshake_timeout;
     let rustls_cfg = build_rustls_grpc_server_config(&tls_config)?;
     let acceptor = TlsAcceptor::from(rustls_cfg);
     let tls_config = Arc::new(tls_config);
@@ -167,7 +225,7 @@ pub fn spawn_spiffe_tls_incoming(
 
                     tokio::spawn(async move {
                         let Ok(Ok(tls_stream)) = tokio::time::timeout(
-                            SERVER_TLS_HANDSHAKE_TIMEOUT,
+                            handshake_timeout,
                             acceptor.accept(tcp_stream),
                         )
                         .await

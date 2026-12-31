@@ -29,7 +29,10 @@ pub use enclave::{
     SealedKeyBlob, TdxEnclaveSigner, TdxHardwareSealingKeyProvider, TdxQuoteProvider,
     MAX_SEALED_KEY_BLOB_BYTES,
 };
-pub use grpc_server::{SpiffeConnectInfo, SpiffeTlsStream};
+pub use grpc_server::{
+    spawn_spiffe_tls_incoming_with_limits, SpiffeConnectInfo, SpiffeTlsStream, TlsIncomingLimits,
+    DEFAULT_MAX_CONCURRENT_TLS_HANDSHAKES, DEFAULT_SERVER_TLS_HANDSHAKE_TIMEOUT,
+};
 pub use keys::{
     load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
     load_secret_bytes_strict, read_file_bounded, read_file_to_string_bounded, sync_parent_dir,
@@ -58,7 +61,9 @@ pub use witness_node::{
     WitnessNodeService, MAX_WITNESS_KEY_FILE_BYTES,
 };
 pub use witness_socket::{
-    current_process_uid, load_witness_state, spawn_witness_unix_server, RemoteSocketWitness,
-    WitnessPersistedState, WitnessServerConfig, WitnessServerHandle, DEFAULT_WITNESS_IO_TIMEOUT,
+    current_process_uid, load_witness_state, spawn_witness_unix_server,
+    spawn_witness_unix_server_with_limits, RemoteSocketWitness, WitnessPersistedState,
+    WitnessServerConfig, WitnessServerHandle, WitnessServerLimits, DEFAULT_WITNESS_IO_TIMEOUT,
+    DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS, DEFAULT_WITNESS_READ_TIMEOUT,
     MAX_WITNESS_RPC_LINE_BYTES, MAX_WITNESS_STATE_BYTES,
 };
