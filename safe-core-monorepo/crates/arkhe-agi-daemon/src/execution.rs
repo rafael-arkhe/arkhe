@@ -27,7 +27,7 @@ use crate::attestation::{
     compute_canonical_payload_digest, compute_tool_arguments_hash, VerifiedAttestation,
 };
 use crate::cognition::ProposedToolCall;
-use crate::containment::canonical_tool_arguments_hash_hex;
+use crate::containment::{canonical_tool_arguments_hash_hex, parse_json_no_duplicate_keys};
 use crate::error::DaemonError;
 use crate::provenance::{
     compute_open_weight_bundle_hash, compute_tee_quote_digest, CanonicalIntentEvidence,
@@ -519,8 +519,14 @@ impl ExecutionStage {
             ))
         })?;
 
-        let attested: CanonicalIntentEvidence = serde_json::from_slice(&receipt.record.payload)
-            .map_err(|e| {
+        let attested_value =
+            parse_json_no_duplicate_keys(&receipt.record.payload).map_err(|e| {
+                DaemonError::Execution(format!(
+                    "payload do recibo TEE inválido na Camada 5 (fail-closed, F0.1): {e}"
+                ))
+            })?;
+        let attested: CanonicalIntentEvidence =
+            serde_json::from_value(attested_value).map_err(|e| {
                 DaemonError::Execution(format!(
                     "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
                 ))
@@ -792,12 +798,14 @@ impl ExecutionStage {
                         let args: Value = if tool.arguments_json.trim().is_empty() {
                             Value::Object(serde_json::Map::new())
                         } else {
-                            serde_json::from_str(&tool.arguments_json).map_err(|e| {
-                                DaemonError::InvalidRequest(format!(
-                                    "JSON de argumentos inválido para ferramenta '{}': {e}",
-                                    tool.name
-                                ))
-                            })?
+                            parse_json_no_duplicate_keys(tool.arguments_json.as_bytes()).map_err(
+                                |e| {
+                                    DaemonError::InvalidRequest(format!(
+                                        "JSON de argumentos inválido para ferramenta '{}': {e}",
+                                        tool.name
+                                    ))
+                                },
+                            )?
                         };
 
                         let call = ToolCall {
