@@ -197,6 +197,8 @@ jobs:
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
+                scripts/dora_metrics.py|\
+                scripts/presto_sdlc_schema.py|\
                 tools/ledger_v0616/*|\
                 arkhe-monorepo/arkhe_snapshot_contract.py|\
                 arkhe-monorepo/arkhe_core.py|\

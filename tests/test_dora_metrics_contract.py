@@ -2184,14 +2184,24 @@ def test_dora_report_maps_to_presto_phases_without_production_uptime_overclaim(
     assert len(phases) == 8
     assert sum(entry["catalog_metric_count"] for entry in phases) == 164
     assert [entry["phase"] for entry in phases] == [
-        "requirements",
+        "planning",
         "design",
         "implementation",
-        "build",
-        "testing",
-        "release",
-        "deployment",
-        "operations",
+        "code_review",
+        "build_ci",
+        "testing_qa",
+        "release_deployment",
+        "operations_maintenance",
+    ]
+    assert [entry["catalog_metric_count"] for entry in phases] == [
+        18,
+        18,
+        24,
+        20,
+        22,
+        22,
+        20,
+        20,
     ]
     assert all(entry["production_uptime_claim_allowed"] is False for entry in phases)
 
@@ -2203,10 +2213,10 @@ def test_dora_report_maps_to_presto_phases_without_production_uptime_overclaim(
         "deployment_frequency",
         "mttr",
     }
-    assert bindings_by_metric["lead_time"]["presto_phase"] == "implementation"
-    assert bindings_by_metric["change_failure_rate"]["presto_phase"] == "testing"
-    assert bindings_by_metric["deployment_frequency"]["presto_phase"] == "deployment"
-    assert bindings_by_metric["mttr"]["presto_phase"] == "operations"
+    assert bindings_by_metric["lead_time"]["presto_phase"] == "code_review"
+    assert bindings_by_metric["change_failure_rate"]["presto_phase"] == "build_ci"
+    assert bindings_by_metric["deployment_frequency"]["presto_phase"] == "release_deployment"
+    assert bindings_by_metric["mttr"]["presto_phase"] == "operations_maintenance"
     for binding in bindings_by_metric.values():
         assert binding["proxy_adapter"] == "GHALogs"
         assert binding["is_proxy"] is True
