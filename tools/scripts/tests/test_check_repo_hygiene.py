@@ -594,6 +594,116 @@ class TestCheckRepoHygiene(unittest.TestCase):
             )
             self.assertEqual(hygiene.main(["--root", str(root)]), 1)
 
+    def test_polyglot_inventory_rejects_kts_r_and_mli_extensions(self) -> None:
+        self.assertNotIn(".kts", hygiene.CANONICAL_LANGUAGE_INVENTORY["LANG-015"][1])
+        self.assertNotIn(".kts", hygiene.CANONICAL_LANGUAGE_EXTENSIONS)
+        for ext in (".kts", ".r", ".R", ".mli"):
+            self.assertIn(ext, hygiene.MONITORED_OUT_OF_INVENTORY_EXTENSIONS)
+
+        rejected_cases = [
+            ("kotlin_script", "gradle/build.gradle.kts", 'plugins { id("base") }\n'),
+            ("r_lower", "analytics/model.r", "x <- c(1, 2, 3)\n"),
+            ("r_upper", "analytics/model.R", "x <- c(1, 2, 3)\n"),
+            ("ocaml_interface", "ocaml/types.mli", "val verify : string -> bool\n"),
+        ]
+        for case_name, rel, content in rejected_cases:
+            with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_git_repo(root)
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                _git_add(root, rel)
+
+                violations = hygiene.find_polyglot_inventory_drift([rel])
+                self.assertEqual(len(violations), 1, f"expected drift violation for {rel}")
+                self.assertEqual(violations[0][0], rel)
+                self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
+                allowlist = root / ".github" / "repo-hygiene-allowlist.txt"
+                allowlist.parent.mkdir(parents=True, exist_ok=True)
+                allowlist.write_text(f"lang-inventory:{rel}\n", encoding="utf-8")
+                self.assertEqual(hygiene.main(["--root", str(root)]), 0)
+
+    def test_polyglot_lang_001_015_ssot_parity_and_excluded_languages_fail_closed(
+        self,
+    ) -> None:
+        expected_ssot: dict[str, str] = {
+            "LANG-001": "Go",
+            "LANG-002": "Rust",
+            "LANG-003": "Python",
+            "LANG-004": "Lean 4",
+            "LANG-005": "C",
+            "LANG-006": "C++",
+            "LANG-007": "TypeScript",
+            "LANG-008": "SQL",
+            "LANG-009": "SystemVerilog",
+            "LANG-010": "Solidity",
+            "LANG-011": "Assembly",
+            "LANG-012": "Nix",
+            "LANG-013": "HCL",
+            "LANG-014": "Bash",
+            "LANG-015": "CUDA C++",
+        }
+        actual_ssot = {
+            lang_id: lang_name
+            for lang_id, (lang_name, _) in hygiene.CANONICAL_LANGUAGE_INVENTORY.items()
+        }
+        self.assertEqual(actual_ssot, expected_ssot)
+        self.assertNotIn(".kts", hygiene.CANONICAL_LANGUAGE_EXTENSIONS)
+        self.assertNotIn(".kts", hygiene.AUXILIARY_NON_BASELINE_EXTENSIONS)
+        self.assertTrue(
+            hygiene.CANONICAL_LANGUAGE_EXTENSIONS.isdisjoint(
+                hygiene.AUXILIARY_NON_BASELINE_EXTENSIONS
+            )
+        )
+        self.assertTrue(
+            hygiene.AUXILIARY_NON_BASELINE_EXTENSIONS.isdisjoint(
+                hygiene.MONITORED_OUT_OF_INVENTORY_EXTENSIONS
+            )
+        )
+
+        excluded_extensions = (
+            ".kts",
+            ".kt",
+            ".r",
+            ".R",
+            ".jl",
+            ".java",
+            ".hs",
+            ".erl",
+            ".ex",
+            ".exs",
+            ".ml",
+            ".mli",
+            ".scala",
+        )
+        for ext in excluded_extensions:
+            with self.subTest(extension=ext):
+                self.assertIn(ext, hygiene.MONITORED_OUT_OF_INVENTORY_EXTENSIONS)
+                case_tag = "upper" if ext.isupper() else "lower"
+                rel = f"drift/sample_{ext.lstrip('.').lower()}_{case_tag}{ext}"
+                violations = hygiene.find_polyglot_inventory_drift([rel])
+                self.assertEqual(len(violations), 1, f"expected fail-closed violation for {ext}")
+                self.assertEqual(violations[0][0], rel)
+                self.assertIn("FAIL_CLOSED", violations[0][1])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_git_repo(root)
+            rel_paths: list[str] = []
+            for idx, ext in enumerate(excluded_extensions):
+                rel = f"drift/excluded_{idx}{ext}"
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("// excluded language fixture\n", encoding="utf-8")
+                rel_paths.append(rel)
+            _git_add(root, *rel_paths)
+
+            violations = hygiene.find_polyglot_inventory_drift(rel_paths)
+            self.assertEqual({path for path, _ in violations}, set(rel_paths))
+            self.assertEqual(hygiene.main(["--root", str(root)]), 1)
+
     def test_real_repository_passes(self) -> None:
         self.assertEqual(hygiene.main(["--root", str(hygiene.ROOT)]), 0)
 

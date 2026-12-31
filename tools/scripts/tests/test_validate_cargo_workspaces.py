@@ -608,6 +608,73 @@ class ValidateCargoWorkspacesTest(unittest.TestCase):
                 )
             self.fail(f"cargo metadata --locked falhou (exit {proc.returncode}):\n{proc.stderr}")
 
+    def test_evidence_client_ed25519_dalek_optional_simulator_guard(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        manifest_rel = "safe-core-monorepo/crates/arkhe-evidence-client/Cargo.toml"
+        manifest = tomllib.loads((repo_root / manifest_rel).read_text(encoding="utf-8"))
+
+        deps = manifest.get("dependencies", {})
+        dev_deps = manifest.get("dev-dependencies", {})
+        features = manifest.get("features", {})
+
+        ed25519_dep = deps.get("ed25519-dalek")
+        self.assertIsInstance(
+            ed25519_dep,
+            dict,
+            f"{manifest_rel}: [dependencies].ed25519-dalek deve ser tabela com workspace e optional",
+        )
+        self.assertIs(
+            ed25519_dep.get("workspace"),
+            True,
+            f"{manifest_rel}: [dependencies].ed25519-dalek deve usar workspace = true",
+        )
+        self.assertIs(
+            ed25519_dep.get("optional"),
+            True,
+            f"{manifest_rel}: [dependencies].ed25519-dalek deve declarar optional = true "
+            '(usado exclusivamente em src/simulator.rs sob cfg(any(test, feature = "local-dev-simulator")))',
+        )
+
+        default_features = features.get("default", [])
+        self.assertIsInstance(default_features, list)
+        for forbidden in ("ed25519-dalek", "dep:ed25519-dalek", "local-dev-simulator"):
+            self.assertNotIn(
+                forbidden,
+                default_features,
+                f"{manifest_rel}: [features].default não pode habilitar `{forbidden}`",
+            )
+
+        simulator_features = features.get("local-dev-simulator")
+        self.assertIsInstance(
+            simulator_features,
+            list,
+            f"{manifest_rel}: [features].local-dev-simulator deve ser lista de features",
+        )
+        self.assertIn(
+            "dep:ed25519-dalek",
+            simulator_features,
+            f"{manifest_rel}: [features].local-dev-simulator deve vincular `dep:ed25519-dalek`",
+        )
+        self.assertIn(
+            "arkhe-evidence-verify/dev-synthetic-attestation",
+            simulator_features,
+            f"{manifest_rel}: [features].local-dev-simulator deve manter "
+            "`arkhe-evidence-verify/dev-synthetic-attestation`",
+        )
+
+        ed25519_dev = dev_deps.get("ed25519-dalek")
+        self.assertIsInstance(
+            ed25519_dev,
+            dict,
+            f"{manifest_rel}: [dev-dependencies].ed25519-dalek deve ser declarado para testes sem "
+            "`--features local-dev-simulator`",
+        )
+        self.assertIs(
+            ed25519_dev.get("workspace"),
+            True,
+            f"{manifest_rel}: [dev-dependencies].ed25519-dalek deve usar workspace = true",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
