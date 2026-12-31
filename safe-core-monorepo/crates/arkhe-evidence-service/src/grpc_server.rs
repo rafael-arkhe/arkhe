@@ -17,7 +17,7 @@ use std::time::Duration;
 use arkhe_evidence_client::{EvidenceClientError, GrpcTransportConfig, SpiffeIdentity};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio::time::{Instant as TokioInstant, Sleep};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
@@ -203,6 +203,7 @@ pub fn spawn_spiffe_tls_incoming_with_limits(
     let rustls_cfg = build_rustls_grpc_server_config(&tls_config)?;
     let acceptor = TlsAcceptor::from(rustls_cfg);
     let tls_config = Arc::new(tls_config);
+    let handshake_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_handshakes));
     let (conn_tx, conn_rx) =
         mpsc::channel::<io::Result<SpiffeTlsStream>>(ACCEPTED_CONN_CHANNEL_CAPACITY);
 
@@ -214,6 +215,10 @@ pub fn spawn_spiffe_tls_incoming_with_limits(
                 }
                 accept_res = listener.accept() => {
                     let Ok((tcp_stream, peer_addr)) = accept_res else {
+                        continue;
+                    };
+                    let Ok(permit) = Arc::clone(&handshake_semaphore).try_acquire_owned() else {
+                        drop(tcp_stream);
                         continue;
                     };
                     let _ = tcp_stream.set_nodelay(true);
@@ -230,6 +235,7 @@ pub fn spawn_spiffe_tls_incoming_with_limits(
                         )
                         .await
                         else {
+                            drop(permit);
                             return;
                         };
 
@@ -239,15 +245,18 @@ pub fn spawn_spiffe_tls_incoming_with_limits(
                             .peer_certificates()
                             .and_then(|certs| certs.first())
                         else {
+                            drop(permit);
                             return;
                         };
 
                         let Ok(peer_spiffe_id) =
                             tls_config.authorize_client_cert_der(leaf.as_ref())
                         else {
+                            drop(permit);
                             return;
                         };
 
+                        drop(permit);
                         handshake_count.fetch_add(1, Ordering::Relaxed);
                         let stream = SpiffeTlsStream::new(
                             tls_stream,
@@ -265,4 +274,146 @@ pub fn spawn_spiffe_tls_incoming_with_limits(
     });
 
     Ok((ReceiverStream::new(conn_rx), accept_task))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, SanType};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+    use rustls::{ClientConfig, RootCertStore};
+    use std::io::Cursor;
+    use tokio::io::AsyncReadExt;
+    use tokio_rustls::TlsConnector;
+    use tokio_stream::StreamExt;
+
+    fn build_test_mtls_materials() -> (MtlsServerConfig, Arc<ClientConfig>) {
+        let mut ca_params = CertificateParams::default();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, "Arkhe gRPC DoS Test CA");
+        let ca_key = KeyPair::generate().expect("ca key");
+        let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+        let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+        let sign_leaf = |cn: &str, spiffe: &str| -> (Vec<u8>, Vec<u8>) {
+            let mut params = CertificateParams::default();
+            params.distinguished_name.push(DnType::CommonName, cn);
+            params.subject_alt_names = vec![
+                SanType::DnsName("localhost".try_into().expect("dns")),
+                SanType::URI(spiffe.try_into().expect("uri")),
+            ];
+            let key = KeyPair::generate().expect("leaf key");
+            let cert = params.signed_by(&key, &ca_issuer).expect("sign leaf");
+            (cert.pem().into_bytes(), key.serialize_pem().into_bytes())
+        };
+
+        let srv_spiffe = "spiffe://arkhe.local/ns/evidence/sa/grpc-srv";
+        let cli_spiffe = "spiffe://arkhe.local/ns/evidence/sa/grpc-cli";
+        let (srv_cert, srv_key) = sign_leaf("grpc-srv", srv_spiffe);
+        let (cli_cert, cli_key) = sign_leaf("grpc-cli", cli_spiffe);
+        let ca_pem = ca_cert.pem().into_bytes();
+
+        let server_cfg = MtlsServerConfig {
+            server_cert_chain_pem: srv_cert,
+            server_private_key_pem: srv_key,
+            client_ca_cert_pem: ca_pem.clone(),
+            allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(cli_spiffe).expect("spiffe")],
+        };
+
+        let mut roots = RootCertStore::empty();
+        let mut ca_cursor = Cursor::new(&ca_pem);
+        for cert in rustls_pemfile::certs(&mut ca_cursor) {
+            roots.add(cert.expect("ca der")).expect("add root cert");
+        }
+        let mut cli_cert_cursor = Cursor::new(&cli_cert);
+        let cli_chain: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cli_cert_cursor)
+            .collect::<Result<Vec<_>, _>>()
+            .expect("client certs");
+        let mut cli_key_cursor = Cursor::new(&cli_key);
+        let cli_priv: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut cli_key_cursor)
+            .expect("read client key")
+            .expect("client key present");
+
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut client_cfg = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("tls versions")
+            .with_root_certificates(roots)
+            .with_client_auth_cert(cli_chain, cli_priv)
+            .expect("client auth cert");
+        client_cfg.alpn_protocols = vec![b"h2".to_vec()];
+
+        (server_cfg, Arc::new(client_cfg))
+    }
+
+    #[tokio::test]
+    async fn spiffe_tls_incoming_bounds_concurrent_handshakes() {
+        let (server_cfg, client_cfg) = build_test_mtls_materials();
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind tcp listener");
+        let addr = listener.local_addr().expect("local addr");
+        let handshake_count = Arc::new(AtomicU64::new(0));
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+
+        let (mut incoming, accept_task) = spawn_spiffe_tls_incoming_with_limits(
+            listener,
+            server_cfg,
+            GrpcTransportConfig::default(),
+            Arc::clone(&handshake_count),
+            shutdown_rx,
+            TlsIncomingLimits {
+                max_concurrent_handshakes: 2,
+                handshake_timeout: Duration::from_millis(400),
+            },
+        )
+        .expect("spawn spiffe tls incoming");
+
+        // 1. Dois clientes lentos ocupam todas as permissões de handshake simultâneo.
+        let stall1 = TcpStream::connect(addr).await.expect("connect stall1");
+        let stall2 = TcpStream::connect(addr).await.expect("connect stall2");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        // 2. Terceira conexão excedente deve ser descartada fail-closed imediatamente
+        //    (bem antes do handshake_timeout de 400ms).
+        let mut excess = TcpStream::connect(addr).await.expect("connect excess");
+        let mut buf = [0u8; 16];
+        let excess_res = tokio::time::timeout(Duration::from_millis(150), excess.read(&mut buf))
+            .await
+            .expect("conexão excedente deve encerrar imediatamente ao saturar o semáforo");
+        assert!(
+            matches!(excess_res, Ok(0) | Err(_)),
+            "conexão excedente deve ser encerrada sem iniciar handshake, obtido {excess_res:?}"
+        );
+
+        // 3. Liberando as conexões lentas, um cliente mTLS legítimo completa o handshake.
+        drop(stall1);
+        drop(stall2);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let tcp = TcpStream::connect(addr)
+            .await
+            .expect("connect valid client");
+        let connector = TlsConnector::from(client_cfg);
+        let server_name = ServerName::try_from("localhost").expect("server name");
+        let client_tls_fut = connector.connect(server_name, tcp);
+        let server_accept_fut = tokio::time::timeout(Duration::from_secs(2), incoming.next());
+        let (client_res, server_res) = tokio::join!(client_tls_fut, server_accept_fut);
+        client_res.expect("handshake mTLS legítimo deve concluir");
+        let accepted = server_res
+            .expect("servidor deve entregar stream autenticado")
+            .expect("incoming ativo")
+            .expect("stream SpiffeTlsStream válido");
+        assert_eq!(
+            accepted.connect_info().peer_spiffe_id.as_str(),
+            "spiffe://arkhe.local/ns/evidence/sa/grpc-cli"
+        );
+        assert_eq!(handshake_count.load(Ordering::Relaxed), 1);
+
+        let _ = shutdown_tx.send(());
+        let _ = accept_task.await;
+    }
 }

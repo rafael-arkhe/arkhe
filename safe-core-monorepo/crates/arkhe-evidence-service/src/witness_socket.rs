@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Semaphore};
 use zeroize::Zeroizing;
 
 use crate::witness::RemoteWitness;
@@ -495,6 +495,8 @@ pub async fn spawn_witness_unix_server_with_limits(
     let descriptor = runtime.descriptor();
     let allowed_uids = Arc::new(config.allowed_peer_uids);
     let socket_path = config.socket_path;
+    let conn_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_connections));
+    let read_timeout = limits.read_timeout;
 
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
@@ -506,10 +508,15 @@ pub async fn spawn_witness_unix_server_with_limits(
                     let Ok((stream, _)) = accepted else {
                         continue;
                     };
+                    let Ok(permit) = Arc::clone(&conn_semaphore).try_acquire_owned() else {
+                        drop(stream);
+                        continue;
+                    };
                     let runtime = Arc::clone(&runtime);
                     let allowed_uids = Arc::clone(&allowed_uids);
                     tokio::spawn(async move {
-                        handle_witness_connection(stream, runtime, allowed_uids).await;
+                        let _permit = permit;
+                        handle_witness_connection(stream, runtime, allowed_uids, read_timeout).await;
                     });
                 }
             }
@@ -528,6 +535,7 @@ async fn handle_witness_connection(
     mut stream: UnixStream,
     runtime: Arc<WitnessRuntime>,
     allowed_uids: Arc<Vec<u32>>,
+    read_timeout: Duration,
 ) {
     #[cfg(unix)]
     {
@@ -538,7 +546,9 @@ async fn handle_witness_connection(
                     kind: WitnessErrorKind::Rejected,
                     message: "falha ao verificar credenciais SO_PEERCRED do cliente".to_string(),
                 };
-                let _ = write_witness_response(&mut stream, &resp).await;
+                let _ =
+                    tokio::time::timeout(read_timeout, write_witness_response(&mut stream, &resp))
+                        .await;
                 return;
             }
         };
@@ -547,25 +557,35 @@ async fn handle_witness_connection(
                 kind: WitnessErrorKind::Rejected,
                 message: format!("UID {} não autorizado via SO_PEERCRED", cred.uid()),
             };
-            let _ = write_witness_response(&mut stream, &resp).await;
+            let _ = tokio::time::timeout(read_timeout, write_witness_response(&mut stream, &resp))
+                .await;
             return;
         }
     }
 
     let (reader_half, mut writer_half) = stream.split();
     let mut reader = BufReader::new(reader_half);
-    let line = match read_bounded_line_async(&mut reader, MAX_WITNESS_RPC_LINE_BYTES).await {
-        Ok(Some(line)) => line,
-        Ok(None) => return,
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+    let line = match tokio::time::timeout(
+        read_timeout,
+        read_bounded_line_async(&mut reader, MAX_WITNESS_RPC_LINE_BYTES),
+    )
+    .await
+    {
+        Ok(Ok(Some(line))) => line,
+        Ok(Ok(None)) => return,
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
             let resp = WitnessRpcResponse::Error {
                 kind: WitnessErrorKind::Rejected,
                 message: format!("requisição da testemunha rejeitada: {e}"),
             };
-            let _ = write_witness_response(&mut writer_half, &resp).await;
+            let _ = tokio::time::timeout(
+                read_timeout,
+                write_witness_response(&mut writer_half, &resp),
+            )
+            .await;
             return;
         }
-        Err(_) => return,
+        Ok(Err(_)) | Err(_) => return,
     };
 
     let resp = match serde_json::from_str::<WitnessRpcRequest>(line.trim()) {
@@ -576,7 +596,11 @@ async fn handle_witness_connection(
         },
     };
 
-    let _ = write_witness_response(&mut writer_half, &resp).await;
+    let _ = tokio::time::timeout(
+        read_timeout,
+        write_witness_response(&mut writer_half, &resp),
+    )
+    .await;
 }
 
 async fn read_bounded_line_async<R: AsyncBufRead + Unpin>(
@@ -1147,5 +1171,80 @@ mod tests {
             "cliente da testemunha deve rejeitar resposta acima de MAX_WITNESS_RPC_LINE_BYTES"
         );
         let _ = mock_server.await;
+    }
+
+    #[tokio::test]
+    async fn witness_server_times_out_idle_client() {
+        let dir = TempDir::new().expect("tempdir");
+        let sock_path = dir.path().join("w-idle.sock");
+        let state_path = dir.path().join("w-idle.state.json");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-idle".to_string());
+
+        let handle = spawn_witness_unix_server_with_limits(
+            WitnessServerConfig {
+                witness_id: "witness-idle-check".to_string(),
+                signing_key: SigningKey::from_bytes(&non_trivial_seed(15)),
+                auth_token: token.clone(),
+                socket_path: sock_path.clone(),
+                state_path,
+                allowed_peer_uids: vec![uid],
+                socket_mode: 0o600,
+            },
+            WitnessServerLimits {
+                max_concurrent_connections: 1,
+                read_timeout: Duration::from_millis(120),
+            },
+        )
+        .await
+        .expect("spawn witness with limits");
+
+        // 1. Cliente ocioso ocupa a única permissão sem enviar bytes.
+        let mut idle_stream = UnixStream::connect(&sock_path)
+            .await
+            .expect("connect idle client");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        // 2. Enquanto o semáforo está saturado, nova conexão excedente é descartada fail-closed.
+        let mut excess_stream = UnixStream::connect(&sock_path)
+            .await
+            .expect("connect excess client");
+        let mut excess_buf = [0u8; 16];
+        let excess_read = tokio::time::timeout(
+            Duration::from_millis(60),
+            excess_stream.read(&mut excess_buf),
+        )
+        .await
+        .expect("conexão excedente deve encerrar rapidamente sem travar");
+        assert!(
+            matches!(excess_read, Ok(0) | Err(_)),
+            "conexão excedente deve ser encerrada ao saturar o semáforo, obtido {excess_read:?}"
+        );
+
+        // 3. Cliente ocioso deve receber EOF assim que `read_timeout` expirar.
+        let mut idle_buf = [0u8; 16];
+        let idle_read =
+            tokio::time::timeout(Duration::from_secs(2), idle_stream.read(&mut idle_buf))
+                .await
+                .expect("servidor deve encerrar cliente ocioso dentro do prazo")
+                .expect("leitura no socket ocioso");
+        assert_eq!(
+            idle_read, 0,
+            "servidor deve encerrar conexão ociosa com EOF após read_timeout"
+        );
+
+        // 4. Após liberação da permissão, cliente legítimo volta a ser atendido normalmente.
+        let client = RemoteSocketWitness::connect_and_describe(
+            &sock_path,
+            token,
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            Some("witness-idle-check"),
+            None,
+        )
+        .await
+        .expect("cliente legítimo deve conectar após timeout do cliente ocioso");
+        assert_eq!(client.witness_id(), "witness-idle-check");
+
+        handle.shutdown().await;
     }
 }
