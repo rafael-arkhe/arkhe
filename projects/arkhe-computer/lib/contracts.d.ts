@@ -795,7 +795,11 @@ export type LabAuditErrorCode =
   | "INVALID_OOD_DRIFT_SCORE"
   | "INVALID_TAU_STATUS"
   | "OOD_DRIFT_WITHOUT_HOLD"
-  | (string & {});
+  | "INVALID_DATASET_ID"
+  | "MISSING_SOURCE_PROVENANCE"
+  | "INVALID_SYNTHETIC_RATIO"
+  | "INVALID_QUARANTINE_STATUS"
+  | "SYNTHETIC_RATIO_WITHOUT_QUARANTINE";
 
 export interface LabAuditError {
   field: string;

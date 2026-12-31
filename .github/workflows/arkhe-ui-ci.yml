@@ -169,9 +169,12 @@ jobs:
           cargo check -p arkhe-safe-verify-wasm
           cargo fmt -p arkhe-safe-verify-wasm -- --check
           cargo clippy -p arkhe-safe-verify-wasm --all-targets -- -D warnings
+          cargo clippy --locked -p arkhe-safe-verify-wasm --features full --all-targets -- -D warnings
           cargo test -p arkhe-mmr --no-fail-fast
           cargo test -p arkhe-safe-verify-wasm --no-fail-fast
+          cargo test --locked -p arkhe-safe-verify-wasm --features full --no-fail-fast
           cargo test -p arkhe-safe-verify-wasm --no-default-features --no-fail-fast
+          cargo test --locked -p arkhe-safe-verify-wasm --features full --no-fail-fast
 
       - name: Validar sintaxe do script ensure-wasm.mjs
         working-directory: arkhe-ui

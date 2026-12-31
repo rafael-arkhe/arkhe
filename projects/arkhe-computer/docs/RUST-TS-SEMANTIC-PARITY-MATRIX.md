@@ -1,19 +1,19 @@
 # Matriz de Paridade Semântica Rust -> TypeScript (`RUST-TS-SEMANTIC-PARITY-MATRIX`)
 
-Esta matriz formaliza a contabilização integral (`177/177`) dos testes Rust nos escopos `safe-core-monorepo/crates/arkhe-verify-wasm` (`149` testes) e `arkhe-ui/src-tauri` (`28` testes) em relação ao webapp `projects/arkhe-computer`, vinculada ao inventário executável [`RUST-TEST-INVENTORY.json`](./RUST-TEST-INVENTORY.json) e ao teste diferencial consumer-failing [`../tests/arkhe-verify.unit.test.mjs`](../tests/arkhe-verify.unit.test.mjs).
+Esta matriz formaliza a contabilização integral (`178/178`) dos testes Rust nos escopos `safe-core-monorepo/crates/arkhe-verify-wasm` (`150` testes) e `arkhe-ui/src-tauri` (`28` testes) em relação ao webapp `projects/arkhe-computer`, vinculada ao inventário executável [`RUST-TEST-INVENTORY.json`](./RUST-TEST-INVENTORY.json) e ao teste diferencial consumer-failing [`../tests/arkhe-verify.unit.test.mjs`](../tests/arkhe-verify.unit.test.mjs).
 
 ## 1. Resumo Quantitativo e Métrica de Paridade
 
 | Métrica | Valor |
 | :--- | :--- |
-| Testes em `safe-core-monorepo/crates/arkhe-verify-wasm` | **149** |
+| Testes em `safe-core-monorepo/crates/arkhe-verify-wasm` | **150** |
 | Testes em `arkhe-ui/src-tauri` | **28** |
-| Total de testes Rust auditados | **177** |
-| Total contabilizado em `RUST-TEST-INVENTORY.json` | **177** |
+| Total de testes Rust auditados | **178** |
+| Total contabilizado em `RUST-TEST-INVENTORY.json` | **178** |
 | `arkhe-webapp-rust-ts-parity-pct` | **100%** |
 | `PORTED_WITH_EQUIVALENT_ASSERTIONS` (+ `COVERED_BY_SHARED_CONFORMANCE_TEST`) | **2** (`hash.rs` BLAKE3) |
 | `COVERED_BY_SHARED_CONFORMANCE_TEST` | **9** (`hash.rs` SHA-256 + propriedades de digest) |
-| `NOT_PORTED_WITH_JUSTIFICATION` | **44** (`c2pa.rs`, `mmr.rs`, `pqc.rs`, `ovb.rs`, `quorum.rs`, `signature.rs`) |
+| `NOT_PORTED_WITH_JUSTIFICATION` | **45** (`c2pa.rs`, `mmr.rs`, `pqc.rs`, `ovb.rs`, `quorum.rs`, `signature.rs`) |
 | `RUST_SPECIFIC_TEST_RETAINED` | **122** (demais módulos `arkhe-verify-wasm` + 28 de `arkhe-ui/src-tauri`) |
 
 ---
@@ -38,13 +38,13 @@ Todos os **11 testes** de `safe-core-monorepo/crates/arkhe-verify-wasm/src/hash.
 
 ---
 
-## 3. Contabilização por Módulo dos Demais Testes Rust (166/166)
+## 3. Contabilização por Módulo dos Demais Testes Rust (167/167)
 
-Os demais **166 testes** (`138` em `arkhe-verify-wasm` e `28` em `arkhe-ui/src-tauri`) permanecem executados em Rust/WASM/Tauri (`cargo test`) e possuem disposição explícita no inventário `RUST-TEST-INVENTORY.json`, com estado de capacidade honesto (`UNAVAILABLE` ou `LOCAL_BUILD`) no portal serverless `arkhe.computer`.
+Os demais **167 testes** (`139` em `arkhe-verify-wasm` e `28` em `arkhe-ui/src-tauri`) permanecem executados em Rust/WASM/Tauri (`cargo test`) e possuem disposição explícita no inventário `RUST-TEST-INVENTORY.json`, com estado de capacidade honesto (`UNAVAILABLE` ou `LOCAL_BUILD`) no portal serverless `arkhe.computer`.
 
 | Crate | Arquivo / Módulo | Qtd. `#[test]` | Disposição | Estado no Portal Serverless | Justificativa |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| `arkhe-verify-wasm` | `src/c2pa.rs` | 1 | `NOT_PORTED_WITH_JUSTIFICATION` | `UNAVAILABLE` | Validação C2PA/JUMBF exclusiva do kernel Rust/WASM local (`@arkhe/ui`); portal declara `c2pa_manifest: UNAVAILABLE`. |
+| `arkhe-verify-wasm` | `src/c2pa.rs` | 2 | `NOT_PORTED_WITH_JUSTIFICATION` | `UNAVAILABLE` | Validação C2PA/JUMBF exclusiva do kernel Rust/WASM local (`@arkhe/ui`); portal declara `c2pa_manifest: UNAVAILABLE`. |
 | `arkhe-verify-wasm` | `src/mmr.rs` | 3 | `NOT_PORTED_WITH_JUSTIFICATION` | `UNAVAILABLE` | Provas MMR v2 exclusivas do kernel Rust/WASM local (`@arkhe/ui`); portal declara `mmr_inclusion_proof: UNAVAILABLE`. |
 | `arkhe-verify-wasm` | `src/pqc.rs` | 4 | `NOT_PORTED_WITH_JUSTIFICATION` | `LOCAL_BUILD` | Primitivas pós-quânticas ML-DSA-65 / FIPS 204 compiladas em Rust/WASM no pacote `@arkhe/ui`. |
 | `arkhe-verify-wasm` | `src/ovb.rs` | 15 | `NOT_PORTED_WITH_JUSTIFICATION` | `LOCAL_BUILD` | Verificação completa de envelopes OVB (ZIP, assinaturas e MMR) executada localmente no verificador `@arkhe/ui`. |
@@ -68,7 +68,7 @@ Os demais **166 testes** (`138` em `arkhe-verify-wasm` e `28` em `arkhe-ui/src-t
 | `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/ipc.rs` | 10 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Despacho IPC nativo entre frontend desktop e backend Rust Tauri. |
 | `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/packaging_config.rs` | 5 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Validação de empacotamento Windows/Linux/Android e capabilities Tauri. |
 | `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/updater_relays.rs` | 2 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Resolução de relays do atualizador nativo desktop Tauri. |
-| **Total** | **25 arquivos Rust** | **177** | **100% contabilizados** | **11 `AVAILABLE`, 4 `UNAVAILABLE`, 162 `LOCAL_BUILD`** | **Cobertura integral verificada automaticamente por `tests/arkhe-verify.unit.test.mjs`** |
+| **Total** | **25 arquivos Rust** | **178** | **100% contabilizados** | **11 `AVAILABLE`, 5 `UNAVAILABLE`, 162 `LOCAL_BUILD`** | **Cobertura integral verificada automaticamente por `tests/arkhe-verify.unit.test.mjs`** |
 
 ---
 

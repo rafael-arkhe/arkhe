@@ -309,6 +309,7 @@ pub struct VerifiedAttestation {
 
 /// Entrada de chave pública `ML-DSA-65` de avaliador fixada na configuração do daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PinnedEvaluatorKey {
     /// Identificador estável da chave do avaliador.
     pub key_id: String,

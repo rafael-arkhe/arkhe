@@ -2194,7 +2194,7 @@ export const LAB_ARTIFACT_SPECS = Object.freeze([
       "tauStatus",
     ]),
     failClosedRules: Object.freeze([
-      "workingMemoryHash deve ser hexadecimal de 64 caracteres não-placeholder",
+      "workingMemoryHash deve ser hexadecimal de 64 caracteres e não-placeholder (digests repetitivos como 0000..., aaaa..., ffff... -> REJECT com PLACEHOLDER_DIGEST)",
       "oodDriftScore deve estar em [0, 1]",
       "oodDriftScore > 0.35 exige tauStatus === 'HOLD' (caso contrário -> REJECT fail-closed)",
     ]),
@@ -2368,6 +2368,7 @@ export function auditLabArtifact(body) {
     rulesEvaluated.push(
       "episodeId:non_empty_string",
       "workingMemoryHash:hex_64",
+      "workingMemoryHash:non_placeholder",
       "oodDriftScore:unit_interval_0_1",
       "tauStatus:canonical_enum",
       "oodDriftScore_gt_0.35:requires_tau_HOLD",
@@ -2394,7 +2395,7 @@ export function auditLabArtifact(body) {
         code: "PLACEHOLDER_DIGEST",
         severity: "REJECT",
         message:
-          "Campo 'workingMemoryHash' contém digest placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.",
+          "Campo 'workingMemoryHash' contém digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.",
       });
     }
     const driftValid = isFiniteUnitInterval(payload.oodDriftScore);
