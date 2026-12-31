@@ -727,7 +727,7 @@ test("consumer-failing: paridade diferencial hash.rs (Rust) <-> src/lib/blake3.t
   assert.equal(sha256Hex(""), sha256EmptyMatch[1]);
 });
 
-test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos 177 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
+test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
   // Garante fonte única canônica em docs/ e falha se cópias divergentes reaparecerem na raiz
   assert.equal(
     fs.existsSync(INVENTORY_JSON_PATH),

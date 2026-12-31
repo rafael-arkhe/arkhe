@@ -7594,14 +7594,24 @@ test("consumer-failing: CreatorPanel rejeita digests SHA-256 placeholder triviai
   );
 });
 
-test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenciam AC01..AC20, contagem real de testes Rust (177/177) e fronteiras UNAVAILABLE", () => {
+test("consumer-failing: relatórios finais Fase 5/6 e contrato de refatoração existem em docs/ e sincronizam AC01..AC20, contagem dinâmica de testes Rust (RUST-TEST-INVENTORY.json), FEAT-CREATOR-08 AVAILABLE e fronteiras UNAVAILABLE", () => {
+  const rustInventoryPath = path.join(PROJECT_ROOT, "docs", "RUST-TEST-INVENTORY.json");
   const refactorReportPath = path.join(PROJECT_ROOT, "docs", "ARKHE-WEBAPP-REFACTOR-REPORT.md");
   const verificationReportPath = path.join(
     PROJECT_ROOT,
     "docs",
     "ARKHE-WEBAPP-VERIFICATION-REPORT.md",
   );
+  const refactorContractPath = path.join(
+    PROJECT_ROOT,
+    "docs",
+    "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md",
+  );
 
+  assert.ok(
+    fs.existsSync(rustInventoryPath),
+    "docs/RUST-TEST-INVENTORY.json deve existir",
+  );
   assert.ok(
     fs.existsSync(refactorReportPath),
     "docs/ARKHE-WEBAPP-REFACTOR-REPORT.md deve existir",
@@ -7610,9 +7620,38 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
     fs.existsSync(verificationReportPath),
     "docs/ARKHE-WEBAPP-VERIFICATION-REPORT.md deve existir",
   );
+  assert.ok(
+    fs.existsSync(refactorContractPath),
+    "docs/ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve existir",
+  );
 
+  const rustInventory = JSON.parse(fs.readFileSync(rustInventoryPath, "utf8"));
+  const totalRustTests = rustInventory?.metrics?.totalRustTests;
+  const arkheVerifyWasmCount = rustInventory?.metrics?.arkheVerifyWasmCount;
+  const arkheUiTauriCount = rustInventory?.metrics?.arkheUiTauriCount;
+
+  assert.ok(
+    Number.isInteger(totalRustTests) && totalRustTests > 0,
+    "docs/RUST-TEST-INVENTORY.json deve declarar metrics.totalRustTests > 0",
+  );
+  assert.ok(
+    Number.isInteger(arkheVerifyWasmCount) && arkheVerifyWasmCount > 0,
+    "docs/RUST-TEST-INVENTORY.json deve declarar metrics.arkheVerifyWasmCount > 0",
+  );
+  assert.ok(
+    Number.isInteger(arkheUiTauriCount) && arkheUiTauriCount > 0,
+    "docs/RUST-TEST-INVENTORY.json deve declarar metrics.arkheUiTauriCount > 0",
+  );
+  assert.equal(
+    arkheVerifyWasmCount + arkheUiTauriCount,
+    totalRustTests,
+    "metrics.arkheVerifyWasmCount + metrics.arkheUiTauriCount deve igualar metrics.totalRustTests",
+  );
+
+  const expectedRatio = `${totalRustTests}/${totalRustTests}`;
   const refactorReport = fs.readFileSync(refactorReportPath, "utf8");
   const verificationReport = fs.readFileSync(verificationReportPath, "utf8");
+  const refactorContract = fs.readFileSync(refactorContractPath, "utf8");
 
   for (let i = 1; i <= 20; i += 1) {
     const acId = `AC${String(i).padStart(2, "0")}`;
@@ -7626,11 +7665,24 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
   for (const [label, content] of [
     ["ARKHE-WEBAPP-REFACTOR-REPORT.md", refactorReport],
     ["ARKHE-WEBAPP-VERIFICATION-REPORT.md", verificationReport],
+    ["ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md", refactorContract],
   ]) {
-    assert.match(
-      content,
-      /177\/177/,
-      `${label} deve registrar a contagem real de testes Rust (177/177)`,
+    assert.ok(
+      content.includes(expectedRatio),
+      `${label} deve registrar a contagem real de testes Rust (${expectedRatio}) derivada de docs/RUST-TEST-INVENTORY.json`,
+    );
+    assert.ok(
+      content.includes(String(arkheVerifyWasmCount)) &&
+        content.includes(String(arkheUiTauriCount)),
+      `${label} deve registrar o detalhamento de testes Rust (${arkheVerifyWasmCount} em arkhe-verify-wasm + ${arkheUiTauriCount} em arkhe-ui/src-tauri)`,
+    );
+    const staleRustRatios = [...content.matchAll(/\b(\d{3,})\/\1\b/g)]
+      .map((m) => m[0])
+      .filter((ratio) => ratio !== expectedRatio);
+    assert.deepEqual(
+      staleRustRatios,
+      [],
+      `${label} não deve manter razões obsoletas de testes Rust (esperado ${expectedRatio}, encontrado: ${staleRustRatios.join(", ")})`,
     );
     assert.match(
       content,
@@ -7653,6 +7705,78 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
       `${label} deve mencionar bloqueio explícito de Mainnet`,
     );
   }
+
+  const creatorFeatureLine = refactorContract
+    .split(/\r?\n/)
+    .find((line) => line.includes("`FEAT-CREATOR-08`"));
+  assert.ok(
+    creatorFeatureLine,
+    "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve conter a linha de inventário para FEAT-CREATOR-08",
+  );
+  assert.match(
+    creatorFeatureLine,
+    /`AVAILABLE`/,
+    "FEAT-CREATOR-08 (/creator) em ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve declarar estado AVAILABLE (alinhado a lib/ecosystem.js)",
+  );
+  assert.match(
+    creatorFeatureLine,
+    /`UNAVAILABLE`/,
+    "FEAT-CREATOR-08 (/creator) em ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve declarar degradação fail-closed para UNAVAILABLE quando Devnet RPC estiver offline",
+  );
+  assert.doesNotMatch(
+    creatorFeatureLine,
+    /\bPROPOSED\b/,
+    "FEAT-CREATOR-08 (/creator) em ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md não deve contradizer o estado AVAILABLE listando PROPOSED",
+  );
+
+  const proposedBulletLine = refactorContract
+    .split(/\r?\n/)
+    .find((line) => /^\s*-\s+\*\*`PROPOSED`\*\*:/.test(line));
+  assert.ok(
+    proposedBulletLine,
+    "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve manter a definição da seção 4.1 para PROPOSED",
+  );
+  assert.doesNotMatch(
+    proposedBulletLine,
+    /\/creator|creator_solana_devnet/i,
+    "Seção 4.1 (PROPOSED) de ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md não deve classificar /creator como PROPOSED",
+  );
+
+  const creatorReportLine = refactorReport
+    .split(/\r?\n/)
+    .find((line) => line.includes("| `/creator` |"));
+  assert.ok(
+    creatorReportLine,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md deve conter a linha da matriz funcional para /creator",
+  );
+  assert.match(
+    creatorReportLine,
+    /`AVAILABLE`/,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md deve declarar /creator como AVAILABLE",
+  );
+  assert.doesNotMatch(
+    creatorReportLine,
+    /\bPROPOSED\b/,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md não deve contradizer o estado AVAILABLE de /creator com PROPOSED",
+  );
+
+  const creatorVerificationLine = verificationReport
+    .split(/\r?\n/)
+    .find((line) => line.includes("**AC11**"));
+  assert.ok(
+    creatorVerificationLine,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md deve conter a linha AC11 para /creator",
+  );
+  assert.match(
+    creatorVerificationLine,
+    /`AVAILABLE`/,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md (AC11) deve declarar /creator como AVAILABLE",
+  );
+  assert.doesNotMatch(
+    creatorVerificationLine,
+    /\bPROPOSED\b/,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md (AC11) não deve contradizer o estado AVAILABLE de /creator com PROPOSED",
+  );
 
   for (const cmd of [
     "npm test",
