@@ -157,6 +157,7 @@ fn scan_json_for_prompt_injection(
 
 /// Digest canônico dos argumentos de uma ferramenta aprovada na Camada 2.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ToolArgumentDigest {
     /// Nome da ferramenta aprovada.
     pub tool_name: String,
@@ -168,6 +169,7 @@ pub struct ToolArgumentDigest {
 
 /// Token de capacidade concedendo a um sujeito um conjunto de ações sobre recursos.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityToken {
     /// Identificador único do token.
     pub token_id: String,
@@ -243,6 +245,7 @@ impl ConstitutionalPolicy {
 
 /// Decisão determinística emitida pela Camada 2 após aprovação.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContainmentDecision {
     /// Versão constitucional aplicada na avaliação.
     pub constitution_version: u64,

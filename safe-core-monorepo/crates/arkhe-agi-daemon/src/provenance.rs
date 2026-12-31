@@ -69,6 +69,7 @@ pub fn compute_tee_quote_digest(
 
 /// Evidência canônica por ferramenta vinculando nome, recurso e digest BLAKE3 dos argumentos.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AttestedToolEvidence {
     /// Nome da ferramenta aprovada.
     pub tool_name: String,
@@ -80,6 +81,7 @@ pub struct AttestedToolEvidence {
 
 /// Registro canônico assinado pelo enclave TEE na Camada 4 e reverificado na Camada 5.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalIntentEvidence {
     /// Identificador único da intenção.
     pub intent_id: String,

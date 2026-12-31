@@ -51,6 +51,7 @@ pub struct ExtendedFormalEvidence {
 
 /// Limites de política RSI fixados pelo daemon para verificação formal no kernel Lean 4.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct RsiPolicyBounds {
     /// Entropia mínima permitida pelo daemon.
     pub min_entropy: f64,
@@ -99,6 +100,7 @@ impl RsiPolicyBounds {
 /// Métricas estendidas de alinhamento profundo, meta-aprendizagem e intervenção causal
 /// avaliadas no núcleo formal Lean 4 (`AGIKernel`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ExtendedAlignmentMetrics {
     /// Deriva de metas por passo (`<= 0.05`).
     pub goal_drift: f64,

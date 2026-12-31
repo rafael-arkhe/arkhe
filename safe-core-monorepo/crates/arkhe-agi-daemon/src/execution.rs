@@ -55,6 +55,7 @@ impl ExecutionTarget {
 
 /// Resultado de uma ferramenta executada após aprovação completa das camadas 1–4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolExecutionOutcome {
     /// Nome da ferramenta executada.
     pub tool_name: String,
@@ -66,6 +67,7 @@ pub struct ToolExecutionOutcome {
 
 /// Requisição de encaminhamento governado externo para `arkhe-chain`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExternalChainDispatch {
     /// Identificador da intenção.
     pub intent_id: String,
