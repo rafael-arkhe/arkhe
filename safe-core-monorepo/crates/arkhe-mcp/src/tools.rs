@@ -221,6 +221,19 @@ pub trait UpstreamResponseSanitizer: Send + Sync + std::fmt::Debug {
     /// payload estruturado de rejeição fail-closed.
     fn sanitize_json(&self, value: Value) -> Result<Value, Value>;
 
+    /// Tenta interpretar `raw` como JSON estrito (AACA-F0.1) e sanitizá-lo
+    /// recursivamente via [`Self::sanitize_json`].
+    ///
+    /// - Retorna `Ok(Some(Value))` quando `raw` é um valor JSON válido e sanitizado.
+    /// - Retorna `Ok(None)` quando `raw` não é um valor JSON (texto comum),
+    ///   permitindo que o chamador delegue a [`Self::sanitize_text`].
+    /// - Retorna `Err(Value)` em modo fail-closed quando `raw` viola o parse
+    ///   estrito F0.1 (chave duplicada / colisão Unicode NFC, profundidade acima
+    ///   do teto) ou é rejeitado por [`Self::sanitize_json`].
+    fn sanitize_json_str(&self, _field: &str, _raw: &str) -> Result<Option<Value>, Value> {
+        Ok(None)
+    }
+
     /// Valida e sanitiza um [`ToolOutcome`] em modo fail-closed.
     fn sanitize_outcome(&self, outcome: ToolOutcome) -> ToolOutcome {
         match outcome {
