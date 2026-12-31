@@ -66,8 +66,6 @@ const UsfStudioView = lazy(() =>
     default: mod.UsfStudioView,
   })),
 );
-export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
-export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates' | 'usf-studio';
 
