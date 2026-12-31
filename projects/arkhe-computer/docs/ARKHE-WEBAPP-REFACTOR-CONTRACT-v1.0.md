@@ -47,7 +47,7 @@ Varredura em `projects/arkhe-computer/src/`, `projects/arkhe-computer/api/` e `p
 | `FEAT-USF-05` | `/usf` | `UsfPanel.tsx` | `GET /api/usf` | Parâmetros de filtro na URL (`parseUsfUrlFilters`) | Auditor USF P7 | `AVAILABLE` | `api/usf.js`, `tests/arkhe-computer.integration.test.mjs`, `e2e/smoke.spec.ts` | `Preserve` |
 | `FEAT-LAB-06` | `/lab` | `ExperimentLabWorkbench.tsx` | `GET /api/lab`, `POST /api/lab` | Nenhuma (stateless com digest RFC 8785 JCS) | Pesquisador / auditor ACAL e ASM | `AVAILABLE` (auditoria determinística; treino/GPU `UNAVAILABLE`) | `api/lab.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-VERIFY-07` | `/verify` | `ArkheVerifyWorkbench.tsx`, `DigestCopyButton.tsx`, `DevnetVerifyForm.tsx`, `ApiExplorer.tsx` | BLAKE3 local (`src/lib/blake3.ts`), `GET/POST /api/verify`, `POST /api/rpc`, `GET /api/status` | `localStorage` (`arkhe.verify.receipts.v1`) + exportação JSON fail-closed (`blob-download.ts`) | Verificador de artefatos e recibos | `AVAILABLE` (BLAKE3 local) / `DEGRADED` quando Devnet RPC offline / `UNAVAILABLE` (C2PA, MMR) | `tests/arkhe-verify.unit.test.mjs`, `tests/blake3-and-schema-validation.test.mjs`, `e2e/verify.spec.ts` | `Preserve` |
-| `FEAT-CREATOR-08` | `/creator` | `CreatorPanel.tsx` | `GET /api/status`, carteira externa Solana no navegador | Estado efêmero de sessão (sem custódia server-side) | Criador em Solana Devnet | `PROPOSED` (`UNAVAILABLE` se Devnet RPC offline) | `src/components/CreatorPanel.tsx`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
+| `FEAT-CREATOR-08` | `/creator` | `CreatorPanel.tsx` | `GET /api/status`, `POST /api/rpc`, `POST /api/verify`, carteira externa Solana no navegador | `localStorage` (`arkhe.creator.receipts.v1`, sem segredos e sem custódia server-side) | Criador em Solana Devnet | `AVAILABLE` (`UNAVAILABLE` quando Devnet RPC offline) | `src/components/CreatorPanel.tsx`, `lib/ecosystem.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-DEV-09` | `/developers` | `App.tsx`, `ApiExplorer.tsx` | `GET /api/overview`, `GET /api/spec`, `api/*.js` | Nenhuma | Desenvolvedor integrador | `AVAILABLE` | `api/spec.js`, `src/lib/api-schemas.ts`, `tests/arkhe-verify.unit.test.mjs` | `Preserve` |
 | `FEAT-DOCS-10` | `/docs` | `App.tsx`, `ApiExplorer.tsx` | `GET /api/overview`, `GET /api/spec` | Nenhuma | Leitor técnico / auditor | `AVAILABLE` | `src/route-seo.ts`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
 | `FEAT-STATUS-11` | `/status` | `App.tsx`, `VerificationPanel.tsx` | `GET /api/status`, `GET /api/chain` | Nenhuma | Operador SRE | `AVAILABLE` (ou `DEGRADED` quando Devnet RPC inacessível) | `api/status.js`, `tests/arkhe-computer.integration.test.mjs` | `Preserve` |
@@ -95,7 +95,7 @@ Routes (App.tsx + vercel.json rewrite + src/route-seo.ts)
        - Política estrita same-origin (HTTP 403 cross-origin), CSP com Trusted Types, sem custódia de chaves
     -> Observable Results & Tests:
        - tests/arkhe-computer.integration.test.mjs (contratos API, CSP, SEO, WCAG, I-07, /lab, /creator)
-       - tests/arkhe-verify.unit.test.mjs (BLAKE3, paridade diferencial Rust->TS 177/177, schemas, recibos, blob-download)
+       - tests/arkhe-verify.unit.test.mjs (BLAKE3, paridade diferencial Rust->TS 178/178, schemas, recibos, blob-download)
        - tests/blake3-and-schema-validation.test.mjs (vetores oficiais BLAKE3, recibos, validadores)
        - tests/playwright-determinism.test.mjs + e2e/{smoke,verify,functional-truth}.spec.ts
 ```
@@ -110,12 +110,12 @@ Nenhum componente órfão ou fluxo morto foi identificado em `projects/arkhe-com
 
 O portal publica autoritativamente seu Registro de Capacidades via `GET /api/status` e `GET /api/overview` (`lib/ecosystem.js#buildCapabilityRegistry`), utilizando exclusivamente os seis estados canônicos:
 
-- **`AVAILABLE`**: `home`, `verify_blake3` (cálculo BLAKE3 local em `/verify` via `src/lib/blake3.ts`), `chain_workbench` (`/chain` + `/api/chain-inspect`), `usf_telemetry`, `governance_workbench` (validação estrutural determinística em `/governance`), `experiment_lab` (auditoria determinística em `/lab`), `network_browser_node` (identidade Ed25519 não-extraível em `/network` com limitações explícitas `P2P-AC07`: `NO_LOCAL_TOR_DAEMON`, `NO_LOCAL_WIREGUARD`, `NO_DIRECT_TCP_LISTENING`), `developer_portal`, `docs`, e `verify_solana_devnet` quando o RPC Devnet responde.
+- **`AVAILABLE`**: `home`, `verify_blake3` (cálculo BLAKE3 local em `/verify` via `src/lib/blake3.ts`), `chain_workbench` (`/chain` + `/api/chain-inspect`), `usf_telemetry`, `governance_workbench` (validação estrutural determinística em `/governance`), `experiment_lab` (auditoria determinística em `/lab`), `network_browser_node` (identidade Ed25519 não-extraível em `/network` com limitações explícitas `P2P-AC07`: `NO_LOCAL_TOR_DAEMON`, `NO_LOCAL_WIREGUARD`, `NO_DIRECT_TCP_LISTENING`), `developer_portal`, `docs`, `verify_solana_devnet` e `creator_solana_devnet` (`/creator`) quando o RPC Devnet responde.
 - **`LOCAL_BUILD`**: compilação e execução local dos kernels Rust/WASM (`safe-core-monorepo/crates/arkhe-verify-wasm`), shell desktop/mobile Tauri (`arkhe-ui/src-tauri`) e provas Lean 4 (`lean-llm-agi/`, `lean-ethereum/`).
-- **`PROPOSED`**: fluxo interativo `/creator` (preparação pré-assinatura com carteira externa Solana Devnet) e execução em cluster externo de `/governance`.
-- **`UNAVAILABLE`**: manifestos C2PA (`c2pa_manifest`), provas de inclusão MMR (`mmr_inclusion_proof`), escrita em mainnet / custódia de chaves e execução de treino/GPU em `/lab`.
+- **`PROPOSED`**: execução em cluster externo de `/governance`.
+- **`UNAVAILABLE`**: manifestos C2PA (`c2pa_manifest`), provas de inclusão MMR (`mmr_inclusion_proof`), escrita em mainnet / custódia de chaves, execução de treino/GPU em `/lab` e `creator_solana_devnet` (`/creator`) quando o RPC Devnet estiver offline.
 - **`DEGRADED`**: `verify_solana_devnet` e `/api/status` quando `devnetRpc.reachable === false` ou `skipLive=true` (coagindo `verified: false` / `HOLD`).
-- **`UNKNOWN`**: estado de `verify_solana_devnet` quando não sondado e gate empírico `Rattle M1-A` (`NOT_FROZEN` / `NOT_RUN`).
+- **`UNKNOWN`**: estado de `verify_solana_devnet` e `creator_solana_devnet` quando não sondados e gate empírico `Rattle M1-A` (`NOT_FROZEN` / `NOT_RUN`).
 
 ### 4.2 Propriedade de Estado e Invariantes (`I-01..I-12`)
 
@@ -132,7 +132,7 @@ O portal publica autoritativamente seu Registro de Capacidades via `GET /api/sta
 | `projects/arkhe-computer/src/**` | `Preserve` | Implementação produtiva validada pela suíte existente e por `slop:gate --strict`. |
 | `projects/arkhe-computer/api/**` e `lib/**` | `Preserve` | Contratos serverless v1/v2 e registro de capacidades preservados sem regressão (`I-12`). |
 | `projects/arkhe-computer/docs/ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md` | `Add` | Formaliza baseline, inventário, mapa de dependências, `NOT_APPLICABLE_IN_REPO` e portões G0-G2. |
-| `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json` | `Add` | Inventário legível por máquina contabilizando 100% dos 177 `#[test]` Rust (`149 + 28`). |
+| `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json` | `Add` | Inventário legível por máquina contabilizando 100% dos 178 `#[test]` Rust (`150 + 28`). |
 | `projects/arkhe-computer/docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md` | `Add` | Matriz de paridade semântica Rust->TS (`TSBehavior ≡ RustContract`). |
 | `projects/arkhe-computer/tests/arkhe-verify.unit.test.mjs` | `Refactor` (aditivo) | Acrescenta testes diferenciais consumer-failing `hash.rs` <-> `src/lib/blake3.ts` e guarda de 100% sobre `RUST-TEST-INVENTORY.json`. |
 
@@ -140,7 +140,7 @@ O portal publica autoritativamente seu Registro de Capacidades via `GET /api/sta
 
 ## 5. Fechamento Formal do Portão G2 (Paridade Semântica Rust->TS)
 
-- **Escopo auditado**: 100% dos `#[test]` em `safe-core-monorepo/crates/arkhe-verify-wasm` (`149` testes) e `arkhe-ui/src-tauri` (`28` testes), totalizando **177 testes Rust**.
+- **Escopo auditado**: 100% dos `#[test]` em `safe-core-monorepo/crates/arkhe-verify-wasm` (`150` testes) e `arkhe-ui/src-tauri` (`28` testes), totalizando **178 testes Rust**.
 - **Artefatos normativos**:
   - `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json`
   - `projects/arkhe-computer/docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md`
@@ -148,4 +148,4 @@ O portal publica autoritativamente seu Registro de Capacidades via `GET /api/sta
 - **Contrato executável (`TSBehavior ≡ RustContract`)**:
   - Todos os vetores de `safe-core-monorepo/crates/arkhe-verify-wasm/src/hash.rs` são validados diretamente contra `projects/arkhe-computer/src/lib/blake3.ts` (BLAKE3) e `projects/arkhe-computer/lib/backend.js` (`sha256Hex` para SHA-256).
   - O teste automatizado falha imediatamente se surgir qualquer novo `#[test]` em `arkhe-verify-wasm` (incluindo `hash.rs`) ou `arkhe-ui/src-tauri` sem entrada correspondente em `RUST-TEST-INVENTORY.json`, se faltar cobertura na matriz `RUST-TS-SEMANTIC-PARITY-MATRIX.md`, ou se houver qualquer divergência de digest BLAKE3 entre Rust e TypeScript.
-- **Métrica de fechamento**: `arkhe-webapp-rust-ts-parity-pct = 100%` (`177/177`).
+- **Métrica de fechamento**: `arkhe-webapp-rust-ts-parity-pct = 100%` (`178/178`).

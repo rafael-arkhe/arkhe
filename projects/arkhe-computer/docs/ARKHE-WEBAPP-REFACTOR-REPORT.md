@@ -1,6 +1,6 @@
 # Relatório Final de Refatoração do Webapp Arkhe (`ARKHE-WEBAPP-REFACTOR-REPORT`)
 
-Relatório normativo consolidado das Fases 0 a 6 do portal `arkhe.computer` (`projects/arkhe-computer`, repositório `rafael-arkhe/arkhe`), registrando a promoção de `/creator` para `AVAILABLE` (com degradação fail-closed para `UNAVAILABLE` quando o RPC Solana Devnet estiver offline), o fechamento dos critérios `AC01–AC20` e a paridade semântica Rust para TypeScript (`177/177`).
+Relatório normativo consolidado das Fases 0 a 6 do portal `arkhe.computer` (`projects/arkhe-computer`, repositório `rafael-arkhe/arkhe`), registrando a promoção de `/creator` para `AVAILABLE` (com degradação fail-closed para `UNAVAILABLE` quando o RPC Solana Devnet estiver offline), o fechamento dos critérios `AC01–AC20` e a paridade semântica Rust para TypeScript (`178/178`).
 
 ## 1. Resumo Executivo e Métricas Finais
 
@@ -8,7 +8,7 @@ Relatório normativo consolidado das Fases 0 a 6 do portal `arkhe.computer` (`pr
 | :--- | :--- | :--- | :--- |
 | `arkhe-webapp-real-workflows-e2e-pct` | `83,33%` (`5/6`) | **`100%` (`6/6`)** | `npm run test:e2e` (`e2e/smoke.spec.ts`, `e2e/verify.spec.ts`, `e2e/functional-truth.spec.ts`) |
 | `arkhe-webapp-ac-verified-pct` | `90%` (`18/20`) | **`100%` (`20/20`)** | `npm test`, `npm run slop:gate`, `npm run check:types`, `npm run build`, `npm run test:e2e:lint`, `npm run test:e2e`, `npm run check:lhci`, `npm run smoke:post-deploy` |
-| `arkhe-webapp-rust-ts-parity-pct` | `100%` (`177/177`) | **`100%` (`177/177`)** | `docs/RUST-TEST-INVENTORY.json` (`149` em `arkhe-verify-wasm` + `28` em `arkhe-ui/src-tauri`) + `tests/arkhe-verify.unit.test.mjs` |
+| `arkhe-webapp-rust-ts-parity-pct` | `100%` (`178/178`) | **`100%` (`178/178`)** | `docs/RUST-TEST-INVENTORY.json` (`150` em `arkhe-verify-wasm` + `28` em `arkhe-ui/src-tauri`) + `tests/arkhe-verify.unit.test.mjs` |
 | Violações `slop:gate --strict` | `0` | **`0`** (`tell_score=0`) | `npm run slop:gate` |
 | Violações WCAG 2.2 AA (`axe-core`) | `0` | **`0`** nas 13 rotas públicas | `npm run test:e2e` |
 
@@ -54,9 +54,9 @@ Todos os 20 critérios de aceitação (`AC01` a `AC20`) estão mapeados em detal
 - **AC06–AC10 (Arkhe Verify BLAKE3, recibos de 5 camadas, C2PA/MMR `UNAVAILABLE`, persistência e exportação segura):** `VERIFIED_IN_SCOPE` via `npm test` + `e2e/verify.spec.ts`.
 - **AC11–AC13 (Arkhe Creator Solana Devnet não-custodial, Memo v2, `/api/verify`, persistência e `OperationID + Status + Evidence`):** `VERIFIED_IN_SCOPE` via `npm test` + `e2e/functional-truth.spec.ts` + `e2e/smoke.spec.ts`.
 - **AC14–AC16 (Chain Workbench, USF P7, Governance/Lab/Network e validação de schema em runtime):** `VERIFIED_IN_SCOPE` via `npm test` + `e2e/smoke.spec.ts` + `tests/p2p-network-panel.spec.ts`.
-- **AC17–AC20 (Segurança/CSP, responsividade 360px–1920px, WCAG 2.2 AA, Lighthouse CI, `slop:gate --strict`, paridade Rust `177/177` e `smoke:post-deploy`):** `VERIFIED_IN_SCOPE` via `npm run slop:gate`, `npm run check:types`, `npm run build`, `npm run test:e2e:lint`, `npm run test:e2e`, `npm run check:lhci` e `npm run smoke:post-deploy`.
+- **AC17–AC20 (Segurança/CSP, responsividade 360px–1920px, WCAG 2.2 AA, Lighthouse CI, `slop:gate --strict`, paridade Rust `178/178` e `smoke:post-deploy`):** `VERIFIED_IN_SCOPE` via `npm run slop:gate`, `npm run check:types`, `npm run build`, `npm run test:e2e:lint`, `npm run test:e2e`, `npm run check:lhci` e `npm run smoke:post-deploy`.
 
-## 6. Paridade Semântica Rust para TypeScript (`177/177`)
+## 6. Paridade Semântica Rust para TypeScript (`178/178`)
 
-- Inventário único e verificável em `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json`: **177/177** testes Rust contabilizados (`149` em `safe-core-monorepo/crates/arkhe-verify-wasm` e `28` em `arkhe-ui/src-tauri`).
+- Inventário único e verificável em `projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json`: **178/178** testes Rust contabilizados (`150` em `safe-core-monorepo/crates/arkhe-verify-wasm` e `28` em `arkhe-ui/src-tauri`).
 - Matriz normativa em `projects/arkhe-computer/docs/RUST-TS-SEMANTIC-PARITY-MATRIX.md` acoplada a teste consumer-failing em `tests/arkhe-verify.unit.test.mjs` que falha imediatamente se houver divergência de digest BLAKE3 ou novo `#[test]` Rust sem cobertura.
