@@ -22,6 +22,7 @@
 //! [`arkhe_verify::TrustRoot::parse`] rodar. A forma do core é preservada; o que
 //! muda é só não obrigar quem chama a escapar JSON dentro de JSON.
 
+use arkhe_core::strict_json::{parse_json_value_no_duplicate_keys, StrictJsonError};
 use arkhe_prompt_detector::{PromptGuardPolicy, PromptInjectionDetector};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -220,6 +221,22 @@ pub trait UpstreamResponseSanitizer: Send + Sync + std::fmt::Debug {
     /// Retorna `Ok(Value)` com chaves e strings sanitizadas ou `Err(Value)` com
     /// payload estruturado de rejeição fail-closed.
     fn sanitize_json(&self, value: Value) -> Result<Value, Value>;
+
+    /// Tenta interpretar `raw` como JSON estrito (AACA-F0.1) e sanitizá-lo
+    /// recursivamente via [`Self::sanitize_json`].
+    ///
+    /// - Retorna `Ok(Some(Value))` quando `raw` é um valor JSON válido e sanitizado.
+    /// - Retorna `Ok(None)` quando `raw` não é um valor JSON (texto comum),
+    ///   permitindo que o chamador delegue a [`Self::sanitize_text`].
+    /// - Retorna `Err(Value)` em modo fail-closed quando `raw` viola o parse
+    ///   estrito F0.1 (chave duplicada / colisão Unicode NFC, profundidade acima
+    ///   do teto) ou é rejeitado por [`Self::sanitize_json`].
+    fn sanitize_json_str(&self, field: &str, raw: &str) -> Result<Option<Value>, Value> {
+        match parse_strict_json_for_sanitizer(field, raw, MAX_MCP_RESPONSE_DEPTH)? {
+            Some(parsed) => self.sanitize_json(parsed).map(Some),
+            None => Ok(None),
+        }
+    }
 
     /// Valida e sanitiza um [`ToolOutcome`] em modo fail-closed.
     fn sanitize_outcome(&self, outcome: ToolOutcome) -> ToolOutcome {
@@ -428,6 +445,45 @@ impl PromptDetectorResponseSanitizer {
     }
 }
 
+fn parse_strict_json_for_sanitizer(
+    field: &str,
+    raw: &str,
+    max_depth: usize,
+) -> Result<Option<Value>, Value> {
+    match parse_json_value_no_duplicate_keys(raw.as_bytes(), max_depth) {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(StrictJsonError::Syntax(_)) => Ok(None),
+        Err(StrictJsonError::TrailingData(_)) if !raw.trim_start().starts_with(['{', '[']) => {
+            Ok(None)
+        }
+        Err(err) => {
+            let reason = match &err {
+                StrictJsonError::DuplicateKey { .. } => "duplicate_key",
+                StrictJsonError::MaxDepthExceeded { .. } => "max_depth_exceeded",
+                StrictJsonError::TrailingData(_) => "trailing_data",
+                StrictJsonError::Deserialization(_) => "deserialization",
+                StrictJsonError::Syntax(_) => unreachable!("Syntax tratado acima"),
+            };
+            let mut payload = Map::new();
+            payload.insert("ok".to_string(), Value::Bool(false));
+            payload.insert(
+                "stage".to_string(),
+                Value::String("upstream_response".to_string()),
+            );
+            payload.insert(
+                "error".to_string(),
+                Value::String("strict_json_rejected".to_string()),
+            );
+            payload.insert("reason".to_string(), Value::String(reason.to_string()));
+            payload.insert("field".to_string(), Value::String(field.to_string()));
+            if let StrictJsonError::MaxDepthExceeded { max_depth } = err {
+                payload.insert("max_depth".to_string(), json!(max_depth));
+            }
+            Err(Value::Object(payload))
+        }
+    }
+}
+
 impl UpstreamResponseSanitizer for PromptDetectorResponseSanitizer {
     fn sanitize_text(&self, field: &str, text: &str) -> Result<String, Value> {
         sanitize_text_with_spec(&self.policy, self.guard_spec(), field, text)
@@ -435,6 +491,13 @@ impl UpstreamResponseSanitizer for PromptDetectorResponseSanitizer {
 
     fn sanitize_json(&self, value: Value) -> Result<Value, Value> {
         sanitize_json_with_spec(&self.policy, self.guard_spec(), "", value, 0)
+    }
+
+    fn sanitize_json_str(&self, field: &str, raw: &str) -> Result<Option<Value>, Value> {
+        match parse_strict_json_for_sanitizer(field, raw, self.max_depth)? {
+            Some(parsed) => self.sanitize_json(parsed).map(Some),
+            None => Ok(None),
+        }
     }
 }
 
