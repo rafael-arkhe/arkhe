@@ -863,6 +863,48 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         )
         kt_file.unlink()
 
+        # 1b. Todas as outras 8 linguagens excluídas (Julia, R, Java, Haskell, Erlang, Elixir, OCaml, Scala) falham fechado
+        excluded_samples = (
+            ("pkg/model.jl", "Julia"),
+            ("pkg/stats.R", "R"),
+            ("pkg/report.rmd", "R"),
+            ("pkg/Service.java", "Java"),
+            ("pkg/Proof.hs", "Haskell"),
+            ("pkg/Lit.lhs", "Haskell"),
+            ("pkg/worker.erl", "Erlang"),
+            ("pkg/header.hrl", "Erlang"),
+            ("pkg/app.ex", "Elixir"),
+            ("pkg/mix.exs", "Elixir"),
+            ("pkg/core.ml", "OCaml"),
+            ("pkg/core.mli", "OCaml"),
+            ("pkg/Job.scala", "Scala"),
+            ("pkg/build.sc", "Scala"),
+        )
+        for rel_sample, lang_label in excluded_samples:
+            sample_path = root / rel_sample
+            sample_path.parent.mkdir(parents=True, exist_ok=True)
+            sample_path.write_text("// excluded probe\n", encoding="utf-8")
+            findings_ex = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+            assert any(
+                f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE and lang_label in f.message
+                for f in findings_ex
+            ), (rel_sample, findings_ex)
+            sample_path.unlink()
+
+        # 1c. Allowlist ADR-033 vale apenas para rafael-arkhe/arkhe-chain, nunca para outros repos
+        adr033_rel = next(
+            iter(sorted(GUARD.LANG_INVENTORY_KT_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"]))
+        )
+        adr033_path = root / adr033_rel
+        adr033_path.parent.mkdir(parents=True, exist_ok=True)
+        adr033_path.write_text("package ok\n", encoding="utf-8")
+        assert GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe-chain") == []
+        findings_wrong_repo = GUARD.audit_lang_inventory_and_lockfiles(root, "rafael-arkhe/arkhe")
+        assert any(f.rule == GUARD.RULE_LANG_UNREGISTERED_KT for f in findings_wrong_repo), (
+            findings_wrong_repo
+        )
+        adr033_path.unlink()
+
         # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
         go_dir = root / "svc"
         go_dir.mkdir(parents=True)

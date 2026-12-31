@@ -40,6 +40,7 @@ RULE_AI_UNSIGNED_MANIFEST = "ai-unsigned-manifest"
 RULE_AI_UNSAFE_PICKLE = "ai-unsafe-pickle"
 RULE_AI_CORRUPT_SAFETENSORS = "ai-corrupt-safetensors"
 RULE_LANG_UNREGISTERED_KT = "lang-inventory-unregistered-kt"
+RULE_LANG_EXCLUDED_LANGUAGE = "lang-inventory-excluded-language"
 RULE_LANG_I06_MISSING_GO_SUM = "lang-i06-missing-go-sum"
 RULE_LANG_I06_EMPTY_GO_SUM = "lang-i06-empty-go-sum-with-requires"
 RULE_LANG_I06_MISSING_UV_LOCK = "lang-i06-missing-uv-lock"
@@ -55,6 +56,31 @@ LANG_INVENTORY_KT_ALLOWLIST_BY_REPO: dict[str, frozenset[str]] = {
             "p2p/mobile/app/src/main/java/space/arkhe/mobile/wer/MobileWerManager.kt",
         }
     ),
+}
+EXCLUDED_LANGUAGE_EXTENSIONS: dict[str, str] = {
+    ".jl": "Julia",
+    ".r": "R",
+    ".rmd": "R",
+    ".java": "Java",
+    ".kt": "Kotlin",
+    ".hs": "Haskell",
+    ".lhs": "Haskell",
+    ".erl": "Erlang",
+    ".hrl": "Erlang",
+    ".ex": "Elixir",
+    ".exs": "Elixir",
+    ".ml": "OCaml",
+    ".mli": "OCaml",
+    ".scala": "Scala",
+    ".sc": "Scala",
+}
+LANG_INVENTORY_ADR_ALLOWLIST_BY_REPO: dict[str, dict[str, tuple[str, frozenset[str]]]] = {
+    "rafael-arkhe/arkhe-chain": {
+        "Kotlin": (
+            "ADR-033",
+            LANG_INVENTORY_KT_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"],
+        ),
+    },
 }
 LANG_INVENTORY_SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -1645,10 +1671,10 @@ def audit_lang_inventory_and_lockfiles(
     repo_root: Path,
     repository_name: str = "",
 ) -> list[Finding]:
-    """Audita conformidade LANG-001..015 (.kt) e fronteira F6 / LANG-I06 (go.sum e hashes Python)."""
+    """Audita conformidade LANG-001..015 (9 linguagens excluídas + ADR-033) e fronteira F6/LANG-I06."""
     findings: list[Finding] = []
     repo_key = repository_name.strip() or repo_root.name
-    allowed_kt = LANG_INVENTORY_KT_ALLOWLIST_BY_REPO.get(repo_key, frozenset())
+    repo_adr_allowlists = LANG_INVENTORY_ADR_ALLOWLIST_BY_REPO.get(repo_key, {})
 
     for path in sorted(repo_root.rglob("*")):
         if not path.is_file():
@@ -1657,8 +1683,13 @@ def audit_lang_inventory_and_lockfiles(
         if _is_skipped_lang_path(rel_posix):
             continue
 
-        if path.suffix == ".kt":
-            if rel_posix not in allowed_kt:
+        suffix_lower = path.suffix.lower()
+        if suffix_lower in EXCLUDED_LANGUAGE_EXTENSIONS:
+            lang_name = EXCLUDED_LANGUAGE_EXTENSIONS[suffix_lower]
+            adr_entry = repo_adr_allowlists.get(lang_name)
+            if adr_entry is not None and rel_posix in adr_entry[1]:
+                continue
+            if suffix_lower == ".kt":
                 findings.append(
                     Finding(
                         file=rel_posix,
@@ -1666,7 +1697,19 @@ def audit_lang_inventory_and_lockfiles(
                         rule=RULE_LANG_UNREGISTERED_KT,
                         message=(
                             "Arquivo Kotlin (`.kt`) fora do inventário oficial `LANG-001..015` "
-                            "e sem admissão excepcional registrada em ADR."
+                            "e sem admissão excepcional registrada em ADR (`ADR-033`)."
+                        ),
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        file=rel_posix,
+                        line=1,
+                        rule=RULE_LANG_EXCLUDED_LANGUAGE,
+                        message=(
+                            f"Arquivo da linguagem excluída {lang_name} (`{suffix_lower}`) fora do "
+                            "inventário oficial `LANG-001..015` e sem allowlist formal em ADR."
                         ),
                     )
                 )
