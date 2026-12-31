@@ -41,6 +41,7 @@ protoc-bin-vendored = "3"
 tonic-prost-build = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence-verify = { path = "../arkhe-evidence-verify", version = "0.1.0", features = ["dev-synthetic-attestation"] }
 ed25519-dalek = { workspace = true }
 rcgen = "0.14"
 serde_json = { workspace = true }
