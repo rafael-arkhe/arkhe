@@ -29,6 +29,7 @@ import {
 } from './gguf-demo-fixture';
 import * as ggufExport from './gguf-export';
 import { OvbAuditConsole } from './OvbAuditConsole';
+import { compareReplicationBundle, parseReplicationBundle } from './replication-diff';
 import { TrustRootProvider } from './TrustRootProvider';
 import { useGgufSessionState } from './useGgufSessionState';
 import type { VerifyApi } from './verify-adapter';
@@ -942,8 +943,10 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
   }
 
   it('renders_third_party_replication_diff_verdict', async () => {
-    const localDigest = 'a'.repeat(64);
-    const localManifest = 'c'.repeat(64);
+    const localDigest = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const localManifest = 'c1d2e3f4a5b60718293a4b5c6d7e8f90c1d2e3f4a5b60718293a4b5c6d7e8f90';
+    const driftManifest = 'd1e2f3a4b5c60718293a4b5c6d7e8f90d1e2f3a4b5c60718293a4b5c6d7e8f90';
+    const driftDigest = 'e1f2a3b4c5d60718293a4b5c6d7e8f90e1f2a3b4c5d60718293a4b5c6d7e8f90';
     const model: GgufSessionModel = {
       ...makeSessionModel(12, 4),
       inspection: {
@@ -1048,9 +1051,9 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
       'external-drift.json',
       JSON.stringify({
         sourceLabel: 'auditoria-externa-drift',
-        manifestHash: 'd'.repeat(64),
+        manifestHash: driftManifest,
         seed: 99,
-        modelSha256: 'e'.repeat(64),
+        modelSha256: driftDigest,
         metrics: {
           bytes: 4_096,
           perplexity: 6.5,
@@ -1103,5 +1106,118 @@ describe('GgufWorkbenchView independent replication diff comparator', () => {
     expect(clearBtn).not.toBeNull();
     click(clearBtn as HTMLElement);
     expect(container.querySelector('[data-testid="gguf-replication-verdict"]')).toBeNull();
+  });
+
+  it('rejeita fail-closed pacotes de replicação com digests SHA-256 placeholder triviais em modelSha256 ou manifestHash', async () => {
+    const validLocalDigest = '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef';
+    const validLocalManifest = 'fedcba0987654321fedcba0987654321fedcba0987654321fedcba0987654321';
+    const placeholders = ['0'.repeat(64), 'a'.repeat(64), 'f'.repeat(64), 'F'.repeat(64)];
+
+    for (const placeholder of placeholders) {
+      const badModelParsed = parseReplicationBundle(
+        JSON.stringify({
+          manifestHash: validLocalManifest,
+          seed: 42,
+          modelSha256: placeholder,
+          metrics: { bytes: 4_096 },
+        }),
+      );
+      expect(badModelParsed.ok).toBe(false);
+      if (!badModelParsed.ok) {
+        expect(badModelParsed.error).toMatch(/placeholder/i);
+      }
+
+      const badManifestParsed = parseReplicationBundle(
+        JSON.stringify({
+          manifestHash: placeholder,
+          seed: 42,
+          modelSha256: validLocalDigest,
+          metrics: { bytes: 4_096 },
+        }),
+      );
+      expect(badManifestParsed.ok).toBe(false);
+      if (!badManifestParsed.ok) {
+        expect(badManifestParsed.error).toMatch(/placeholder/i);
+      }
+    }
+
+    const prefixedManifestParsed = parseReplicationBundle(
+      JSON.stringify({
+        manifestHash: `sha256:${'0'.repeat(64)}`,
+        seed: 42,
+        modelSha256: validLocalDigest,
+        metrics: { bytes: 4_096 },
+      }),
+    );
+    expect(prefixedManifestParsed.ok).toBe(false);
+
+    const directVerdict = compareReplicationBundle(
+      {
+        manifestHash: validLocalManifest,
+        seed: 42,
+        modelSha256: validLocalDigest,
+        metrics: { bytes: 4_096 },
+      },
+      {
+        manifestHash: validLocalManifest,
+        seed: 42,
+        modelSha256: '0'.repeat(64),
+        metrics: { bytes: 4_096 },
+      },
+    );
+    expect(directVerdict.status).toBe('INVALID_BUNDLE');
+    expect(directVerdict.tau).toBe('NÃO ENCONTRADO');
+    expect(directVerdict.degraded).toBe(true);
+    expect(directVerdict.reasons.join(' ')).toMatch(/placeholder/i);
+
+    const model: GgufSessionModel = {
+      ...makeSessionModel(12, 4),
+      inspection: {
+        ...makeSessionModel(12, 4).inspection,
+        digest_hex: validLocalDigest,
+        metadata_entries: [
+          {
+            key: 'arkhe.manifest_hash',
+            value_type: 'string',
+            value: validLocalManifest,
+            truncated: false,
+          },
+          { key: 'arkhe.seed', value_type: 'uint32', value: '42', truncated: false },
+        ],
+      },
+    };
+
+    const { container } = render(
+      <LocaleProvider>
+        <LiveAnnouncerProvider>
+          <GgufWorkbenchView
+            models={[model]}
+            selectedModelId={model.id}
+            onAddOrUpdateModel={vi.fn()}
+            onSelectModel={vi.fn()}
+            defaultTrustRootJson="[]"
+            isNativeAvailable={false}
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    await importReplicationJson(
+      container,
+      'placeholder-bundle.json',
+      JSON.stringify({
+        sourceLabel: 'bundle-placeholder',
+        manifestHash: validLocalManifest,
+        seed: 42,
+        modelSha256: 'a'.repeat(64),
+        metrics: { bytes: 4_096 },
+      }),
+    );
+
+    const verdictCard = container.querySelector('[data-testid="gguf-replication-verdict"]');
+    expect(verdictCard?.getAttribute('data-verdict')).toBe('INVALID_BUNDLE');
+    const tauBadge = container.querySelector('[data-testid="gguf-replication-tau-badge"]');
+    expect(tauBadge?.getAttribute('data-tau')).toBe('NÃO ENCONTRADO');
+    expect(tauBadge?.getAttribute('data-degraded')).toBe('true');
   });
 });
