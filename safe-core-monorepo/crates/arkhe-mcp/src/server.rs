@@ -27,6 +27,9 @@
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
+use arkhe_core::strict_json::{
+    parse_json_value_no_duplicate_keys, StrictJsonError, DEFAULT_MAX_JSON_DEPTH,
+};
 use arkhe_l10n::{t_for, Locale};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
@@ -662,6 +665,42 @@ fn sanitize_call_tool_response(
             "stage": "upstream_response",
             "error": "unsupported_response_variant",
         }))),
+    }
+}
+
+/// Tenta analisar o texto de um bloco `ContentBlock::Text` upstream como JSON
+/// estrito conforme AACA-F0.1 ([`parse_json_value_no_duplicate_keys`] com
+/// [`DEFAULT_MAX_JSON_DEPTH`]).
+///
+/// Contrato *fail-closed*:
+/// - `Ok(Some(val))`: `text` é JSON válido sob F0.1;
+/// - `Err(structured_error)`: rejeição *fail-closed* quando o parser detecta
+///   erro estrutural (`DuplicateKey`, `MaxDepthExceeded`, `TrailingData` ou
+///   `Deserialization`) — nunca degrada para `sanitize_text`;
+/// - `Ok(None)`: apenas em `StrictJsonError::Syntax`, quando o texto não é JSON
+///   e deve seguir para `sanitizer.sanitize_text`.
+pub fn parse_upstream_text_as_strict_json(
+    text: &str,
+) -> Result<Option<serde_json::Value>, serde_json::Value> {
+    match parse_json_value_no_duplicate_keys(text.as_bytes(), DEFAULT_MAX_JSON_DEPTH) {
+        Ok(value) => Ok(Some(value)),
+        Err(StrictJsonError::Syntax(_)) => Ok(None),
+        Err(err) => {
+            let reason = match &err {
+                StrictJsonError::DuplicateKey { .. } => "duplicate_key",
+                StrictJsonError::MaxDepthExceeded { .. } => "max_depth_exceeded",
+                StrictJsonError::TrailingData(_) => "trailing_data",
+                StrictJsonError::Deserialization(_) => "deserialization",
+                StrictJsonError::Syntax(_) => unreachable!("Syntax tratado acima"),
+            };
+            Err(serde_json::json!({
+                "ok": false,
+                "stage": "upstream_response",
+                "error": "strict_json_rejected",
+                "reason": reason,
+                "detail": err.to_string(),
+            }))
+        }
     }
 }
 
