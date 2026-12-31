@@ -7,6 +7,7 @@ import type {
 } from "../../lib/contracts";
 import { DigestCopyButton } from "./DigestCopyButton";
 import { triggerJsonBlobDownload } from "../lib/blob-download.ts";
+import { isPlaceholderSha256Hex } from "../lib/epistemic-tau.ts";
 
 interface LabKindPresetSet {
   readonly kind: LabArtifactKind;
@@ -216,6 +217,22 @@ export function ExperimentLabWorkbench() {
     if (!parsedPayload || typeof parsedPayload !== "object" || Array.isArray(parsedPayload)) {
       setAuditResult(null);
       setAuditError("O payload deve ser um objeto JSON não nulo (ex.: { ... }).");
+      return;
+    }
+
+    const payloadRecord = parsedPayload as Record<string, unknown>;
+    if (
+      selectedKind === "asm_trace" &&
+      typeof payloadRecord.workingMemoryHash === "string" &&
+      isPlaceholderSha256Hex(payloadRecord.workingMemoryHash)
+    ) {
+      setAuditResult(null);
+      setAuditError(
+        "PLACEHOLDER_DIGEST: o campo 'workingMemoryHash' contém um digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos, como 0000..., aaaa... ou ffff...). Substitua pelo hash SHA-256 real do estado da memória de trabalho antes de enviar para auditoria.",
+      );
+      setStatusMessage(
+        "Submissão bloqueada pré-envio em modo fail-closed: informe um digest SHA-256 real em 'workingMemoryHash'.",
+      );
       return;
     }
 

@@ -1,4 +1,5 @@
 import type { Tau } from '@arkhe/ui';
+import { isPlaceholderSha256Digest } from '../cockpit/epistemic-tau';
 
 /**
  * Tolerância numérica padrão usada para comparar deltas de métricas entre a
@@ -218,6 +219,13 @@ function validateBundleObject(
       error: 'Campo obrigatório "manifestHash" ausente ou vazio no pacote de replicação.',
     };
   }
+  if (isPlaceholderSha256Digest(rawManifestHash.trim())) {
+    return {
+      ok: false,
+      error:
+        'Campo obrigatório "manifestHash" contém digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.',
+    };
+  }
 
   const rawSeed = raw.seed;
   const seedValid =
@@ -236,6 +244,13 @@ function validateBundleObject(
       ok: false,
       error:
         'Campo obrigatório "modelSha256" deve conter um resumo SHA-256 hexadecimal de 64 caracteres.',
+    };
+  }
+  if (isPlaceholderSha256Digest(rawModelSha256.trim())) {
+    return {
+      ok: false,
+      error:
+        'Campo obrigatório "modelSha256" contém digest SHA-256 placeholder trivial (64 dígitos hexadecimais idênticos); rejeitado em modo fail-closed.',
     };
   }
 
