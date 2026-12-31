@@ -107,6 +107,20 @@ test("compareBlake3Digest enforces deterministic MATCH, MISMATCH, NOT_PROVIDED, 
   assert.equal(compareBlake3Digest(digest, ""), "NOT_PROVIDED");
   assert.equal(compareBlake3Digest(digest, "   "), "NOT_PROVIDED");
   assert.equal(compareBlake3Digest(digest, "1234"), "INVALID_EXPECTED");
+
+  // Anti-placeholder: 64 identical hex digits must fail closed
+  for (const placeholder of ["0".repeat(64), "a".repeat(64), "F".repeat(64)]) {
+    assert.equal(
+      isValidBlake3Hex(placeholder),
+      false,
+      `Placeholder '${placeholder.slice(0, 8)}...' must be rejected by isValidBlake3Hex`,
+    );
+    assert.equal(
+      compareBlake3Digest(digest, placeholder),
+      "INVALID_EXPECTED",
+      `Placeholder '${placeholder.slice(0, 8)}...' must yield INVALID_EXPECTED`,
+    );
+  }
 });
 
 test("createVerifyReceipt includes OperationID and separates BLAKE3, Solana Devnet, and C2PA/MMR UNAVAILABLE", () => {
@@ -136,6 +150,8 @@ test("createVerifyReceipt includes OperationID and separates BLAKE3, Solana Devn
   assert.equal(receipt.schema, ARKHE_VERIFY_RECEIPT_SCHEMA);
   assert.equal(receipt.operationId, opId);
   assert.equal(receipt.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(receipt.epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.equal(receipt.epistemicScope, "LOCAL_AND_DEVNET_VERIFIED");
   assert.equal(receipt.layers.length, 5);
 
   const byId = Object.fromEntries(receipt.layers.map((layer) => [layer.id, layer]));
@@ -180,6 +196,55 @@ test("createVerifyReceipt includes OperationID and separates BLAKE3, Solana Devn
     },
   });
   assert.equal(degradedReceipt.epistemicStatus, "HOLD");
+  assert.equal(degradedReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(degradedReceipt.epistemicScope, "UNVERIFIED_HOLD");
+
+  // Provided Solana Devnet signature with status !== "VERIFIED" (NOT_VERIFIED) must fail closed
+  const unverifiedDevnetReceipt = createVerifyReceipt({
+    fileName: "arkhe-test-artifact.txt",
+    fileSizeBytes: 19,
+    fileMimeType: "text/plain",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: computedDigest,
+    comparisonVerdict: "MATCH",
+    solanaDevnet: {
+      provided: true,
+      signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      status: "NOT_VERIFIED",
+      mode: "live",
+      checkedAtUtc: "2026-12-29T10:00:00.000Z",
+      reason: "Assinatura não confirmada na Solana Devnet.",
+    },
+  });
+  assert.equal(unverifiedDevnetReceipt.epistemicStatus, "HOLD");
+  assert.equal(unverifiedDevnetReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(unverifiedDevnetReceipt.epistemicScope, "UNVERIFIED_HOLD");
+
+  // Local-only BLAKE3 MATCH (!solana.provided) yields LOCAL_BLAKE3_ONLY
+  const localOnlyReceipt = createVerifyReceipt({
+    fileName: "arkhe-test-artifact.txt",
+    fileSizeBytes: 19,
+    fileMimeType: "text/plain",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: computedDigest,
+    comparisonVerdict: "MATCH",
+  });
+  assert.equal(localOnlyReceipt.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(localOnlyReceipt.epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.equal(localOnlyReceipt.epistemicScope, "LOCAL_BLAKE3_ONLY");
+
+  // MISMATCH always yields UNVERIFIED_HOLD and HIPÓTESE
+  const mismatchReceipt = createVerifyReceipt({
+    fileName: "arkhe-test-artifact.txt",
+    fileSizeBytes: 19,
+    fileMimeType: "text/plain",
+    blake3Hex: computedDigest,
+    expectedBlake3Hex: blake3Hex("other-artifact"),
+    comparisonVerdict: "MISMATCH",
+  });
+  assert.equal(mismatchReceipt.epistemicStatus, "MISMATCH");
+  assert.equal(mismatchReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+  assert.equal(mismatchReceipt.epistemicScope, "UNVERIFIED_HOLD");
 });
 
 test("validateVerifyApiResponse accepts valid payloads and fails closed on malformed or unsafe payloads", () => {

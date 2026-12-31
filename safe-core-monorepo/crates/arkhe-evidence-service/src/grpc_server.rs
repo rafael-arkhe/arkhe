@@ -30,8 +30,11 @@ use crate::service::MtlsServerConfig;
 /// Tempo limite máximo padrão permitido para conclusão do handshake mTLS no lado servidor.
 pub const DEFAULT_SERVER_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Limite máximo padrão de handshakes mTLS simultâneos em andamento no lado servidor.
+pub const MAX_CONCURRENT_TLS_HANDSHAKES: usize = 64;
+
 /// Número máximo padrão de handshakes mTLS simultâneos em voo no aceitador gRPC.
-pub const DEFAULT_MAX_CONCURRENT_TLS_HANDSHAKES: usize = 128;
+pub const DEFAULT_MAX_CONCURRENT_TLS_HANDSHAKES: usize = MAX_CONCURRENT_TLS_HANDSHAKES;
 
 /// Limites de proteção contra DoS aplicados ao laço de aceitação mTLS + SPIFFE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,5 +418,65 @@ mod tests {
 
         let _ = shutdown_tx.send(());
         let _ = accept_task.await;
+    }
+
+    #[tokio::test]
+    async fn spiffe_tls_incoming_default_limit_bounds_concurrent_handshakes() {
+        let (tls_config, _) = build_test_mtls_materials();
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind tcp listener");
+        let addr = listener.local_addr().expect("local addr");
+        let handshake_count = Arc::new(AtomicU64::new(0));
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+        let (_incoming, accept_task) = spawn_spiffe_tls_incoming(
+            listener,
+            tls_config,
+            GrpcTransportConfig::default(),
+            Arc::clone(&handshake_count),
+            shutdown_rx,
+        )
+        .expect("spawn spiffe tls incoming");
+
+        // Abre exatamente MAX_CONCURRENT_TLS_HANDSHAKES conexões TCP ociosas (sem ClientHello)
+        // para ocupar todos os permits do semáforo de handshakes mTLS.
+        let mut idle_conns = Vec::with_capacity(MAX_CONCURRENT_TLS_HANDSHAKES);
+        for _ in 0..MAX_CONCURRENT_TLS_HANDSHAKES {
+            idle_conns.push(TcpStream::connect(addr).await.expect("connect idle tcp"));
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        // A conexão excedente (MAX_CONCURRENT_TLS_HANDSHAKES + 1) deve ser descartada
+        // imediatamente pelo laço de aceitação (muito antes de DEFAULT_SERVER_TLS_HANDSHAKE_TIMEOUT = 10s).
+        let mut excess = TcpStream::connect(addr).await.expect("connect excess tcp");
+        let mut buf = [0u8; 16];
+        let excess_read = tokio::time::timeout(Duration::from_secs(2), excess.read(&mut buf))
+            .await
+            .expect("conexão excedente deve ser encerrada imediatamente pelo semáforo");
+        match excess_read {
+            Ok(0) => {}
+            Err(_) => {}
+            Ok(n) => panic!("esperado fechamento imediato da conexão excedente, lidos {n} bytes"),
+        }
+        assert_eq!(handshake_count.load(Ordering::Relaxed), 0);
+
+        // Após liberar as conexões ociosas, os permits retornam ao semáforo e uma nova
+        // conexão permanece aberta aguardando o handshake TLS.
+        drop(idle_conns);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        let probe = TcpStream::connect(addr).await.expect("connect probe tcp");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let mut probe_buf = [0u8; 16];
+        let probe_res = probe.try_read(&mut probe_buf);
+        assert!(
+            matches!(probe_res, Err(ref e) if e.kind() == io::ErrorKind::WouldBlock),
+            "após liberação dos permits, nova conexão deve aguardar handshake TLS (WouldBlock), obtido {probe_res:?}"
+        );
+        drop(probe);
+
+        let _ = shutdown_tx.send(());
+        accept_task.await.expect("accept task shutdown");
     }
 }

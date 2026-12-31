@@ -1035,4 +1035,33 @@ mod tests {
 
         server_thread.join().expect("server thread");
     }
+
+    #[test]
+    fn kms_sign_response_rejects_duplicate_key_and_nfc_collision_f01() {
+        use arkhe_core::strict_json::{from_slice_strict, DEFAULT_MAX_JSON_DEPTH};
+
+        let dup_resp = br#"{"Signature":{"signature_hex":"aa","signature_hex":"bb"}}"#;
+        let dup_err = from_slice_strict::<KmsSignResponse>(dup_resp, DEFAULT_MAX_JSON_DEPTH)
+            .expect_err("KmsSignResponse deve rejeitar chave duplicada sob F0.1");
+        assert!(
+            matches!(
+                dup_err,
+                arkhe_core::strict_json::StrictJsonError::DuplicateKey { .. }
+            ),
+            "esperado StrictJsonError::DuplicateKey, obtido {dup_err:?}"
+        );
+
+        let nfc_resp =
+            "{\"Signature\":{\"signature_hex\":\"aa\",\"caf\u{00e9}\":1,\"cafe\u{0301}\":2}}";
+        let nfc_err =
+            from_slice_strict::<KmsSignResponse>(nfc_resp.as_bytes(), DEFAULT_MAX_JSON_DEPTH)
+                .expect_err("KmsSignResponse deve rejeitar colisão Unicode NFC sob F0.1");
+        assert!(
+            matches!(
+                nfc_err,
+                arkhe_core::strict_json::StrictJsonError::DuplicateKey { .. }
+            ),
+            "esperado StrictJsonError::DuplicateKey para colisão NFC, obtido {nfc_err:?}"
+        );
+    }
 }

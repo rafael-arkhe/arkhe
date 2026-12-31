@@ -31,8 +31,12 @@ pub const DEFAULT_WITNESS_IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Tempo limite padrão de leitura/escrita por conexão aceita no servidor Unix da testemunha.
 pub const DEFAULT_WITNESS_READ_TIMEOUT: Duration = DEFAULT_WITNESS_IO_TIMEOUT;
 
-/// Número máximo padrão de conexões simultâneas atendidas pelo servidor Unix da testemunha.
-pub const DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS: usize = 64;
+/// Número máximo padrão de conexões UDS atendidas simultaneamente pelo servidor da testemunha.
+pub const DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS: usize = 64;
+
+/// Alias compatível para o número máximo padrão de conexões simultâneas atendidas pelo servidor Unix da testemunha.
+pub const DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS: usize =
+    DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS;
 
 /// Tamanho máximo (em bytes) aceito para um frame RPC NDJSON da testemunha via socket local.
 pub const MAX_WITNESS_RPC_LINE_BYTES: usize = 256 * 1024;
@@ -138,6 +142,10 @@ pub struct WitnessServerConfig {
     pub allowed_peer_uids: Vec<u32>,
     /// Permissões POSIX aplicadas ao arquivo do socket (padrão: `0o600`; aceita `0o660` para grupo dedicado).
     pub socket_mode: u32,
+    /// Número máximo de conexões UDS atendidas simultaneamente (padrão: `64`).
+    pub max_concurrent_connections: usize,
+    /// Tempo limite máximo de leitura de uma requisição RPC no lado servidor (padrão: `5s`).
+    pub read_timeout: Duration,
 }
 
 /// Handle de controle de um servidor de testemunha em execução.
@@ -403,7 +411,11 @@ fn save_witness_state_atomic(
 pub async fn spawn_witness_unix_server(
     config: WitnessServerConfig,
 ) -> Result<WitnessServerHandle, EvidenceClientError> {
-    spawn_witness_unix_server_with_limits(config, WitnessServerLimits::default()).await
+    let limits = WitnessServerLimits {
+        max_concurrent_connections: config.max_concurrent_connections,
+        read_timeout: config.read_timeout,
+    };
+    spawn_witness_unix_server_with_limits(config, limits).await
 }
 
 /// Inicia um servidor de testemunha independente sobre Unix domain socket com limites
@@ -495,7 +507,7 @@ pub async fn spawn_witness_unix_server_with_limits(
     let descriptor = runtime.descriptor();
     let allowed_uids = Arc::new(config.allowed_peer_uids);
     let socket_path = config.socket_path;
-    let conn_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_connections));
+    let connection_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_connections));
     let read_timeout = limits.read_timeout;
 
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
@@ -508,7 +520,7 @@ pub async fn spawn_witness_unix_server_with_limits(
                     let Ok((stream, _)) = accepted else {
                         continue;
                     };
-                    let Ok(permit) = Arc::clone(&conn_semaphore).try_acquire_owned() else {
+                    let Ok(permit) = Arc::clone(&connection_semaphore).try_acquire_owned() else {
                         drop(stream);
                         continue;
                     };
@@ -883,6 +895,8 @@ mod tests {
             state_path: state_path.clone(),
             allowed_peer_uids: vec![uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("spawn witness");
@@ -944,6 +958,8 @@ mod tests {
             state_path: state_path.clone(),
             allowed_peer_uids: vec![uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("respawn witness");
@@ -997,6 +1013,8 @@ mod tests {
             state_path,
             allowed_peer_uids: vec![disallowed_uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("spawn witness");
@@ -1076,6 +1094,8 @@ mod tests {
             state_path,
             allowed_peer_uids: vec![uid],
             socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
         })
         .await
         .expect("spawn witness");
@@ -1190,6 +1210,8 @@ mod tests {
                 state_path,
                 allowed_peer_uids: vec![uid],
                 socket_mode: 0o600,
+                max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+                read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
             },
             WitnessServerLimits {
                 max_concurrent_connections: 1,
@@ -1246,5 +1268,187 @@ mod tests {
         assert_eq!(client.witness_id(), "witness-idle-check");
 
         handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn witness_server_enforces_concurrency_limit_read_timeout_and_strict_json_f01() {
+        use arkhe_core::strict_json::{from_slice_strict, DEFAULT_MAX_JSON_DEPTH};
+
+        let dir = TempDir::new().expect("tempdir");
+        let sock_path = dir.path().join("w-harden.sock");
+        let state_path = dir.path().join("w-harden.state.json");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-harden".to_string());
+
+        let handle = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-harden-1".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(21)),
+            auth_token: token.clone(),
+            socket_path: sock_path.clone(),
+            state_path,
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+            max_concurrent_connections: 2,
+            read_timeout: Duration::from_millis(180),
+        })
+        .await
+        .expect("spawn hardened witness");
+
+        // 1a. Rejeição F0.1 de chave duplicada em WitnessRpcRequest sobre UDS real.
+        {
+            let mut stream = UnixStream::connect(&sock_path).await.expect("connect dup");
+            let dup_req = format!(
+                "{{\"op\":\"describe\",\"auth_token\":\"{}\",\"auth_token\":\"{}\"}}\n",
+                *token, *token
+            );
+            stream.write_all(dup_req.as_bytes()).await.expect("write");
+            stream.flush().await.expect("flush");
+
+            let mut reader = BufReader::new(stream);
+            let mut resp_line = String::new();
+            reader.read_line(&mut resp_line).await.expect("read resp");
+            let resp: WitnessRpcResponse =
+                from_slice_strict(resp_line.trim().as_bytes(), DEFAULT_MAX_JSON_DEPTH)
+                    .expect("parse resp");
+            assert!(
+                matches!(
+                    resp,
+                    WitnessRpcResponse::Error {
+                        kind: WitnessErrorKind::Rejected,
+                        ..
+                    }
+                ),
+                "chave duplicada deve ser rejeitada sob F0.1, obtido {resp:?}"
+            );
+        }
+
+        // 1b. Rejeição F0.1 de colisão Unicode NFC em WitnessRpcRequest sobre UDS real.
+        {
+            let mut stream = UnixStream::connect(&sock_path).await.expect("connect nfc");
+            let nfc_req = format!(
+                "{{\"op\":\"describe\",\"auth_token\":\"{}\",\"caf\\u00e9\":1,\"cafe\\u0301\":2}}\n",
+                *token
+            );
+            stream.write_all(nfc_req.as_bytes()).await.expect("write");
+            stream.flush().await.expect("flush");
+
+            let mut reader = BufReader::new(stream);
+            let mut resp_line = String::new();
+            reader.read_line(&mut resp_line).await.expect("read resp");
+            let resp: WitnessRpcResponse =
+                from_slice_strict(resp_line.trim().as_bytes(), DEFAULT_MAX_JSON_DEPTH)
+                    .expect("parse resp");
+            assert!(
+                matches!(
+                    resp,
+                    WitnessRpcResponse::Error {
+                        kind: WitnessErrorKind::Rejected,
+                        ..
+                    }
+                ),
+                "colisão NFC deve ser rejeitada sob F0.1, obtido {resp:?}"
+            );
+        }
+
+        // 2. Conexão UDS ociosa deve ser encerrada pelo servidor após read_timeout.
+        {
+            let mut idle = UnixStream::connect(&sock_path).await.expect("connect idle");
+            let mut buf = [0u8; 16];
+            let read_res = tokio::time::timeout(Duration::from_secs(2), idle.read(&mut buf))
+                .await
+                .expect("servidor deve encerrar conexão ociosa dentro de read_timeout");
+            assert_eq!(
+                read_res.expect("read eof"),
+                0,
+                "conexão UDS ociosa deve receber EOF após read_timeout"
+            );
+        }
+
+        handle.shutdown().await;
+
+        // 3. Limite de concorrência (max_concurrent_connections = 2):
+        //    2 conexões ociosas saturam o semáforo e a 3ª é rejeitada imediatamente.
+        let conc_sock = dir.path().join("w-harden-conc.sock");
+        let conc_state = dir.path().join("w-harden-conc.state.json");
+        let conc_handle = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-harden-conc".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(22)),
+            auth_token: token.clone(),
+            socket_path: conc_sock.clone(),
+            state_path: conc_state,
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+            max_concurrent_connections: 2,
+            read_timeout: Duration::from_secs(2),
+        })
+        .await
+        .expect("spawn conc witness");
+
+        let idle1 = UnixStream::connect(&conc_sock).await.expect("idle1");
+        let idle2 = UnixStream::connect(&conc_sock).await.expect("idle2");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        let excess_res = RemoteSocketWitness::connect_and_describe(
+            &conc_sock,
+            token.clone(),
+            Duration::from_millis(500),
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(excess_res, Err(EvidenceClientError::Unavailable(_))),
+            "3ª conexão simultânea deve ser rejeitada por backpressure com Unavailable"
+        );
+
+        // Após encerrar as 2 conexões ociosas, os permits são liberados e novas requisições passam.
+        drop(idle1);
+        drop(idle2);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        let recovered = RemoteSocketWitness::connect_and_describe(
+            &conc_sock,
+            token.clone(),
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            Some("witness-harden-conc"),
+            None,
+        )
+        .await
+        .expect("servidor deve aceitar novas conexões após liberação de permits");
+        assert_eq!(recovered.witness_id(), "witness-harden-conc");
+
+        conc_handle.shutdown().await;
+
+        // 4. Cliente RemoteSocketWitness deve rejeitar WitnessRpcResponse com chave duplicada (F0.1).
+        let dup_resp_sock = dir.path().join("w-dup-resp.sock");
+        let dup_listener = UnixListener::bind(&dup_resp_sock).expect("bind dup resp");
+        let dup_server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = dup_listener.accept().await {
+                let (r, mut w) = stream.split();
+                let mut reader = BufReader::new(r);
+                let mut req_line = String::new();
+                let _ = reader.read_line(&mut req_line).await;
+                let dup_resp = format!(
+                    "{{\"status\":\"descriptor\",\"descriptor\":{{\"witness_id\":\"mock\",\"witness_id\":\"mock\",\"public_key_hex\":\"{}\"}}}}\n",
+                    hex::encode([0x44; 32])
+                );
+                let _ = w.write_all(dup_resp.as_bytes()).await;
+                let _ = w.flush().await;
+            }
+        });
+
+        let dup_resp_res = RemoteSocketWitness::connect_and_describe(
+            &dup_resp_sock,
+            token,
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(dup_resp_res, Err(EvidenceClientError::Serialization(_))),
+            "resposta RPC com chave duplicada deve falhar sob F0.1 com Serialization"
+        );
+        let _ = dup_server.await;
     }
 }
