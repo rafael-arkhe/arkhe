@@ -9,8 +9,7 @@
 //!    intenção e dos argumentos de cada ferramenta — na cadeia temporal
 //!    [`TemporalHashChain`] do `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -60,128 +59,14 @@ pub fn canonical_tool_arguments_hash_hex(arguments_json: &str) -> Result<String,
 }
 
 /// Faz o parse estrito F0.1 de um documento JSON em bytes, rejeitando chaves duplicadas
-/// em qualquer nível de objeto, profundidade de aninhamento acima de [`MAX_JSON_NESTING_DEPTH`]
-/// e tokens remanescentes após o valor raiz.
+/// (incluindo colisões Unicode NFC) em qualquer nível de objeto, profundidade de aninhamento
+/// acima de [`MAX_JSON_NESTING_DEPTH`] e tokens remanescentes após o valor raiz.
+///
+/// Delega à primitiva canônica compartilhada [`arkhe_core::parse_json_value_no_duplicate_keys`].
 pub fn parse_json_no_duplicate_keys(input: &[u8]) -> Result<Value, DaemonError> {
-    let mut deserializer = serde_json::Deserializer::from_slice(input);
-    let value = serde::de::DeserializeSeed::deserialize(
-        StrictJsonValueSeed { depth: 0 },
-        &mut deserializer,
-    )
-    .map_err(|e| {
+    arkhe_core::parse_json_value_no_duplicate_keys(input, MAX_JSON_NESTING_DEPTH).map_err(|e| {
         DaemonError::ContainmentDenied(format!("JSON inválido ou com chave duplicada (F0.1): {e}"))
-    })?;
-    deserializer.end().map_err(|e| {
-        DaemonError::ContainmentDenied(format!(
-            "tokens remanescentes proibidos em JSON (F0.1): {e}"
-        ))
-    })?;
-    Ok(value)
-}
-
-struct StrictJsonValueSeed {
-    depth: usize,
-}
-
-impl<'de> serde::de::DeserializeSeed<'de> for StrictJsonValueSeed {
-    type Value = Value;
-
-    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: serde::de::Deserializer<'de>,
-    {
-        if self.depth > MAX_JSON_NESTING_DEPTH {
-            return Err(serde::de::Error::custom(format!(
-                "profundidade de aninhamento JSON excede o limite de {MAX_JSON_NESTING_DEPTH}"
-            )));
-        }
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> serde::de::Visitor<'de> for StrictJsonValueSeed {
-    type Value = Value;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("valor JSON válido sem chaves duplicadas (F0.1)")
-    }
-
-    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(Value::Bool(value))
-    }
-
-    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(Value::Number(value.into()))
-    }
-
-    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(Value::Number(value.into()))
-    }
-
-    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
-    where
-        E: serde::de::Error,
-    {
-        serde_json::Number::from_f64(value)
-            .map(Value::Number)
-            .ok_or_else(|| E::custom("número JSON não finito"))
-    }
-
-    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
-        Ok(Value::String(value.to_owned()))
-    }
-
-    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
-        Ok(Value::String(value))
-    }
-
-    fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(Value::Null)
-    }
-
-    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: serde::de::Deserializer<'de>,
-    {
-        deserializer.deserialize_any(self)
-    }
-
-    fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(Value::Null)
-    }
-
-    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-    where
-        A: serde::de::SeqAccess<'de>,
-    {
-        let mut items = Vec::new();
-        while let Some(elem) = seq.next_element_seed(StrictJsonValueSeed {
-            depth: self.depth + 1,
-        })? {
-            items.push(elem);
-        }
-        Ok(Value::Array(items))
-    }
-
-    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-    where
-        A: serde::de::MapAccess<'de>,
-    {
-        let mut seen = HashSet::new();
-        let mut out = serde_json::Map::new();
-        while let Some(key) = map.next_key::<String>()? {
-            if !seen.insert(key.clone()) {
-                return Err(serde::de::Error::custom(format!(
-                    "chave JSON duplicada rejeitada sob F0.1: '{key}'"
-                )));
-            }
-            let value = map.next_value_seed(StrictJsonValueSeed {
-                depth: self.depth + 1,
-            })?;
-            out.insert(key, value);
-        }
-        Ok(Value::Object(out))
-    }
+    })
 }
 
 /// Analisa `arguments_json` exigindo um objeto JSON válido (ou string vazia como `{}`).
@@ -197,9 +82,11 @@ fn parse_tool_arguments_object(arguments_json: &str) -> Result<Value, DaemonErro
     if trimmed.is_empty() {
         return Ok(Value::Object(serde_json::Map::new()));
     }
-    let parsed: Value = parse_json_no_duplicate_keys(trimmed.as_bytes()).map_err(|e| {
-        DaemonError::ContainmentDenied(format!("JSON de argumentos malformado: {e}"))
-    })?;
+    let parsed: Value =
+        arkhe_core::parse_json_value_no_duplicate_keys(trimmed.as_bytes(), MAX_JSON_NESTING_DEPTH)
+            .map_err(|e| {
+                DaemonError::ContainmentDenied(format!("JSON de argumentos malformado: {e}"))
+            })?;
     if !parsed.is_object() {
         return Err(DaemonError::ContainmentDenied(
             "argumentos de ferramenta devem ser um objeto JSON".to_string(),
@@ -283,6 +170,7 @@ fn scan_json_for_prompt_injection(
 
 /// Digest canônico dos argumentos de uma ferramenta aprovada na Camada 2.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ToolArgumentDigest {
     /// Nome da ferramenta aprovada.
     pub tool_name: String,
@@ -294,6 +182,7 @@ pub struct ToolArgumentDigest {
 
 /// Token de capacidade concedendo a um sujeito um conjunto de ações sobre recursos.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityToken {
     /// Identificador único do token.
     pub token_id: String,
@@ -369,6 +258,7 @@ impl ConstitutionalPolicy {
 
 /// Decisão determinística emitida pela Camada 2 após aprovação.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContainmentDecision {
     /// Versão constitucional aplicada na avaliação.
     pub constitution_version: u64,

@@ -27,7 +27,7 @@ use crate::attestation::{
     compute_canonical_payload_digest, compute_tool_arguments_hash, VerifiedAttestation,
 };
 use crate::cognition::ProposedToolCall;
-use crate::containment::{canonical_tool_arguments_hash_hex, parse_json_no_duplicate_keys};
+use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
 use crate::provenance::{
     compute_open_weight_bundle_hash, compute_tee_quote_digest, CanonicalIntentEvidence,
@@ -55,6 +55,7 @@ impl ExecutionTarget {
 
 /// Resultado de uma ferramenta executada após aprovação completa das camadas 1–4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolExecutionOutcome {
     /// Nome da ferramenta executada.
     pub tool_name: String,
@@ -66,6 +67,7 @@ pub struct ToolExecutionOutcome {
 
 /// Requisição de encaminhamento governado externo para `arkhe-chain`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExternalChainDispatch {
     /// Identificador da intenção.
     pub intent_id: String,
@@ -519,18 +521,15 @@ impl ExecutionStage {
             ))
         })?;
 
-        let attested_value =
-            parse_json_no_duplicate_keys(&receipt.record.payload).map_err(|e| {
-                DaemonError::Execution(format!(
-                    "payload do recibo TEE inválido na Camada 5 (fail-closed, F0.1): {e}"
-                ))
-            })?;
-        let attested: CanonicalIntentEvidence =
-            serde_json::from_value(attested_value).map_err(|e| {
-                DaemonError::Execution(format!(
-                    "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
-                ))
-            })?;
+        let attested: CanonicalIntentEvidence = arkhe_core::from_slice_strict(
+            &receipt.record.payload,
+            arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+        )
+        .map_err(|e| {
+            DaemonError::Execution(format!(
+                "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
+            ))
+        })?;
 
         if attested.tee_measurement_hex.trim().is_empty()
             || attested.tee_measurement_hex != trust.expected_measurement_hex
@@ -798,14 +797,16 @@ impl ExecutionStage {
                         let args: Value = if tool.arguments_json.trim().is_empty() {
                             Value::Object(serde_json::Map::new())
                         } else {
-                            parse_json_no_duplicate_keys(tool.arguments_json.as_bytes()).map_err(
-                                |e| {
-                                    DaemonError::InvalidRequest(format!(
-                                        "JSON de argumentos inválido para ferramenta '{}': {e}",
-                                        tool.name
-                                    ))
-                                },
-                            )?
+                            arkhe_core::parse_json_value_no_duplicate_keys(
+                                tool.arguments_json.as_bytes(),
+                                arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+                            )
+                            .map_err(|e| {
+                                DaemonError::InvalidRequest(format!(
+                                    "JSON de argumentos inválido para ferramenta '{}': {e}",
+                                    tool.name
+                                ))
+                            })?
                         };
 
                         let call = ToolCall {

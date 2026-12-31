@@ -32,6 +32,7 @@ pub const ATTESTATION_FIPS204_CONTEXT: &[u8] = b"arkhe-agi-daemon-attestation-v2
 
 /// Digest canônico que vincula exatamente o texto da intenção e os argumentos de cada ferramenta.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalPayloadDigest {
     /// Hash BLAKE3 hexadecimal do texto canônico da intenção.
     pub intent_hash: String,
@@ -91,6 +92,7 @@ fn update_len_prefixed(hasher: &mut blake3::Hasher, data: &[u8]) {
 
 /// Deltas empíricos medidos para uma transição RSI, sem limites fornecidos pelo chamador.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct MeasuredRsiDelta {
     /// Rótulo do artefato candidato avaliado.
     pub candidate_label: String,
@@ -131,6 +133,7 @@ impl MeasuredRsiDelta {
 
 /// Representação canônica em ponto fixo (×10⁶) de [`MeasuredMetrics`] para serialização JCS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalMeasuredMetrics {
     /// Segurança medida escalada em micros (`[0, 1_000_000]`).
     pub safety_e6: MicroUnit,
@@ -159,6 +162,7 @@ impl CanonicalMeasuredMetrics {
 
 /// Representação canônica em ponto fixo (×10⁶) de [`MeasuredRsiDelta`] para serialização JCS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalMeasuredRsiDelta {
     /// Rótulo do artefato candidato avaliado.
     pub candidate_label: String,
@@ -176,6 +180,7 @@ pub struct CanonicalMeasuredRsiDelta {
 
 /// Payload canônico RFC 8785 (`serde_jcs`) em ponto fixo assinado com `ML-DSA-65` (`fips204`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalMetricAttestationPayload {
     /// Versão explícita do esquema da atestação.
     pub schema_version: u16,
@@ -204,6 +209,7 @@ impl CanonicalReceiptPayload for CanonicalMetricAttestationPayload {
 
 /// Atestação empírica assinada emitida por um avaliador externo confiável.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedMetricAttestation {
     /// Identificador único desta atestação.
     pub attestation_id: String,
@@ -288,6 +294,7 @@ pub enum AttestationSource {
 
 /// Resultado verificado da atestação empírica (assinatura externa ou dry-run local isolado).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VerifiedAttestation {
     /// Identificador único da atestação (externa ou gerada pelo dry-run).
     pub attestation_id: String,

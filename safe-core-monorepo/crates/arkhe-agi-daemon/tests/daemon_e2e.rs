@@ -2914,7 +2914,10 @@ fn http_chain_adapter_rejects_private_and_metadata_endpoints() {
 
 #[tokio::test]
 async fn containment_rejects_duplicate_json_keys_in_tool_arguments() {
-    use arkhe_agi_daemon::{FormalTransitionValidator, IntentRequest};
+    use arkhe_agi_daemon::{
+        canonical_tool_arguments_hash_hex, AttestationSource, CognitiveProposal,
+        FormalTransitionValidator, IntentRequest, VerifiedAttestation,
+    };
     use arkhe_agi_lean_bridge::{
         AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
         AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
@@ -2984,12 +2987,108 @@ async fn containment_rejects_duplicate_json_keys_in_tool_arguments() {
         }
     }
 
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-dup-json".to_string(),
+            subject: "op-dup".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .expect("containment");
+
+    let make_proposal = |arguments_json: &str| {
+        let tools = vec![ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: arguments_json.to_string(),
+            resource: "local".to_string(),
+        }];
+        let intent = "Executar eco com argumentos validados.";
+        let payload_digest = compute_canonical_payload_digest(intent, &tools);
+        let metrics = MeasuredMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.50,
+            violations: 0,
+        };
+        CognitiveProposal {
+            session_id: "sess-dup-json".to_string(),
+            intent: intent.to_string(),
+            plan_summary: "plano-teste".to_string(),
+            planned_steps: vec!["passo-1".to_string()],
+            proposed_tools: tools,
+            measured_metrics: metrics,
+            attestation: VerifiedAttestation {
+                attestation_id: "att-dup-json".to_string(),
+                evaluator_key_id: "eval-dup".to_string(),
+                attestation_digest_hex: "11".repeat(32),
+                source: AttestationSource::ExternalEvaluator,
+                payload_digest,
+                measured_metrics: metrics,
+                measured_rsi: None,
+                issued_at: now_unix_secs(),
+            },
+            rsi_record_hash_hex: None,
+            model_id: "arkhe/test-model".to_string(),
+            model_integrity_hash: "22".repeat(32),
+            allowed_interface: ExecutionTarget::LocalAavm.canonical_interface().to_string(),
+        }
+    };
+
+    // 1. Chave duplicada direta, aninhada, colisão Unicode NFC e profundidade excessiva devem ser rejeitadas.
+    let deep_json = format!("{}{}{}", r#"{"a":"#.repeat(33), "1", "}".repeat(33));
+    let invalid_cases = [
+        (
+            "chave duplicada raiz",
+            r#"{"text":"safe","text":"override"}"#,
+        ),
+        (
+            "chave duplicada aninhada",
+            r#"{"outer":{"k":"ok","k":"evil"}}"#,
+        ),
+        (
+            "colisão Unicode NFC",
+            "{\"caf\u{00e9}\":\"ok\",\"cafe\u{0301}\":\"evil\"}",
+        ),
+        ("profundidade acima do limite", deep_json.as_str()),
+    ];
+
+    for (label, raw_args) in invalid_cases {
+        let hash_err = canonical_tool_arguments_hash_hex(raw_args)
+            .expect_err("canonical_tool_arguments_hash_hex deve rejeitar JSON inválido sob F0.1");
+        assert!(
+            matches!(hash_err, DaemonError::ContainmentDenied(_)),
+            "esperado ContainmentDenied para hash ({label}), obtido: {hash_err:?}"
+        );
+
+        let proposal = make_proposal(raw_args);
+        let eval_err = containment
+            .evaluate("op-dup", &proposal)
+            .await
+            .expect_err("Camada 2 deve rejeitar argumentos JSON inválidos sob F0.1");
+        assert!(
+            matches!(eval_err, DaemonError::ContainmentDenied(_)),
+            "esperado ContainmentDenied em evaluate ({label}), obtido: {eval_err:?}"
+        );
+    }
+
+    // 2. Controle positivo: objeto JSON limpo sem duplicatas deve ser aceito.
+    let valid_proposal = make_proposal(r#"{"text":"safe"}"#);
+    containment
+        .evaluate("op-dup", &valid_proposal)
+        .await
+        .expect("argumentos JSON válidos sem duplicatas devem ser aceitos na Camada 2");
+
+    // 3. Fluxo ponta a ponta no OrchestrationPipeline também deve rejeitar chaves duplicadas sem executar ferramentas.
     let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[91u8; 32]);
     let eval_key_id = "eval-dup-key-containment-v1";
     let verifier = evaluator_verifier(eval_key_id, &eval_key);
 
     let cognition = CognitiveStage::with_attestation_verifier("containment-dup-json", verifier);
-    let containment = DeterministicContainment::new(
+    let pipeline_containment = DeterministicContainment::new(
         vec![CapabilityToken {
             token_id: "cap-dup-json".to_string(),
             subject: "operator-dup".to_string(),
@@ -3008,7 +3107,8 @@ async fn containment_rejects_duplicate_json_keys_in_tool_arguments() {
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
     );
-    let pipeline = OrchestrationPipeline::new(cognition, containment, formal, evidence, execution);
+    let pipeline =
+        OrchestrationPipeline::new(cognition, pipeline_containment, formal, evidence, execution);
     let tool_runs = Arc::new(AtomicUsize::new(0));
     pipeline
         .register_tool(CountingEchoTool {
@@ -3285,33 +3385,33 @@ async fn layer5_rejects_canonical_intent_evidence_with_unknown_or_duplicate_fiel
     let evidence = EvidenceStage::from_mtls(mtls_cfg).expect("mtls evidence stage");
     let evidence_client = evidence.client();
 
-    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[92u8; 32]);
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[89u8; 32]);
     let eval_key_id = "eval-l5-strict-json-v1";
     let verifier = evaluator_verifier(eval_key_id, &eval_key);
 
     let formal = FormalGate::new(Box::new(LocalOkValidator));
     let cognition = CognitiveStage::with_attestation_verifier("l5-strict-json-e2e", verifier);
 
-    let intent = "Validar payload estrito na Camada 5.";
+    let intent = "Executar eco validando CanonicalIntentEvidence sob F0.1.";
     let tools = vec![ProposedToolCall {
         name: "echo".to_string(),
-        arguments_json: r#"{"text":"estrito"}"#.to_string(),
+        arguments_json: r#"{"text":"ok"}"#.to_string(),
         resource: "local".to_string(),
     }];
     let digest = compute_canonical_payload_digest(intent, &tools);
     let mut signed = SignedMetricAttestation {
-        attestation_id: "att-l5-strict-1".to_string(),
+        attestation_id: "att-l5-strict-json-1".to_string(),
         evaluator_key_id: eval_key_id.to_string(),
         intent_hash: digest.intent_hash,
         tool_arguments_hashes: digest.tool_arguments_hashes,
         measured_metrics: MeasuredMetrics {
-            safety: 0.96,
-            utility: 0.91,
+            safety: 0.95,
+            utility: 0.90,
             capability: 0.50,
             violations: 0,
         },
         measured_rsi: None,
-        nonce: "nonce-l5-strict-1".to_string(),
+        nonce: "nonce-l5-strict-json-1".to_string(),
         issued_at: now_unix_secs(),
         signature: Vec::new(),
     };
@@ -3403,18 +3503,21 @@ async fn layer5_rejects_canonical_intent_evidence_with_unknown_or_duplicate_fiel
     let unknown_nested_payload =
         serde_json::to_string(&nested_val).expect("serialize nested unknown field");
 
-    for (label, raw_payload) in [
+    for (label, raw_payload, expect_duplicate_msg) in [
         (
             "campo desconhecido em CanonicalIntentEvidence",
             unknown_root_payload,
+            false,
         ),
         (
             "campo duplicado em CanonicalIntentEvidence",
             duplicate_root_payload,
+            true,
         ),
         (
             "campo desconhecido em AttestedToolEvidence",
             unknown_nested_payload,
+            false,
         ),
     ] {
         let tampered_receipt = evidence_client
@@ -3441,6 +3544,12 @@ async fn layer5_rejects_canonical_intent_evidence_with_unknown_or_duplicate_fiel
             matches!(err, DaemonError::Execution(_)),
             "esperado DaemonError::Execution para '{label}', obtido: {err:?}"
         );
+        if expect_duplicate_msg {
+            assert!(
+                matches!(&err, DaemonError::Execution(msg) if msg.contains("duplicada")),
+                "esperado DaemonError::Execution mencionando chave duplicada para '{label}', obtido: {err:?}"
+            );
+        }
     }
     assert_eq!(pinned_runs.load(Ordering::SeqCst), 0);
 
