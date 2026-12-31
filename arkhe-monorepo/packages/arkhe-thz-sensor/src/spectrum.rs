@@ -192,10 +192,6 @@ pub struct PolarizationMetrics {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AbsorptionSpectrum {
-    /// Proveniência epistêmica dos dados espectrais.
-    pub origin: EpistemicOrigin,
-    /// Elegibilidade para autoridade operacional (`false` para simulações e substitutos analíticos).
-    pub authority_eligible: bool,
     /// Pontos de parâmetros S e coeficientes de reflexão co-/cross-polarizados.
     pub s_parameters: Vec<SParameterPoint>,
     /// Métricas de conversão de polarização (PCR).
@@ -212,7 +208,7 @@ pub struct AbsorptionSpectrum {
     pub peak2_freq: f64,
     /// Absorção de pico interpolada da banda 2.
     pub peak2_abs: f64,
-    /// Epistemic provenance of this spectrum.
+    /// Envelope único de proveniência epistêmica deste espectro.
     pub provenance: EpistemicEnvelope,
 }
 
@@ -472,8 +468,6 @@ impl AbsorptionSpectrum {
         let provenance = EpistemicEnvelope::for_origin(origin, default_source);
 
         Ok(Self {
-            origin,
-            authority_eligible: origin.is_authority_eligible(),
             s_parameters: points,
             polarization: PolarizationMetrics {
                 pcr,
@@ -543,12 +537,28 @@ impl AbsorptionSpectrum {
         Self::from_sparameters(origin, points)
     }
 
-    /// Trava epistêmica fail-closed: exige concordância estrita entre `origin`/`authority_eligible`
-    /// e `provenance` (`EpistemicEnvelope`), rejeitando simulações, substitutos analíticos ou
-    /// envelopes sem instrumento físico identificado.
+    /// Retorna a origem epistêmica registrada no envelope `provenance`.
+    pub const fn origin(&self) -> EpistemicOrigin {
+        self.provenance.origin
+    }
+
+    /// Retorna `true` somente quando o envelope `provenance` é elegível para
+    /// autoridade operacional em modo fail-closed (origem experimental,
+    /// `authority_eligible == true` e `solver_or_instrument` não vazio).
+    pub fn is_authority_eligible(&self) -> bool {
+        self.provenance.is_authority_eligible()
+    }
+
+    /// Trava epistêmica fail-closed: rejeita promoção de simulações, substitutos
+    /// analíticos ou envelopes sem instrumento identificado para autoridade
+    /// operacional, mesmo em caso de tentativa de adulteração da flag.
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
-        self.provenance
-            .require_operational_authority(self.origin, self.authority_eligible)
+        if !self.is_authority_eligible() {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin(),
+            });
+        }
+        Ok(())
     }
 
     /// Peak-frequency shift of the given band relative to `other`, in GHz.
@@ -647,8 +657,6 @@ mod tests {
     #[test]
     fn peak_shift_is_in_ghz() {
         let mut a = AbsorptionSpectrum {
-            origin: EpistemicOrigin::AnalyticalSurrogate,
-            authority_eligible: false,
             s_parameters: Vec::new(),
             polarization: PolarizationMetrics::default(),
             frequencies: vec![0.0],
@@ -689,8 +697,8 @@ mod tests {
         let spec = AbsorptionSpectrum::from_sparameters(EpistemicOrigin::FullWaveSimulation, pts)
             .expect("espectro passivo deve ser aceito");
 
-        assert_eq!(spec.origin, EpistemicOrigin::FullWaveSimulation);
-        assert!(!spec.authority_eligible);
+        assert_eq!(spec.origin(), EpistemicOrigin::FullWaveSimulation);
+        assert!(!spec.is_authority_eligible());
         // A(1.0) = 1 - 0.04 - 0.01 = 0.95; A(1.5) = 1 - 0.09 - 0.16 = 0.75
         assert!((spec.absorption[0] - 0.95).abs() < 1e-12);
         assert!((spec.absorption[1] - 0.75).abs() < 1e-12);
@@ -724,7 +732,7 @@ mod tests {
         let spec =
             AbsorptionSpectrum::from_sparam_table(EpistemicOrigin::HardwareMeasurement, table)
                 .expect("tabela VNA válida");
-        assert!(spec.authority_eligible);
+        assert!(spec.is_authority_eligible());
         assert!(spec.require_operational_authority().is_ok());
         assert_eq!(spec.s_parameters.len(), 2);
         assert!((spec.absorption[0] - 0.99).abs() < 1e-12);
