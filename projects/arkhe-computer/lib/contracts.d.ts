@@ -616,6 +616,50 @@ export interface ArkheVerifyFailClosedResponse extends ArkheVerifyResponse {
   reason: string;
 }
 
+export type ArkheVerifyEpistemicStatus = "VERIFIED_LOCAL" | "MISMATCH" | "HOLD";
+
+export type ArkheVerifyEpistemicScope =
+  | "LOCAL_BLAKE3_ONLY"
+  | "LOCAL_AND_DEVNET_VERIFIED"
+  | "UNVERIFIED_HOLD";
+
+export interface ArkheVerifyReceipt {
+  readonly schema: "arkhe.verify.receipt.v1";
+  readonly operationId: string;
+  readonly createdAtUtc: string;
+  readonly file: {
+    readonly name: string;
+    readonly sizeBytes: number;
+    readonly mimeType: string;
+  };
+  readonly blake3Hex: string;
+  readonly expectedBlake3Hex: string | null;
+  readonly comparisonVerdict: "MATCH" | "MISMATCH" | "NOT_PROVIDED";
+  readonly solanaDevnet: {
+    readonly provided: boolean;
+    readonly signature: string | null;
+    readonly status: "VERIFIED" | "NOT_VERIFIED" | "DEGRADED" | "NOT_PROVIDED";
+    readonly mode: "live" | "offline_fallback" | "schema_error" | "not_requested";
+    readonly reason: string;
+    readonly checkedAtUtc: string | null;
+  };
+  readonly layers: ReadonlyArray<{
+    readonly id:
+      | "blake3_local"
+      | "digest_comparison"
+      | "solana_devnet_signature"
+      | "c2pa_manifest"
+      | "mmr_inclusion_proof";
+    readonly label: string;
+    readonly availability: "AVAILABLE" | "UNAVAILABLE";
+    readonly status: string;
+    readonly detail: string;
+  }>;
+  readonly epistemicStatus: ArkheVerifyEpistemicStatus;
+  readonly epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  readonly epistemicScope: ArkheVerifyEpistemicScope;
+}
+
 export type ArkheCreatorReceiptStatus =
   | "CONFIRMED_DEVNET"
   | "UNCONFIRMED_HOLD"
