@@ -42,6 +42,7 @@ PREFLIGHT_STEPS: list[tuple[str, list[str]]] = [
     ("pt-br-locale", [sys.executable, "tools/scripts/check_pt_br_locale.py"]),
     ("repo-hygiene", [sys.executable, "tools/scripts/check_repo_hygiene.py"]),
     ("tee-verify-async", [sys.executable, "tools/scripts/check_tee_verify_async.py"]),
+    ("pqc-transition-cbom", [sys.executable, "-O", "tools/scripts/check_pqc_transition_cbom.py"]),
     ("workspace-hygiene", [sys.executable, "tools/scripts/check_workspace_hygiene.py"]),
 ]
 

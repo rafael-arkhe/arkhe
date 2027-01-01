@@ -1,0 +1,481 @@
+{
+  "schema_version": "1.0.0",
+  "contract_id": "ARKHE-PQC-CBOM-v1",
+  "policy_id": "AOS-PQC-TRANSITION-POLICY-v0.1",
+  "policy_reference": "rafael-arkhe/arkhe-os:docs/contracts/AOS-PQC-TRANSITION-POLICY-v0.1.md",
+  "status": "SPECIFIED_DRAFT",
+  "cutoff_date": "2028-01-01",
+  "last_updated": "2027-01-01",
+  "covered_repositories": [
+    "rafael-arkhe/arkhe",
+    "rafael-arkhe/arkhe-os",
+    "rafael-arkhe/arkhe-chain",
+    "rafael-arkhe/quadratic-agi",
+    "rafael-arkhe/LMCache"
+  ],
+  "surfaces": {
+    "vpn_network_p2p": {
+      "label": "VPN, Rede e Transporte P2P",
+      "description": "Túneis VPN, handshake TLS/WSS/mTLS de borda, transporte libp2p/Noise e comunicação distribuída leste-oeste."
+    },
+    "document_artifact_containment_p0_signing": {
+      "label": "Assinatura de Documentos, Artefatos e Contenção P0",
+      "description": "Assinatura e verificação de recibos, envelopes COSE/AOS-AUTH/AOS-EVIDENCE, provas WormGraph, artefatos de release e contenção P0."
+    },
+    "certificates_api_auth": {
+      "label": "Certificados, API e Autenticação",
+      "description": "Certificados X.509, cadeias PKI/ICP-Brasil, tokens OIDC/JWT, raízes de confiança e autenticação de borda/API."
+    },
+    "database_persistence": {
+      "label": "Banco de Dados e Persistência",
+      "description": "Criptografia em repouso, encapsulamento de chaves de banco/WAL, storage distribuído e serialização autenticada de estado."
+    }
+  },
+  "allowed_target_profiles": [
+    "HYBRID_ED25519_ML_DSA_65",
+    "ML_DSA_65",
+    "ML_KEM_1024",
+    "X25519MLKEM768",
+    "AES_256_GCM"
+  ],
+  "isolated_classical_algorithms": [
+    "P-256",
+    "ED25519",
+    "RSA-2048",
+    "X25519",
+    "SECP256K1"
+  ],
+  "entries": [
+    {
+      "id": "CBOM-ARKHE-001",
+      "repository": "rafael-arkhe/arkhe",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-pqc",
+      "paths": [
+        "arkhe-monorepo/packages/arkhe-pqc",
+        "docs/FIPS-204-CONTEXTOS.md"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "ML_DSA_65",
+      "target_profile": "ML_DSA_65",
+      "migration_status": "migrated_pqc",
+      "cutoff_date": "2027-06-30",
+      "owner": "Guardião de Criptografia PQC (arkhe)",
+      "regulatory_exception": null,
+      "notes": "Crate PQC nativo FIPS 204 (ML-DSA-65) com separação estrita de domínio."
+    },
+    {
+      "id": "CBOM-ARKHE-002",
+      "repository": "rafael-arkhe/arkhe",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-aid-identity-test-crypto",
+      "paths": [
+        "arkhe-monorepo/packages/arkhe-aid",
+        "arkhe-monorepo/packages/identity",
+        "arkhe-test/core/crypto.py"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "ED25519",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Identidade e Testes (arkhe)",
+      "regulatory_exception": null,
+      "notes": "Assinaturas Ed25519 isoladas em transição controlada para perfil híbrido Ed25519 + ML-DSA-65 antes do corte 2028-01-01."
+    },
+    {
+      "id": "CBOM-ARKHE-003",
+      "repository": "rafael-arkhe/arkhe",
+      "surface": "vpn_network_p2p",
+      "component": "arkhe-nostr-transport",
+      "paths": [
+        "arkhe-monorepo/packages/arkhe-nostr"
+      ],
+      "usage_kind": "key_exchange",
+      "current_algorithm": "X25519",
+      "target_profile": "X25519MLKEM768",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-11-30",
+      "owner": "Guardião de Transporte P2P (arkhe)",
+      "regulatory_exception": null,
+      "notes": "Troca de chaves clássica de transporte em migração para encapsulamento híbrido X25519MLKEM768."
+    },
+    {
+      "id": "CBOM-ARKHE-004",
+      "repository": "rafael-arkhe/arkhe",
+      "surface": "certificates_api_auth",
+      "component": "arkhe-allo-contracts",
+      "paths": [
+        "arkhe-allo/src"
+      ],
+      "usage_kind": "certificate_auth",
+      "current_algorithm": "SECP256K1",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Contratos EVM (arkhe)",
+      "regulatory_exception": null,
+      "notes": "Verificação de assinaturas EVM em transição para roteamento híbrido/PQC compatível com SignatureVerifierRouter."
+    },
+    {
+      "id": "CBOM-ARKHE-005",
+      "repository": "rafael-arkhe/arkhe",
+      "surface": "database_persistence",
+      "component": "safe-core-monorepo-storage",
+      "paths": [
+        "safe-core-monorepo/crates"
+      ],
+      "usage_kind": "encryption_at_rest",
+      "current_algorithm": "AES_256_GCM",
+      "target_profile": "AES_256_GCM",
+      "migration_status": "symmetric_quantum_resistant",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Núcleo Seguro (arkhe)",
+      "regulatory_exception": null,
+      "notes": "Criptografia simétrica autenticada AES-256-GCM em repouso (resistente a Grover com margem de 128 bits)."
+    },
+    {
+      "id": "CBOM-AOS-001",
+      "repository": "rafael-arkhe/arkhe-os",
+      "surface": "vpn_network_p2p",
+      "component": "arkhe-os-wss-edge",
+      "paths": [
+        "docs/contracts/ARKHE-OS-WSS-INTEGRATION-CONTRACT-v0.1.md"
+      ],
+      "usage_kind": "key_exchange",
+      "current_algorithm": "X25519",
+      "target_profile": "X25519MLKEM768",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Transporte WSS (arkhe-os)",
+      "regulatory_exception": null,
+      "notes": "Borda TLS/WSS em migração para negociação híbrida X25519MLKEM768 preservando WSS-I01..WSS-I12."
+    },
+    {
+      "id": "CBOM-AOS-002",
+      "repository": "rafael-arkhe/arkhe-os",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-os-core-cose-auth-evidence",
+      "paths": [
+        "crates/arkhe-os-core",
+        "docs/contracts/AOS-AUTH-001.schema.json",
+        "docs/contracts/AOS-EVIDENCE-001.schema.json"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "ED25519",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Contratos AOS (arkhe-os)",
+      "regulatory_exception": null,
+      "notes": "Baseline G0 em COSE_Sign1 Ed25519 puro em transição controlada sob AOS-PQC-TRANSITION-POLICY-v0.1 (disallowed para sign a partir de 2028-01-01)."
+    },
+    {
+      "id": "CBOM-AOS-003",
+      "repository": "rafael-arkhe/arkhe-os",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-os-verify-hybrid",
+      "paths": [
+        "crates/arkhe-os-verify"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "HYBRID_ED25519_ML_DSA_65",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "migrated_hybrid",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Verificação (arkhe-os)",
+      "regulatory_exception": null,
+      "notes": "Verificador com suporte híbrido Ed25519 + ML-DSA-65 sob política BOTH_SIGNATURES_REQUIRED_FAIL_CLOSED."
+    },
+    {
+      "id": "CBOM-AOS-004",
+      "repository": "rafael-arkhe/arkhe-os",
+      "surface": "certificates_api_auth",
+      "component": "arkhe-ai-mcp-auth",
+      "paths": [
+        "crates/arkhe-ai-mcp"
+      ],
+      "usage_kind": "certificate_auth",
+      "current_algorithm": "ED25519",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião MCP (arkhe-os)",
+      "regulatory_exception": null,
+      "notes": "Envelopes de capacidade MCP em transição para perfil híbrido antes do corte 2028-01-01."
+    },
+    {
+      "id": "CBOM-AOS-005",
+      "repository": "rafael-arkhe/arkhe-os",
+      "surface": "database_persistence",
+      "component": "arkhe-os-core-journal",
+      "paths": [
+        "crates/arkhe-os-core"
+      ],
+      "usage_kind": "encryption_at_rest",
+      "current_algorithm": "AES_256_GCM",
+      "target_profile": "AES_256_GCM",
+      "migration_status": "symmetric_quantum_resistant",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Persistência (arkhe-os)",
+      "regulatory_exception": null,
+      "notes": "Persistência local de estado protegida com criptografia simétrica AES-256-GCM."
+    },
+    {
+      "id": "CBOM-CHAIN-001",
+      "repository": "rafael-arkhe/arkhe-chain",
+      "surface": "vpn_network_p2p",
+      "component": "hyperspace-node-and-ingress-tls",
+      "paths": [
+        "p2p/services/hyperspace-node",
+        "integration/arkhe-p2p",
+        "ops/enterprise/Caddyfile",
+        "ops/multicloud/charts/arkhe-service"
+      ],
+      "usage_kind": "key_exchange",
+      "current_algorithm": "X25519",
+      "target_profile": "X25519MLKEM768",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Rede e Infraestrutura (arkhe-chain)",
+      "regulatory_exception": null,
+      "notes": "Handshakes Noise/libp2p e TLS 1.3 de borda/mTLS em migração para KEM híbrido X25519MLKEM768."
+    },
+    {
+      "id": "CBOM-CHAIN-002",
+      "repository": "rafael-arkhe/arkhe-chain",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-crypto-and-wormgraph",
+      "paths": [
+        "p2p/crates/common/arkhe-crypto",
+        "evidence/arkhe-wormgraph"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "HYBRID_ED25519_ML_DSA_65",
+      "target_profile": "ML_DSA_65",
+      "migration_status": "migrated_hybrid",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Consenso e Evidência (arkhe-chain)",
+      "regulatory_exception": null,
+      "notes": "Assinatura dupla Ed25519 + ML-DSA-65 sob ContextPolicy::Strict com 15 domínios FIPS 204."
+    },
+    {
+      "id": "CBOM-CHAIN-003",
+      "repository": "rafael-arkhe/arkhe-chain",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-attestation-daemon-and-agievm",
+      "paths": [
+        "orchestration/arkhe-attestation-daemon",
+        "contracts/agievm",
+        "contracts/agi-n1"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "ED25519",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-11-30",
+      "owner": "Guardião de Atestação e Contratos (arkhe-chain)",
+      "regulatory_exception": null,
+      "notes": "Daemon isolado de atestação e contratos AGIEVM/AGI-N1 em transição para perfil híbrido e SignatureVerifierRouter."
+    },
+    {
+      "id": "CBOM-CHAIN-004",
+      "repository": "rafael-arkhe/arkhe-chain",
+      "surface": "certificates_api_auth",
+      "component": "arkhe-pix-bcb-native",
+      "paths": [
+        "integration/arkhe-pix/crates/arkhe-pix-bcb-native"
+      ],
+      "usage_kind": "certificate_auth",
+      "current_algorithm": "RSA-2048",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "regulatory_exception",
+      "cutoff_date": "2029-12-31",
+      "owner": "Guardião de Conformidade Regulatória Pix (arkhe-chain)",
+      "regulatory_exception": {
+        "authority": "BCB / ICP-Brasil",
+        "regulation_ref": "Manual de Segurança do Pix e Cadeia X.509 ICP-Brasil v2",
+        "justification": "Integração nativa com a rede Pix do Banco Central exige certificados X.509 ICP-Brasil RSA-2048 até homologação oficial de cadeia PQC pelo BCB/ITI.",
+        "review_date": "2027-09-30"
+      },
+      "notes": "Exceção regulatória externa documentada com revisão semestral obrigatória e verificação fail-closed de revogação CRL/OCSP."
+    },
+    {
+      "id": "CBOM-CHAIN-005",
+      "repository": "rafael-arkhe/arkhe-chain",
+      "surface": "certificates_api_auth",
+      "component": "arkhe-ask-oidc-and-l4-gateway",
+      "paths": [
+        "apps/arkhe-ask/src/auth.rs",
+        "p2p/services/l4-governance-gateway"
+      ],
+      "usage_kind": "certificate_auth",
+      "current_algorithm": "P-256",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Autenticação de Borda (arkhe-chain)",
+      "regulatory_exception": null,
+      "notes": "Verificação OIDC/JWT e gateway L4 em migração de P-256 isolado para envelopes híbridos PQC."
+    },
+    {
+      "id": "CBOM-CHAIN-006",
+      "repository": "rafael-arkhe/arkhe-chain",
+      "surface": "database_persistence",
+      "component": "arkhe-kernel-sqlite-and-pg-wormgraph",
+      "paths": [
+        "kernel/arkhe-kernel/src/broker_sqlite.rs",
+        "orchestration/arkhe-runtime"
+      ],
+      "usage_kind": "encryption_at_rest",
+      "current_algorithm": "X25519",
+      "target_profile": "ML_KEM_1024",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Persistência e WAL (arkhe-chain)",
+      "regulatory_exception": null,
+      "notes": "Encapsulamento de chaves de banco, WAL e replicação PostgreSQL/SQLite migrando de X25519 para ML-KEM-1024."
+    },
+    {
+      "id": "CBOM-QAGI-001",
+      "repository": "rafael-arkhe/quadratic-agi",
+      "surface": "vpn_network_p2p",
+      "component": "arkhe-jules-daemon-transport",
+      "paths": [
+        "arkhe-jules/crates/arkhe-jules-daemon"
+      ],
+      "usage_kind": "key_exchange",
+      "current_algorithm": "X25519",
+      "target_profile": "X25519MLKEM768",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Daemon Jules (quadratic-agi)",
+      "regulatory_exception": null,
+      "notes": "Transporte TLS de cliente/daemon KMS e egress HTTP em migração para X25519MLKEM768."
+    },
+    {
+      "id": "CBOM-QAGI-002",
+      "repository": "rafael-arkhe/quadratic-agi",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "arkhe-crypto-and-verify",
+      "paths": [
+        "arkhe/crates/arkhe-crypto",
+        "arkhe/crates/arkhe-verify",
+        "spec/fips-204-contexts-v1.md"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "HYBRID_ED25519_ML_DSA_65",
+      "target_profile": "ML_DSA_65",
+      "migration_status": "migrated_hybrid",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Verificação PQC (quadratic-agi)",
+      "regulatory_exception": null,
+      "notes": "Crates criptográficos com contextos FIPS 204 estritos e verificação híbrida."
+    },
+    {
+      "id": "CBOM-QAGI-003",
+      "repository": "rafael-arkhe/quadratic-agi",
+      "surface": "document_artifact_containment_p0_signing",
+      "component": "aaca-ledger-and-agievm-signing",
+      "paths": [
+        "packages/agi-core/src/agi_core/aaca_ledger/ledger_v0616.py",
+        "packages/agievm-client/src/agievm_client/crypto.py",
+        "tools/agievm_verifier/src/agievm_verifier/signing.py"
+      ],
+      "usage_kind": "signing",
+      "current_algorithm": "ED25519",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Ledger e Verificador AGIEVM (quadratic-agi)",
+      "regulatory_exception": null,
+      "notes": "Assinaturas de ledger AACA e cliente/verificador AGIEVM em migração para perfil híbrido pré-corte."
+    },
+    {
+      "id": "CBOM-QAGI-004",
+      "repository": "rafael-arkhe/quadratic-agi",
+      "surface": "certificates_api_auth",
+      "component": "arkhe-jules-kernel-trust-root",
+      "paths": [
+        "arkhe-jules/crates/arkhe-jules-kernel"
+      ],
+      "usage_kind": "certificate_auth",
+      "current_algorithm": "ED25519",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Trust Root (quadratic-agi)",
+      "regulatory_exception": null,
+      "notes": "Manifesto TrustRootManifest migrando de âncoras Ed25519 isoladas para âncoras híbridas Ed25519 + ML-DSA-65."
+    },
+    {
+      "id": "CBOM-QAGI-005",
+      "repository": "rafael-arkhe/quadratic-agi",
+      "surface": "database_persistence",
+      "component": "arkhe-jules-daemon-sqlite-journal",
+      "paths": [
+        "arkhe-jules/crates/arkhe-jules-daemon"
+      ],
+      "usage_kind": "encryption_at_rest",
+      "current_algorithm": "AES_256_GCM",
+      "target_profile": "AES_256_GCM",
+      "migration_status": "symmetric_quantum_resistant",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Persistência Jules (quadratic-agi)",
+      "regulatory_exception": null,
+      "notes": "Journal SQLite e registros de auditoria L10 protegidos com criptografia simétrica AES-256-GCM."
+    },
+    {
+      "id": "CBOM-LMCACHE-001",
+      "repository": "rafael-arkhe/LMCache",
+      "surface": "vpn_network_p2p",
+      "component": "lmcache-l2-s3-valkey-tls",
+      "paths": [
+        "lmcache/v1/distributed/l2_adapters/s3_l2_adapter.py",
+        "lmcache/v1/distributed/l2_adapters/valkey_l2_adapter.py"
+      ],
+      "usage_kind": "key_exchange",
+      "current_algorithm": "X25519",
+      "target_profile": "X25519MLKEM768",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Transporte KV-Cache (LMCache)",
+      "regulatory_exception": null,
+      "notes": "Conexões TLS dos adaptadores distribuídos S3 e Valkey em migração para grupo de troca de chaves híbrido X25519MLKEM768."
+    },
+    {
+      "id": "CBOM-LMCACHE-002",
+      "repository": "rafael-arkhe/LMCache",
+      "surface": "certificates_api_auth",
+      "component": "lmcache-operator-crd-certs",
+      "paths": [
+        "operator/config/crd"
+      ],
+      "usage_kind": "certificate_auth",
+      "current_algorithm": "RSA-2048",
+      "target_profile": "HYBRID_ED25519_ML_DSA_65",
+      "migration_status": "deprecated_in_transition",
+      "cutoff_date": "2027-12-15",
+      "owner": "Guardião de Operador Kubernetes (LMCache)",
+      "regulatory_exception": null,
+      "notes": "Certificados de webhooks e CRDs do operador Kubernetes em transição de RSA-2048 para perfil híbrido PQC."
+    },
+    {
+      "id": "CBOM-LMCACHE-003",
+      "repository": "rafael-arkhe/LMCache",
+      "surface": "database_persistence",
+      "component": "lmcache-serde-aesgcm",
+      "paths": [
+        "lmcache/v1/distributed/serde/aesgcm.py"
+      ],
+      "usage_kind": "encryption_at_rest",
+      "current_algorithm": "AES_256_GCM",
+      "target_profile": "AES_256_GCM",
+      "migration_status": "symmetric_quantum_resistant",
+      "cutoff_date": "2027-12-31",
+      "owner": "Guardião de Serialização Segura (LMCache)",
+      "regulatory_exception": null,
+      "notes": "Serialização autenticada de blocos KV-cache em repouso/L2 utilizando AES-256-GCM."
+    }
+  ]
+}

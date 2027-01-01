@@ -186,3 +186,8 @@ repos:
         entry: python3 scripts/check_reality_compiler_gate.py --json
         language: system
         pass_filenames: false
+      - id: check-pqc-transition-cbom
+        name: Guardrail Python de CI (tools/scripts/check_pqc_transition_cbom.py)
+        entry: python3 tools/scripts/check_pqc_transition_cbom.py
+        language: system
+        pass_filenames: false
