@@ -105,7 +105,17 @@ export {
 } from './cockpit';
 export * from './components/primitives';
 export * from './components/shell';
-export { ArkheUsfAuthorityBannerElement, registerArkheElements } from './elements';
+export {
+  ARKHE_AGI_READONLY_ELEMENT_TAGS,
+  type ArkheAgiEvidenceCopyDetail,
+  type ArkheAgiEvidenceInspectorAttributes,
+  type ArkheAgiFreezeGateState,
+  type ArkheAgiReadonlyElementTag,
+  type ArkheAgiTauState,
+  type ArkheAgiTopBarAttributes,
+  ArkheUsfAuthorityBannerElement,
+  registerArkheElements,
+} from './elements';
 export * from './i18n';
 export { cn } from './lib/cn';
 export * from './surfaces';

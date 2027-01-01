@@ -8,6 +8,65 @@
 
 export type ArkheElementStatus = 'verified' | 'partial' | 'pending' | 'error';
 
+/**
+ * Estados epistêmicos `tau` aceitos pelos Custom Elements AGI somente leitura.
+ * Qualquer valor ausente assume `HOLD` e valores desconhecidos degradam fail-closed para `INVALID`.
+ */
+export type ArkheAgiTauState = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'INVALID';
+
+/**
+ * Estado do portão de congelamento exibido pela barra epistêmica AGI somente leitura.
+ */
+export type ArkheAgiFreezeGateState = 'NOT_AUTHORIZED' | 'FROZEN' | 'AUTHORIZED';
+
+/**
+ * Tags dos 2 Custom Elements AGI somente leitura exportados para consumo
+ * agnóstico de framework (ex.: Angular 21 com Signals).
+ * Modais de controle mutáveis (`dispatch`, `containment`, `promotion`) permanecem exclusivos do React 19.
+ */
+export const ARKHE_AGI_READONLY_ELEMENT_TAGS = Object.freeze([
+  'arkhe-agi-top-bar',
+  'arkhe-agi-evidence-inspector',
+] as const);
+
+export type ArkheAgiReadonlyElementTag = (typeof ARKHE_AGI_READONLY_ELEMENT_TAGS)[number];
+
+/**
+ * Contrato de atributos HTML do Custom Element `<arkhe-agi-top-bar>` (somente leitura).
+ */
+export interface ArkheAgiTopBarAttributes {
+  readonly tau?: ArkheAgiTauState;
+  readonly 'freeze-gate'?: ArkheAgiFreezeGateState;
+  readonly 'runtime-status'?: string;
+  readonly 'authority-boundary'?: string;
+  readonly 'spec-version'?: string;
+  readonly label?: string;
+}
+
+/**
+ * Contrato de atributos HTML do Custom Element `<arkhe-agi-evidence-inspector>` (somente leitura).
+ */
+export interface ArkheAgiEvidenceInspectorAttributes {
+  readonly 'evidence-id'?: string;
+  readonly title?: string;
+  readonly kind?: string;
+  readonly tau?: ArkheAgiTauState;
+  readonly digest?: string;
+  readonly 'jcs-sha256'?: string;
+  readonly 'signature-suite'?: string;
+  readonly 'receipt-json'?: string;
+}
+
+/**
+ * Payload do evento `arkhe-evidence-copy` disparado na cópia somente leitura do recibo RFC 8785 JCS.
+ */
+export interface ArkheAgiEvidenceCopyDetail {
+  readonly evidenceId: string;
+  readonly jcsSha256: string;
+  readonly receiptJson: string;
+  readonly copied: boolean;
+}
+
 const STATUS_VARS: Record<ArkheElementStatus, { bg: string; fg: string; border: string }> = {
   verified: {
     bg: 'var(--status-verified-bg, #0d2b28)',
