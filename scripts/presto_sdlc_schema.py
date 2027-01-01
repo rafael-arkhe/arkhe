@@ -191,6 +191,7 @@ PRESTO_METRIC_BINDING_ALLOWED_KEYS: frozenset[str] = frozenset(
 )
 
 
+# Invariante de contrato: chave de janela deve casar a string inteira sem quebra de linha (\A[1-9]\d*d\Z).
 _WINDOW_KEY_PATTERN = re.compile(r"^[1-9]\d*d$")
 
 
