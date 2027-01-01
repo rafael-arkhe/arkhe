@@ -29,6 +29,8 @@ import {
   computeUsfAgiModelHashDiff,
   computeUsfAgiSnapshotJcsSha256,
   deriveContainmentControlTau,
+  deriveEvidencePqcHybridStatus,
+  deriveEvidenceProvenanceStatus,
   evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
@@ -36,8 +38,12 @@ import {
   mapUsfAgiTauToCanonical,
   resolveContainmentControlTau,
   USF_AGI_AUDIT_EPISTEMIC_BANNER,
+  USF_AGI_CHECKLIST_O06_SCHEMA,
+  USF_AGI_CHECKLIST_O06_TOTAL_ITEMS,
   USF_AGI_O06_REQUIRED_COUNT,
   USF_AGI_SNAPSHOT_SCHEMA,
+  type UsfAgiChecklistO06Summary,
+  type UsfAgiEvidenceAttestation,
   type UsfAgiSnapshotV1,
   validateAgiContainmentControl,
   validateAgiDispatchAction,
@@ -4503,6 +4509,277 @@ describe('AuditProofBundleV1 — Pipeline O-06/AGITB/Xu-TGR/O-05 e Evidence Insp
     });
     expect(missingPqcEval.accepted).toBe(false);
     expect(missingPqcEval.status).toBe('REJECTED_MISSING_PQC');
+  });
+});
+
+describe('Evidence Inspector PQC/C2PA/Rekor e Card O-06 (48/48) fail-closed', () => {
+  const fullAttestation: UsfAgiEvidenceAttestation = {
+    pqc_hybrid: {
+      suite: 'Ed25519+ML-DSA-65',
+      ed25519_status: 'VERIFIED',
+      ml_dsa_65_status: 'VERIFIED',
+      ed25519_key_id: 'ed25519:arkhe-root-01',
+      ml_dsa_65_key_id: 'mldsa65:arkhe-pqc-01',
+    },
+    provenance: {
+      c2pa_status: 'VERIFIED',
+      c2pa_manifest_id: 'urn:uuid:c2pa-arkhe-manifest-001',
+      rekor_status: 'VERIFIED',
+      rekor_log_index: 481516,
+      rekor_log_id: 'rekor-log-c0ffee',
+    },
+  };
+
+  const validO06Summary: UsfAgiChecklistO06Summary = {
+    schema_version: USF_AGI_CHECKLIST_O06_SCHEMA,
+    total_items: USF_AGI_CHECKLIST_O06_TOTAL_ITEMS,
+    verified_items: 48,
+    open_gap_items: 0,
+    missing_items: 0,
+    blocked_items: 0,
+    freeze_gate: 'FREEZE_NOT_AUTHORIZED',
+    all_domains_present: true,
+    open_gaps: [],
+    report_jcs_digest: `sha256:${sha256Hex('o06:checklist:48/48')}`,
+  };
+
+  it('deriveEvidencePqcHybridStatus exige conjunção Ed25519 ∧ ML-DSA-65 e falha fechado para ausente/inválido/revogado', () => {
+    expect(deriveEvidencePqcHybridStatus(undefined)).toBe('MISSING');
+    expect(deriveEvidencePqcHybridStatus(fullAttestation)).toBe('VERIFIED');
+    expect(
+      deriveEvidencePqcHybridStatus({
+        pqc_hybrid: {
+          suite: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'VERIFIED',
+          ml_dsa_65_status: 'MISSING',
+        },
+      }),
+    ).toBe('MISSING');
+    expect(
+      deriveEvidencePqcHybridStatus({
+        pqc_hybrid: {
+          suite: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'VERIFIED',
+          ml_dsa_65_status: 'INVALID',
+        },
+      }),
+    ).toBe('INVALID');
+    expect(
+      deriveEvidencePqcHybridStatus({
+        pqc_hybrid: {
+          suite: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'REVOKED',
+          ml_dsa_65_status: 'VERIFIED',
+        },
+      }),
+    ).toBe('REVOKED');
+
+    expect(deriveEvidenceProvenanceStatus(undefined)).toEqual({
+      c2pa: 'MISSING',
+      rekor: 'MISSING',
+    });
+    expect(deriveEvidenceProvenanceStatus(fullAttestation)).toEqual({
+      c2pa: 'VERIFIED',
+      rekor: 'VERIFIED',
+    });
+  });
+
+  it('rejeita fail-closed checklist_o06 com override AUTHORIZED abaixo de 48/48, digest placeholder ou chave extra', () => {
+    const base = makeValidAgiSnapshot();
+    const { jcs_sha256: _ignored, ...rawBase } = base;
+
+    const invalidCases: UsfAgiChecklistO06Summary[] = [
+      {
+        ...validO06Summary,
+        verified_items: 47,
+        open_gap_items: 1,
+        open_gaps: ['O-05'],
+        freeze_gate: 'AUTHORIZED',
+      },
+      {
+        ...validO06Summary,
+        all_domains_present: false,
+        freeze_gate: 'AUTHORIZED',
+      },
+      {
+        ...validO06Summary,
+        report_jcs_digest: `sha256:${'0'.repeat(64)}`,
+      },
+      {
+        ...validO06Summary,
+        extra_field: true,
+      } as unknown as UsfAgiChecklistO06Summary,
+    ];
+
+    for (const badChecklist of invalidCases) {
+      const mutated = {
+        ...rawBase,
+        evaluation: {
+          ...rawBase.evaluation,
+          checklist_o06: badChecklist,
+        },
+      };
+      const snap: UsfAgiSnapshotV1 = {
+        ...mutated,
+        jcs_sha256: computeUsfAgiSnapshotJcsSha256(mutated),
+      };
+      const evaluated = evaluateUsfAgiSnapshot(snap, AGI_FRESH_NOW_UTC);
+      expect(evaluated.status).toBe('INVALID');
+      expect(evaluated.snapshot).toBeNull();
+    }
+  });
+
+  it('renderiza Ed25519+ML-DSA-65 e C2PA/Rekor no modal agi-evidence-inspector (verificado e fail-closed ausente) e o card O-06 (48/48) com inspeção JCS e WCAG 2.2 AA', async () => {
+    const base = makeValidAgiSnapshot();
+    const { jcs_sha256: _ignored, ...rawBase } = base;
+
+    const enrichedBase: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+      ...rawBase,
+      cognition: {
+        ...rawBase.cognition,
+        acal_evidence: rawBase.cognition.acal_evidence.map((ev, idx) =>
+          idx === 0 ? { ...ev, attestation: fullAttestation } : ev,
+        ),
+      },
+      evaluation: {
+        ...rawBase.evaluation,
+        checklist_o06: validO06Summary,
+      },
+    };
+    const enrichedSnapshot: UsfAgiSnapshotV1 = {
+      ...enrichedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(enrichedBase),
+    };
+
+    const { container } = render(
+      <ThemeProvider defaultTheme="light">
+        <LocaleProvider defaultLocale="pt-BR">
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-cognition"
+              agiSnapshotOverride={enrichedSnapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    // 1. Evidência com assinatura híbrida Ed25519+ML-DSA-65 e C2PA/Rekor verificados
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-01"]')
+        ?.click();
+    });
+
+    const pqcEl = container.querySelector('[data-testid="agi-evidence-pqc-hybrid"]');
+    const c2paEl = container.querySelector('[data-testid="agi-evidence-c2pa"]');
+    const rekorEl = container.querySelector('[data-testid="agi-evidence-rekor"]');
+    expect(pqcEl?.textContent).toContain('VERIFICADO');
+    expect(pqcEl?.textContent).toContain('ed25519:arkhe-root-01');
+    expect(pqcEl?.textContent).toContain('mldsa65:arkhe-pqc-01');
+    expect(pqcEl?.querySelector('[data-crypto-status="VERIFIED"]')).not.toBeNull();
+    expect(c2paEl?.textContent).toContain('urn:uuid:c2pa-arkhe-manifest-001');
+    expect(c2paEl?.querySelector('[data-crypto-status="VERIFIED"]')).not.toBeNull();
+    expect(rekorEl?.textContent).toContain('logIndex #481516');
+    expect(rekorEl?.textContent).toContain('rekor-log-c0ffee');
+    expect(rekorEl?.querySelector('[data-crypto-status="VERIFIED"]')).not.toBeNull();
+
+    const a11yModal = await axe.run(container);
+    expect(a11yModal.violations).toEqual([]);
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-evidence-inspector-close"]')
+        ?.click();
+    });
+
+    // 2. Evidência sem attestation -> fail-closed (AUSENTE / MISSING)
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-02"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector(
+        '[data-testid="agi-evidence-pqc-hybrid"] [data-crypto-status="MISSING"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-evidence-c2pa"] [data-crypto-status="MISSING"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-evidence-rekor"] [data-crypto-status="MISSING"]'),
+    ).not.toBeNull();
+
+    cleanupAll();
+
+    // 3. Card O-06 (48/48) na visão agi-evaluation + inspeção do recibo JCS O-06
+    const evalRender = render(
+      <ThemeProvider defaultTheme="light">
+        <LocaleProvider defaultLocale="pt-BR">
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={enrichedSnapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const o06Card = evalRender.container.querySelector('[data-testid="agi-checklist-o06-card"]');
+    expect(o06Card).not.toBeNull();
+    expect(
+      evalRender.container.querySelector('[data-testid="agi-checklist-o06-score"]')?.textContent,
+    ).toContain('48/48');
+    expect(
+      evalRender.container.querySelector('[data-testid="agi-checklist-o06-freeze-gate"]')
+        ?.textContent,
+    ).toContain('FREEZE_NOT_AUTHORIZED');
+
+    act(() => {
+      evalRender.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-O06-48"]')
+        ?.click();
+    });
+    const o06Modal = evalRender.container.querySelector(
+      '[data-testid="usf-modal-agi-evidence-inspector"]',
+    );
+    expect(o06Modal?.textContent).toContain('O06_CHECKLIST');
+    expect(o06Modal?.textContent).toContain(validO06Summary.report_jcs_digest);
+
+    const a11yEval = await axe.run(evalRender.container);
+    expect(a11yEval.violations).toEqual([]);
+
+    cleanupAll();
+
+    // 4. Card O-06 ausente no snapshot -> fail-closed 0/48 INDISPONÍVEL + FREEZE_NOT_AUTHORIZED
+    const missingO06Render = render(
+      <ThemeProvider defaultTheme="light">
+        <LocaleProvider defaultLocale="pt-BR">
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={base}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+    expect(
+      missingO06Render.container.querySelector('[data-testid="agi-checklist-o06-score"]')
+        ?.textContent,
+    ).toContain('0/48 · INDISPONÍVEL');
+    expect(
+      missingO06Render.container.querySelector('[data-testid="agi-checklist-o06-freeze-gate"]')
+        ?.textContent,
+    ).toContain('FREEZE_NOT_AUTHORIZED');
+    expect(
+      missingO06Render.container.querySelector('[data-testid="btn-inspect-evidence-O06-48"]'),
+    ).toBeNull();
   });
 });
 
