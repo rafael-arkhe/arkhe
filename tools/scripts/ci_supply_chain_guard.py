@@ -82,6 +82,7 @@ EXCLUDED_LANGUAGE_EXTENSIONS: dict[str, str] = {
     ".rmd": "R",
     ".java": "Java",
     ".kt": "Kotlin",
+    ".kts": "Kotlin",
     ".hs": "Haskell",
     ".lhs": "Haskell",
     ".erl": "Erlang",
