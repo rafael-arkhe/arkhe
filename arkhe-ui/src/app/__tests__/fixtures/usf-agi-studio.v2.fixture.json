@@ -525,16 +525,8 @@
     "l10_federation": {
       "quorum_required": 4,
       "quorum_total": 7,
-      "approving_nodes": [
-        "node-sp-01",
-        "node-rj-02",
-        "node-df-03",
-        "node-mg-04",
-        "node-pr-05"
-      ],
-      "quarantined_nodes": [
-        "node-ext-06"
-      ]
+      "approving_nodes": ["node-sp-01", "node-rj-02", "node-df-03", "node-mg-04", "node-pr-05"],
+      "quarantined_nodes": ["node-ext-06"]
     },
     "model_promotion_guard": {
       "current_hash": "sha256:d74c0412b7a67951f4ceca3e1d4c2be21c7fc199be37480c23f7d8f081fa3c29",
