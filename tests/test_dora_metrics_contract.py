@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import dataclasses
 import json
@@ -2335,3 +2336,115 @@ def test_dora_report_maps_to_presto_phases_without_production_uptime_overclaim(
     assert "PRESTO" in md_text
     assert "164" in md_text
     assert "forbidden_proxy_only" in md_text
+
+
+def _has_unescaped_dollar_anchor(pattern: str) -> bool:
+    """Retorna True se o padrão regex contém âncora `$` não escapada fora de classe `[...]`."""
+    escaped = False
+    in_char_class = False
+    for ch in pattern:
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if ch == "[" and not in_char_class:
+            in_char_class = True
+            continue
+        if ch == "]" and in_char_class:
+            in_char_class = False
+            continue
+        if ch == "$" and not in_char_class:
+            return True
+    return False
+
+
+def _flags_include_multiline(flags_node: ast.AST | None) -> bool:
+    """Retorna True se a expressão de flags da chamada `re.compile` inclui `re.MULTILINE`/`re.M`."""
+    if flags_node is None:
+        return False
+    for subnode in ast.walk(flags_node):
+        if (
+            isinstance(subnode, ast.Attribute)
+            and isinstance(subnode.value, ast.Name)
+            and subnode.value.id == "re"
+            and subnode.attr in {"MULTILINE", "M"}
+        ):
+            return True
+        if isinstance(subnode, ast.Name) and subnode.id in {"MULTILINE", "M"}:
+            return True
+    return False
+
+
+def test_dora_bridge_rejects_trailing_newline_in_window_key() -> None:
+    """Bloqueia bypass de trailing newline (`'7d\\n'`) em `windows_observed` no validador PRESTO."""
+    import presto_sdlc_schema
+
+    base_mapping = presto_sdlc_schema.build_presto_sdlc_phase_mapping(
+        repositories_count=2,
+        windows_days=(7, 30),
+        evidence_origin="fixture",
+    )
+    assert presto_sdlc_schema.validate_presto_sdlc_phase_mapping(base_mapping) == []
+
+    for bad_window in ("7d\n", "30d\n", "7d\r\n", "\n7d"):
+        mutated = copy.deepcopy(base_mapping)
+        mutated["dora_metric_bindings"][0]["windows_observed"] = [bad_window, "30d"]
+        errors = presto_sdlc_schema.validate_presto_sdlc_phase_mapping(mutated)
+        assert any("windows_observed" in err for err in errors), (
+            f"validate_presto_sdlc_phase_mapping deveria rejeitar janela {bad_window!r}, "
+            f"mas retornou errors={errors!r}."
+        )
+
+
+def test_presto_modules_forbid_dollar_anchor_regex_bypass() -> None:
+    """Invariante AST: módulos PRESTO não podem usar `re.compile(...$)` sem `re.MULTILINE`."""
+    scripts_dir = REPO_ROOT / "scripts"
+    presto_modules = sorted(scripts_dir.glob("presto*.py"))
+    assert any(path.name == "presto_sdlc_schema.py" for path in presto_modules), (
+        "Módulo canônico presto_sdlc_schema.py não encontrado para auditoria AST."
+    )
+
+    violations: list[str] = []
+    for module_path in presto_modules:
+        tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "re"
+                and node.func.attr == "compile"
+            ):
+                continue
+
+            pattern_node: ast.AST | None = node.args[0] if node.args else None
+            flags_node: ast.AST | None = node.args[1] if len(node.args) >= 2 else None
+            for kw in node.keywords:
+                if kw.arg == "pattern":
+                    pattern_node = kw.value
+                elif kw.arg == "flags":
+                    flags_node = kw.value
+
+            if not isinstance(pattern_node, ast.Constant):
+                continue
+            if isinstance(pattern_node.value, str):
+                pattern_str = pattern_node.value
+            elif isinstance(pattern_node.value, bytes):
+                pattern_str = pattern_node.value.decode("latin-1")
+            else:
+                continue
+
+            if _has_unescaped_dollar_anchor(pattern_str) and not _flags_include_multiline(
+                flags_node
+            ):
+                violations.append(
+                    f"{module_path.name}:{node.lineno}: re.compile({pattern_str!r}) usa '$' sem "
+                    "re.MULTILINE (use '\\A...\\Z' com fullmatch para evitar bypass de '\\n')."
+                )
+
+    assert violations == [], "Violações de âncora '$' detectadas em módulos PRESTO:\n" + "\n".join(
+        violations
+    )
