@@ -375,3 +375,41 @@ def test_trusted_base_manifest_rejects_duplicate_keys_nfc_collision_and_infinity
             manifest_inf, root=ws_inf
         )
         assert any(token in err for err in errors_inf), errors_inf
+
+
+def test_trusted_base_manifest_rejects_trailing_newline_in_sha256(tmp_path: Path) -> None:
+    """Fail-closed: SHA256_HEX_RE must reject trailing newlines (\\Z vs $)."""
+    ws, manifest_path = _stage_workspace_copy(tmp_path / "trailing_newline_sha256")
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    pkg = data["packages"]["lean-llm-agi"]
+    valid_tc_sha = pkg["lean_toolchain"]["sha256"]
+    valid_lm_sha = pkg["lake_manifest"]["sha256"]
+
+    assert audit_lean_soundness.SHA256_HEX_RE.match(valid_tc_sha) is not None
+    assert audit_lean_soundness.SHA256_HEX_RE.match(f"{valid_tc_sha}\n") is None
+    assert audit_lean_soundness.SHA256_HEX_RE.fullmatch(f"{valid_lm_sha}\n") is None
+
+    pkg["lean_toolchain"]["sha256"] = f"{valid_tc_sha}\n"
+    pkg["lake_manifest"]["sha256"] = f"{valid_lm_sha}\n"
+    manifest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    errors, _, _ = audit_lean_soundness.validate_trusted_base_manifest(manifest_path, root=ws)
+    assert any("lean_toolchain.sha256: must be a 64-char hex SHA-256" in err for err in errors), (
+        errors
+    )
+    assert any("lake_manifest.sha256: must be a 64-char hex SHA-256" in err for err in errors), (
+        errors
+    )
+
+    proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(ws),
+            "--trusted-base-manifest",
+            str(manifest_path),
+        ]
+    )
+    assert proc.returncode == 1
+    assert "must be a 64-char hex SHA-256" in proc.stderr
