@@ -578,16 +578,23 @@ export function UsfAgiStudioPanel({
         const pendingGatesCount = snapshot
           ? snapshot.governance.model_registry.filter((m) => m.status !== 'PINNED').length
           : 1;
+        const matchedModel = snapshot?.governance.model_registry.find(
+          (m) => m.model_id === promoModelId.trim(),
+        );
         const validation = validateAgiModelPromotion(
           {
             operation: promoOp,
             modelId: promoModelId,
             expressivity: promoExpressivity,
+            candidateDigest: matchedModel?.pinned_digest ?? '',
             justification: promoJustification,
           },
           {
             freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
             pendingGatesCount,
+            o06PassedCount: snapshot?.evaluation.o06_checklist.passed_count ?? 0,
+            o06TotalCount: snapshot?.evaluation.o06_checklist.total_count,
+            currentPinnedDigest: matchedModel?.pinned_digest ?? null,
           },
         );
         setPromoResult({
