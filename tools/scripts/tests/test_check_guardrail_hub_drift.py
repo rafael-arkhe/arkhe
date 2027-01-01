@@ -700,11 +700,23 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             matches,
             [{"repo": "rafael-arkhe/DataTablesSrc", "branch": "master"}],
         )
-
-        repo_root = Path(__file__).resolve().parents[3]
-        head_sha = _git(repo_root, "rev-parse", "HEAD")
+        for min_key in (
+            "min_supported_dora_hub_sha",
+            "min_supported_ptbr_hub_sha",
+            "min_supported_workflow_lint_hub_sha",
+        ):
+            self.assertRegex(manifest[min_key], drift.SHA40_RE)
 
         with tempfile.TemporaryDirectory() as tmp:
+            hub_dir = Path(tmp) / "hub"
+            older_sha, head_sha = _init_hub_repo(hub_dir)
+            hermetic_manifest = dict(manifest)
+            hermetic_manifest["min_supported_dora_hub_sha"] = older_sha
+            hermetic_manifest["min_supported_ptbr_hub_sha"] = older_sha
+            hermetic_manifest["min_supported_workflow_lint_hub_sha"] = older_sha
+            manifest_path = Path(tmp) / "guardrail-hub-manifest.json"
+            _write(manifest_path, json.dumps(hermetic_manifest, indent=2) + "\n")
+
             ws = Path(tmp) / "workspace"
             sat_dir = ws / "DataTablesSrc"
             for wf in manifest["workflows"]:
@@ -747,11 +759,11 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 rc = drift.main(
                     [
                         "--repo-root",
-                        str(repo_root),
+                        str(hub_dir),
                         "--workspace-root",
                         str(ws),
                         "--manifest",
-                        str(drift.DEFAULT_MANIFEST),
+                        str(manifest_path),
                         "--source",
                         "local",
                         "--repos",
@@ -777,11 +789,23 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
             matches,
             [{"repo": "rafael-arkhe/LMCache", "branch": "dev"}],
         )
-
-        repo_root = Path(__file__).resolve().parents[3]
-        head_sha = _git(repo_root, "rev-parse", "HEAD")
+        for min_key in (
+            "min_supported_dora_hub_sha",
+            "min_supported_ptbr_hub_sha",
+            "min_supported_workflow_lint_hub_sha",
+        ):
+            self.assertRegex(manifest[min_key], drift.SHA40_RE)
 
         with tempfile.TemporaryDirectory() as tmp:
+            hub_dir = Path(tmp) / "hub"
+            older_sha, head_sha = _init_hub_repo(hub_dir)
+            hermetic_manifest = dict(manifest)
+            hermetic_manifest["min_supported_dora_hub_sha"] = older_sha
+            hermetic_manifest["min_supported_ptbr_hub_sha"] = older_sha
+            hermetic_manifest["min_supported_workflow_lint_hub_sha"] = older_sha
+            manifest_path = Path(tmp) / "guardrail-hub-manifest.json"
+            _write(manifest_path, json.dumps(hermetic_manifest, indent=2) + "\n")
+
             ws = Path(tmp) / "workspace"
             sat_dir = ws / "LMCache"
             for wf in manifest["workflows"]:
@@ -824,11 +848,11 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 rc = drift.main(
                     [
                         "--repo-root",
-                        str(repo_root),
+                        str(hub_dir),
                         "--workspace-root",
                         str(ws),
                         "--manifest",
-                        str(drift.DEFAULT_MANIFEST),
+                        str(manifest_path),
                         "--source",
                         "local",
                         "--repos",
