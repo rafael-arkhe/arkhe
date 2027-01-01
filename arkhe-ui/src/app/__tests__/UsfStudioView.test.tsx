@@ -179,34 +179,60 @@ function makeValidAgiSnapshot(
     execution: {
       action_gates: [
         {
+          gate_id: 'G0',
+          name: 'OpenAC+ e assinatura PQC (Ed25519 + ML-DSA-65)',
+          decision: 'ALLOW',
+          latency_ms: 5,
+          policy_ref: 'USF-FND-003/G0',
+        },
+        {
           gate_id: 'G1',
-          name: 'Validação de esquema e assinatura',
+          name: 'Validação de esquema e SafetyPlane',
           decision: 'ALLOW',
           latency_ms: 8,
           policy_ref: 'USF-FND-003/G1',
         },
         {
           gate_id: 'G2',
-          name: 'Escopo LGPD e guarda PII',
+          name: 'Política effective_trust, LGPD e guarda PII',
           decision: 'ALLOW',
           latency_ms: 14,
           policy_ref: 'USF-FND-003/G2',
         },
         {
           gate_id: 'G3',
-          name: 'Orçamento SafetyPlane e risco',
+          name: 'Evidência JCS, orçamento SafetyPlane e risco',
           decision: 'HOLD',
           latency_ms: 19,
           policy_ref: 'USF-FND-003/G3',
+          blocking_reason: 'Aguardando confirmação de orçamento SafetyPlane em G3.',
         },
         {
           gate_id: 'G4',
-          name: 'Confinamento e fallback REJECTED_INDETERMINATE',
+          name: 'Canário e fallback REJECTED_INDETERMINATE',
           decision: 'REJECTED_INDETERMINATE',
           latency_ms: 11,
           policy_ref: 'USF-FND-003/G4',
+          blocking_reason: 'Freeze Gate: NOT_AUTHORIZED impede avanço em G4.',
+        },
+        {
+          gate_id: 'G5',
+          name: 'Atestação TEE / ZK (BN254 + workload_id)',
+          decision: 'ALLOW',
+          latency_ms: 16,
+          policy_ref: 'USF-FND-003/G5',
         },
       ],
+      virtax_firecracker: {
+        runtime_id: 'virtax-fc-node-01',
+        microvm_state: 'ROLLBACK_READY',
+        active_microvms: 2,
+        snapshots_count: 5,
+        last_snapshot_id: 'snap-fc-20261229-005',
+        rollback_ready: true,
+        jailer_enforced: true,
+        tau: 'VERIFIED',
+      },
       safety_plane: {
         safety_veto_active: false,
         non_overridable: true,
@@ -3932,5 +3958,80 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
         digest: validDigest,
       },
     });
+  });
+
+  it('contrato ActionGate G0..G5 rejeita snapshot truncado G1..G4 e renderiza fila G_FAIL/Hold e resumo Virtax/Firecracker', () => {
+    const valid = makeValidAgiSnapshot();
+    const validEval = evaluateUsfAgiSnapshot(valid, AGI_FRESH_NOW_UTC);
+    expect(validEval.status).toBe('VERIFIED');
+
+    // Truncar para G1..G4 deve falhar fechado (INVALID)
+    const { jcs_sha256: _ignored, ...base } = valid;
+    const truncatedBase = {
+      ...base,
+      execution: {
+        ...base.execution,
+        action_gates: base.execution.action_gates.filter(
+          (g) => g.gate_id !== 'G0' && g.gate_id !== 'G5',
+        ),
+      },
+    };
+    const truncatedSnap = {
+      ...truncatedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(truncatedBase),
+    };
+    const truncatedEval = evaluateUsfAgiSnapshot(truncatedSnap, AGI_FRESH_NOW_UTC);
+    expect(truncatedEval.status).toBe('INVALID');
+    expect(truncatedEval.reasonPtBr).toContain('G0..G5');
+
+    // Virtax/Firecracker com tau=VERIFIED sem jailer_enforced=true deve falhar fechado (INVALID)
+    const vf = base.execution.virtax_firecracker;
+    expect(vf).toBeDefined();
+    if (!vf) throw new Error('virtax_firecracker ausente no fixture');
+    const unsafeVfBase = {
+      ...base,
+      execution: {
+        ...base.execution,
+        virtax_firecracker: {
+          ...vf,
+          jailer_enforced: false,
+          tau: 'VERIFIED' as const,
+        },
+      },
+    };
+    const unsafeVfSnap = {
+      ...unsafeVfBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(unsafeVfBase),
+    };
+    const unsafeVfEval = evaluateUsfAgiSnapshot(unsafeVfSnap, AGI_FRESH_NOW_UTC);
+    expect(unsafeVfEval.status).toBe('INVALID');
+    expect(unsafeVfEval.reasonPtBr).toContain('jailer_enforced=true');
+
+    // Renderização na visão agi-execution exibe G0..G5, fila G_FAIL/Hold e resumo Virtax/Firecracker
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: valid,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    const gatesTable = container.querySelector('[data-testid="usf-agi-gates-table"]');
+    expect(gatesTable).not.toBeNull();
+    for (const gateId of ['G0', 'G1', 'G2', 'G3', 'G4', 'G5']) {
+      expect(gatesTable?.textContent).toContain(gateId);
+    }
+
+    const failHoldTable = container.querySelector('[data-testid="usf-agi-gfail-hold-table"]');
+    expect(failHoldTable).not.toBeNull();
+    expect(failHoldTable?.textContent).toContain('HOLD');
+    expect(failHoldTable?.textContent).toContain('G_FAIL');
+    expect(failHoldTable?.textContent).toContain(
+      'Freeze Gate: NOT_AUTHORIZED impede avanço em G4.',
+    );
+
+    const virtaxTable = container.querySelector('[data-testid="usf-agi-virtax-summary-table"]');
+    expect(virtaxTable).not.toBeNull();
+    expect(virtaxTable?.textContent).toContain('virtax-fc-node-01');
+    expect(virtaxTable?.textContent).toContain('ROLLBACK_READY');
+    expect(virtaxTable?.textContent).toContain('snap-fc-20261229-005');
+    expect(virtaxTable?.textContent).toContain('Jailer ativo');
   });
 });
