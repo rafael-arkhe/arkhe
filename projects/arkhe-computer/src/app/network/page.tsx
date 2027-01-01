@@ -6,9 +6,9 @@ import {
   type BrowserNodeSignatureSelfTest,
 } from "../../lib/browser-p2p-client";
 import {
-  ALLOWED_P2_CONNECT_SRC_ORIGINS,
   ALLOWED_P2_RELAYS,
   BROWSER_NODE_LIMITATIONS,
+  PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
   type BrowserNodeConnectionState,
   type BrowserNodeIdentity,
   type BrowserNodeTransport,
@@ -345,7 +345,8 @@ export function NetworkPage() {
         <div className="section-header">
           <h2 id="relays-allowlist-heading">Allowlist Explícita de Relays P2 e CSP connect-src</h2>
           <p className="section-subtitle">
-            Somente os endpoints abaixo são autorizados em <code>vercel.json</code> (sem wildcards{" "}
+            Somente os endpoints abaixo são autorizados pela política CSP <code>connect-src</code>{" "}
+            portável (compatível com deploy estático em IPFS/DNSLink e Arweave/ArNS, sem wildcards{" "}
             <code>*</code> e sem protocolos em plaintext).
           </p>
         </div>
@@ -391,9 +392,9 @@ export function NetworkPage() {
           </table>
         </div>
 
-        <p className="status-note">
-          Origens liberadas na CSP <code>connect-src</code>:{" "}
-          <code>{ALLOWED_P2_CONNECT_SRC_ORIGINS.join(" ")}</code>
+        <p className="status-note" data-testid="portable-csp-connect-src">
+          Diretiva CSP portável (<code>connect-src</code>):{" "}
+          <code>{PORTABLE_P2P_CONNECT_SRC_DIRECTIVE}</code>
         </p>
       </section>
 
