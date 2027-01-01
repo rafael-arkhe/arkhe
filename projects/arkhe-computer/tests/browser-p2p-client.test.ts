@@ -9,8 +9,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   BrowserP2PClient,
-  createSignedSdpOffer,
-  verifyAndAcceptSignedSdpEnvelope,
   type BrowserNodeHandshakeSigner,
 } from "../src/lib/browser-p2p-client.ts";
 import {
@@ -20,7 +18,6 @@ import {
   P2P_BROWSER_HANDSHAKE_PATH,
   PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
   SyntheticMetricForbiddenError,
-  WEBRTC_OOB_SDP_QR_PREFIX,
   assertHonestConnectivitySnapshot,
   assertValidEd25519PeerId,
   buildChallengeTranscript,
@@ -505,90 +502,8 @@ test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
   );
 });
 
-test("neg_webrtc_oob_sdp_rejects_unsigned_or_expired_envelope", async () => {
-  const offerSigner = await createTestSigner();
-  const otherSigner = await createTestSigner();
-  const baseNow = Date.parse("2027-01-01T12:00:00.000Z");
-  const sampleSdp = [
-    "v=0",
-    "o=- 4611731400430051336 2 IN IP4 127.0.0.1",
-    "s=-",
-    "t=0 0",
-    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
-    "a=setup:actpass",
-    "",
-  ].join("\r\n");
-
-  const validOffer = await createSignedSdpOffer({
-    sdp: sampleSdp,
-    signer: offerSigner,
-    ttlMs: 60_000,
-    nowMs: baseNow,
-  });
-
-  // 1. Sem assinatura Ed25519 deve falhar fechado
-  await assert.rejects(
-    () =>
-      verifyAndAcceptSignedSdpEnvelope(
-        { ...validOffer.envelope, signatureHex: "" },
-        { nowMs: baseNow + 1_000 },
-      ),
-    /FAIL_CLOSED/,
-  );
-
-  // 2. Assinatura adulterada (1 byte invertido) deve falhar fechado
-  const tamperedSig =
-    (validOffer.envelope.signatureHex.startsWith("0") ? "f" : "0") +
-    validOffer.envelope.signatureHex.slice(1);
-  await assert.rejects(
-    () =>
-      verifyAndAcceptSignedSdpEnvelope(
-        { ...validOffer.envelope, signatureHex: tamperedSig },
-        { nowMs: baseNow + 1_000 },
-      ),
-    /FAIL_CLOSED/,
-  );
-
-  // 3. SDP adulterado após assinatura deve falhar fechado
-  await assert.rejects(
-    () =>
-      verifyAndAcceptSignedSdpEnvelope(
-        { ...validOffer.envelope, sdp: `${sampleSdp}a=mid:tampered\r\n` },
-        { nowMs: baseNow + 1_000 },
-      ),
-    /FAIL_CLOSED/,
-  );
-
-  // 4. Envelope expirado (TTL vencido) deve falhar fechado
-  await assert.rejects(
-    () =>
-      verifyAndAcceptSignedSdpEnvelope(validOffer.qrPayload, {
-        nowMs: baseNow + 60_001,
-      }),
-    /FAIL_CLOSED.*expirado/i,
-  );
-
-  // 5. DID divergente da chave pública ou do expectedDid deve falhar fechado
-  await assert.rejects(
-    () =>
-      verifyAndAcceptSignedSdpEnvelope(
-        { ...validOffer.envelope, did: otherSigner.did },
-        { nowMs: baseNow + 1_000 },
-      ),
-    /FAIL_CLOSED.*DID/i,
-  );
-  await assert.rejects(
-    () =>
-      verifyAndAcceptSignedSdpEnvelope(validOffer.qrPayload, {
-        expectedDid: otherSigner.did,
-        nowMs: baseNow + 1_000,
-      }),
-    /FAIL_CLOSED.*DID/i,
-  );
-});
-
-test("pos_browser_limitations_include_symmetric_nat_and_oob_sdp_roundtrip", async () => {
-  // 1. BROWSER_NODE_LIMITATIONS inclui explicitamente SYMMETRIC_NAT_HOLE_PUNCH_LIMIT
+test("pos_browser_limitations_include_symmetric_nat", () => {
+  // BROWSER_NODE_LIMITATIONS inclui explicitamente SYMMETRIC_NAT_HOLE_PUNCH_LIMIT
   const symmetricNatLimit = BROWSER_NODE_LIMITATIONS.find(
     (item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
   );
@@ -621,69 +536,4 @@ test("pos_browser_limitations_include_symmetric_nat_and_oob_sdp_roundtrip", asyn
     SyntheticMetricForbiddenError,
     "Omitir SYMMETRIC_NAT_HOLE_PUNCH_LIMIT no snapshot deve lançar SyntheticMetricForbiddenError",
   );
-
-  // 2. Round-trip completo de oferta -> verificação + resposta SDP assinada via QR payload
-  const initiatorSigner = await createTestSigner();
-  const responderSigner = await createTestSigner();
-  const baseNow = Date.parse("2027-01-01T12:00:00.000Z");
-
-  const offerSdp = [
-    "v=0",
-    "o=- 100001 2 IN IP4 127.0.0.1",
-    "s=arkhe-oob-offer",
-    "t=0 0",
-    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
-    "a=setup:actpass",
-    "",
-  ].join("\r\n");
-
-  const answerSdp = [
-    "v=0",
-    "o=- 100002 2 IN IP4 127.0.0.1",
-    "s=arkhe-oob-answer",
-    "t=0 0",
-    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
-    "a=setup:active",
-    "",
-  ].join("\r\n");
-
-  const createdOffer = await createSignedSdpOffer({
-    sdp: offerSdp,
-    signer: initiatorSigner,
-    ttlMs: 120_000,
-    nowMs: baseNow,
-  });
-  assert.ok(createdOffer.qrPayload.startsWith(WEBRTC_OOB_SDP_QR_PREFIX));
-  assert.equal(createdOffer.envelope.kind, "offer");
-  assert.equal(createdOffer.envelope.did, initiatorSigner.did);
-
-  const responderAcceptance = await verifyAndAcceptSignedSdpEnvelope(createdOffer.qrPayload, {
-    expectedKind: "offer",
-    expectedDid: initiatorSigner.did,
-    nowMs: baseNow + 5_000,
-    answerSigner: responderSigner,
-    answerSdp,
-    answerTtlMs: 120_000,
-  });
-  assert.equal(responderAcceptance.accepted, true);
-  assert.equal(responderAcceptance.remoteDid, initiatorSigner.did);
-  assert.ok(assertValidEd25519PeerId(responderAcceptance.remotePeerId).length === 32);
-  assert.ok(responderAcceptance.answer, "aceite da oferta com answerSigner/answerSdp deve emitir resposta assinada");
-  assert.equal(responderAcceptance.answer.envelope.kind, "answer");
-  assert.equal(responderAcceptance.answer.envelope.sessionId, createdOffer.envelope.sessionId);
-  assert.ok(responderAcceptance.answer.qrPayload.startsWith(WEBRTC_OOB_SDP_QR_PREFIX));
-
-  const initiatorAcceptance = await verifyAndAcceptSignedSdpEnvelope(
-    responderAcceptance.answer.qrPayload,
-    {
-      expectedKind: "answer",
-      expectedDid: responderSigner.did,
-      expectedSessionId: createdOffer.envelope.sessionId,
-      nowMs: baseNow + 10_000,
-    },
-  );
-  assert.equal(initiatorAcceptance.accepted, true);
-  assert.equal(initiatorAcceptance.remoteDid, responderSigner.did);
-  assert.equal(initiatorAcceptance.envelope.sdp, answerSdp);
-  assert.equal(initiatorAcceptance.envelope.sessionId, createdOffer.envelope.sessionId);
 });

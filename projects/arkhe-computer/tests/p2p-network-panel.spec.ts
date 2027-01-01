@@ -215,6 +215,9 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
     await expect(limitationsSection).toContainText("Sem daemon Tor local");
     await expect(limitationsSection).toContainText("Sem túnel WireGuard local");
     await expect(limitationsSection).toContainText("Sem listening TCP direto");
+    await expect(limitationsSection).toContainText(
+      "Hole punching (DCUtR) falha sob NAT simétrico",
+    );
 
     // 8. Tenta conectar aos relays P2 com rede hermética -> zero violação de CSP e fallback honesto (0 peers)
     const connectBtn = page.getByTestId("connect-p2-relays-btn");
