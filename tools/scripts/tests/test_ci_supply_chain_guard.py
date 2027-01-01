@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "ci_supply_chain_guard.py"
 SPEC = importlib.util.spec_from_file_location("ci_supply_chain_guard", SCRIPT_PATH)
@@ -905,29 +906,119 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         )
         adr033_path.unlink()
 
-        # 1d. Arquivos .kts (Kotlin Script) fora de allowlist ADR formal falham fechado
-        # (inclusive sob python3 -O e mesmo em rafael-arkhe/arkhe-chain, preservando ADR-033)
-        kts_file = root / "pkg" / "build.gradle.kts"
-        kts_file.parent.mkdir(parents=True, exist_ok=True)
-        kts_file.write_text('plugins { id("com.android.application") }\n', encoding="utf-8")
-        for repo_name in ("rafael-arkhe/arkhe", "rafael-arkhe/arkhe-chain"):
-            findings_kts = GUARD.audit_lang_inventory_and_lockfiles(root, repo_name)
+        # 1d. Allowlist ADR-033 para p2p/mobile/app/build.gradle.kts vale exclusivamente em
+        # rafael-arkhe/arkhe-chain, mantendo LANG_INVENTORY_KT_ALLOWLIST_BY_REPO restrito aos 5 .kt
+        kt_allowlist_chain = GUARD.LANG_INVENTORY_KT_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"]
+        if len(kt_allowlist_chain) != 5 or any(not p.endswith(".kt") for p in kt_allowlist_chain):
+            raise AssertionError(
+                "LANG_INVENTORY_KT_ALLOWLIST_BY_REPO['rafael-arkhe/arkhe-chain'] deve manter "
+                f"exatamente os 5 arquivos .kt: {sorted(kt_allowlist_chain)}"
+            )
+        adr_kotlin_entry = GUARD.LANG_INVENTORY_ADR_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"][
+            "Kotlin"
+        ]
+        if adr_kotlin_entry[0] != "ADR-033":
+            raise AssertionError(
+                f"Esperado ADR-033 para Kotlin em rafael-arkhe/arkhe-chain, obtido: {adr_kotlin_entry[0]}"
+            )
+
+        adr033_kts_file = root / "p2p" / "mobile" / "app" / "build.gradle.kts"
+        adr033_kts_file.parent.mkdir(parents=True, exist_ok=True)
+        adr033_kts_file.write_text('plugins { id("com.android.application") }\n', encoding="utf-8")
+
+        findings_chain_kts = GUARD.audit_lang_inventory_and_lockfiles(
+            root, "rafael-arkhe/arkhe-chain"
+        )
+        if findings_chain_kts:
+            raise AssertionError(
+                "p2p/mobile/app/build.gradle.kts deve ser permitido sob ADR-033 em "
+                f"rafael-arkhe/arkhe-chain, obtido: {findings_chain_kts}"
+            )
+        rc_chain_kts = GUARD.main(
+            ["--repo-root", str(root), "--repository-name", "rafael-arkhe/arkhe-chain"]
+        )
+        if rc_chain_kts != 0:
+            raise AssertionError(
+                "Esperado exit code 0 para p2p/mobile/app/build.gradle.kts em "
+                f"rafael-arkhe/arkhe-chain, obtido: {rc_chain_kts}"
+            )
+
+        for other_repo in ("rafael-arkhe/arkhe", "rafael-arkhe/arkhe-os"):
+            findings_other = GUARD.audit_lang_inventory_and_lockfiles(root, other_repo)
             if not any(
                 f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE
                 and "Kotlin" in f.message
                 and ".kts" in f.message
-                for f in findings_kts
+                for f in findings_other
             ):
                 raise AssertionError(
-                    f"Esperado {GUARD.RULE_LANG_EXCLUDED_LANGUAGE} para .kts em {repo_name}, "
-                    f"obtido: {findings_kts}"
+                    f"Esperado {GUARD.RULE_LANG_EXCLUDED_LANGUAGE} para "
+                    f"p2p/mobile/app/build.gradle.kts em {other_repo}, obtido: {findings_other}"
                 )
-            rc_kts = GUARD.main(["--repo-root", str(root), "--repository-name", repo_name])
-            if rc_kts != 1:
+            rc_other = GUARD.main(["--repo-root", str(root), "--repository-name", other_repo])
+            if rc_other != 1:
                 raise AssertionError(
-                    f"Esperado exit code 1 para .kts em {repo_name}, obtido: {rc_kts}"
+                    f"Esperado exit code 1 para p2p/mobile/app/build.gradle.kts em {other_repo}, "
+                    f"obtido: {rc_other}"
                 )
-        kts_file.unlink()
+
+        with patch.dict(
+            GUARD.LANG_INVENTORY_ADR_ALLOWLIST_BY_REPO,
+            {"rafael-arkhe/arkhe-chain": {}},
+        ):
+            findings_no_adr = GUARD.audit_lang_inventory_and_lockfiles(
+                root, "rafael-arkhe/arkhe-chain"
+            )
+            if not any(
+                f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE
+                and "Kotlin" in f.message
+                and ".kts" in f.message
+                for f in findings_no_adr
+            ):
+                raise AssertionError(
+                    f"Esperado {GUARD.RULE_LANG_EXCLUDED_LANGUAGE} para "
+                    f"p2p/mobile/app/build.gradle.kts quando ADR-033 está ausente, "
+                    f"obtido: {findings_no_adr}"
+                )
+            rc_no_adr = GUARD.main(
+                ["--repo-root", str(root), "--repository-name", "rafael-arkhe/arkhe-chain"]
+            )
+            if rc_no_adr != 1:
+                raise AssertionError(
+                    "Esperado exit code 1 para p2p/mobile/app/build.gradle.kts quando ADR-033 "
+                    f"está ausente, obtido: {rc_no_adr}"
+                )
+        adr033_kts_file.unlink()
+
+        # 1e. Qualquer outro arquivo .kts (Kotlin Script) fora de allowlist ADR formal falha fechado
+        # em todos os repositórios (inclusive sob python3 -O e em rafael-arkhe/arkhe-chain)
+        for rogue_kts_rel in ("pkg/build.gradle.kts", "services/build.gradle.kts"):
+            kts_file = root / rogue_kts_rel
+            kts_file.parent.mkdir(parents=True, exist_ok=True)
+            kts_file.write_text('plugins { id("com.android.application") }\n', encoding="utf-8")
+            for repo_name in (
+                "rafael-arkhe/arkhe",
+                "rafael-arkhe/arkhe-os",
+                "rafael-arkhe/arkhe-chain",
+            ):
+                findings_kts = GUARD.audit_lang_inventory_and_lockfiles(root, repo_name)
+                if not any(
+                    f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE
+                    and "Kotlin" in f.message
+                    and ".kts" in f.message
+                    for f in findings_kts
+                ):
+                    raise AssertionError(
+                        f"Esperado {GUARD.RULE_LANG_EXCLUDED_LANGUAGE} para {rogue_kts_rel} em "
+                        f"{repo_name}, obtido: {findings_kts}"
+                    )
+                rc_kts = GUARD.main(["--repo-root", str(root), "--repository-name", repo_name])
+                if rc_kts != 1:
+                    raise AssertionError(
+                        f"Esperado exit code 1 para {rogue_kts_rel} em {repo_name}, "
+                        f"obtido: {rc_kts}"
+                    )
+            kts_file.unlink()
 
         # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
         go_dir = root / "svc"
