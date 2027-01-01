@@ -11,6 +11,8 @@
 
 export const P2P_BROWSER_PROTOCOL_VERSION = "arkhe-p2p-browser/1" as const;
 export const P2P_BROWSER_HANDSHAKE_PATH = "/p2p/browser-handshake" as const;
+export const P2P_WEBRTC_OOB_SDP_VERSION = "arkhe-webrtc-oob-sdp/1" as const;
+export const WEBRTC_OOB_SDP_QR_PREFIX = "arkhe-sdp1:" as const;
 
 export type BrowserNodeTransport =
   | "webrtc"
@@ -84,7 +86,33 @@ export type BrowserNodeConnectionState =
 export type BrowserNodeLimitationCode =
   | "NO_LOCAL_TOR_DAEMON"
   | "NO_LOCAL_WIREGUARD"
-  | "NO_DIRECT_TCP_LISTENING";
+  | "NO_DIRECT_TCP_LISTENING"
+  | "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT";
+
+export type SdpOutOfBandKind = "offer" | "answer";
+
+export interface SignedSdpOutOfBandEnvelope {
+  readonly version: typeof P2P_WEBRTC_OOB_SDP_VERSION;
+  readonly kind: SdpOutOfBandKind;
+  readonly sessionId: string;
+  readonly did: string;
+  readonly publicKeyHex: string;
+  readonly sdp: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly nonce: string;
+  readonly signatureHex: string;
+}
+
+export interface DecentralizedCspPolicy {
+  readonly connectSrcOrigins: readonly string[];
+  readonly relayOrigins: readonly string[];
+  readonly connectSrcDirective: string;
+  readonly headerValue: string;
+  readonly staticHeaderValue: string;
+  readonly metaContent: string;
+  readonly distributionTargets: readonly ("ipfs-dnslink" | "arweave-ens-arns" | "self-hosted-gateway")[];
+}
 
 export interface BrowserNodeLimitation {
   readonly code: BrowserNodeLimitationCode;
@@ -155,6 +183,12 @@ export const BROWSER_NODE_LIMITATIONS: readonly BrowserNodeLimitation[] = Object
     description:
       "O Browser Node atua apenas como cliente de saída via WebRTC, WebTransport ou Circuit Relay v2 autenticado.",
   }),
+  Object.freeze({
+    code: "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT" as const,
+    title: "Hole punching (DCUtR) falha sob NAT simétrico",
+    description:
+      "Sob NAT simétrico, o hole punching direto (DCUtR/WebRTC) falha por limitação física de mapeamento de portas e exige fallback explícito para Circuit Relay v2 ou troca de SDP out-of-band.",
+  }),
 ]);
 
 export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
@@ -163,6 +197,21 @@ export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
   "wss://relay-2.arkhe.computer",
   "https://relay-2.arkhe.computer",
 ]);
+
+const BASE_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
+  "'self'",
+  "https://api.devnet.solana.com",
+  "https://api.github.com",
+]);
+
+const FORBIDDEN_CENTRALIZED_RELAY_HOST_PATTERN =
+  /(?:^|\.)(?:vercel\.app|vercel\.com|vercel-dns\.com|cloudflare\.com|cloudflare\.net|workers\.dev|pages\.dev|cf-ipfs\.com)$/i;
+
+const DECENTRALIZED_DISTRIBUTION_TARGETS = Object.freeze([
+  "ipfs-dnslink",
+  "arweave-ens-arns",
+  "self-hosted-gateway",
+] as const);
 
 const ALLOWED_ORIGIN_SET = new Set<string>(ALLOWED_P2_CONNECT_SRC_ORIGINS);
 const LOOPBACK_HOSTS = new Set<string>(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -176,6 +225,7 @@ const LIBP2P_ED25519_PEER_ID_PREFIX = new Uint8Array([0x00, 0x24, 0x08, 0x01, 0x
 const CHALLENGE_DOMAIN_SEPARATOR = "arkhe-p2p-browser-challenge-v1";
 const HANDSHAKE_DOMAIN_SEPARATOR = "arkhe-p2p-browser-handshake-v1";
 const RECEIPT_DOMAIN_SEPARATOR = "arkhe-p2p-browser-receipt-v1";
+const WEBRTC_OOB_SDP_DOMAIN_SEPARATOR = "arkhe-p2p-webrtc-oob-sdp-v1";
 
 function encodeBase58Btc(bytes: Uint8Array): string {
   if (bytes.length === 0) {
@@ -354,6 +404,208 @@ export function buildReceiptTranscript(input: {
     `serverTime=${input.serverTime}`,
   ].join("\n");
   return new TextEncoder().encode(canonical);
+}
+
+export function buildSignedSdpOutOfBandTranscript(input: {
+  readonly version: typeof P2P_WEBRTC_OOB_SDP_VERSION;
+  readonly kind: SdpOutOfBandKind;
+  readonly sessionId: string;
+  readonly did: string;
+  readonly publicKeyHex: string;
+  readonly nonce: string;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly sdp: string;
+}): Uint8Array {
+  const canonical = [
+    WEBRTC_OOB_SDP_DOMAIN_SEPARATOR,
+    `version=${input.version}`,
+    `kind=${input.kind}`,
+    `sessionId=${input.sessionId}`,
+    `did=${input.did}`,
+    `publicKeyHex=${input.publicKeyHex.toLowerCase()}`,
+    `nonce=${input.nonce}`,
+    `issuedAt=${input.issuedAt}`,
+    `expiresAt=${input.expiresAt}`,
+    `sdp=${input.sdp}`,
+  ].join("\n");
+  return new TextEncoder().encode(canonical);
+}
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeBase64Url(encoded: string): Uint8Array {
+  if (typeof encoded !== "string" || encoded.length === 0 || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    throw new Error("FAIL_CLOSED: payload Base64URL inválido no envelope SDP out-of-band.");
+  }
+  const padded = encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (encoded.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Serializa um envelope SDP out-of-band assinado em Ed25519 para payload compacto de QR code.
+ */
+export function encodeSignedSdpEnvelopeForQr(envelope: SignedSdpOutOfBandEnvelope): string {
+  const json = JSON.stringify(envelope);
+  const bytes = new TextEncoder().encode(json);
+  return `${WEBRTC_OOB_SDP_QR_PREFIX}${encodeBase64Url(bytes)}`;
+}
+
+/**
+ * Decodifica um payload QR (`arkhe-sdp1:...`) ou JSON de envelope SDP out-of-band em modo fail-closed.
+ */
+export function decodeSignedSdpEnvelopeFromQr(rawPayload: string): SignedSdpOutOfBandEnvelope {
+  if (typeof rawPayload !== "string" || rawPayload.trim().length === 0) {
+    throw new Error("FAIL_CLOSED: payload QR/SDP out-of-band vazio.");
+  }
+  const trimmed = rawPayload.trim();
+  let jsonText: string;
+  if (trimmed.startsWith(WEBRTC_OOB_SDP_QR_PREFIX)) {
+    const encoded = trimmed.slice(WEBRTC_OOB_SDP_QR_PREFIX.length);
+    jsonText = new TextDecoder().decode(decodeBase64Url(encoded));
+  } else if (trimmed.startsWith("{")) {
+    jsonText = trimmed;
+  } else {
+    throw new Error("FAIL_CLOSED: prefixo de envelope QR/SDP out-of-band inválido.");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error("FAIL_CLOSED: JSON inválido no envelope SDP out-of-band.");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("FAIL_CLOSED: envelope SDP out-of-band deve ser um objeto JSON.");
+  }
+  return parsed as SignedSdpOutOfBandEnvelope;
+}
+
+/**
+ * Decodifica e valida um `did:key` Ed25519 (`did:key:z6Mk...`), retornando os 32 bytes brutos da chave pública.
+ */
+export function decodeEd25519DidKey(did: string): Uint8Array {
+  if (typeof did !== "string" || !did.startsWith("did:key:z")) {
+    throw new Error(`FAIL_CLOSED: DID:key Ed25519 inválido ("${String(did)}").`);
+  }
+  const decoded = decodeBase58Btc(did.slice("did:key:z".length));
+  if (decoded.length !== 34 || decoded[0] !== 0xed || decoded[1] !== 0x01) {
+    throw new Error("FAIL_CLOSED: prefixo multicodec Ed25519 (0xed 0x01) inválido no DID:key.");
+  }
+  return decoded.slice(2);
+}
+
+function assertDecentralizedRelayOrigin(rawUrl: string): string {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0 || rawUrl.includes("*")) {
+    throw new Error(`FAIL_CLOSED: origem CSP inválida ou com wildcard proibido ("${String(rawUrl)}").`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error(`FAIL_CLOSED: origem CSP malformada ("${rawUrl}").`);
+  }
+  if (parsed.protocol !== "wss:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `FAIL_CLOSED: protocolo inseguro rejeitado na política CSP ("${parsed.protocol}"); use apenas wss: ou https:.`,
+    );
+  }
+  if (FORBIDDEN_CENTRALIZED_RELAY_HOST_PATTERN.test(parsed.hostname)) {
+    throw new Error(
+      `FAIL_CLOSED: domínio de relay centralizado proibido na CSP descentralizada ("${parsed.hostname}").`,
+    );
+  }
+  return parsed.origin;
+}
+
+/**
+ * Fonte única de verdade para emissão da política CSP (`connect-src` e diretivas de segurança)
+ * aplicável a builds estáticos descentralizados (IPFS/DNSLink, Arweave/ENS/ArNS) e gateways próprios.
+ * Rejeita em modo fail-closed wildcards `*`, protocolos em plaintext e domínios Vercel/Cloudflare.
+ */
+export function buildDecentralizedCspPolicy(
+  relays?: readonly (P2RelayEndpoint | string)[],
+): DecentralizedCspPolicy {
+  const sourceInputs: readonly (P2RelayEndpoint | string)[] =
+    relays && relays.length > 0 ? relays : ALLOWED_P2_CONNECT_SRC_ORIGINS;
+
+  const relayOriginSet = new Set<string>();
+  for (const item of sourceInputs) {
+    if (typeof item === "string") {
+      relayOriginSet.add(assertDecentralizedRelayOrigin(item));
+    } else if (typeof item === "object" && item !== null) {
+      relayOriginSet.add(assertDecentralizedRelayOrigin(item.wssUrl));
+      if (item.httpsUrl) {
+        relayOriginSet.add(assertDecentralizedRelayOrigin(item.httpsUrl));
+      }
+    } else {
+      throw new Error("FAIL_CLOSED: entrada de relay inválida para buildDecentralizedCspPolicy.");
+    }
+  }
+
+  const relayOrigins = Object.freeze(Array.from(relayOriginSet));
+  const connectSrcOrigins = Object.freeze([...BASE_CONNECT_SRC_ORIGINS, ...relayOrigins]);
+  const connectSrcDirective = `connect-src ${connectSrcOrigins.join(" ")}`;
+
+  const coreDirectives = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "script-src-attr 'none'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    connectSrcDirective,
+    "object-src 'none'",
+    "base-uri 'none'",
+  ];
+
+  const metaDirectives = [
+    ...coreDirectives,
+    "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+  ];
+
+  const staticHeaderDirectives = [
+    ...coreDirectives,
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+    "upgrade-insecure-requests",
+  ];
+
+  const fullHeaderDirectives = [
+    ...coreDirectives,
+    "frame-ancestors 'none'",
+    "form-action 'none'",
+    "require-trusted-types-for 'script'",
+    "trusted-types 'none'",
+    "report-uri /api/csp-report",
+    "report-to csp-endpoint",
+    "upgrade-insecure-requests",
+  ];
+
+  return Object.freeze({
+    connectSrcOrigins,
+    relayOrigins,
+    connectSrcDirective,
+    headerValue: fullHeaderDirectives.join("; "),
+    staticHeaderValue: staticHeaderDirectives.join("; "),
+    metaContent: metaDirectives.join("; "),
+    distributionTargets: DECENTRALIZED_DISTRIBUTION_TARGETS,
+  });
 }
 
 /**
