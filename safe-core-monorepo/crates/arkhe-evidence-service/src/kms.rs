@@ -612,10 +612,10 @@ fn build_mtls_client_config(
             EvidenceClientError::Crypto("chave privada cliente ausente no PEM".to_string())
         })?;
 
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let pqc_profile = arkhe_evidence_client::PqcTlsProfile::default();
+    let provider = pqc_profile.build_crypto_provider()?;
     let tls_config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(pqc_profile.protocol_versions())
         .map_err(|e| EvidenceClientError::Crypto(format!("erro TLS: {e}")))?
         .with_root_certificates(root_store)
         .with_client_auth_cert(client_certs, client_key)

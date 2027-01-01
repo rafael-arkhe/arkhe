@@ -339,3 +339,172 @@ impl ClientCertVerifier for SpiffeClientCertVerifier {
         self.inner.supported_verify_schemes()
     }
 }
+
+/// Prazo-limite UTC da janela controlada de transição híbrida pós-2027 (`2028-01-01T00:00:00Z`).
+pub const PQC_TRANSITION_DEADLINE_UTC: &str = "2028-01-01T00:00:00Z";
+
+/// Modo de negociação KEM pós-quântica para conexões TLS/mTLS 1.3 + SPIFFE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PqcTlsMode {
+    /// Modo padrão no período de transição (até `2028-01-01T00:00:00Z`):
+    /// exige TLS 1.3 e prioriza `X25519MLKEM768`, mantendo grupos clássicos
+    /// (`X25519`, `secp256r1`, `secp384r1`) como fallback controlado para interoperabilidade.
+    #[default]
+    PqcHybridTransition,
+    /// Modo estrito (`pqc_strict`): exige TLS 1.3 e exclusivamente `X25519MLKEM768`.
+    /// Rejeita qualquer downgrade clássico e falha fechado se o grupo híbrido for desabilitado.
+    PqcStrict,
+}
+
+impl PqcTlsMode {
+    /// Analisa o modo a partir de string canônica (`pqc_hybrid_transition` ou `pqc_strict`).
+    pub fn parse(raw: &str) -> Result<Self, EvidenceVerifyError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "pqc_hybrid_transition" | "hybrid_transition" | "transition" => {
+                Ok(Self::PqcHybridTransition)
+            }
+            "pqc_strict" | "strict" => Ok(Self::PqcStrict),
+            other => Err(EvidenceVerifyError::Crypto(format!(
+                "modo PQC TLS inválido `{other}` (esperado `pqc_hybrid_transition` ou `pqc_strict`)"
+            ))),
+        }
+    }
+
+    /// Retorna o identificador canônico do modo.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::PqcHybridTransition => "pqc_hybrid_transition",
+            Self::PqcStrict => "pqc_strict",
+        }
+    }
+}
+
+/// Perfil canônico de configuração TLS/mTLS PQC híbrido (`TLS 1.3` + `X25519MLKEM768`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PqcTlsProfile {
+    /// Política de transição ou enforcement estrito de KEM híbrido.
+    pub mode: PqcTlsMode,
+    /// Indica se o grupo KEM híbrido `X25519MLKEM768` está habilitado.
+    /// Em modo [`PqcTlsMode::PqcStrict`], desabilitar este campo provoca erro explícito fail-closed.
+    pub hybrid_kem_enabled: bool,
+    /// Data-limite UTC da janela de interoperabilidade controlada (`2028-01-01T00:00:00Z`).
+    pub transition_deadline_utc: &'static str,
+}
+
+impl Default for PqcTlsProfile {
+    fn default() -> Self {
+        Self::hybrid_transition()
+    }
+}
+
+impl PqcTlsProfile {
+    /// Perfil padrão de transição controlada até `2028-01-01T00:00:00Z`
+    /// com `X25519MLKEM768` priorizado em TLS 1.3.
+    pub const fn hybrid_transition() -> Self {
+        Self {
+            mode: PqcTlsMode::PqcHybridTransition,
+            hybrid_kem_enabled: true,
+            transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+        }
+    }
+
+    /// Perfil estrito (`pqc_strict`) exigindo exclusivamente `TLS 1.3` + `X25519MLKEM768`.
+    pub const fn pqc_strict() -> Self {
+        Self {
+            mode: PqcTlsMode::PqcStrict,
+            hybrid_kem_enabled: true,
+            transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+        }
+    }
+
+    /// Carrega e valida o perfil a partir das variáveis de ambiente
+    /// `ARKHE_MTLS_PQC_MODE` e `ARKHE_MTLS_HYBRID_KEM_DISABLED` em modo fail-closed.
+    pub fn from_env() -> Result<Self, EvidenceVerifyError> {
+        let mode = match std::env::var("ARKHE_MTLS_PQC_MODE") {
+            Ok(raw) => PqcTlsMode::parse(&raw)?,
+            Err(std::env::VarError::NotPresent) => PqcTlsMode::PqcHybridTransition,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(EvidenceVerifyError::Crypto(
+                    "ARKHE_MTLS_PQC_MODE contém UTF-8 inválido".to_string(),
+                ));
+            }
+        };
+        let hybrid_disabled = match std::env::var("ARKHE_MTLS_HYBRID_KEM_DISABLED") {
+            Ok(raw) => matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ),
+            Err(std::env::VarError::NotPresent) => false,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(EvidenceVerifyError::Crypto(
+                    "ARKHE_MTLS_HYBRID_KEM_DISABLED contém UTF-8 inválido".to_string(),
+                ));
+            }
+        };
+        let profile = Self {
+            mode,
+            hybrid_kem_enabled: !hybrid_disabled,
+            transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+        };
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    /// Valida invariantes fail-closed do perfil PQC TLS/mTLS.
+    pub fn validate(&self) -> Result<(), EvidenceVerifyError> {
+        if self.mode == PqcTlsMode::PqcStrict && !self.hybrid_kem_enabled {
+            return Err(EvidenceVerifyError::Crypto(
+                "FAIL_CLOSED: grupo KEM híbrido X25519MLKEM768 não pode ser desabilitado em modo pqc_strict"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Versões de protocolo TLS permitidas (exclusivamente TLS 1.3; recusa TLS 1.2).
+    pub fn protocol_versions(&self) -> &'static [&'static rustls::SupportedProtocolVersion] {
+        static TLS13_ONLY: [&rustls::SupportedProtocolVersion; 1] = [&rustls::version::TLS13];
+        &TLS13_ONLY
+    }
+
+    /// Constrói um [`rustls::crypto::CryptoProvider`] baseado em `aws-lc-rs`
+    /// configurado com os grupos de troca de chave compatíveis com este perfil.
+    pub fn build_crypto_provider(
+        &self,
+    ) -> Result<Arc<rustls::crypto::CryptoProvider>, EvidenceVerifyError> {
+        self.validate()?;
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        let kx_groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup> = match self.mode {
+            PqcTlsMode::PqcStrict => {
+                vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768]
+            }
+            PqcTlsMode::PqcHybridTransition => {
+                if self.hybrid_kem_enabled {
+                    vec![
+                        rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
+                        rustls::crypto::aws_lc_rs::kx_group::X25519,
+                        rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
+                        rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
+                    ]
+                } else {
+                    vec![
+                        rustls::crypto::aws_lc_rs::kx_group::X25519,
+                        rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
+                        rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
+                    ]
+                }
+            }
+        };
+        if self.mode == PqcTlsMode::PqcStrict
+            && !kx_groups
+                .iter()
+                .any(|g| g.name() == rustls::NamedGroup::X25519MLKEM768)
+        {
+            return Err(EvidenceVerifyError::Crypto(
+                "FAIL_CLOSED: provedor TLS sem grupo X25519MLKEM768 em modo pqc_strict".to_string(),
+            ));
+        }
+        provider.kx_groups = kx_groups;
+        Ok(Arc::new(provider))
+    }
+}

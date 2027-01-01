@@ -771,3 +771,172 @@ def validate_usf_p7_contract_file(contract_path: pathlib.Path) -> UsfP7Validatio
     if errors:
         return UsfP7ValidationResult(ok=False, code="USF_CONTRACT_VIOLATION", errors=tuple(errors))
     return UsfP7ValidationResult(ok=True, code="USF_OK")
+
+
+ALLOWED_SIGNERS_PQC_SCHEMA = "arkhe-allowed-signers-pqc-transition/v1"
+ALLOWED_SIGNERS_EXPECTED_REPOS = (
+    "arkhe-t0",
+    "arkhe-t1",
+    "arkhe-t2",
+    "arkhe-t3",
+    "arkhe-t4",
+)
+ALLOWED_SIGNERS_CUTOFF_UTC = "2028-01-01T00:00:00Z"
+ALLOWED_SIGNERS_CUTOFF_UNIX_SECS = 1830297600
+_ALLOWED_SIGNERS_TOP_KEYS = frozenset(
+    {
+        "schema_version",
+        "policy_id",
+        "description",
+        "transition_window",
+        "signature_policy",
+        "mtls_pqc_profile",
+        "repositories",
+    }
+)
+
+
+def validate_allowed_signers_pqc_transition_policy(
+    data: object,
+) -> UsfP7ValidationResult:
+    """Valida em modo fail-closed o contrato pós-2027 de `arkhe-t0..t4/allowed_signers` e mTLS PQC."""
+    if not isinstance(data, dict):
+        return UsfP7ValidationResult(
+            ok=False,
+            code="ALLOWED_SIGNERS_POLICY_INVALID",
+            errors=("Raiz da política allowed_signers PQC deve ser um objeto JSON.",),
+        )
+
+    errors: list[str] = []
+    unknown = sorted(set(data.keys()) - _ALLOWED_SIGNERS_TOP_KEYS)
+    if unknown:
+        errors.append(f"Política allowed_signers contém chave(s) desconhecida(s): {unknown}")
+    if data.get("schema_version") != ALLOWED_SIGNERS_PQC_SCHEMA:
+        errors.append(f"schema_version deve ser {ALLOWED_SIGNERS_PQC_SCHEMA!r}.")
+
+    window = data.get("transition_window")
+    if not isinstance(window, dict):
+        errors.append("transition_window deve ser um objeto JSON.")
+    else:
+        if window.get("cutoff_at_utc") != ALLOWED_SIGNERS_CUTOFF_UTC:
+            errors.append(f"transition_window.cutoff_at_utc deve ser {ALLOWED_SIGNERS_CUTOFF_UTC!r}.")
+        if window.get("cutoff_unix_secs") != ALLOWED_SIGNERS_CUTOFF_UNIX_SECS:
+            errors.append(
+                f"transition_window.cutoff_unix_secs deve ser {ALLOWED_SIGNERS_CUTOFF_UNIX_SECS}."
+            )
+
+    sig_policy = data.get("signature_policy")
+    if not isinstance(sig_policy, dict):
+        errors.append("signature_policy deve ser um objeto JSON.")
+    else:
+        if sig_policy.get("legacy_ssh_algorithm") != "ssh-ed25519":
+            errors.append("signature_policy.legacy_ssh_algorithm deve ser 'ssh-ed25519'.")
+        if sig_policy.get("pqc_cosign_algorithm") != "ML-DSA-65":
+            errors.append("signature_policy.pqc_cosign_algorithm deve ser 'ML-DSA-65'.")
+        crates = sig_policy.get("pqc_crates")
+        if not isinstance(crates, list) or not {"arkhe-pqc-core", "arkhe-pqc-identity"}.issubset(
+            set(crates)
+        ):
+            errors.append(
+                "signature_policy.pqc_crates deve declarar 'arkhe-pqc-core' e 'arkhe-pqc-identity'."
+            )
+        ctx = sig_policy.get("fips204_domain_context")
+        if not isinstance(ctx, str) or not ctx.strip():
+            errors.append("signature_policy.fips204_domain_context não pode ser vazio.")
+        if sig_policy.get("allow_legacy_only_in_pqc_strict") is not False:
+            errors.append("signature_policy.allow_legacy_only_in_pqc_strict deve ser false.")
+        if sig_policy.get("allow_legacy_only_after_cutoff") is not False:
+            errors.append("signature_policy.allow_legacy_only_after_cutoff deve ser false.")
+        if sig_policy.get("require_dual_signature_during_transition") is not True:
+            errors.append(
+                "signature_policy.require_dual_signature_during_transition deve ser true."
+            )
+        if sig_policy.get("require_pqc_in_strict_mode") is not True:
+            errors.append("signature_policy.require_pqc_in_strict_mode deve ser true.")
+
+    mtls = data.get("mtls_pqc_profile")
+    if not isinstance(mtls, dict):
+        errors.append("mtls_pqc_profile deve ser um objeto JSON.")
+    else:
+        if mtls.get("min_tls_version") != "TLSv1.3":
+            errors.append("mtls_pqc_profile.min_tls_version deve ser 'TLSv1.3'.")
+        if mtls.get("hybrid_kem_group") != "X25519MLKEM768":
+            errors.append("mtls_pqc_profile.hybrid_kem_group deve ser 'X25519MLKEM768'.")
+        if mtls.get("default_mode") != "pqc_hybrid_transition":
+            errors.append("mtls_pqc_profile.default_mode deve ser 'pqc_hybrid_transition'.")
+        if mtls.get("strict_mode") != "pqc_strict":
+            errors.append("mtls_pqc_profile.strict_mode deve ser 'pqc_strict'.")
+        if mtls.get("fail_closed_when_hybrid_disabled_in_strict") is not True:
+            errors.append(
+                "mtls_pqc_profile.fail_closed_when_hybrid_disabled_in_strict deve ser true."
+            )
+        if mtls.get("transition_deadline_utc") != ALLOWED_SIGNERS_CUTOFF_UTC:
+            errors.append(
+                f"mtls_pqc_profile.transition_deadline_utc deve ser {ALLOWED_SIGNERS_CUTOFF_UTC!r}."
+            )
+
+    repos = data.get("repositories")
+    if not isinstance(repos, list):
+        errors.append("repositories deve ser uma lista JSON.")
+    else:
+        seen_repos: list[str] = []
+        for entry in repos:
+            if not isinstance(entry, dict):
+                errors.append("Cada entrada em repositories deve ser um objeto JSON.")
+                continue
+            repo_name = entry.get("repository")
+            if not isinstance(repo_name, str) or not repo_name:
+                errors.append("Entrada em repositories sem campo 'repository' válido.")
+                continue
+            seen_repos.append(repo_name)
+            expected_path = f"{repo_name}/allowed_signers"
+            if entry.get("allowed_signers_path") != expected_path:
+                errors.append(
+                    f"repositories[{repo_name}].allowed_signers_path deve ser {expected_path!r}."
+                )
+            if entry.get("pqc_cosign_algorithm") != "ML-DSA-65":
+                errors.append(
+                    f"repositories[{repo_name}].pqc_cosign_algorithm deve ser 'ML-DSA-65'."
+                )
+            if entry.get("cutoff_at_utc") != ALLOWED_SIGNERS_CUTOFF_UTC:
+                errors.append(
+                    f"repositories[{repo_name}].cutoff_at_utc deve ser {ALLOWED_SIGNERS_CUTOFF_UTC!r}."
+                )
+            if entry.get("strict_verification_mode") != "pqc_strict":
+                errors.append(
+                    f"repositories[{repo_name}].strict_verification_mode deve ser 'pqc_strict'."
+                )
+        if tuple(seen_repos) != ALLOWED_SIGNERS_EXPECTED_REPOS:
+            errors.append(
+                f"repositories deve cobrir exatamente {list(ALLOWED_SIGNERS_EXPECTED_REPOS)} (encontrado: {seen_repos})."
+            )
+
+    if errors:
+        return UsfP7ValidationResult(
+            ok=False,
+            code="ALLOWED_SIGNERS_POLICY_VIOLATION",
+            errors=tuple(errors),
+        )
+    return UsfP7ValidationResult(ok=True, code="ALLOWED_SIGNERS_POLICY_OK")
+
+
+def validate_allowed_signers_pqc_transition_file(
+    policy_path: pathlib.Path,
+) -> UsfP7ValidationResult:
+    """Lê com parser JSON estrito e valida `governance/allowed-signers-pqc-transition.v1.json`."""
+    if not policy_path.is_file():
+        return UsfP7ValidationResult(
+            ok=False,
+            code="ALLOWED_SIGNERS_POLICY_MISSING",
+            errors=(f"Arquivo de política allowed_signers PQC ausente: {policy_path}",),
+        )
+    try:
+        data = _load_strict_usf_json(policy_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return UsfP7ValidationResult(
+            ok=False,
+            code="ALLOWED_SIGNERS_POLICY_PARSE_ERROR",
+            errors=(f"Falha ao ler política allowed_signers PQC: {exc}",),
+        )
+    return validate_allowed_signers_pqc_transition_policy(data)
+

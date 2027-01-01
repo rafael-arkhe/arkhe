@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use arkhe_evidence_verify::{
     extract_spiffe_id_from_cert_der, EvidenceVerifyError, InclusionProof, MmrConsistencyProof,
-    SpiffeIdentity, SpiffeServerCertVerifier,
+    PqcTlsProfile, SpiffeIdentity, SpiffeServerCertVerifier,
 };
 use hyper_util::rt::TokioIo;
 use rustls::client::WebPkiServerVerifier;
@@ -84,14 +84,35 @@ pub enum TransportConnectError {
     Unavailable(String),
 }
 
-/// Constrói `rustls::ClientConfig` com mTLS, ALPN `h2` e verificação SPIFFE via
-/// [`SpiffeServerCertVerifier`] executada durante o handshake TLS.
+/// Constrói `rustls::ClientConfig` com mTLS, ALPN `h2`, perfil PQC híbrido padrão
+/// (`TLS 1.3` + `X25519MLKEM768` com interoperabilidade controlada até `2028-01-01`)
+/// e verificação SPIFFE via [`SpiffeServerCertVerifier`] executada durante o handshake TLS.
 pub fn build_spiffe_tls_client_config(
     ca_bundle_pem: &[u8],
     client_cert_pem: &[u8],
     client_key_pem: &[u8],
     workload_spiffe_id: &SpiffeIdentity,
     expected_server_spiffe_id: SpiffeIdentity,
+) -> Result<Arc<ClientConfig>, EvidenceClientError> {
+    build_spiffe_tls_client_config_with_profile(
+        ca_bundle_pem,
+        client_cert_pem,
+        client_key_pem,
+        workload_spiffe_id,
+        expected_server_spiffe_id,
+        &PqcTlsProfile::default(),
+    )
+}
+
+/// Constrói `rustls::ClientConfig` com mTLS, ALPN `h2`, perfil [`PqcTlsProfile`] explícito
+/// (`pqc_hybrid_transition` ou `pqc_strict`) e verificação SPIFFE via [`SpiffeServerCertVerifier`].
+pub fn build_spiffe_tls_client_config_with_profile(
+    ca_bundle_pem: &[u8],
+    client_cert_pem: &[u8],
+    client_key_pem: &[u8],
+    workload_spiffe_id: &SpiffeIdentity,
+    expected_server_spiffe_id: SpiffeIdentity,
+    pqc_profile: &PqcTlsProfile,
 ) -> Result<Arc<ClientConfig>, EvidenceClientError> {
     let mut root_store = RootCertStore::empty();
     let mut ca_cursor = Cursor::new(ca_bundle_pem);
@@ -139,8 +160,7 @@ pub fn build_spiffe_tls_client_config(
             EvidenceClientError::Crypto("chave privada cliente ausente no PEM".to_string())
         })?;
 
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = pqc_profile.build_crypto_provider()?;
     let webpki_verifier =
         WebPkiServerVerifier::builder_with_provider(Arc::new(root_store), Arc::clone(&provider))
             .build()
@@ -153,7 +173,7 @@ pub fn build_spiffe_tls_client_config(
     ));
 
     let mut tls_config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(pqc_profile.protocol_versions())
         .map_err(|e| EvidenceClientError::Crypto(format!("erro TLS: {e}")))?
         .dangerous()
         .with_custom_certificate_verifier(spiffe_verifier)

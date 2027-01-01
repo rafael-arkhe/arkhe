@@ -743,3 +743,178 @@ fn f01_evidence_receipt_and_checkpoint_reject_unknown_fields() {
         "TdxAttestationVerification: esperado erro de campo desconhecido, obtido: {tdx_err}"
     );
 }
+
+#[test]
+fn pqc_hybrid_mtls_negotiates_x25519mlkem768_and_strict_rejects_classical_downgrade() {
+    use arkhe_evidence_verify::{PqcTlsMode, PqcTlsProfile, PQC_TRANSITION_DEADLINE_UTC};
+
+    let mut ca_params = CertificateParams::default();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "Arkhe PQC mTLS Test CA");
+    let ca_key = KeyPair::generate().unwrap();
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let ca_der = CertificateDer::from(ca_cert.der().to_vec());
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+    let sign_leaf = |cn: &str, spiffe: &str| {
+        let mut p = CertificateParams::default();
+        p.distinguished_name.push(DnType::CommonName, cn);
+        p.subject_alt_names = vec![
+            SanType::DnsName("localhost".try_into().unwrap()),
+            SanType::URI(spiffe.try_into().unwrap()),
+        ];
+        let k = KeyPair::generate().unwrap();
+        let c = p.signed_by(&k, &ca_issuer).unwrap();
+        (
+            CertificateDer::from(c.der().to_vec()),
+            PrivateKeyDer::try_from(k.serialize_der()).unwrap(),
+        )
+    };
+
+    let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/pqc-server";
+    let client_spiffe = "spiffe://arkhe.local/ns/evidence/sa/pqc-client";
+    let (srv_cert, srv_key) = sign_leaf("pqc-server", server_spiffe);
+    let (cli_cert, cli_key) = sign_leaf("pqc-client", client_spiffe);
+
+    let mut root_store = RootCertStore::empty();
+    root_store.add(ca_der).unwrap();
+    let roots = Arc::new(root_store);
+
+    let build_pair = |client_profile: PqcTlsProfile,
+                      server_profile: PqcTlsProfile|
+     -> (Arc<ClientConfig>, Arc<ServerConfig>) {
+        let c_prov = client_profile.build_crypto_provider().unwrap();
+        let webpki_srv =
+            WebPkiServerVerifier::builder_with_provider(Arc::clone(&roots), Arc::clone(&c_prov))
+                .build()
+                .unwrap();
+        let srv_verifier = Arc::new(SpiffeServerCertVerifier::new(
+            webpki_srv,
+            SpiffeIdentity::parse(server_spiffe).unwrap(),
+        ));
+        let client_cfg = ClientConfig::builder_with_provider(c_prov)
+            .with_protocol_versions(client_profile.protocol_versions())
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(srv_verifier)
+            .with_client_auth_cert(vec![cli_cert.clone()], cli_key.clone_key())
+            .unwrap();
+
+        let s_prov = server_profile.build_crypto_provider().unwrap();
+        let webpki_cli =
+            WebPkiClientVerifier::builder_with_provider(Arc::clone(&roots), Arc::clone(&s_prov))
+                .build()
+                .unwrap();
+        let cli_verifier = Arc::new(SpiffeClientCertVerifier::new(
+            webpki_cli,
+            vec![SpiffeIdentity::parse(client_spiffe).unwrap()],
+        ));
+        let server_cfg = ServerConfig::builder_with_provider(s_prov)
+            .with_protocol_versions(server_profile.protocol_versions())
+            .unwrap()
+            .with_client_cert_verifier(cli_verifier)
+            .with_single_cert(vec![srv_cert.clone()], srv_key.clone_key())
+            .unwrap();
+
+        (Arc::new(client_cfg), Arc::new(server_cfg))
+    };
+
+    let drive_handshake = |c_cfg: Arc<ClientConfig>,
+                           s_cfg: Arc<ServerConfig>|
+     -> Result<(rustls::ProtocolVersion, rustls::NamedGroup), String> {
+        let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let mut client = rustls::ClientConnection::new(c_cfg, server_name).unwrap();
+        let mut server = rustls::ServerConnection::new(s_cfg).unwrap();
+        let mut buf = Vec::new();
+        for _ in 0..32 {
+            buf.clear();
+            let _ = client.write_tls(&mut buf);
+            if !buf.is_empty() {
+                server
+                    .read_tls(&mut buf.as_slice())
+                    .map_err(|e| format!("server read: {e}"))?;
+                server
+                    .process_new_packets()
+                    .map_err(|e| format!("server process: {e}"))?;
+            }
+            buf.clear();
+            let _ = server.write_tls(&mut buf);
+            if !buf.is_empty() {
+                client
+                    .read_tls(&mut buf.as_slice())
+                    .map_err(|e| format!("client read: {e}"))?;
+                client
+                    .process_new_packets()
+                    .map_err(|e| format!("client process: {e}"))?;
+            }
+            if !client.is_handshaking() && !server.is_handshaking() {
+                let version = client
+                    .protocol_version()
+                    .ok_or_else(|| "versão TLS ausente".to_string())?;
+                let group = client
+                    .negotiated_key_exchange_group()
+                    .ok_or_else(|| "grupo KEM negociado ausente".to_string())?
+                    .name();
+                return Ok((version, group));
+            }
+        }
+        Err("handshake não convergiu".to_string())
+    };
+
+    // 1. Perfil padrão (PqcHybridTransition) negocia TLS 1.3 + X25519MLKEM768.
+    let default_profile = PqcTlsProfile::default();
+    assert_eq!(
+        default_profile.transition_deadline_utc,
+        PQC_TRANSITION_DEADLINE_UTC
+    );
+    let (c, s) = build_pair(default_profile, default_profile);
+    let (ver, group) = drive_handshake(c, s).expect("handshake híbrido padrão deve suceder");
+    assert_eq!(ver, rustls::ProtocolVersion::TLSv1_3);
+    assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+
+    // 2. Perfil pqc_strict negocia TLS 1.3 + X25519MLKEM768 com peer híbrido.
+    let (c, s) = build_pair(PqcTlsProfile::pqc_strict(), PqcTlsProfile::pqc_strict());
+    let (ver, group) = drive_handshake(c, s).expect("handshake pqc_strict deve suceder");
+    assert_eq!(ver, rustls::ProtocolVersion::TLSv1_3);
+    assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+
+    // 3. Em modo pqc_strict, desabilitar o grupo híbrido falha explicitamente (fail-closed).
+    let invalid_strict = PqcTlsProfile {
+        mode: PqcTlsMode::PqcStrict,
+        hybrid_kem_enabled: false,
+        transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+    };
+    assert!(
+        invalid_strict.build_crypto_provider().is_err(),
+        "pqc_strict com hybrid_kem_enabled=false deve falhar fechado"
+    );
+
+    // 4. Em modo pqc_strict, servidor rejeita cliente clássico (sem X25519MLKEM768).
+    let classical_only = PqcTlsProfile {
+        mode: PqcTlsMode::PqcHybridTransition,
+        hybrid_kem_enabled: false,
+        transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+    };
+    let (c, s) = build_pair(classical_only, PqcTlsProfile::pqc_strict());
+    assert!(
+        drive_handshake(c, s).is_err(),
+        "servidor pqc_strict deve rejeitar downgrade para cliente clássico sem X25519MLKEM768"
+    );
+
+    // 5. No período de transição (até 2028-01-01), servidor padrão interopera com cliente TLS 1.3 clássico.
+    let (c, s) = build_pair(classical_only, PqcTlsProfile::default());
+    let (ver, group) = drive_handshake(c, s)
+        .expect("transição controlada até 2028-01-01 deve interoperar com TLS 1.3 clássico");
+    assert_eq!(ver, rustls::ProtocolVersion::TLSv1_3);
+    assert!(
+        matches!(
+            group,
+            rustls::NamedGroup::X25519
+                | rustls::NamedGroup::secp256r1
+                | rustls::NamedGroup::secp384r1
+        ),
+        "grupo clássico inesperado na janela de transição: {group:?}"
+    );
+}

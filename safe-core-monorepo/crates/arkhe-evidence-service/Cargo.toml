@@ -55,7 +55,7 @@ blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 rand = { workspace = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true }

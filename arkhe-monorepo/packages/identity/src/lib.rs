@@ -35,7 +35,8 @@ pub use did::{build_did, generate_did_document, resolve_did};
 
 #[cfg(feature = "std")]
 pub use sovereignty::{
-    car_pds_exit, eas_attestation, erc4337_binding, plural_public_binding, SovereigntyVerifier,
+    allowed_signers_pqc, car_pds_exit, eas_attestation, erc4337_binding, plural_public_binding,
+    SovereigntyVerifier,
 };
 
 #[cfg(feature = "std")]

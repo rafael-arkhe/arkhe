@@ -21,8 +21,8 @@ use arkhe_evidence_client::grpc::pb::evidence_service_server::{
 use arkhe_evidence_client::{
     extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
     EvidenceClientError, EvidenceRecord, EvidentialReceipt, GrpcTransportConfig, InclusionProof,
-    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
-    GENESIS_HASH, PROFILE_ID,
+    PqcTlsProfile, SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity,
+    DEFAULT_GRPC_MAX_MESSAGE_SIZE, GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -76,8 +76,18 @@ pub struct MtlsServerConfig {
 }
 
 impl MtlsServerConfig {
-    /// Constrói `rustls::ServerConfig` exigindo certificado de cliente mTLS.
+    /// Constrói `rustls::ServerConfig` exigindo certificado de cliente mTLS e perfil
+    /// PQC híbrido padrão (`TLS 1.3` + `X25519MLKEM768` até `2028-01-01`).
     pub fn build_rustls_config(&self) -> Result<Arc<ServerConfig>, EvidenceClientError> {
+        self.build_rustls_config_with_profile(&PqcTlsProfile::default())
+    }
+
+    /// Constrói `rustls::ServerConfig` exigindo certificado de cliente mTLS e aplicando
+    /// um [`PqcTlsProfile`] explícito (`pqc_hybrid_transition` ou `pqc_strict`).
+    pub fn build_rustls_config_with_profile(
+        &self,
+        pqc_profile: &PqcTlsProfile,
+    ) -> Result<Arc<ServerConfig>, EvidenceClientError> {
         let mut root_store = RootCertStore::empty();
         let mut ca_reader = Cursor::new(&self.client_ca_cert_pem);
         let ca_certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut ca_reader)
@@ -117,8 +127,7 @@ impl MtlsServerConfig {
                 )
             })?;
 
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = pqc_profile.build_crypto_provider()?;
         let webpki_verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(root_store), provider.clone())
                 .build()
@@ -133,7 +142,7 @@ impl MtlsServerConfig {
         ));
 
         let config = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(pqc_profile.protocol_versions())
             .map_err(|e| EvidenceClientError::Crypto(format!("versão TLS inválida: {e}")))?
             .with_client_cert_verifier(client_verifier)
             .with_single_cert(server_certs, server_key)
