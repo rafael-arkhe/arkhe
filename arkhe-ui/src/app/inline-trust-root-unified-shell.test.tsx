@@ -582,14 +582,15 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
 
-    // All 6 workflow tabs exist on DesktopApp
-    expect(container.querySelectorAll('header[data-slot="top-nav"] [role="tab"]').length).toBe(6);
+    // All 7 workflow tabs exist on DesktopApp (including Cognitive Composer)
+    expect(container.querySelectorAll('header[data-slot="top-nav"] [role="tab"]').length).toBe(7);
     expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-legacy-json"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-gguf"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-updates"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-usf-studio"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-tab-cognitive-composer"]')).not.toBeNull();
 
     // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer
     const untrustedManageBtn = container.querySelector<HTMLButtonElement>(
