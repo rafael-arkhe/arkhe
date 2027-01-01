@@ -603,7 +603,7 @@ dependencies = [
 [[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6182cec2129092184e1d110f814b6178bb3439a3#6182cec2129092184e1d110f814b6178bb3439a3"
 dependencies = [
  "arkhe-mmr",
  "async-trait",
@@ -780,7 +780,7 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6182cec2129092184e1d110f814b6178bb3439a3#6182cec2129092184e1d110f814b6178bb3439a3"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -1009,7 +1009,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6182cec2129092184e1d110f814b6178bb3439a3#6182cec2129092184e1d110f814b6178bb3439a3"
 
 [[package]]
 name = "arkhe-lean-bridge"
@@ -1369,7 +1369,7 @@ dependencies = [
 [[package]]
 name = "arkhe-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6182cec2129092184e1d110f814b6178bb3439a3#6182cec2129092184e1d110f814b6178bb3439a3"
 dependencies = [
  "arkhe-core",
  "arkhe-telemetry",
@@ -1406,6 +1406,7 @@ name = "arkhe-safe-core"
 version = "0.1.0"
 dependencies = [
  "arkhe-pqc-core",
+ "arkhe-strict-json",
  "async-trait",
  "blake3",
  "chrono",
@@ -1570,6 +1571,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-strict-json"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6182cec2129092184e1d110f814b6178bb3439a3#6182cec2129092184e1d110f814b6178bb3439a3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "arkhe-svd"
 version = "0.1.0"
 dependencies = [
@@ -1599,7 +1611,7 @@ dependencies = [
 [[package]]
 name = "arkhe-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6182cec2129092184e1d110f814b6178bb3439a3#6182cec2129092184e1d110f814b6178bb3439a3"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
