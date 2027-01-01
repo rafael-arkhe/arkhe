@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   BrowserP2PClient,
+  createSignedSdpOffer,
   loadOrCreateBrowserNodeIdentity,
   signChallengeWithBrowserNode,
+  verifyAndAcceptSignedSdpEnvelope,
   type BrowserNodeSignatureSelfTest,
+  type SignedSdpOfferResult,
+  type VerifiedSdpAcceptanceResult,
 } from "../../lib/browser-p2p-client";
 import {
   ALLOWED_P2_RELAYS,
@@ -62,6 +66,16 @@ export function NetworkPage() {
   const [selfTest, setSelfTest] = useState<BrowserNodeSignatureSelfTest | null>(null);
   const [selfTestError, setSelfTestError] = useState<string | null>(null);
   const [selfTestRunning, setSelfTestRunning] = useState<boolean>(false);
+  const [oobOffer, setOobOffer] = useState<SignedSdpOfferResult | null>(null);
+  const [oobOfferGenerating, setOobOfferGenerating] = useState<boolean>(false);
+  const [oobOfferError, setOobOfferError] = useState<string | null>(null);
+  const [oobCopyStatus, setOobCopyStatus] = useState<string | null>(null);
+  const [oobRemoteInput, setOobRemoteInput] = useState<string>("");
+  const [oobVerifying, setOobVerifying] = useState<boolean>(false);
+  const [oobVerifiedResult, setOobVerifiedResult] = useState<VerifiedSdpAcceptanceResult | null>(
+    null,
+  );
+  const [oobVerifyError, setOobVerifyError] = useState<string | null>(null);
 
   useEffect(() => {
     const client = clientRef.current!;
@@ -137,6 +151,64 @@ export function NetworkPage() {
       setSelfTestRunning(false);
     }
   }, [identity]);
+
+  const handleGenerateOobSdpOffer = useCallback(async () => {
+    if (!identity) return;
+    setOobOfferGenerating(true);
+    setOobOfferError(null);
+    setOobCopyStatus(null);
+    try {
+      const result = await createSignedSdpOffer();
+      setOobOffer(result);
+    } catch (error: unknown) {
+      const rawMessage =
+        error instanceof Error ? error.message : "Falha ao gerar oferta SDP assinada.";
+      setOobOffer(null);
+      setOobOfferError(
+        rawMessage.includes("FAIL_CLOSED") ? rawMessage : `FAIL_CLOSED: ${rawMessage}`,
+      );
+    } finally {
+      setOobOfferGenerating(false);
+    }
+  }, [identity]);
+
+  const handleCopyOobSdpOffer = useCallback(async () => {
+    if (!oobOffer) return;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(oobOffer.qrPayload);
+        setOobCopyStatus("Oferta SDP assinada copiada para a área de transferência.");
+      } else {
+        setOobCopyStatus("Área de transferência indisponível neste navegador.");
+      }
+    } catch {
+      setOobCopyStatus("Não foi possível copiar a oferta SDP assinada.");
+    }
+  }, [oobOffer]);
+
+  const handleVerifyOobSdpEnvelope = useCallback(
+    async (event?: FormEvent<HTMLFormElement>) => {
+      event?.preventDefault();
+      setOobVerifying(true);
+      setOobVerifyError(null);
+      try {
+        const verified = await verifyAndAcceptSignedSdpEnvelope(oobRemoteInput);
+        setOobVerifiedResult(verified);
+      } catch (error: unknown) {
+        const rawMessage =
+          error instanceof Error
+            ? error.message
+            : "Envelope SDP out-of-band rejeitado na verificação fail-closed.";
+        setOobVerifiedResult(null);
+        setOobVerifyError(
+          rawMessage.includes("FAIL_CLOSED") ? rawMessage : `FAIL_CLOSED: ${rawMessage}`,
+        );
+      } finally {
+        setOobVerifying(false);
+      }
+    },
+    [oobRemoteInput],
+  );
 
   const connectionBadge = formatConnectionBadge(snapshot.connectionState);
   const isConnecting = snapshot.connectionState === "connecting";
@@ -398,6 +470,173 @@ export function NetworkPage() {
           Diretiva CSP canônica (<code>{cspPolicy.distributionTargets.join(" · ")}</code>):{" "}
           <code>{cspPolicy.connectSrcDirective}</code>
         </p>
+      </section>
+
+      <section
+        className="section"
+        aria-labelledby="webrtc-oob-sdp-heading"
+        data-testid="webrtc-oob-sdp-section"
+      >
+        <div className="section-header">
+          <h2 id="webrtc-oob-sdp-heading">Sinalização WebRTC Direct Out-of-Band (SDP/QR)</h2>
+          <p className="section-subtitle">
+            Troca direta de envelopes SDP assinados em Ed25519 (<code>arkhe-sdp1:...</code>) sem
+            servidor de sinalização centralizado. A verificação fail-closed valida DID, chave
+            pública, janela TTL e assinatura sem incrementar <code>verifiedPeers</code> (I-11:
+            sinalização OOB verificada não equivale a sessão WebRTC ativa).
+          </p>
+        </div>
+
+        <div className="card-grid">
+          <article className="card">
+            <div className="card-title-row">
+              <h3>Gerar Oferta SDP Assinada</h3>
+              <span className="badge badge-info">Ed25519 · OOB/QR</span>
+            </div>
+            <p>
+              Gera uma oferta WebRTC local assinada pela chave Ed25519 não-extraível persistida em
+              IndexedDB e codificada em payload compacto para troca out-of-band ou QR code.
+            </p>
+
+            <div className="not-found-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={oobOfferGenerating || identityLoading || !identity}
+                onClick={() => void handleGenerateOobSdpOffer()}
+                data-testid="generate-oob-sdp-offer-btn"
+              >
+                {oobOfferGenerating
+                  ? "Gerando oferta SDP assinada..."
+                  : "Gerar oferta SDP assinada (arkhe-sdp1:...)"}
+              </button>
+              {oobOffer ? (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleCopyOobSdpOffer()}
+                  data-testid="copy-oob-sdp-offer-btn"
+                >
+                  Copiar oferta SDP
+                </button>
+              ) : null}
+            </div>
+
+            {oobOfferError ? (
+              <div className="api-state-box api-state-error" role="alert">
+                {oobOfferError}
+              </div>
+            ) : null}
+
+            {oobCopyStatus ? (
+              <p className="status-note" role="status">
+                {oobCopyStatus}
+              </p>
+            ) : null}
+
+            {oobOffer ? (
+              <div className="api-state-box" role="status">
+                <ul className="details-list">
+                  <li>
+                    <strong>Session ID:</strong>{" "}
+                    <code data-testid="oob-sdp-offer-session-id">{oobOffer.envelope.sessionId}</code>
+                  </li>
+                  <li>
+                    <strong>DID emissor:</strong>{" "}
+                    <code data-testid="oob-sdp-offer-did">{oobOffer.envelope.did}</code>
+                  </li>
+                  <li>
+                    <strong>Expira em (TTL):</strong>{" "}
+                    <code data-testid="oob-sdp-offer-expires-at">{oobOffer.envelope.expiresAt}</code>
+                  </li>
+                  <li>
+                    <strong>Payload QR/OOB:</strong>{" "}
+                    <code data-testid="oob-sdp-offer-payload">{oobOffer.qrPayload}</code>
+                  </li>
+                </ul>
+              </div>
+            ) : null}
+          </article>
+
+          <article className="card">
+            <div className="card-title-row">
+              <h3>Verificar Envelope SDP Remoto</h3>
+              <span className="badge badge-ok">FAIL-CLOSED</span>
+            </div>
+            <form onSubmit={(event) => void handleVerifyOobSdpEnvelope(event)} noValidate>
+              <div className="verify-field">
+                <label htmlFor="oob-sdp-remote-input">
+                  Envelope SDP remoto (<code>arkhe-sdp1:...</code> ou JSON assinado)
+                </label>
+                <p id="oob-sdp-remote-hint" className="field-hint">
+                  Cole um payload <code>arkhe-sdp1:...</code> ou objeto JSON assinado. Payloads
+                  inválidos, adulterados ou expirados são rejeitados em modo fail-closed.
+                </p>
+                <textarea
+                  id="oob-sdp-remote-input"
+                  data-testid="oob-sdp-remote-input"
+                  className="field-textarea"
+                  aria-describedby="oob-sdp-remote-hint"
+                  aria-invalid={oobVerifyError ? "true" : undefined}
+                  value={oobRemoteInput}
+                  onChange={(event) => setOobRemoteInput(event.target.value)}
+                  placeholder="arkhe-sdp1:..."
+                />
+              </div>
+
+              <div className="not-found-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={oobVerifying}
+                  data-testid="verify-oob-sdp-btn"
+                >
+                  {oobVerifying
+                    ? "Verificando assinatura Ed25519..."
+                    : "Verificar envelope SDP remoto"}
+                </button>
+              </div>
+            </form>
+
+            {oobVerifyError ? (
+              <div
+                className="api-state-box api-state-error"
+                role="alert"
+                data-testid="oob-sdp-error"
+              >
+                {oobVerifyError}
+              </div>
+            ) : null}
+
+            {oobVerifiedResult ? (
+              <div
+                className="api-state-box"
+                role="status"
+                data-testid="oob-sdp-verified-result"
+              >
+                <ul className="details-list">
+                  <li>
+                    <strong>Status:</strong> Envelope SDP out-of-band verificado (sem incremento de{" "}
+                    <code>verifiedPeers</code> · I-11)
+                  </li>
+                  <li>
+                    <strong>Remote DID:</strong> <code>{oobVerifiedResult.remoteDid}</code>
+                  </li>
+                  <li>
+                    <strong>Remote Peer ID:</strong> <code>{oobVerifiedResult.remotePeerId}</code>
+                  </li>
+                  <li>
+                    <strong>Session ID:</strong>{" "}
+                    <code>{oobVerifiedResult.envelope.sessionId}</code>
+                  </li>
+                  <li>
+                    <strong>Verificado em:</strong> <code>{oobVerifiedResult.verifiedAt}</code>
+                  </li>
+                </ul>
+              </div>
+            ) : null}
+          </article>
+        </div>
       </section>
 
       <section
