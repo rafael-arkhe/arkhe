@@ -87,6 +87,20 @@ async function flushAsync(): Promise<void> {
   });
 }
 
+async function waitForSelector<T extends Element>(
+  container: HTMLElement,
+  selector: string,
+): Promise<T> {
+  for (let i = 0; i < 40; i++) {
+    const found = container.querySelector<T>(selector);
+    if (found) return found;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error(`Selector not found: ${selector}`);
+}
+
 describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
   beforeEach(() => {
     ggufMocks.nativeAvailable = true;
@@ -98,7 +112,7 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     ggufMocks.subscribeGgufFileDrop.mockReturnValue(ggufMocks.unlistenDrop);
   });
 
-  it('clicar em "Escolher arquivo…" preenche o caminho, mostra o strip e inicia inspeção automaticamente', async () => {
+  it('clicar em "Inspecionar modelo" preenche o modelo ativo e inicia inspeção automaticamente', async () => {
     const pickedSelection = {
       handle: 'gguf-handle-llama',
       display_name: 'Llama-3.1-8B-Instruct-Q4_K_M.gguf',
@@ -112,29 +126,27 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    click(must(container.querySelector('[data-testid="nav-gguf"]')));
-
-    const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Selecionar arquivo…'),
-    ) as HTMLButtonElement;
-    expect(browseButton).toBeDefined();
+    click(must(container.querySelector('[data-testid="nav-tab-gguf"]')));
+    const browseButton = await waitForSelector<HTMLButtonElement>(
+      container,
+      '[data-testid="btn-inspect-gguf"]',
+    );
     expect(browseButton.disabled).toBe(false);
 
     click(browseButton);
     await flushAsync();
 
-    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    expect(modelInput.value).toBe(pickedSelection.display_name);
     expect(ggufMocks.inspectGgufModel).toHaveBeenCalledTimes(1);
     expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(pickedSelection.handle);
 
-    const selectedStrip = container.querySelector('[data-slot="gguf-selected-file"]');
-    expect(selectedStrip).not.toBeNull();
-    expect(selectedStrip?.textContent).toContain('Llama-3.1-8B-Instruct-Q4_K_M.gguf');
-    expect(container.textContent).toContain('cabeçalho GGUF válido');
+    const activeName = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="gguf-active-model-name"]',
+    );
+    expect(activeName.textContent).toContain('Llama-3.1-8B-Instruct-Q4_K_M.gguf');
   });
 
-  it('cancelar o diálogo preserva o caminho existente e o relatório anterior sem mostrar erro', async () => {
+  it('cancelar o diálogo preserva o modelo existente sem mostrar erro', async () => {
     const pickedSelection = {
       handle: 'gguf-handle-llama',
       display_name: 'Llama-3.1-8B-Instruct-Q4_K_M.gguf',
@@ -147,26 +159,32 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    click(must(container.querySelector('[data-testid="nav-gguf"]')));
-
-    const browseButton = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Selecionar arquivo…'),
-    ) as HTMLButtonElement;
-
-    click(browseButton);
-    await flushAsync();
+    click(must(container.querySelector('[data-testid="nav-tab-gguf"]')));
+    const browseButton = await waitForSelector<HTMLButtonElement>(
+      container,
+      '[data-testid="btn-inspect-gguf"]',
+    );
 
     click(browseButton);
     await flushAsync();
 
-    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    expect(modelInput.value).toBe(pickedSelection.display_name);
+    click(browseButton);
+    await flushAsync();
+
+    const workbench = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="gguf-workbench"]',
+    );
+    const activeName = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="gguf-active-model-name"]',
+    );
+    expect(activeName.textContent).toContain('Llama-3.1-8B-Instruct-Q4_K_M.gguf');
     expect(ggufMocks.inspectGgufModel).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('cabeçalho GGUF válido');
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(workbench.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('arrastar sobre a janela activa destaque visual e largar preenche o caminho e inspecciona', async () => {
+  it('arrastar sobre a janela activa destaque visual e largar inspecciona o modelo', async () => {
     const droppedSelection = {
       handle: 'gguf-handle-qwen',
       display_name: 'qwen-2.5.gguf',
@@ -183,17 +201,17 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    click(must(container.querySelector('[data-testid="nav-gguf"]')));
-
-    const dropzone = must(container.querySelector('[data-slot="gguf-dropzone"]'));
-    expect(dropzone.getAttribute('data-dragging')).toBe('false');
+    click(must(container.querySelector('[data-testid="nav-tab-gguf"]')));
+    const workbench = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="gguf-workbench"]',
+    );
     expect(ggufMocks.lastDropHandlers).not.toBeNull();
 
     act(() => {
       ggufMocks.lastDropHandlers?.onEnter?.();
     });
-    expect(dropzone.getAttribute('data-dragging')).toBe('true');
-    expect(dropzone.textContent).toContain('Solte o arquivo .gguf');
+    expect(workbench.className).toContain('gguf-workbench--drag-active');
 
     act(() => {
       ggufMocks.lastDropHandlers?.onLeave?.();
@@ -201,35 +219,33 @@ describe('App — diálogo nativo GGUF e zona de drag-and-drop', () => {
     });
     await flushAsync();
 
-    expect(dropzone.getAttribute('data-dragging')).toBe('false');
-    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    expect(modelInput.value).toBe(droppedSelection.display_name);
+    expect(workbench.className).not.toContain('gguf-workbench--drag-active');
+    const activeName = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="gguf-active-model-name"]',
+    );
+    expect(activeName.textContent).toContain('qwen-2.5.gguf');
     expect(ggufMocks.inspectGgufModel.mock.calls[0]?.[0]).toBe(droppedSelection.handle);
   });
 
-  it('fora do Tauri oculta o fluxo GGUF sem subscrever eventos nativos e mostra nota concisa', async () => {
+  it('fora do Tauri não subscreve eventos nativos de drop e mostra nota concisa em Atualizações', async () => {
     ggufMocks.nativeAvailable = false;
 
     const { container } = render(<DesktopApp />);
     await flushAsync();
 
-    expect(container.querySelector('[data-testid="nav-gguf"]')).toBeNull();
-    expect(container.querySelector('[data-slot="gguf-dropzone"]')).toBeNull();
+    click(must(container.querySelector('[data-testid="nav-tab-gguf"]')));
+    await waitForSelector<HTMLElement>(container, '[data-testid="gguf-workbench"]');
     expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
 
-    const updatesTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-updates"]');
-    if (updatesTab) {
-      click(updatesTab);
-      for (let i = 0; i < 40; i++) {
-        if (container.querySelector('p.app__capability-note[role="note"]')) break;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        });
-      }
-    }
+    click(must(container.querySelector('[data-testid="nav-tab-updates"]')));
+    const capabilityNote = await waitForSelector<HTMLElement>(
+      container,
+      'p.app__capability-note[role="note"]',
+    );
 
     expect(ggufMocks.subscribeGgufFileDrop).not.toHaveBeenCalled();
-    expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
+    expect(capabilityNote).not.toBeNull();
     expect(container.textContent).not.toContain('npm run tauri:dev');
   });
 });

@@ -92,7 +92,7 @@ def test_auditor_rejects_axiom_sorry_admit_and_vacuous_true(tmp_path: Path) -> N
         ),
         (
             "bad_bv_decide.lean",
-            "theorem t : 1 = 1 := by bv_decide\n",
+            "theorem t (x : Bool) : x = x := by bv_decide\n",
             "forbidden keyword 'bv_decide'",
         ),
         ("bad_vcgen.lean", "theorem t : 1 = 1 := by vcgen\n", "forbidden keyword 'vcgen'"),
@@ -122,13 +122,96 @@ def test_auditor_rejects_axiom_sorry_admit_and_vacuous_true(tmp_path: Path) -> N
         assert expected in proc.stderr, proc.stderr
 
 
+def test_auditor_forbid_hash_commands_flag(tmp_path: Path) -> None:
+    cases = [
+        (
+            "bad_eval.lean",
+            "theorem t : 1 = 1 := rfl\n#eval 1 + 1\n",
+            "forbidden hash command '#eval'",
+        ),
+        (
+            "bad_check.lean",
+            "theorem t : 1 = 1 := rfl\n#check t\n",
+            "forbidden hash command '#check'",
+        ),
+        (
+            "bad_print.lean",
+            "theorem t : 1 = 1 := rfl\n#print t\n",
+            "forbidden hash command '#print'",
+        ),
+        (
+            "bad_reduce.lean",
+            "theorem t : 1 = 1 := rfl\n#reduce 1 + 1\n",
+            "forbidden hash command '#reduce'",
+        ),
+        (
+            "bad_inline_eval.lean",
+            "open Nat in #eval 1 + 1\n",
+            "forbidden hash command '#eval'",
+        ),
+    ]
+    for filename, content, expected in cases:
+        lean_file = tmp_path / filename
+        lean_file.write_text(content, encoding="utf-8")
+
+        # Without --forbid-hash-commands, hash commands remain allowed for backward compatibility.
+        default_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(tmp_path),
+                "--keywords-only",
+                "--files",
+                str(lean_file),
+            ]
+        )
+        assert default_proc.returncode == 0, default_proc.stdout + default_proc.stderr
+
+        # With --forbid-hash-commands, hash commands must fail closed.
+        strict_proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--root",
+                str(tmp_path),
+                "--keywords-only",
+                "--forbid-hash-commands",
+                "--files",
+                str(lean_file),
+            ]
+        )
+        assert strict_proc.returncode == 1, f"Expected failure for {filename}"
+        assert expected in strict_proc.stderr, strict_proc.stderr
+
+
+def test_all_lake_packages_pass_forbid_hash_commands() -> None:
+    matrix_proc = _run([sys.executable, str(COVERAGE_SCRIPT), "--emit-matrix"])
+    assert matrix_proc.returncode == 0, matrix_proc.stdout + matrix_proc.stderr
+    packages = [entry["path"] for entry in json.loads(matrix_proc.stdout)["include"]]
+    assert len(packages) == 20
+
+    for rel_pkg in packages:
+        proc = _run(
+            [
+                sys.executable,
+                str(AUDIT_SCRIPT),
+                "--keywords-only",
+                "--forbid-hash-commands",
+                "--package",
+                str(ROOT / rel_pkg),
+            ]
+        )
+        assert proc.returncode == 0, f"{rel_pkg}: {proc.stdout}\n{proc.stderr}"
+
+
 def test_auditor_ignores_keywords_inside_comments_and_strings(tmp_path: Path) -> None:
     lean_file = tmp_path / "clean.lean"
     lean_file.write_text(
         """
--- axiom sorry admit native_decide bv_decide vcgen mvcgen : True
-/- nested /- axiom sorry admit native_decide bv_decide vcgen mvcgen -/ comment : True -/
-def msg : String := "axiom sorry admit native_decide bv_decide vcgen mvcgen : True"
+-- axiom sorry admit native_decide bv_decide vcgen mvcgen #eval #check #print #reduce : True
+/- nested /- axiom sorry admit native_decide bv_decide vcgen mvcgen #eval #check -/ comment : True -/
+def msg : String := "axiom sorry admit native_decide bv_decide vcgen mvcgen #eval #check #print #reduce : True"
 theorem ok : 1 + 1 = 2 := rfl
 """,
         encoding="utf-8",
@@ -140,6 +223,7 @@ theorem ok : 1 + 1 = 2 := rfl
             "--root",
             str(tmp_path),
             "--keywords-only",
+            "--forbid-hash-commands",
             "--files",
             str(lean_file),
         ]

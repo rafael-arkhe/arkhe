@@ -3,7 +3,9 @@
 
 Performs three complementary gates:
 1. Comment- and string-stripping keyword scan blocking ``axiom``, ``sorry``,
-   and ``admit`` with exact ``file:line`` reporting.
+   ``admit``, ``native_decide``, ``bv_decide``, ``vcgen``, and ``mvcgen``
+   (plus optional ``--forbid-hash-commands`` blocking ``#eval``, ``#check``,
+   ``#print``, and ``#reduce``) with exact ``file:line`` reporting.
 2. Vacuous ``: True`` theorem scan blocking ``theorem`` / ``lemma`` declarations
    whose conclusion type is ``True`` (e.g. ``: True``, ``→ True``, ``∃ _, True``).
 3. Kernel-level axiom audit (via ``lake env lean --stdin`` reusing built
@@ -69,6 +71,7 @@ FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", r
 
 
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(axiom|sorry|admit|native_decide|bv_decide|vcgen|mvcgen)\b")
+FORBIDDEN_HASH_COMMAND_RE = re.compile(r"(?<!\S)#(eval|check|print|reduce)\b")
 THEOREM_HEADER_RE = re.compile(
     r"^\s*(?:(?:private|protected|noncomputable|unsafe|partial)\s+)*"
     r"(?:theorem|lemma)\s+([A-Za-z0-9_'.]+)(.*?)(?::=|\bwhere\b|\n\s*\|)",
@@ -304,8 +307,13 @@ def scan_files_for_required_witnesses(files: list[Path], root: Path) -> list[str
     return failures
 
 
-def scan_files_for_unsound_syntax(files: list[Path], root: Path) -> list[str]:
-    """Scan ``files`` for forbidden keywords, vacuous ``: True`` theorems, and required witnesses."""
+def scan_files_for_unsound_syntax(
+    files: list[Path],
+    root: Path,
+    *,
+    forbid_hash_commands: bool = False,
+) -> list[str]:
+    """Scan ``files`` for forbidden keywords/tactics, optional ``#`` commands, vacuous ``: True`` theorems, and required witnesses."""
     failures: list[str] = []
     for path in files:
         rel = _display_path(path, root)
@@ -313,9 +321,11 @@ def scan_files_for_unsound_syntax(files: list[Path], root: Path) -> list[str]:
         cleaned = strip_lean_comments_and_strings(raw)
 
         for lineno, line in enumerate(cleaned.splitlines(), start=1):
-            m = FORBIDDEN_KEYWORD_RE.search(line)
-            if m:
+            for m in FORBIDDEN_KEYWORD_RE.finditer(line):
                 failures.append(f"{rel}:{lineno}: forbidden keyword '{m.group(1)}'")
+            if forbid_hash_commands:
+                for hm in FORBIDDEN_HASH_COMMAND_RE.finditer(line):
+                    failures.append(f"{rel}:{lineno}: forbidden hash command '#{hm.group(1)}'")
 
         for m in THEOREM_HEADER_RE.finditer(cleaned):
             name = m.group(1)
@@ -866,6 +876,11 @@ def main() -> int:
         action="store_true",
         help="Run only keyword and vacuous ': True' scans (skip Lean kernel axiom audit).",
     )
+    parser.add_argument(
+        "--forbid-hash-commands",
+        action="store_true",
+        help="Also block '#eval', '#check', '#print', and '#reduce' commands outside comments/strings.",
+    )
     args = parser.parse_args()
     root = args.root.resolve()
 
@@ -942,7 +957,11 @@ def main() -> int:
             print(f"::error::Missing Lean file: {p}", file=sys.stderr)
         return 1
 
-    syntax_errors = scan_files_for_unsound_syntax(target_files, root)
+    syntax_errors = scan_files_for_unsound_syntax(
+        target_files,
+        root,
+        forbid_hash_commands=args.forbid_hash_commands,
+    )
     if syntax_errors:
         print("ERROR: Lean soundness syntax gate failed:", file=sys.stderr)
         for err in syntax_errors:

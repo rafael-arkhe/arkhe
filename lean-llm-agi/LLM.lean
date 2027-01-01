@@ -795,20 +795,6 @@ theorem example_embedding_ne_zero : ∃ i, example_embedding i ≠ 0 :=
 example : cosine_similarity example_embedding example_embedding = 1 :=
   cosine_self example_embedding example_embedding_ne_zero
 
-#check @cosine_similarity
-#check @softmax_weights
-#check @causal_attention_forward
-#check @softmax_weights_simplex
-#check @softmax_shift_invariant
-#check @causal_mask_zero_future
-#check @causal_attention_in_convex_envelope
-#check @rmsnorm_scale_invariance
-#check LLMSystem
-#check @platonic_convergence
-#check @belief_curvature
-#check llm_amend_preserves_audit
-#check llm_amend_preserves_fidelity
-
 -- ============================================================================
 -- 10. LIMITAÇÕES HONESTAS
 -- ============================================================================

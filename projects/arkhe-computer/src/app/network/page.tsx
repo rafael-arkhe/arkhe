@@ -8,7 +8,7 @@ import {
 import {
   ALLOWED_P2_RELAYS,
   BROWSER_NODE_LIMITATIONS,
-  PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
+  buildDecentralizedCspPolicy,
   type BrowserNodeConnectionState,
   type BrowserNodeIdentity,
   type BrowserNodeTransport,
@@ -140,6 +140,7 @@ export function NetworkPage() {
 
   const connectionBadge = formatConnectionBadge(snapshot.connectionState);
   const isConnecting = snapshot.connectionState === "connecting";
+  const cspPolicy = buildDecentralizedCspPolicy(ALLOWED_P2_RELAYS);
 
   return (
     <>
@@ -345,9 +346,10 @@ export function NetworkPage() {
         <div className="section-header">
           <h2 id="relays-allowlist-heading">Allowlist Explícita de Relays P2 e CSP connect-src</h2>
           <p className="section-subtitle">
-            Somente os endpoints abaixo são autorizados pela política CSP <code>connect-src</code>{" "}
-            portável (compatível com deploy estático em IPFS/DNSLink e Arweave/ArNS, sem wildcards{" "}
-            <code>*</code> e sem protocolos em plaintext).
+            Política CSP canônica compartilhada entre builds estáticos descentralizados (IPFS/DNSLink,
+            Arweave/ENS/ArNS) e gateways próprios: somente origens explícitas abaixo são permitidas
+            em <code>connect-src</code> (sem wildcards <code>*</code>, sem plaintext e sem relays
+            centralizados).
           </p>
         </div>
 
@@ -393,8 +395,8 @@ export function NetworkPage() {
         </div>
 
         <p className="status-note" data-testid="portable-csp-connect-src">
-          Diretiva CSP portável (<code>connect-src</code>):{" "}
-          <code>{PORTABLE_P2P_CONNECT_SRC_DIRECTIVE}</code>
+          Diretiva CSP canônica (<code>{cspPolicy.distributionTargets.join(" · ")}</code>):{" "}
+          <code>{cspPolicy.connectSrcDirective}</code>
         </p>
       </section>
 
