@@ -1,6 +1,10 @@
 import './styles/globals.css';
 
 export {
+  CommandPalette as EpistemicCommandPalette,
+  type CommandPaletteProps as EpistemicCommandPaletteProps,
+} from './app/CommandPalette';
+export {
   AGI_AUTHORITY_BOUNDARY_SEAL,
   AGI_COMMAND_CATEGORY_LABELS_PT_BR,
   AGI_NODE_MODES,

@@ -14,6 +14,7 @@ import { CommandPalette as EpistemicCommandPalette } from './CommandPalette';
 import {
   BITLLM_LOCAL_HEALTH_URL,
   buildDefaultCommandPaletteActions,
+  DEFAULT_EPISTEMIC_TOP_BAR_STATE,
   DEFAULT_WORKSPACE_ID,
   probeBitllmLocalSafe,
 } from './epistemic-top-bar';
@@ -230,6 +231,13 @@ describe('VerifierShell', () => {
   });
 
   it('valida contrato epistemic-top-bar (probeBitllmLocalSafe fail-closed) e combobox CommandPalette sem autoridade direta', async () => {
+    expect(DEFAULT_EPISTEMIC_TOP_BAR_STATE).toEqual({
+      tau: 'MISSING',
+      freezeGate: 'NOT_AUTHORIZED',
+      bitllmHealth: 'OFFLINE',
+      workspaceId: DEFAULT_WORKSPACE_ID,
+    });
+
     const probe = await probeBitllmLocalSafe();
     expect(probe.status).toBe('OFFLINE');
     expect(probe.endpoint).toBe(BITLLM_LOCAL_HEALTH_URL);

@@ -333,12 +333,6 @@ export interface UsfAgiO06ChecklistItem {
   readonly tau: UsfAgiTauLabel;
 }
 
-export interface UsfAgiO06ChecklistSummary {
-  readonly passed_count: number;
-  readonly total_count: number;
-  readonly items: readonly UsfAgiO06ChecklistItem[];
-}
-
 export interface UsfAgiAgitbSignal {
   readonly signal_id: string;
   readonly name: string;
@@ -738,8 +732,6 @@ export interface UsfAgiEvidenceInspectorTarget {
   readonly attestation?: UsfAgiEvidenceAttestation;
   readonly signatures?: AuditEvidenceSignaturesV1;
 }
-
-export type EvidenceItem = UsfAgiEvidenceInspectorTarget;
 
 export interface UsfAgiDispatchActionInput {
   readonly actionScope: string;
