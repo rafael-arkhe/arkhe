@@ -85,10 +85,11 @@ use arkhe_verify_primitives::gguf::{
     parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN, GGUF_MAGIC as PRIMITIVE_GGUF_MAGIC,
     GGUF_SUPPORTED_VERSIONS,
 };
-use arkhe_verify_wasm::encoding::{decode_base64, encode_hex};
+use arkhe_verify_primitives::signature::verify_ed25519_strict;
+use arkhe_verify_wasm::encoding::{decode_base64, decode_hex, encode_hex};
 use arkhe_verify_wasm::{
     sha256_bytes, sha256_hex, verify_parsed_attestation_inner, verify_sha256_digest, Attestation,
-    AttestationReport, TrustRoot, VerifyError, SHA256_LEN,
+    AttestationReport, CryptoSuite, TrustRoot, VerifyError, SHA256_LEN,
 };
 
 use crate::facade::verify_sha256;
@@ -215,35 +216,243 @@ pub fn gguf_signature_subject(model_digest: &[u8; SHA256_LEN]) -> Vec<u8> {
     subject
 }
 
+fn verify_gguf_ed25519_component(
+    subject: &[u8],
+    pk_hex: Option<&str>,
+    sig_hex: Option<&str>,
+    trusted_keys: &GgufTrustedKeys,
+) -> Result<(), String> {
+    let pk_str = pk_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "chave pública Ed25519 ausente na assinatura GGUF".to_string())?;
+    let sig_str = sig_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "assinatura Ed25519 ausente na assinatura GGUF".to_string())?;
+    let pk_bytes =
+        decode_hex(pk_str).map_err(|e| format!("chave pública Ed25519 inválida: {e}"))?;
+    let pk_arr: [u8; 32] = pk_bytes
+        .try_into()
+        .map_err(|_| "chave pública Ed25519 deve ter 32 bytes".to_string())?;
+    if !trusted_keys.ed25519_keys.contains(&pk_arr) {
+        return Err("chave pública Ed25519 não pertence ao conjunto confiável GGUF".to_string());
+    }
+    let sig_bytes = decode_hex(sig_str).map_err(|e| format!("assinatura Ed25519 inválida: {e}"))?;
+    verify_ed25519_strict(subject, &sig_bytes, &pk_arr)
+        .map_err(|e| format!("verificação Ed25519 GGUF falhou: {e:?}"))
+}
+
+fn verify_gguf_ml_dsa_65_component(
+    subject: &[u8],
+    pk_hex: Option<&str>,
+    sig_hex: Option<&str>,
+    fips204_context: Option<&str>,
+    trusted_keys: &GgufTrustedKeys,
+) -> Result<(), String> {
+    let ctx_str = fips204_context.ok_or_else(|| {
+        "contexto FIPS 204 obrigatório ausente para assinatura PQC GGUF".to_string()
+    })?;
+    if ctx_str.trim().is_empty() {
+        return Err("contexto FIPS 204 vazio é proibido (fail-closed)".to_string());
+    }
+    if ctx_str.as_bytes() != GGUF_FIPS204_CONTEXT {
+        return Err(format!(
+            "contexto FIPS 204 não autorizado para GGUF: '{ctx_str}'"
+        ));
+    }
+    let pk_str = pk_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "chave pública ML-DSA-65 ausente na assinatura GGUF".to_string())?;
+    let sig_str = sig_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "assinatura ML-DSA-65 ausente na assinatura GGUF".to_string())?;
+    let pk_bytes =
+        decode_hex(pk_str).map_err(|e| format!("chave pública ML-DSA-65 inválida: {e}"))?;
+    if pk_bytes.len() != arkhe_pqc_core::ML_DSA_65_PK_LEN {
+        return Err(format!(
+            "chave pública ML-DSA-65 deve ter {} bytes (recebido {})",
+            arkhe_pqc_core::ML_DSA_65_PK_LEN,
+            pk_bytes.len()
+        ));
+    }
+    if !trusted_keys
+        .ml_dsa_65_keys
+        .iter()
+        .any(|k| k.as_slice() == pk_bytes.as_slice())
+    {
+        return Err("chave pública ML-DSA-65 não pertence ao conjunto confiável GGUF".to_string());
+    }
+    let sig_bytes =
+        decode_hex(sig_str).map_err(|e| format!("assinatura ML-DSA-65 inválida: {e}"))?;
+    arkhe_pqc_core::verify_ml_dsa_65(&pk_bytes, subject, &sig_bytes, GGUF_FIPS204_CONTEXT)
+        .map_err(|e| format!("verificação ML-DSA-65 GGUF falhou: {e}"))
+}
+
 /// Verifica uma assinatura de artefato GGUF (`HYBRID_ED25519_ML_DSA_65`, `ML_DSA_65` ou
 /// `ED25519` legado) em modo fail-closed sob a [`GgufPqcPolicy`] especificada.
 pub fn verify_gguf_signature(
     model: &[u8],
     signature: &GgufArtifactSignature,
-    _trusted_keys: &GgufTrustedKeys,
-    _policy: GgufPqcPolicy,
+    trusted_keys: &GgufTrustedKeys,
+    policy: GgufPqcPolicy,
 ) -> GgufSignatureReport {
     let header = parse_header(model);
-    let model_digest_hex = encode_hex(&sha256_bytes(model));
-    GgufSignatureReport {
-        ok: false,
-        algorithm: signature.algorithm,
-        header,
-        model_digest_hex,
-        ed25519_ok: None,
-        ml_dsa_65_ok: None,
-        error: Some("verificador híbrido GGUF ainda não inicializado".to_string()),
+    let model_digest = sha256_bytes(model);
+    let model_digest_hex = encode_hex(&model_digest);
+
+    if !header.ok {
+        let err = header
+            .error
+            .clone()
+            .unwrap_or_else(|| "cabeçalho GGUF inválido".to_string());
+        return GgufSignatureReport {
+            ok: false,
+            algorithm: signature.algorithm,
+            header,
+            model_digest_hex,
+            ed25519_ok: None,
+            ml_dsa_65_ok: None,
+            error: Some(err),
+        };
+    }
+
+    if let Err(err) = verify_sha256_digest(&model_digest, &signature.model_sha256_hex) {
+        return GgufSignatureReport {
+            ok: false,
+            algorithm: signature.algorithm,
+            header,
+            model_digest_hex,
+            ed25519_ok: None,
+            ml_dsa_65_ok: None,
+            error: Some(format!("digest SHA-256 do modelo GGUF diverge: {err}")),
+        };
+    }
+
+    let subject = gguf_signature_subject(&model_digest);
+
+    match signature.algorithm {
+        GgufSignatureAlgorithm::Ed25519 => {
+            if policy == GgufPqcPolicy::PqcStrict {
+                return GgufSignatureReport {
+                    ok: false,
+                    algorithm: signature.algorithm,
+                    header,
+                    model_digest_hex,
+                    ed25519_ok: Some(false),
+                    ml_dsa_65_ok: None,
+                    error: Some(
+                        "downgrade clássico ED25519 rejeitado sob política pqc_strict (fail-closed)"
+                            .to_string(),
+                    ),
+                };
+            }
+            match verify_gguf_ed25519_component(
+                &subject,
+                signature.ed25519_public_key_hex.as_deref(),
+                signature.ed25519_signature_hex.as_deref(),
+                trusted_keys,
+            ) {
+                Ok(()) => GgufSignatureReport {
+                    ok: true,
+                    algorithm: signature.algorithm,
+                    header,
+                    model_digest_hex,
+                    ed25519_ok: Some(true),
+                    ml_dsa_65_ok: None,
+                    error: None,
+                },
+                Err(err) => GgufSignatureReport {
+                    ok: false,
+                    algorithm: signature.algorithm,
+                    header,
+                    model_digest_hex,
+                    ed25519_ok: Some(false),
+                    ml_dsa_65_ok: None,
+                    error: Some(err),
+                },
+            }
+        }
+        GgufSignatureAlgorithm::MlDsa65 => {
+            match verify_gguf_ml_dsa_65_component(
+                &subject,
+                signature.ml_dsa_65_public_key_hex.as_deref(),
+                signature.ml_dsa_65_signature_hex.as_deref(),
+                signature.fips204_context.as_deref(),
+                trusted_keys,
+            ) {
+                Ok(()) => GgufSignatureReport {
+                    ok: true,
+                    algorithm: signature.algorithm,
+                    header,
+                    model_digest_hex,
+                    ed25519_ok: None,
+                    ml_dsa_65_ok: Some(true),
+                    error: None,
+                },
+                Err(err) => GgufSignatureReport {
+                    ok: false,
+                    algorithm: signature.algorithm,
+                    header,
+                    model_digest_hex,
+                    ed25519_ok: None,
+                    ml_dsa_65_ok: Some(false),
+                    error: Some(err),
+                },
+            }
+        }
+        GgufSignatureAlgorithm::HybridEd25519MlDsa65 => {
+            let ed_res = verify_gguf_ed25519_component(
+                &subject,
+                signature.ed25519_public_key_hex.as_deref(),
+                signature.ed25519_signature_hex.as_deref(),
+                trusted_keys,
+            );
+            let ml_res = verify_gguf_ml_dsa_65_component(
+                &subject,
+                signature.ml_dsa_65_public_key_hex.as_deref(),
+                signature.ml_dsa_65_signature_hex.as_deref(),
+                signature.fips204_context.as_deref(),
+                trusted_keys,
+            );
+            let ed_ok = ed_res.is_ok();
+            let ml_ok = ml_res.is_ok();
+            let ok = ed_ok && ml_ok;
+            let error = ed_res.err().or_else(|| ml_res.err());
+            GgufSignatureReport {
+                ok,
+                algorithm: signature.algorithm,
+                header,
+                model_digest_hex,
+                ed25519_ok: Some(ed_ok),
+                ml_dsa_65_ok: Some(ml_ok),
+                error,
+            }
+        }
     }
 }
 
 /// Verifica atestação de modelo GGUF aplicando a política PQC [`GgufPqcPolicy`].
+///
+/// Sob [`GgufPqcPolicy::PqcStrict`], atestações legadas `v1-classic` (Ed25519)
+/// são rejeitadas em modo fail-closed.
 pub fn verify_model_attestation_with_policy(
     model: &[u8],
     attestation_json: &str,
     trust_root: &TrustRoot,
-    _policy: GgufPqcPolicy,
+    policy: GgufPqcPolicy,
 ) -> GgufAttestationReport {
-    verify_model_attestation(model, attestation_json, trust_root)
+    let mut report = verify_model_attestation(model, attestation_json, trust_root);
+    if policy == GgufPqcPolicy::PqcStrict && report.attestation.suite == CryptoSuite::V1Classic {
+        report.ok = false;
+        report.error = Some(
+            "política pqc_strict rejeita atestação GGUF legada v1-classic (Ed25519) em modo fail-closed"
+                .to_string(),
+        );
+    }
+    report
 }
 
 /// O veredito de [`parse_header`]: o cabeçalho lido campo a campo.
@@ -2099,5 +2308,166 @@ mod tests {
         assert!(report.header.ok);
         assert!(report.link.as_ref().is_some_and(|l| l.ok));
         assert!(report.attestation.ok);
+    }
+
+    #[test]
+    fn gguf_pqc_strict_accepts_hybrid_and_ml_dsa_65_and_rejects_downgrade_partial_and_empty_context(
+    ) {
+        let model_bytes = model();
+        let digest = sha256_bytes(&model_bytes);
+        let digest_hex = encode_hex(&digest);
+        let subject = gguf_signature_subject(&digest);
+
+        let ed_sk = SigningKey::from_bytes(&[0x71u8; 32]);
+        let ed_pk = ed_sk.verifying_key().to_bytes();
+        let ed_sig = ed_sk.sign(&subject).to_bytes();
+
+        let (ml_pk, ml_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x72u8; 32]);
+        let ml_pk_bytes = ml_pk.to_bytes().to_vec();
+        let ml_sig = ml_sk
+            .sign_deterministic(&subject, GGUF_FIPS204_CONTEXT)
+            .expect("sign ml-dsa-65");
+
+        let trusted = GgufTrustedKeys {
+            ed25519_keys: vec![ed_pk],
+            ml_dsa_65_keys: vec![ml_pk_bytes.clone()],
+        };
+
+        let ctx_str = String::from_utf8_lossy(GGUF_FIPS204_CONTEXT).into_owned();
+
+        // 1. Downgrade clássico ED25519 DEVE falhar fail-closed sob PqcStrict.
+        let legacy_ed_sig = GgufArtifactSignature {
+            algorithm: GgufSignatureAlgorithm::Ed25519,
+            model_sha256_hex: digest_hex.clone(),
+            ed25519_public_key_hex: Some(encode_hex(&ed_pk)),
+            ed25519_signature_hex: Some(encode_hex(&ed_sig)),
+            ml_dsa_65_public_key_hex: None,
+            ml_dsa_65_signature_hex: None,
+            fips204_context: None,
+        };
+        let downgrade_report = verify_gguf_signature(
+            &model_bytes,
+            &legacy_ed_sig,
+            &trusted,
+            GgufPqcPolicy::PqcStrict,
+        );
+        assert!(!downgrade_report.ok);
+        assert!(downgrade_report
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("pqc_strict")));
+
+        // 2. Assinatura híbrida válida HYBRID_ED25519_ML_DSA_65 DEVE passar sob PqcStrict.
+        let valid_hybrid = GgufArtifactSignature {
+            algorithm: GgufSignatureAlgorithm::HybridEd25519MlDsa65,
+            model_sha256_hex: digest_hex.clone(),
+            ed25519_public_key_hex: Some(encode_hex(&ed_pk)),
+            ed25519_signature_hex: Some(encode_hex(&ed_sig)),
+            ml_dsa_65_public_key_hex: Some(encode_hex(&ml_pk_bytes)),
+            ml_dsa_65_signature_hex: Some(encode_hex(&ml_sig)),
+            fips204_context: Some(ctx_str.clone()),
+        };
+        let hybrid_report = verify_gguf_signature(
+            &model_bytes,
+            &valid_hybrid,
+            &trusted,
+            GgufPqcPolicy::PqcStrict,
+        );
+        assert!(hybrid_report.ok, "erro: {:?}", hybrid_report.error);
+        assert_eq!(hybrid_report.ed25519_ok, Some(true));
+        assert_eq!(hybrid_report.ml_dsa_65_ok, Some(true));
+
+        // 3. Assinatura híbrida parcial (sem ML-DSA-65) DEVE falhar fail-closed.
+        let mut partial_missing_ml = valid_hybrid.clone();
+        partial_missing_ml.ml_dsa_65_signature_hex = None;
+        let partial_report = verify_gguf_signature(
+            &model_bytes,
+            &partial_missing_ml,
+            &trusted,
+            GgufPqcPolicy::PqcStrict,
+        );
+        assert!(!partial_report.ok);
+        assert_eq!(partial_report.ed25519_ok, Some(true));
+        assert_eq!(partial_report.ml_dsa_65_ok, Some(false));
+
+        // 4. Assinatura híbrida com ML-DSA-65 corrompido DEVE falhar fail-closed.
+        let mut bad_ml = ml_sig;
+        bad_ml[0] ^= 0xff;
+        let mut corrupted_ml = valid_hybrid.clone();
+        corrupted_ml.ml_dsa_65_signature_hex = Some(encode_hex(&bad_ml));
+        let corrupted_ml_report = verify_gguf_signature(
+            &model_bytes,
+            &corrupted_ml,
+            &trusted,
+            GgufPqcPolicy::PqcStrict,
+        );
+        assert!(!corrupted_ml_report.ok);
+        assert_eq!(corrupted_ml_report.ml_dsa_65_ok, Some(false));
+
+        // 5. Assinatura híbrida com Ed25519 corrompido DEVE falhar fail-closed.
+        let mut bad_ed = ed_sig;
+        bad_ed[0] ^= 0xff;
+        let mut corrupted_ed = valid_hybrid.clone();
+        corrupted_ed.ed25519_signature_hex = Some(encode_hex(&bad_ed));
+        let corrupted_ed_report = verify_gguf_signature(
+            &model_bytes,
+            &corrupted_ed,
+            &trusted,
+            GgufPqcPolicy::PqcStrict,
+        );
+        assert!(!corrupted_ed_report.ok);
+        assert_eq!(corrupted_ed_report.ed25519_ok, Some(false));
+
+        // 6. Contexto FIPS 204 vazio DEVE falhar fail-closed.
+        let mut empty_ctx = valid_hybrid.clone();
+        empty_ctx.fips204_context = Some(String::new());
+        let empty_ctx_report =
+            verify_gguf_signature(&model_bytes, &empty_ctx, &trusted, GgufPqcPolicy::PqcStrict);
+        assert!(!empty_ctx_report.ok);
+
+        // 7. Assinatura pura ML_DSA_65 válida DEVE passar sob PqcStrict.
+        let valid_ml = GgufArtifactSignature {
+            algorithm: GgufSignatureAlgorithm::MlDsa65,
+            model_sha256_hex: digest_hex,
+            ed25519_public_key_hex: None,
+            ed25519_signature_hex: None,
+            ml_dsa_65_public_key_hex: Some(encode_hex(&ml_pk_bytes)),
+            ml_dsa_65_signature_hex: Some(encode_hex(&ml_sig)),
+            fips204_context: Some(ctx_str),
+        };
+        let ml_report =
+            verify_gguf_signature(&model_bytes, &valid_ml, &trusted, GgufPqcPolicy::PqcStrict);
+        assert!(ml_report.ok, "erro: {:?}", ml_report.error);
+        assert_eq!(ml_report.ed25519_ok, None);
+        assert_eq!(ml_report.ml_dsa_65_ok, Some(true));
+
+        // 8. Política legada explícita pré-2028 permite ED25519 válido.
+        let legacy_ok = verify_gguf_signature(
+            &model_bytes,
+            &legacy_ed_sig,
+            &trusted,
+            GgufPqcPolicy::LegacyAllowEd25519,
+        );
+        assert!(legacy_ok.ok, "erro: {:?}", legacy_ok.error);
+        assert_eq!(legacy_ok.ed25519_ok, Some(true));
+    }
+
+    #[test]
+    fn gguf_attestation_with_pqc_strict_rejects_v1_classic_downgrade() {
+        let model_bytes = model();
+        let digest_hex = model_digest(&model_bytes);
+        let (json, trust_root) = digest_bound_attestation(&digest_hex);
+
+        let strict_report = verify_model_attestation_with_policy(
+            &model_bytes,
+            &json,
+            &trust_root,
+            GgufPqcPolicy::PqcStrict,
+        );
+        assert!(!strict_report.ok);
+        assert!(strict_report
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("pqc_strict")));
     }
 }
