@@ -179,32 +179,82 @@ function makeValidAgiSnapshot(
     execution: {
       action_gates: [
         {
+          gate_id: 'G0',
+          name: 'OpenAC+ e assinatura PQC FIPS 204',
+          decision: 'ALLOW',
+          latency_ms: 6,
+          policy_ref: 'USF-FND-003/G0',
+        },
+        {
           gate_id: 'G1',
-          name: 'Validação de esquema e assinatura',
+          name: 'Validação SafetyPlane e veto não-sobreponível',
           decision: 'ALLOW',
           latency_ms: 8,
           policy_ref: 'USF-FND-003/G1',
         },
         {
           gate_id: 'G2',
-          name: 'Escopo LGPD e guarda PII',
+          name: 'Política e escopo LGPD consent_scope',
           decision: 'ALLOW',
           latency_ms: 14,
           policy_ref: 'USF-FND-003/G2',
         },
         {
           gate_id: 'G3',
-          name: 'Orçamento SafetyPlane e risco',
+          name: 'Evidência JCS e disciplina epistêmica tau',
           decision: 'HOLD',
           latency_ms: 19,
           policy_ref: 'USF-FND-003/G3',
         },
         {
           gate_id: 'G4',
-          name: 'Confinamento e fallback REJECTED_INDETERMINATE',
+          name: 'Canário e portão normativo Freeze Gate',
           decision: 'REJECTED_INDETERMINATE',
           latency_ms: 11,
           policy_ref: 'USF-FND-003/G4',
+        },
+        {
+          gate_id: 'G5',
+          name: 'Atestação TEE / ZK e microVM Virtax-Firecracker',
+          decision: 'HOLD',
+          latency_ms: 15,
+          policy_ref: 'USF-FND-003/G5',
+        },
+      ],
+      hold_queue: [
+        {
+          id: 'HOLD-G4-001',
+          failed_gate: 'G4',
+          reason_pt_br: 'Bloqueio normativo Freeze Gate: NOT_AUTHORIZED em G4.',
+          microvm_id: 'virtax-fc-019',
+        },
+      ],
+      virtax_telemetry: {
+        microvm_id: 'virtax-fc-019',
+        isolation_mode: 'Firecracker + Landlock + Seccomp (fail-closed)',
+        memory_mb: 164,
+        memory_limit_mb: 512,
+        network_blocked: true,
+        snapshot_digest: `sha256:${sha256Hex('virtax:fc:019')}`,
+      },
+      split_artifacts: [
+        {
+          kind: 'lean4-wasm',
+          title: 'INV-ARKHE-02 · ActionGate G0..G5 Fail-Closed (Lean 4 + WASM)',
+          jcs_sha256: `sha256:${sha256Hex('split:lean4-wasm')}`,
+          content: 'theorem action_gate_g0_g5_fail_closed : True := trivial',
+        },
+        {
+          kind: 'diff',
+          title: 'Diff ActionGate G1..G4 -> G0..G5',
+          jcs_sha256: `sha256:${sha256Hex('split:diff')}`,
+          content: '+ G0 (OpenAC+ / PQC)\n+ G5 (TEE / ZK / Virtax-Firecracker)',
+        },
+        {
+          kind: 'acal-ablation',
+          title: 'ACAL-MULTI-01 · Ablação Multi-Seed',
+          jcs_sha256: `sha256:${sha256Hex('split:acal')}`,
+          content: 'seeds=10 | p_value=0.0012 | effect_size=1.42 | tau=VERIFIED',
         },
       ],
       safety_plane: {
@@ -3932,5 +3982,102 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
         digest: validDigest,
       },
     });
+  });
+
+  it('valida estritamente os 6 estágios ActionGate G0..G5, rejeita G1..G4 truncado, exibe G_FAIL/Hold + Virtax e abre Split-View Artifacts com WCAG 2.2 AA', async () => {
+    const validSnapshot = makeValidAgiSnapshot();
+    const truncatedBase = {
+      ...validSnapshot,
+      execution: {
+        ...validSnapshot.execution,
+        action_gates: validSnapshot.execution.action_gates.slice(1, 5),
+      },
+    };
+    const truncatedSnapshot = {
+      ...truncatedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(truncatedBase),
+    };
+    const truncatedEval = evaluateUsfAgiSnapshot(truncatedSnapshot, AGI_FRESH_NOW_UTC);
+    expect(truncatedEval.status).toBe('INVALID');
+    expect(truncatedEval.reasonPtBr).toContain('G0..G5');
+
+    const { container } = render(
+      <UsfStudioView
+        initialView="agi-execution"
+        agiSnapshotOverride={validSnapshot}
+        agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+      />,
+    );
+
+    const byTestId = (id: string): HTMLElement => {
+      const el = container.querySelector(`[data-testid="${id}"]`);
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    };
+
+    const funnel = byTestId('usf-agi-gate-funnel');
+    const steps = funnel.querySelectorAll('[data-gate-id]');
+    expect(steps).toHaveLength(6);
+    expect(Array.from(steps).map((el) => el.getAttribute('data-gate-id'))).toEqual([
+      'G0',
+      'G1',
+      'G2',
+      'G3',
+      'G4',
+      'G5',
+    ]);
+    expect(funnel.textContent).toContain('OpenAC+ / PQC');
+    expect(funnel.textContent).toContain('SafetyPlane');
+    expect(funnel.textContent).toContain('Política / LGPD consent_scope');
+    expect(funnel.textContent).toContain('Evidência / Disciplina tau');
+    expect(funnel.textContent).toContain('Canário / Freeze Gate');
+    expect(funnel.textContent).toContain('TEE / ZK / Virtax-Firecracker');
+
+    const holdQueue = byTestId('usf-agi-hold-queue');
+    expect(holdQueue.textContent).toContain('HOLD-G4-001');
+    expect(holdQueue.textContent).toContain('virtax-fc-019');
+
+    const virtax = byTestId('usf-agi-virtax-telemetry');
+    expect(virtax.textContent).toContain('virtax-fc-019');
+    expect(virtax.textContent).toContain('164 / 512 MiB');
+    expect(virtax.textContent).toContain('BLOQUEADA');
+
+    expect(container.querySelector('[data-testid="usf-agi-split-view"]')).toBeNull();
+    act(() => {
+      (byTestId('btn-toggle-split-view') as HTMLButtonElement).click();
+    });
+
+    const splitPanel = byTestId('usf-agi-split-view');
+    expect(splitPanel).toBeTruthy();
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain(
+      'action_gate_g0_g5_fail_closed',
+    );
+
+    act(() => {
+      (byTestId('btn-split-artifact-diff') as HTMLButtonElement).click();
+    });
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain(
+      'G5 (TEE / ZK / Virtax-Firecracker)',
+    );
+
+    act(() => {
+      (byTestId('btn-split-artifact-acal-ablation') as HTMLButtonElement).click();
+    });
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain(
+      'seeds=10',
+    );
+
+    act(() => {
+      (byTestId('btn-split-width-wide') as HTMLButtonElement).click();
+    });
+    expect(byTestId('btn-split-width-wide').getAttribute('aria-pressed')).toBe('true');
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+
+    act(() => {
+      (byTestId('btn-close-split-view') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="usf-agi-split-view"]')).toBeNull();
   });
 });

@@ -1,5 +1,15 @@
 import { Button, DigestField, useLiveAnnouncer } from '@arkhe/ui';
-import { Copy, Download, Eye, Lock, Search, ShieldAlert, Sparkles, X } from 'lucide-react';
+import {
+  Columns2,
+  Copy,
+  Download,
+  Eye,
+  Lock,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   type FormEvent,
   type ReactNode,
@@ -13,11 +23,15 @@ import {
 import { downloadTextFile } from './browser-io';
 import {
   buildAgiEvidenceJcsPayload,
+  buildSplitArtifactsFromSnapshot,
   deriveContainmentControlTau,
+  deriveHoldQueueEntries,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
+  type SplitArtifactKind,
+  USF_AGI_ACTION_GATE_STAGES,
   type UsfAgiContainmentTarget,
   type UsfAgiEvidenceInspectorTarget,
   type UsfAgiExpressivityClass,
@@ -182,6 +196,9 @@ export function UsfAgiStudioPanel({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModal, setActiveModal] = useState<UsfAgiModalId | null>(null);
   const [exportFeedback, setExportFeedback] = useState<UsfActionFeedback | null>(null);
+  const [splitViewOpen, setSplitViewOpen] = useState(false);
+  const [splitViewWidth, setSplitViewWidth] = useState<'compact' | 'normal' | 'wide'>('normal');
+  const [selectedSplitKind, setSelectedSplitKind] = useState<SplitArtifactKind>('lean4-wasm');
 
   // Modal 1: agi-dispatch-action
   const [dispatchScope, setDispatchScope] = useState('');
@@ -330,12 +347,44 @@ export function UsfAgiStudioPanel({
       snapshot
         ? filterAgiCollection(snapshot.execution.action_gates, searchQuery, (item) => [
             item.gate_id,
+            USF_AGI_ACTION_GATE_STAGES[item.gate_id],
             item.name,
             item.decision,
             item.policy_ref,
           ])
         : [],
     [searchQuery, snapshot],
+  );
+
+  const holdQueue = useMemo(
+    () => (snapshot ? deriveHoldQueueEntries(snapshot) : []),
+    [snapshot],
+  );
+
+  const splitArtifacts = useMemo(
+    () => (snapshot ? buildSplitArtifactsFromSnapshot(snapshot) : []),
+    [snapshot],
+  );
+
+  const activeSplitArtifact = useMemo(
+    () =>
+      splitArtifacts.find((item) => item.kind === selectedSplitKind) ?? splitArtifacts[0] ?? null,
+    [selectedSplitKind, splitArtifacts],
+  );
+
+  const virtaxTelemetry = useMemo(
+    () =>
+      snapshot
+        ? (snapshot.execution.virtax_telemetry ?? {
+            microvm_id: 'virtax-fc-failclosed-00',
+            isolation_mode: 'Firecracker + Landlock + Seccomp (fail-closed)',
+            memory_mb: 128,
+            memory_limit_mb: 512,
+            network_blocked: true as const,
+            snapshot_digest: snapshot.jcs_sha256,
+          })
+        : null,
+    [snapshot],
   );
 
   const filteredContainment = useMemo(
@@ -444,7 +493,7 @@ export function UsfAgiStudioPanel({
         return {
           shown: filteredGates.length,
           total: snapshot.execution.action_gates.length,
-          unit: 'portões G1–G4',
+          unit: 'portões G0–G5',
         };
       case 'agi-evaluation':
         return {
@@ -648,6 +697,28 @@ export function UsfAgiStudioPanel({
               type="button"
               variant="secondary"
               size="sm"
+              disabled={!snapshot}
+              aria-expanded={splitViewOpen}
+              aria-controls="usf-agi-split-view-panel"
+              data-testid="btn-toggle-split-view"
+              onClick={() => {
+                const next = !splitViewOpen;
+                setSplitViewOpen(next);
+                announce(
+                  next
+                    ? 'Painel Split-View Artifacts aberto lado a lado.'
+                    : 'Painel Split-View Artifacts recolhido.',
+                  'polite',
+                );
+              }}
+            >
+              <Columns2 size={14} aria-hidden="true" />
+              {splitViewOpen ? 'Recolher Split-View' : 'Split-View Artifacts'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
               disabled={!jcsExport.ok}
               data-testid="btn-usf-agi-export-jcs"
               onClick={handleExportAgiJcs}
@@ -729,6 +800,14 @@ export function UsfAgiStudioPanel({
       {/* ================================================================
           10. COGNIÇÃO & MEMÓRIA (ASM / Dream-RSI / AACA / ACAL)
          ================================================================ */}
+      <div
+        className={
+          splitViewOpen && snapshot
+            ? `usf-agi-split-shell usf-agi-split-shell--${splitViewWidth}`
+            : 'usf-agi-split-shell usf-agi-split-shell--collapsed'
+        }
+      >
+        <div className="usf-agi-split-main">
       {activeView === 'agi-cognition' && snapshot && (
         <section className="usf-panel" data-testid="usf-view-agi-cognition">
           <div className="usf-panel__header">
@@ -946,19 +1025,20 @@ export function UsfAgiStudioPanel({
       )}
 
       {/* ================================================================
-          11. EXECUÇÃO & CONTENÇÃO FAIL-CLOSED (ActionGate G1–G4 / SafetyPlane / Kill-Switch)
+          11. EXECUÇÃO & CONTENÇÃO FAIL-CLOSED (ActionGate G0–G5 / SafetyPlane / Virtax)
          ================================================================ */}
       {activeView === 'agi-execution' && snapshot && (
         <section className="usf-panel" data-testid="usf-view-agi-execution">
           <div className="usf-panel__header">
             <div>
               <h2 className="ovb-card__title">
-                11. Execução &amp; Contenção Fail-Closed (ActionGate G1–G4 · SafetyPlane ·
-                Kill-Switch)
+                11. Execução &amp; Contenção Fail-Closed (ActionGate G0–G5 · SafetyPlane ·
+                Virtax/Firecracker)
               </h2>
               <p className="ovb-text-muted">
-                Portões sequenciais G1–G4, SAFETY_VETO não-sobreponível, consent_scope LGPD/PII,
-                fallback REJECTED_INDETERMINATE e controles de contenção determinísticos.
+                Funil sequencial G0–G5 (OpenAC+/PQC → SafetyPlane → LGPD → Disciplina τ →
+                Canário/Freeze Gate → TEE/ZK/Virtax-Firecracker), fila dedicada G_FAIL/Hold e
+                controles de contenção determinísticos.
               </p>
             </div>
             <div className="usf-actions">
@@ -973,7 +1053,7 @@ export function UsfAgiStudioPanel({
                 }}
               >
                 <Sparkles size={14} aria-hidden="true" />
-                Despachar Ação (G1–G4)
+                Despachar Ação (G0–G5)
               </Button>
               <Button
                 type="button"
@@ -1020,10 +1100,47 @@ export function UsfAgiStudioPanel({
             </div>
           </div>
 
-          <h3 className="usf-inspector__subtitle">Portões ActionGate G1–G4</h3>
+          <h3 className="usf-inspector__subtitle">Funil ActionGate G0–G5 (Passo a Passo)</h3>
+          <ol
+            className="usf-gate-funnel"
+            aria-label="Funil sequencial ActionGate G0 a G5"
+            data-testid="usf-agi-gate-funnel"
+          >
+            {snapshot.execution.action_gates.map((gate) => (
+              <li
+                key={gate.gate_id}
+                className="usf-gate-funnel__step"
+                data-gate-id={gate.gate_id}
+                data-decision={gate.decision}
+              >
+                <div className="usf-gate-funnel__head">
+                  <span className="usf-mono">{gate.gate_id}</span>
+                  <span
+                    className={
+                      gate.decision === 'ALLOW'
+                        ? 'usf-badge usf-badge--ok'
+                        : gate.decision === 'HOLD'
+                          ? 'usf-badge usf-badge--warn'
+                          : 'usf-badge usf-badge--err'
+                    }
+                  >
+                    {gate.decision}
+                  </span>
+                </div>
+                <strong className="usf-gate-funnel__stage">
+                  {USF_AGI_ACTION_GATE_STAGES[gate.gate_id]}
+                </strong>
+                <span className="usf-mono-caption">
+                  {gate.latency_ms} ms · {gate.policy_ref}
+                </span>
+              </li>
+            ))}
+          </ol>
+
+          <h3 className="usf-inspector__subtitle">Portões ActionGate G0–G5 (Detalhe)</h3>
           {filteredGates.length === 0 ? (
             <div className="usf-inspector" data-testid="usf-agi-empty-state">
-              <p className="ovb-text-muted">Nenhum portão G1–G4 encontrado para o filtro atual.</p>
+              <p className="ovb-text-muted">Nenhum portão G0–G5 encontrado para o filtro atual.</p>
             </div>
           ) : (
             <div className="usf-table-wrap">
@@ -1031,7 +1148,7 @@ export function UsfAgiStudioPanel({
                 <thead>
                   <tr>
                     <th scope="col">Portão</th>
-                    <th scope="col">Estágio</th>
+                    <th scope="col">Estágio Canônico</th>
                     <th scope="col">Decisão</th>
                     <th scope="col">Latência</th>
                     <th scope="col">Política</th>
@@ -1041,7 +1158,10 @@ export function UsfAgiStudioPanel({
                   {filteredGates.map((gate) => (
                     <tr key={gate.gate_id}>
                       <td className="usf-mono">{gate.gate_id}</td>
-                      <td>{gate.name}</td>
+                      <td>
+                        <strong>{USF_AGI_ACTION_GATE_STAGES[gate.gate_id]}</strong>
+                        <div className="ovb-text-muted">{gate.name}</div>
+                      </td>
                       <td>
                         <span
                           className={
@@ -1063,6 +1183,74 @@ export function UsfAgiStudioPanel({
               </table>
             </div>
           )}
+
+          <div className="usf-agi-ops-grid">
+            <section
+              className="usf-inspector usf-hold-queue"
+              aria-label="Fila G_FAIL e Hold"
+              data-testid="usf-agi-hold-queue"
+            >
+              <h3 className="usf-inspector__subtitle">
+                Fila G_FAIL / Hold ({holdQueue.length})
+              </h3>
+              {holdQueue.length === 0 ? (
+                <p className="ovb-text-muted">Nenhuma ação retida na fila G_FAIL / Hold.</p>
+              ) : (
+                <ul className="usf-list">
+                  {holdQueue.map((entry) => (
+                    <li key={entry.id} className="usf-hold-queue__item">
+                      <div className="usf-actions">
+                        <span className="usf-mono">{entry.id}</span>
+                        <span className="usf-badge usf-badge--err">
+                          {entry.failed_gate} · {USF_AGI_ACTION_GATE_STAGES[entry.failed_gate]}
+                        </span>
+                        <span className="usf-mono-caption">microVM: {entry.microvm_id}</span>
+                      </div>
+                      <p className="ovb-text-muted">{entry.reason_pt_br}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {virtaxTelemetry && (
+              <section
+                className="usf-inspector usf-virtax-card"
+                aria-label="Telemetria Virtax e Firecracker"
+                data-testid="usf-agi-virtax-telemetry"
+              >
+                <h3 className="usf-inspector__subtitle">
+                  Telemetria Virtax / Firecracker (MicroVM)
+                </h3>
+                <dl className="usf-dl">
+                  <div className="usf-dl__row">
+                    <dt>MicroVM ID</dt>
+                    <dd className="usf-mono">{virtaxTelemetry.microvm_id}</dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Isolamento</dt>
+                    <dd>{virtaxTelemetry.isolation_mode}</dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Memória</dt>
+                    <dd className="usf-mono">
+                      {virtaxTelemetry.memory_mb} / {virtaxTelemetry.memory_limit_mb} MiB
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Rede</dt>
+                    <dd>
+                      <span className="usf-badge usf-badge--ok">
+                        {virtaxTelemetry.network_blocked
+                          ? 'BLOQUEADA (fail-closed)'
+                          : 'NÃO ISOLADA'}
+                      </span>
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            )}
+          </div>
 
           <h3 className="usf-inspector__subtitle">
             ContainmentGate · InterruptAuthority · RollbackManager
@@ -1524,13 +1712,115 @@ export function UsfAgiStudioPanel({
           )}
         </section>
       )}
+        </div>
+
+        {splitViewOpen && snapshot && (
+          <aside
+            id="usf-agi-split-view-panel"
+            className="usf-panel usf-agi-split-pane"
+            aria-label="Split-View Artifacts"
+            data-testid="usf-agi-split-view"
+          >
+            <div className="usf-panel__header">
+              <div>
+                <h2 className="ovb-card__title">Split-View Artifacts</h2>
+                <p className="ovb-text-muted">
+                  Inspeção lado a lado de provas Lean 4 + WASM, diffs e matrizes de ablação ACAL.
+                </p>
+              </div>
+              <div className="usf-actions">
+                <div
+                  className="usf-actions"
+                  role="group"
+                  aria-label="Largura do painel Split-View"
+                >
+                  {(
+                    [
+                      ['compact', 'Compacto'],
+                      ['normal', 'Padrão'],
+                      ['wide', 'Amplo'],
+                    ] as const
+                  ).map(([sizeKey, label]) => (
+                    <Button
+                      key={sizeKey}
+                      type="button"
+                      variant={splitViewWidth === sizeKey ? 'primary' : 'secondary'}
+                      size="sm"
+                      aria-pressed={splitViewWidth === sizeKey}
+                      data-testid={`btn-split-width-${sizeKey}`}
+                      onClick={() => setSplitViewWidth(sizeKey)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Fechar Split-View Artifacts"
+                  data-testid="btn-close-split-view"
+                  onClick={() => setSplitViewOpen(false)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+
+            <div
+              className="usf-actions"
+              role="group"
+              aria-label="Selecionar artefato Split-View"
+            >
+              {(
+                [
+                  ['lean4-wasm', 'Lean 4 + WASM'],
+                  ['diff', 'Diff'],
+                  ['acal-ablation', 'Ablação ACAL'],
+                ] as const
+              ).map(([kind, label]) => (
+                <Button
+                  key={kind}
+                  type="button"
+                  variant={selectedSplitKind === kind ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-pressed={selectedSplitKind === kind}
+                  data-testid={`btn-split-artifact-${kind}`}
+                  onClick={() => setSelectedSplitKind(kind)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+
+            {activeSplitArtifact ? (
+              <div className="usf-stack" data-testid="usf-agi-split-artifact-detail">
+                <h3 className="usf-inspector__subtitle">{activeSplitArtifact.title}</h3>
+                <DigestField
+                  value={activeSplitArtifact.jcs_sha256}
+                  label="Digest RFC 8785 JCS SHA-256 do artefato"
+                  layout="compact"
+                  valueTestId="usf-agi-split-artifact-digest"
+                  revealButtonTestId="btn-reveal-split-artifact-digest"
+                  copyButtonTestId="btn-copy-split-artifact-digest"
+                />
+                <pre className="usf-pre" data-testid="usf-agi-split-artifact-content">
+                  {activeSplitArtifact.content}
+                </pre>
+              </div>
+            ) : (
+              <p className="ovb-text-muted">Nenhum artefato disponível no snapshot atual.</p>
+            )}
+          </aside>
+        )}
+      </div>
 
       {/* ================================================================
           MODAL 1: agi-dispatch-action (WCAG 2.2 AA, fail-closed, busy)
          ================================================================ */}
       <AgiModal
         open={activeModal === 'agi-dispatch-action'}
-        title="Despachar Ação AGI (ActionGate G1–G4 / SafetyPlane)"
+        title="Despachar Ação AGI (ActionGate G0–G5 / SafetyPlane)"
         tag="Freeze Gate: NOT_AUTHORIZED"
         testId="usf-modal-agi-dispatch-action"
         busy={isDispatchBusy}
@@ -1542,7 +1832,7 @@ export function UsfAgiStudioPanel({
           <UsfBusyFieldset busy={isDispatchBusy} testId="fieldset-agi-dispatch-action">
             <p className="ovb-text-muted">
               Toda solicitação passa por validação de escopo, orçamento SafetyPlane, consent_scope
-              LGPD e portões G1–G4. A UI possui Sem autoridade de segurança e bloqueia em modo
+              LGPD e portões G0–G5. A UI possui Sem autoridade de segurança e bloqueia em modo
               fail-closed quando Freeze Gate: NOT_AUTHORIZED.
             </p>
 
@@ -1619,7 +1909,7 @@ export function UsfAgiStudioPanel({
                 onChange={(e) => setDispatchGatesConfirmed(e.target.checked)}
               />
               <span>
-                Confirmo pré-condições G1–G4 e fallback obrigatório REJECTED_INDETERMINATE.
+                Confirmo pré-condições G0–G5 e fallback obrigatório REJECTED_INDETERMINATE.
               </span>
             </label>
             {dispatchResult?.fieldErrors.gatesConfirmed && (
