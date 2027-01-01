@@ -175,7 +175,15 @@ pre-commit validate-config
 
 ## Guardrails de Frontend (`arkhe-ui`)
 
-Workflow de CI: job `verify` em `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários com cobertura (Vitest), build estático do Storybook e testes ponta a ponta (Playwright) rodam em modo estrito.
+Workflow de CI: jobs `usf-studio-gate` (instalação limpa via `npm ci` + execução obrigatória de `UsfStudioView.test.tsx` e `slop:gate -- --strict`, sem dependência de Rust/WASM) e `verify` em `.github/workflows/arkhe-ui-ci.yml`. Todas as etapas de lint (`biome lint --error-on-warnings .`), formatação, verificação de tipos, testes unitários com cobertura (Vitest), build estático do Storybook e testes ponta a ponta (Playwright) rodam em modo estrito.
+
+Para reproduzir localmente o portão rápido e determinístico `P4-R4` em um clone limpo (raiz do repositório):
+
+```bash
+make test-arkhe-ui-usf-studio
+# Equivalente dentro de arkhe-ui/:
+cd arkhe-ui && npm ci && npm run ci:usf-studio
+```
 
 ```bash
 cd arkhe-ui
