@@ -2338,6 +2338,28 @@ def test_dora_report_maps_to_presto_phases_without_production_uptime_overclaim(
     assert "forbidden_proxy_only" in md_text
 
 
+def test_presto_mapping_rejects_trailing_newline_in_window_key() -> None:
+    """Rejeita bypass de trailing newline (`"7d\\n"`) em `windows_observed` no validador PRESTO."""
+    import presto_sdlc_schema
+
+    mapping = presto_sdlc_schema.build_presto_sdlc_phase_mapping(
+        repositories_count=2,
+        windows_days=(7, 30),
+        evidence_origin="fixture",
+    )
+    assert presto_sdlc_schema.validate_presto_sdlc_phase_mapping(mapping) == []
+
+    mutated = copy.deepcopy(mapping)
+    mutated["dora_metric_bindings"][0]["windows_observed"] = ["7d\n", "30d"]
+    errors = presto_sdlc_schema.validate_presto_sdlc_phase_mapping(mutated)
+    assert errors, (
+        "validate_presto_sdlc_phase_mapping() deveria rejeitar '7d\\n' em windows_observed"
+    )
+    assert any("windows_observed" in err for err in errors), (
+        f"Erro de validação esperado para windows_observed, obtido: {errors}"
+    )
+
+
 def _has_unescaped_dollar_anchor(pattern: str) -> bool:
     """Retorna True se o padrão regex contém âncora `$` não escapada fora de classe `[...]`."""
     escaped = False
