@@ -357,6 +357,209 @@ class TestSafetyEpochLease(unittest.TestCase):
             verifier.verify_lease_at(legacy, int(legacy_vec["now_unix_secs"]), 100.0)
         self.assertEqual(ctx.exception.code, "UNSUPPORTED_VERSION")
 
+    def test_strict_json_rejects_duplicate_keys_and_non_standard_constants(self):
+        now_unix = 1_700_000_500
+        lease = make_lease(
+            height=600,
+            epoch_id=20,
+            issued_at=now_unix,
+            ttl_secs=30,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        base_json = json.dumps(lease.to_dict())
+
+        # Duplicate key at root: global_estop true shadowed by global_estop false
+        dup_root = base_json.replace(
+            '"global_estop": false',
+            '"global_estop": true, "global_estop": false',
+            1,
+        )
+        self.lease_path.write_text(dup_root, encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # Duplicate key inside nested signature object
+        dup_sig = base_json.replace(
+            '"key_id": "dist-v1"',
+            '"key_id": "rogue", "key_id": "dist-v1"',
+            1,
+        )
+        self.lease_path.write_text(dup_sig, encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # Non-standard JSON constants: NaN, Infinity, -Infinity
+        for bad_const in ("NaN", "Infinity", "-Infinity"):
+            bad_json = base_json.replace('"ttl_secs": 30', f'"ttl_secs": {bad_const}', 1)
+            self.lease_path.write_text(bad_json, encoding="utf-8")
+            with self.assertRaises(SafetyLeaseError) as ctx:
+                self.bus.read_lease()
+            self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # write_lease must reject NaN/Infinity (allow_nan=False) without creating target file
+        nan_path = Path(self.tmp.name) / "nan_lease.json"
+        nan_bus = SharedMemoryLeaseBus(nan_path)
+        bad_lease = make_lease(
+            height=601,
+            epoch_id=21,
+            issued_at=now_unix,
+            ttl_secs=30,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        bad_lease.ttl_secs = float("nan")  # type: ignore[assignment]
+        with self.assertRaises(ValueError):
+            nan_bus.write_lease(bad_lease)
+        self.assertFalse(nan_path.exists())
+
+    def test_closed_schema_rejects_unknown_fields_and_bool_int_coercion(self):
+        now_unix = 1_700_000_500
+        lease = make_lease(
+            height=610,
+            epoch_id=22,
+            issued_at=now_unix,
+            ttl_secs=30,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+
+        # Unknown field on SafetyEpochLease
+        unknown_root = lease.to_dict()
+        unknown_root["unexpected_field"] = "smuggled"
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            SafetyEpochLease.from_dict(unknown_root)
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # Unknown field on LeaseSignature
+        unknown_sig = lease.to_dict()
+        unknown_sig["signatures"][0]["extra_sig_field"] = "smuggled"
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            SafetyEpochLease.from_dict(unknown_sig)
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # bool must NOT be coerced to int in integer fields
+        for int_field, bad_val in (
+            ("ttl_secs", True),
+            ("epoch_id", False),
+            ("version", True),
+            ("juno_block_height", True),
+            ("juno_block_time_secs", False),
+            ("issued_at_unix_secs", True),
+            ("max_clock_skew_secs", True),
+            ("threshold", True),
+        ):
+            payload = lease.to_dict()
+            payload[int_field] = bad_val
+            with self.assertRaises(SafetyLeaseError) as ctx:
+                SafetyEpochLease.from_dict(payload)
+            self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # Non-bool in boolean field must fail closed
+        bad_bool = lease.to_dict()
+        bad_bool["global_estop"] = "false"
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            SafetyEpochLease.from_dict(bad_bool)
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+    def test_strict_lowercase_hex_rejects_whitespace_and_uppercase(self):
+        now_unix = 1_700_000_500
+        now_mono = 1000.0
+        vk_hex = self.k1.public_key().public_bytes_raw().hex()
+
+        # 1. trusted_keys rejects uppercase, leading/trailing/internal whitespace, newline, and 0x
+        for bad_vk in (
+            vk_hex.upper(),
+            f" {vk_hex}",
+            f"{vk_hex} ",
+            f"{vk_hex}\n",
+            f"{vk_hex[:32]} {vk_hex[32:]}",
+            f"0x{vk_hex}",
+        ):
+            with self.assertRaises(ValueError):
+                SafetyEpochLeaseVerifier(trusted_keys={"dist-v1": bad_vk}, min_threshold=1)
+
+        verifier = SafetyEpochLeaseVerifier(
+            trusted_keys={"dist-v1": vk_hex},
+            min_threshold=1,
+        )
+
+        # 2. evm_proof_hash rejects uppercase, 0X prefix, and any whitespace
+        valid_proof = "ab" * 32
+        for bad_proof in (
+            valid_proof.upper(),
+            f"0X{valid_proof}",
+            f" {valid_proof}",
+            f"{valid_proof} ",
+            f"{valid_proof}\n",
+            f"{valid_proof[:32]} {valid_proof[32:]}",
+            f"0x {valid_proof}",
+        ):
+            bad_lease = make_lease(
+                height=620,
+                epoch_id=30,
+                issued_at=now_unix,
+                ttl_secs=30,
+                key_id="dist-v1",
+                private_key=self.k1,
+            )
+            bad_lease.evm_proof_hash = bad_proof
+            with self.assertRaises(SafetyLeaseError) as ctx:
+                verifier.verify_lease_at(bad_lease, now_unix, now_mono)
+            self.assertEqual(ctx.exception.code, "INVALID_ANCHOR")
+
+        # 3. signature_hex rejects uppercase, 0x prefix, and any whitespace
+        base_lease = make_lease(
+            height=621,
+            epoch_id=31,
+            issued_at=now_unix,
+            ttl_secs=30,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        valid_sig_hex = base_lease.signatures[0].signature_hex
+        for bad_sig in (
+            valid_sig_hex.upper(),
+            f" {valid_sig_hex}",
+            f"{valid_sig_hex} ",
+            f"{valid_sig_hex}\n",
+            f"{valid_sig_hex[:64]} {valid_sig_hex[64:]}",
+            f"0x{valid_sig_hex}",
+        ):
+            mutated = SafetyEpochLease.from_dict(base_lease.to_dict())
+            mutated.signatures = [
+                type(base_lease.signatures[0])(
+                    key_id=base_lease.signatures[0].key_id,
+                    verifying_key_hex=base_lease.signatures[0].verifying_key_hex,
+                    signature_hex=bad_sig,
+                )
+            ]
+            with self.assertRaises(SafetyLeaseError) as ctx:
+                verifier.verify_lease_at(mutated, now_unix, now_mono)
+            self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        # Valid lowercase 0x-prefixed evm_proof_hash remains accepted
+        prefixed = SafetyEpochLease(
+            version=SAFETY_EPOCH_LEASE_VERSION,
+            epoch_id=32,
+            juno_block_height=622,
+            juno_block_time_secs=now_unix,
+            juno_block_hash="juno_block_hash_0x",
+            evm_proof_hash=f"0x{valid_proof}",
+            global_estop=False,
+            safety_veto_active=False,
+            local_estop_revoked=False,
+            revocation_reason=None,
+            issued_at_unix_secs=now_unix,
+            ttl_secs=30,
+            max_clock_skew_secs=DEFAULT_MAX_CLOCK_SKEW_SECS,
+            threshold=1,
+        )
+        prefixed.sign_with("dist-v1", self.k1)
+        verifier.verify_lease_at(prefixed, now_unix, now_mono)
+
 
 if __name__ == "__main__":
     unittest.main()
