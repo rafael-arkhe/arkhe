@@ -68,12 +68,18 @@ import {
   resolveNextUsfNavIndex,
   resolveUsfConnectivityTauState,
   resolveXcfFindingDetail,
+  submitUsfRequestFailClosed,
   USF_AC_MATRIX_TELEMETRY_SCHEMA,
+  USF_ADV_SA02_VECTOR_ID,
+  USF_API_SUBMISSION_ENDPOINT,
   USF_AUTHORITY_BANNER,
   USF_CANONICAL_AC_MATRIX_IDS,
   USF_CANONICAL_LAB_CATALOG,
+  USF_FC10_RULE_ID,
   USF_JCS_EXPORTER,
   USF_OFFLINE_HOLD_REASON_CODE,
+  USF_SUBMISSION_REJECT_CODE,
+  USF_SUBMISSION_SCHEMA_VERSION,
   USF_TELEMETRY_AUTHORITY_NOTICE,
   USF_TELEMETRY_FREEZE_GATE_STATUS,
   USF_TELEMETRY_POLICY_AUTHORITY_REF,
@@ -84,8 +90,11 @@ import {
   type UsfAcGateTelemetryEntry,
   type UsfAcMatrixTelemetryV1,
   type UsfLabTelemetryEntry,
+  type UsfSanitizedBackendPayload,
   type UsfStudioAuditBundle,
+  type UsfSubmissionTransport,
   validateUsfAtomicPublishForm,
+  verifyUsfBackendResponseFailClosed,
 } from '../usf-studio-model';
 
 const AGI_MEASURED_UTC = '2026-12-27T12:00:00Z';
@@ -4918,4 +4927,281 @@ describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DP
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
   }, 15_000);
+});
+
+describe('UsfStudioView — P4-B1 (ADV-SA-02 / FC-10): submissão USF fail-closed alinhada a /api/usf', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('ADV-SA-02 / FC-10: rejeita submissão com tau=VERIFIED forjado no cliente sem assinatura backend válida com τ=INVALID, TARGET_AUTH_REJECTED e zero despacho', async () => {
+    const transportMock = vi.fn<UsfSubmissionTransport>();
+    const onDispatched = vi.fn();
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      clientClaimedTauOverride: 'VERIFIED',
+      usfSubmissionTransport: transportMock,
+      onUsfDispatched: onDispatched,
+    });
+
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '3 ativas',
+    );
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).not.toBeNull();
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    // Zero despacho: nem transporte nem callback nem contador são acionados
+    expect(transportMock).not.toHaveBeenCalled();
+    expect(onDispatched).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '3 ativas',
+    );
+
+    // UI permanece bloqueada (fail-closed) com alerta explícito τ=INVALID e TARGET_AUTH_REJECTED
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).not.toBeNull();
+    const statusBanner = container.querySelector('[data-testid="usf-submission-fc10-status"]');
+    expect(statusBanner).not.toBeNull();
+    expect(statusBanner?.getAttribute('role')).toBe('alert');
+    expect(statusBanner?.getAttribute('data-tau')).toBe('INVALID');
+    expect(statusBanner?.getAttribute('data-code')).toBe(USF_SUBMISSION_REJECT_CODE);
+    expect(statusBanner?.textContent).toContain(USF_FC10_RULE_ID);
+    expect(statusBanner?.textContent).toContain('τ = INVALID');
+    expect(statusBanner?.textContent).toContain(USF_SUBMISSION_REJECT_CODE);
+    expect(
+      container.querySelector('[data-testid="usf-submission-dispatch-count"]')?.textContent,
+    ).toContain('0');
+
+    // WCAG 2.2 AA no modal bloqueado fail-closed
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  }, 15_000);
+
+  it('mantém UI bloqueada (τ=INVALID / TARGET_AUTH_REJECTED / zero despacho) quando /api/usf rejeita ou retorna tau=VERIFIED sem assinatura criptográfica válida', async () => {
+    const onDispatched = vi.fn();
+
+    // Caso 1: backend /api/usf retorna HTTP 403 com TARGET_AUTH_REJECTED
+    const rejectedTransport = vi.fn<UsfSubmissionTransport>(async () => ({
+      ok: false,
+      status: 403,
+      body: {
+        accepted: false,
+        dispatched: false,
+        tau: 'INVALID',
+        code: USF_SUBMISSION_REJECT_CODE,
+        reason_pt_br: 'Autorização target-side negada em /api/usf.',
+      },
+    }));
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      usfSubmissionTransport: rejectedTransport,
+      onUsfDispatched: onDispatched,
+    });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')?.click();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    expect(rejectedTransport).toHaveBeenCalledTimes(1);
+    expect(rejectedTransport.mock.calls[0]?.[0]).toBe(USF_API_SUBMISSION_ENDPOINT);
+    expect(onDispatched).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '3 ativas',
+    );
+    expect(
+      container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-tau'),
+    ).toBe('INVALID');
+    expect(
+      container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-code'),
+    ).toBe(USF_SUBMISSION_REJECT_CODE);
+    cleanupAll();
+
+    // Caso 2: backend retorna HTTP 200 com tau=VERIFIED mas SEM atestação criptográfica válida
+    const unsignedTransport = vi.fn<UsfSubmissionTransport>(async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        accepted: true,
+        dispatched: true,
+        tau: 'VERIFIED',
+        target_auth_verified: true,
+        backend_attestation: null,
+      },
+    }));
+
+    const second = renderUsfStudio({
+      initialView: 'workspace',
+      usfSubmissionTransport: unsignedTransport,
+      onUsfDispatched: onDispatched,
+    });
+
+    act(() => {
+      second.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')
+        ?.click();
+    });
+    await act(async () => {
+      second.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    expect(unsignedTransport).toHaveBeenCalledTimes(1);
+    expect(onDispatched).not.toHaveBeenCalled();
+    expect(
+      second.container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent,
+    ).toBe('3 ativas');
+    expect(
+      second.container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-tau'),
+    ).toBe('INVALID');
+    expect(
+      second.container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-code'),
+    ).toBe(USF_SUBMISSION_REJECT_CODE);
+
+    // Validação pura de vetores adicionais de atestação inválida / placeholder / erro de rede
+    const forgedSigOutcome = verifyUsfBackendResponseFailClosed(
+      {
+        accepted: true,
+        dispatched: true,
+        tau: 'VERIFIED',
+        target_auth_verified: true,
+        backend_attestation: {
+          scheme: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'VERIFIED',
+          ml_dsa_65_status: 'MISSING',
+          signature_verified: false,
+          jcs_sha256: `sha256:${'0'.repeat(64)}`,
+          receipt_id: 'rcpt-forged-01',
+          issuer_service: 'USF-FND-003',
+          verified_at_utc: '2026-12-27T12:00:00Z',
+        },
+      },
+      { lab_id: 'USF-EXEC-002', isolation_profile: 'prof-c4-strict' },
+    );
+    expect(forgedSigOutcome.accepted).toBe(false);
+    expect(forgedSigOutcome.dispatched).toBe(false);
+    expect(forgedSigOutcome.tau).toBe('INVALID');
+    expect(forgedSigOutcome.code).toBe(USF_SUBMISSION_REJECT_CODE);
+    if (!forgedSigOutcome.accepted) {
+      expect(forgedSigOutcome.adversarialVectorId).toBe(USF_ADV_SA02_VECTOR_ID);
+    }
+
+    const networkFailOutcome = await submitUsfRequestFailClosed(
+      {
+        schema_version: USF_SUBMISSION_SCHEMA_VERSION,
+        lab_id: 'USF-EXEC-002',
+        isolation_profile: 'prof-c4-strict',
+        policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+      },
+      async () => {
+        throw new Error('ECONNREFUSED');
+      },
+    );
+    expect(networkFailOutcome.accepted).toBe(false);
+    expect(networkFailOutcome.dispatched).toBe(false);
+    expect(networkFailOutcome.tau).toBe('INVALID');
+    expect(networkFailOutcome.code).toBe(USF_SUBMISSION_REJECT_CODE);
+  });
+
+  it('envia payload sanitizado (client_tau_authority=NONE) ao /api/usf e só despacha com atestação criptográfica backend Ed25519+ML-DSA-65 válida', async () => {
+    const capturedCalls: Array<{
+      endpoint: string;
+      payload: UsfSanitizedBackendPayload;
+    }> = [];
+    const onDispatched = vi.fn();
+    const validDigest = `sha256:${sha256Hex('usf-fc10-backend-verified-receipt-01')}`;
+
+    const verifiedTransport: UsfSubmissionTransport = async (endpoint, payload) => {
+      capturedCalls.push({ endpoint, payload });
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          accepted: true,
+          dispatched: true,
+          tau: 'VERIFIED',
+          target_auth_verified: true,
+          backend_attestation: {
+            scheme: 'Ed25519+ML-DSA-65',
+            ed25519_status: 'VERIFIED',
+            ml_dsa_65_status: 'VERIFIED',
+            signature_verified: true,
+            jcs_sha256: validDigest,
+            receipt_id: 'rcpt-usf-backend-2026-001',
+            issuer_service: 'USF-FND-003',
+            verified_at_utc: '2026-12-27T12:00:15Z',
+          },
+        },
+      };
+    };
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      usfSubmissionTransport: verifiedTransport,
+      onUsfDispatched: onDispatched,
+    });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')?.click();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0]?.endpoint).toBe(USF_API_SUBMISSION_ENDPOINT);
+    expect(capturedCalls[0]?.payload).toEqual({
+      schema_version: USF_SUBMISSION_SCHEMA_VERSION,
+      lab_id: 'USF-EXEC-002',
+      isolation_profile: 'prof-c4-strict',
+      policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+      client_tau_authority: 'NONE',
+      rule_id: USF_FC10_RULE_ID,
+    });
+    expect('tau' in (capturedCalls[0]?.payload ?? {})).toBe(false);
+
+    expect(onDispatched).toHaveBeenCalledTimes(1);
+    expect(onDispatched).toHaveBeenCalledWith({
+      receipt_id: 'rcpt-usf-backend-2026-001',
+      issuer_service: 'USF-FND-003',
+      jcs_sha256: validDigest,
+      verified_at_utc: '2026-12-27T12:00:15Z',
+      lab_id: 'USF-EXEC-002',
+      isolation_profile: 'prof-c4-strict',
+    });
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '4 ativas',
+    );
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).toBeNull();
+  });
 });
