@@ -588,3 +588,27 @@ def test_cli_emits_freeze_not_authorized_and_writes_json_report(tmp_path: Path) 
     assert stdout_payload["freeze_status"] == "FREEZE_NOT_AUTHORIZED"
     assert stdout_payload["summary"]["missing_items"] == 52
     assert stdout_payload["summary"]["unverified_items"] == 1
+
+
+def test_attestation_digest_rejects_trailing_newline() -> None:
+    """Rejeita fail-closed digests de atestação com '\\n' ou whitespace externo."""
+    assert rc_gate.is_valid_attestation_digest("a" * 64) is True
+    assert rc_gate.is_valid_attestation_digest("sha256:" + "a" * 64) is True
+    assert rc_gate.is_valid_attestation_digest("blake3:" + "A" * 64) is True
+    assert rc_gate.is_valid_attestation_digest("0x" + "1" * 64) is True
+
+    malformed_digests = (
+        "sha256:" + "a" * 64 + "\n",
+        "a" * 64 + "\n",
+        "\n" + "a" * 64,
+        " " + "a" * 64,
+        "a" * 64 + " ",
+        "sha256: " + "a" * 64,
+        "blake3:" + "a" * 64 + "\r\n",
+        "0x" + "a" * 64 + "\n",
+        "a" * 63 + "\n",
+    )
+    for bad_digest in malformed_digests:
+        assert rc_gate.is_valid_attestation_digest(bad_digest) is False, (
+            f"Digest malformado aceito indevidamente: {bad_digest!r}"
+        )
