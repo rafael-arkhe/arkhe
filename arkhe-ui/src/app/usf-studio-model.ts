@@ -4334,3 +4334,197 @@ export type UsfSubmissionTransport = (
   endpoint: string,
   payload: UsfSanitizedBackendPayload,
 ) => Promise<UsfSubmissionTransportResponse>;
+
+function buildRejectedUsfSubmission(reasonPtBr: string): UsfSubmissionRejected {
+  return {
+    accepted: false,
+    dispatched: false,
+    tau: 'INVALID',
+    code: USF_SUBMISSION_REJECT_CODE,
+    ruleId: USF_FC10_RULE_ID,
+    adversarialVectorId: USF_ADV_SA02_VECTOR_ID,
+    reasonPtBr,
+  };
+}
+
+/**
+ * Valida em modo estritamente *fail-closed* (`FC-10`) a resposta do backend `/api/usf`.
+ *
+ * Nunca aceita nem promove `tau = VERIFIED` sem atestação criptográfica híbrida válida
+ * (`Ed25519+ML-DSA-65`, `signature_verified === true`, `jcs_sha256` canônico não-placeholder,
+ * `target_auth_verified === true`, `receipt_id`, `issuer_service` e `verified_at_utc` UTC estrito).
+ * Qualquer divergência ou rejeição resulta em `tau: 'INVALID'` e `TARGET_AUTH_REJECTED` com zero despacho.
+ */
+export function verifyUsfBackendResponseFailClosed(
+  rawResponse: UsfBackendVerificationResponse | unknown,
+  request: Pick<UsfSubmissionRequest, 'lab_id' | 'isolation_profile'>,
+): UsfSubmissionOutcome {
+  if (!isPlainRecord(rawResponse)) {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): resposta de /api/usf ausente ou fora do contrato JSON (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  if (
+    rawResponse.code === USF_SUBMISSION_REJECT_CODE ||
+    rawResponse.tau === 'INVALID' ||
+    rawResponse.accepted !== true ||
+    rawResponse.dispatched !== true ||
+    rawResponse.tau !== 'VERIFIED' ||
+    rawResponse.target_auth_verified !== true
+  ) {
+    const backendReason = isNonEmptyString(rawResponse.reason_pt_br)
+      ? rawResponse.reason_pt_br.trim()
+      : 'Autorização target-side rejeitada ou resposta sem veredito backend VERIFIED.';
+    return buildRejectedUsfSubmission(
+      `Bloqueio FC-10 (ADV-SA-02): ${backendReason} (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).`,
+    );
+  }
+
+  const attestation = rawResponse.backend_attestation;
+  if (!isPlainRecord(attestation)) {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): resposta /api/usf declarou tau=VERIFIED sem atestação criptográfica backend_attestation (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  if (
+    attestation.scheme !== 'Ed25519+ML-DSA-65' ||
+    attestation.signature_verified !== true ||
+    attestation.ed25519_status !== 'VERIFIED' ||
+    attestation.ml_dsa_65_status !== 'VERIFIED'
+  ) {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): assinatura criptográfica híbrida Ed25519+ML-DSA-65 do backend ausente ou não verificada (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  if (!isCanonicalNonPlaceholderSha256Digest(attestation.jcs_sha256)) {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): digest jcs_sha256 da atestação backend inválido ou placeholder (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  if (
+    !isNonEmptyString(attestation.receipt_id) ||
+    !isNonEmptyString(attestation.issuer_service) ||
+    parseStrictUtcTimestampNanos(attestation.verified_at_utc) === null
+  ) {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): metadados obrigatórios de recibo backend ausentes ou inválidos (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  const receipt: UsfVerifiedBackendReceipt = {
+    receipt_id: attestation.receipt_id.trim(),
+    issuer_service: attestation.issuer_service.trim(),
+    jcs_sha256: attestation.jcs_sha256,
+    verified_at_utc: attestation.verified_at_utc as string,
+    lab_id: request.lab_id.trim(),
+    isolation_profile: request.isolation_profile.trim(),
+  };
+
+  return {
+    accepted: true,
+    dispatched: true,
+    tau: 'VERIFIED',
+    code: null,
+    ruleId: USF_FC10_RULE_ID,
+    receipt,
+    reasonPtBr: `Submissão USF verificada criptograficamente pelo backend ${receipt.issuer_service} (recibo ${receipt.receipt_id} · Ed25519+ML-DSA-65).`,
+  };
+}
+
+async function defaultUsfSubmissionTransport(
+  endpoint: string,
+  payload: UsfSanitizedBackendPayload,
+): Promise<UsfSubmissionTransportResponse> {
+  if (typeof fetch !== 'function') {
+    throw new Error('Transporte fetch indisponível no ambiente atual.');
+  }
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  return {
+    ok: response.ok,
+    status: response.status,
+    body,
+  };
+}
+
+/**
+ * Executa submissão USF alinhada ao backend `/api/usf` sob a regra *fail-closed* `FC-10`:
+ * - A UI nunca é fonte de verdade de `τ`.
+ * - Qualquer tentativa de forjamento client-side (`client_claimed_tau === 'VERIFIED'`)
+ *   é rejeitada imediatamente com `tau: 'INVALID'` e `TARGET_AUTH_REJECTED`, sem despacho.
+ * - O payload enviado ao backend jamais afirma `tau: 'VERIFIED'` (`client_tau_authority: 'NONE'`).
+ * - A aceitação exige resposta HTTP 2xx com atestação criptográfica backend válida.
+ */
+export async function submitUsfRequestFailClosed(
+  request: UsfSubmissionRequest,
+  transport?: UsfSubmissionTransport,
+): Promise<UsfSubmissionOutcome> {
+  const labId = request.lab_id.trim();
+  const isolationProfile = request.isolation_profile.trim();
+
+  if (labId.length === 0 || isolationProfile.length === 0) {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): laboratório alvo ou perfil de isolamento ausente (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  // FC-10 / ADV-SA-02: a UI nunca pode originar ou promover `tau = VERIFIED` localmente.
+  if (request.client_claimed_tau === 'VERIFIED') {
+    return buildRejectedUsfSubmission(
+      'Bloqueio FC-10 (ADV-SA-02): forjamento client-side de tau=VERIFIED rejeitado — a UI nunca é fonte de verdade de τ (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).',
+    );
+  }
+
+  const endpoint = request.endpoint?.trim() || USF_API_SUBMISSION_ENDPOINT;
+  const sanitizedPayload: UsfSanitizedBackendPayload = {
+    schema_version: USF_SUBMISSION_SCHEMA_VERSION,
+    lab_id: labId,
+    isolation_profile: isolationProfile,
+    policy_authority_ref: request.policy_authority_ref,
+    client_tau_authority: 'NONE',
+    rule_id: USF_FC10_RULE_ID,
+  };
+
+  const activeTransport = transport ?? defaultUsfSubmissionTransport;
+  let transportResponse: UsfSubmissionTransportResponse;
+  try {
+    transportResponse = await activeTransport(endpoint, sanitizedPayload);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return buildRejectedUsfSubmission(
+      `Bloqueio FC-10 (ADV-SA-02): falha de transporte ao contatar ${endpoint} (${detail}) (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).`,
+    );
+  }
+
+  if (!transportResponse.ok || transportResponse.status < 200 || transportResponse.status >= 300) {
+    const bodyRecord = isPlainRecord(transportResponse.body) ? transportResponse.body : null;
+    const backendReason =
+      bodyRecord && isNonEmptyString(bodyRecord.reason_pt_br)
+        ? bodyRecord.reason_pt_br.trim()
+        : `Backend ${endpoint} rejeitou a submissão com HTTP ${transportResponse.status}.`;
+    return buildRejectedUsfSubmission(
+      `Bloqueio FC-10 (ADV-SA-02): ${backendReason} (τ = INVALID · TARGET_AUTH_REJECTED · zero despacho).`,
+    );
+  }
+
+  return verifyUsfBackendResponseFailClosed(transportResponse.body, {
+    lab_id: labId,
+    isolation_profile: isolationProfile,
+  });
+}
