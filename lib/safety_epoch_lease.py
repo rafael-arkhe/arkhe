@@ -1,9 +1,10 @@
 """
 Canonical SafetyEpochLease v2 verifier and fast-read shared-memory bus for Python runtimes.
 
-Delegates canonical binary encoding (`ARKHE:SAFETY:EPOCH_LEASE:v2\0`) directly to the
-compiled Rust PyO3 extension `_arkhe_safety_lease_core` (`arkhe-safety-lease-core`)
-in strict fail-closed mode.
+Delegates strict F0.1 JSON parsing (`#[serde(deny_unknown_fields)]`, no duplicate keys),
+canonical binary encoding (`ARKHE:SAFETY:EPOCH_LEASE:v2\0`), and Ed25519 cryptographic
+verification directly to the compiled Rust PyO3 extension `_arkhe_safety_lease_core`
+(`arkhe-safety-lease-core`) in strict fail-closed mode.
 """
 
 from __future__ import annotations
@@ -13,9 +14,8 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -51,6 +51,30 @@ def _require_native_lease_core():
     return _native_lease_core
 
 
+def _raise_from_native_error(exc: Exception) -> NoReturn:
+    text = str(exc)
+    if ": " in text:
+        code, message = text.split(": ", 1)
+        raise SafetyLeaseError(code, message) from exc
+    raise SafetyLeaseError("CORRUPTED", text) from exc
+
+
+def derive_evm_proof_hash(
+    juno_block_height: int,
+    juno_block_time_secs: int,
+    juno_block_hash: str,
+) -> str:
+    """Derive canonical 32-byte lowercase hex `evm_proof_hash` via Rust PyO3."""
+    native = _require_native_lease_core()
+    return str(
+        native.derive_evm_proof_hash(
+            juno_block_height,
+            juno_block_time_secs,
+            juno_block_hash,
+        )
+    )
+
+
 class SafetyLeaseError(RuntimeError):
     """Fail-closed error raised when SafetyEpochLease verification fails."""
 
@@ -65,19 +89,6 @@ class LeaseSignature:
     key_id: str
     verifying_key_hex: str
     signature_hex: str
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> LeaseSignature:
-        if not isinstance(data, dict):
-            raise SafetyLeaseError("CORRUPTED", "signature entry must be an object")
-        try:
-            return cls(
-                key_id=str(data["key_id"]),
-                verifying_key_hex=str(data["verifying_key_hex"]),
-                signature_hex=str(data["signature_hex"]),
-            )
-        except KeyError as exc:
-            raise SafetyLeaseError("CORRUPTED", f"missing signature field: {exc}") from exc
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -161,36 +172,51 @@ class SafetyEpochLease:
         return d
 
     @classmethod
+    def _from_native_dict(cls, parsed: dict[str, Any]) -> SafetyEpochLease:
+        return cls(
+            version=parsed["version"],
+            epoch_id=parsed["epoch_id"],
+            juno_block_height=parsed["juno_block_height"],
+            juno_block_time_secs=parsed["juno_block_time_secs"],
+            juno_block_hash=parsed["juno_block_hash"],
+            evm_proof_hash=parsed["evm_proof_hash"],
+            global_estop=parsed["global_estop"],
+            safety_veto_active=parsed["safety_veto_active"],
+            local_estop_revoked=parsed["local_estop_revoked"],
+            revocation_reason=parsed["revocation_reason"],
+            issued_at_unix_secs=parsed["issued_at_unix_secs"],
+            ttl_secs=parsed["ttl_secs"],
+            max_clock_skew_secs=parsed["max_clock_skew_secs"],
+            threshold=parsed["threshold"],
+            signatures=[
+                LeaseSignature(
+                    key_id=sig["key_id"],
+                    verifying_key_hex=sig["verifying_key_hex"],
+                    signature_hex=sig["signature_hex"],
+                )
+                for sig in parsed["signatures"]
+            ],
+        )
+
+    @classmethod
+    def from_json(cls, raw_json: str) -> SafetyEpochLease:
+        """Parse a SafetyEpochLease JSON payload strictly via Rust F0.1 parser."""
+        native = _require_native_lease_core()
+        try:
+            parsed = native.parse_lease_json(raw_json)
+        except (ValueError, TypeError, OverflowError) as exc:
+            _raise_from_native_error(exc)
+        return cls._from_native_dict(parsed)
+
+    @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SafetyEpochLease:
         if not isinstance(data, dict):
             raise SafetyLeaseError("CORRUPTED", "lease JSON root must be an object")
         try:
-            sigs_raw = data["signatures"]
-            if not isinstance(sigs_raw, list):
-                raise SafetyLeaseError("CORRUPTED", "signatures must be a list")
-            return cls(
-                version=int(data["version"]),
-                epoch_id=int(data["epoch_id"]),
-                juno_block_height=int(data["juno_block_height"]),
-                juno_block_time_secs=int(data["juno_block_time_secs"]),
-                juno_block_hash=str(data["juno_block_hash"]),
-                evm_proof_hash=str(data["evm_proof_hash"]),
-                global_estop=bool(data["global_estop"]),
-                safety_veto_active=bool(data["safety_veto_active"]),
-                local_estop_revoked=bool(data.get("local_estop_revoked", False)),
-                revocation_reason=data.get("revocation_reason"),
-                issued_at_unix_secs=int(data["issued_at_unix_secs"]),
-                ttl_secs=int(data["ttl_secs"]),
-                max_clock_skew_secs=int(
-                    data.get("max_clock_skew_secs", DEFAULT_MAX_CLOCK_SKEW_SECS)
-                ),
-                threshold=int(data.get("threshold", 1)),
-                signatures=[LeaseSignature.from_dict(s) for s in sigs_raw],
-            )
-        except SafetyLeaseError:
-            raise
-        except (KeyError, TypeError, ValueError) as exc:
+            raw_json = json.dumps(data)
+        except (TypeError, ValueError) as exc:
             raise SafetyLeaseError("CORRUPTED", f"invalid lease field: {exc}") from exc
+        return cls.from_json(raw_json)
 
 
 class SharedMemoryLeaseBus:
@@ -210,34 +236,18 @@ class SharedMemoryLeaseBus:
         tmp.write_text(json.dumps(lease.to_dict()), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def read_lease(self) -> SafetyEpochLease:
+    def read_raw_json(self) -> str:
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            return self.path.read_text(encoding="utf-8")
         except OSError as exc:
             raise SafetyLeaseError("UNAVAILABLE", f"{self.path}: {exc}") from exc
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise SafetyLeaseError("CORRUPTED", str(exc)) from exc
-        return SafetyEpochLease.from_dict(data)
 
-
-def _validate_evm_proof_hash(raw: str) -> None:
-    trimmed = raw.strip()
-    if trimmed.startswith("0x"):
-        trimmed = trimmed[2:]
-    try:
-        proof_bytes = bytes.fromhex(trimmed)
-    except ValueError as exc:
-        raise SafetyLeaseError("INVALID_ANCHOR", "evm_proof_hash is not valid hex") from exc
-    if len(proof_bytes) != 32:
-        raise SafetyLeaseError("INVALID_ANCHOR", "evm_proof_hash must be 32 bytes")
-    if all(b == 0 for b in proof_bytes):
-        raise SafetyLeaseError("INVALID_ANCHOR", "evm_proof_hash must be non-zero")
+    def read_lease(self) -> SafetyEpochLease:
+        return SafetyEpochLease.from_json(self.read_raw_json())
 
 
 class SafetyEpochLeaseVerifier:
-    """Fail-closed verifier with rotatable keys, threshold enforcement, anti-replay, and monotonic TTL."""
+    """Fail-closed verifier delegating F0.1 parsing and Ed25519 verification to Rust PyO3."""
 
     def __init__(
         self,
@@ -246,17 +256,18 @@ class SafetyEpochLeaseVerifier:
         bus: SharedMemoryLeaseBus | None = None,
     ):
         self.trusted_keys: dict[str, Ed25519PublicKey] = {}
+        self._trusted_keys_hex: dict[str, str] = {}
         for key_id, raw_key in trusted_keys.items():
             if isinstance(raw_key, Ed25519PublicKey):
-                self.trusted_keys[key_id] = raw_key
+                vk = raw_key
             elif isinstance(raw_key, str):
-                self.trusted_keys[key_id] = Ed25519PublicKey.from_public_bytes(
-                    bytes.fromhex(raw_key.strip())
-                )
+                vk = Ed25519PublicKey.from_public_bytes(bytes.fromhex(raw_key.strip()))
             elif isinstance(raw_key, (bytes, bytearray)):
-                self.trusted_keys[key_id] = Ed25519PublicKey.from_public_bytes(bytes(raw_key))
+                vk = Ed25519PublicKey.from_public_bytes(bytes(raw_key))
             else:
                 raise TypeError(f"unsupported key type for {key_id}")
+            self.trusted_keys[key_id] = vk
+            self._trusted_keys_hex[key_id] = vk.public_bytes_raw().hex()
         self.min_threshold = max(1, int(min_threshold))
         self.bus = bus
         self._max_seen_height: int = 0
@@ -265,103 +276,41 @@ class SafetyEpochLeaseVerifier:
         self._current_lease_observed_mono: float | None = None
         self._current_lease_mono_budget_secs: float = 0.0
 
-    def verify_from_bus(self) -> SafetyEpochLease:
-        if self.bus is None:
-            raise SafetyLeaseError("UNAVAILABLE", "lease bus not configured")
-        lease = self.bus.read_lease()
-        self.verify_lease_at(lease, int(time.time()), time.monotonic())
-        return lease
+    def _parse_and_verify_native(self, raw_json: str, now_unix_secs: int) -> SafetyEpochLease:
+        native = _require_native_lease_core()
+        try:
+            parsed = native.parse_and_verify_lease_json(
+                raw_json,
+                self._trusted_keys_hex,
+                self.min_threshold,
+                int(now_unix_secs),
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            _raise_from_native_error(exc)
+        return SafetyEpochLease._from_native_dict(parsed)
 
-    def verify_lease_at(
+    def _check_replay_and_monotonic(
         self,
         lease: SafetyEpochLease,
         now_unix_secs: int,
         now_monotonic: float,
     ) -> None:
-        if lease.version != SAFETY_EPOCH_LEASE_VERSION:
-            raise SafetyLeaseError("UNSUPPORTED_VERSION", str(lease.version))
-        if lease.juno_block_height <= 0 or lease.juno_block_time_secs <= 0:
-            raise SafetyLeaseError("INVALID_ANCHOR", "juno block height/time must be non-zero")
-        if not lease.juno_block_hash.strip():
-            raise SafetyLeaseError("INVALID_ANCHOR", "juno_block_hash must be non-empty")
-        _validate_evm_proof_hash(lease.evm_proof_hash)
-        if lease.ttl_secs <= 0:
-            raise SafetyLeaseError("INVALID_TTL", "ttl_secs must be greater than zero")
-
-        required_threshold = max(lease.threshold, self.min_threshold)
-        payload = lease.canonical_signing_bytes()
-        seen_key_ids: set[str] = set()
-        valid_sigs = 0
-
-        for sig_entry in lease.signatures:
-            if sig_entry.key_id in seen_key_ids:
-                raise SafetyLeaseError("INVALID_SIGNATURE", f"duplicate key_id={sig_entry.key_id}")
-            seen_key_ids.add(sig_entry.key_id)
-
-            trusted_vk = self.trusted_keys.get(sig_entry.key_id)
-            if trusted_vk is None:
-                raise SafetyLeaseError("UNKNOWN_KEY", sig_entry.key_id)
-
-            expected_vk_hex = trusted_vk.public_bytes_raw().hex()
-            if sig_entry.verifying_key_hex != expected_vk_hex:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"verifying_key_mismatch for {sig_entry.key_id}"
-                )
-            try:
-                sig_bytes = bytes.fromhex(sig_entry.signature_hex.strip())
-            except ValueError as exc:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"invalid_signature_hex for {sig_entry.key_id}"
-                ) from exc
-            if len(sig_bytes) != 64:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"invalid_signature_length for {sig_entry.key_id}"
-                )
-            try:
-                trusted_vk.verify(sig_bytes, payload)
-            except InvalidSignature as exc:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"signature verification failed for {sig_entry.key_id}"
-                ) from exc
-            valid_sigs += 1
-
-        if valid_sigs < required_threshold:
-            raise SafetyLeaseError(
-                "INSUFFICIENT_THRESHOLD",
-                f"got {valid_sigs}, required {required_threshold}",
-            )
-
-        if lease.local_estop_revoked:
-            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
-        if lease.global_estop:
-            raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
-        if lease.safety_veto_active:
-            raise SafetyLeaseError("ON_CHAIN_VETO_ACTIVE", "on-chain SAFETY_VETO is active")
-
-        if now_unix_secs + lease.max_clock_skew_secs < lease.issued_at_unix_secs:
-            raise SafetyLeaseError("FUTURE_ISSUED", "lease issued too far in the future")
-        max_valid_unix = lease.issued_at_unix_secs + lease.ttl_secs + lease.max_clock_skew_secs
-        if now_unix_secs > max_valid_unix:
-            raise SafetyLeaseError("EXPIRED_WALL_CLOCK", "lease TTL expired")
-
         if lease.juno_block_height < self._max_seen_height:
             raise SafetyLeaseError(
                 "BLOCK_HEIGHT_REPLAY",
                 f"provided={lease.juno_block_height} < last_seen={self._max_seen_height}",
             )
-        if (
-            lease.juno_block_height == self._max_seen_height
-            and lease.epoch_id < self._max_seen_epoch
-        ):
+        if lease.epoch_id < self._max_seen_epoch:
             raise SafetyLeaseError(
                 "EPOCH_REPLAY",
                 f"provided={lease.epoch_id} < last_seen={self._max_seen_epoch}",
             )
 
+        max_valid_unix = lease.issued_at_unix_secs + lease.ttl_secs + lease.max_clock_skew_secs
         lease_key = (lease.juno_block_height, lease.epoch_id)
         if self._current_lease_key != lease_key:
-            self._max_seen_height = lease.juno_block_height
-            self._max_seen_epoch = lease.epoch_id
+            self._max_seen_height = max(self._max_seen_height, lease.juno_block_height)
+            self._max_seen_epoch = max(self._max_seen_epoch, lease.epoch_id)
             self._current_lease_key = lease_key
             self._current_lease_observed_mono = now_monotonic
             remaining_wall = max(0, max_valid_unix - now_unix_secs)
@@ -374,3 +323,26 @@ class SafetyEpochLeaseVerifier:
                 raise SafetyLeaseError(
                     "EXPIRED_MONOTONIC", "lease expired on local monotonic clock"
                 )
+
+    def verify_from_bus(self) -> SafetyEpochLease:
+        if self.bus is None:
+            raise SafetyLeaseError("UNAVAILABLE", "lease bus not configured")
+        raw_json = self.bus.read_raw_json()
+        now_unix_secs = int(time.time())
+        now_monotonic = time.monotonic()
+        lease = self._parse_and_verify_native(raw_json, now_unix_secs)
+        self._check_replay_and_monotonic(lease, now_unix_secs, now_monotonic)
+        return lease
+
+    def verify_lease_at(
+        self,
+        lease: SafetyEpochLease,
+        now_unix_secs: int,
+        now_monotonic: float,
+    ) -> None:
+        try:
+            raw_json = json.dumps(lease.to_dict())
+        except (TypeError, ValueError) as exc:
+            raise SafetyLeaseError("CORRUPTED", f"invalid lease field: {exc}") from exc
+        verified = self._parse_and_verify_native(raw_json, now_unix_secs)
+        self._check_replay_and_monotonic(verified, now_unix_secs, now_monotonic)

@@ -16,10 +16,12 @@ pub use authority::{
 };
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use serde::de::{DeserializeSeed, Error as DeError, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
+    fmt,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -30,6 +32,7 @@ pub const SAFETY_EPOCH_LEASE_DOMAIN: &[u8] = b"ARKHE:SAFETY:EPOCH_LEASE:v2\0";
 pub const EVM_HEARTBEAT_PROOF_DOMAIN: &[u8] = b"ARKHE:SAFETY:EVM_HEARTBEAT_PROOF:v1\0";
 pub const SAFETY_EPOCH_LEASE_VERSION: u32 = 2;
 pub const DEFAULT_MAX_CLOCK_SKEW_SECS: u64 = 5;
+pub const MAX_LEASE_JSON_DEPTH: usize = 32;
 pub const DEFAULT_SAFETY_LEASE_BUS_PATH: &str = "/dev/shm/arkhe-safety-epoch-lease.json";
 pub const SAFETY_LEASE_BUS_PATH_ENV: &str = "ARKHE_SAFETY_LEASE_PATH";
 pub const GOLDEN_VECTORS_V2_JSON: &str =
@@ -101,37 +104,187 @@ impl SafetyLeaseError {
     }
 }
 
+struct StrictJsonValueSeed<'a> {
+    depth: usize,
+    max_depth: usize,
+    failure: &'a mut Option<String>,
+}
+
+impl<'de> DeserializeSeed<'de> for StrictJsonValueSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for StrictJsonValueSeed<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("strict F0.1 JSON value without duplicate keys")
+    }
+
+    fn visit_bool<E>(self, _value: bool) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _value: i64) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _value: u64) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        if value.is_finite() {
+            Ok(())
+        } else {
+            *self.failure = Some("non-finite floating point number in JSON".into());
+            Err(DeError::custom("non-finite floating point number in JSON"))
+        }
+    }
+
+    fn visit_str<E>(self, _value: &str) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_string<E>(self, _value: String) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(())
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: serde::de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let next_depth = self.depth.saturating_add(1);
+        if next_depth > self.max_depth {
+            let msg = format!("JSON nesting depth exceeds limit {}", self.max_depth);
+            *self.failure = Some(msg.clone());
+            return Err(DeError::custom(msg));
+        }
+        while seq
+            .next_element_seed(StrictJsonValueSeed {
+                depth: next_depth,
+                max_depth: self.max_depth,
+                failure: self.failure,
+            })?
+            .is_some()
+        {}
+        Ok(())
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let next_depth = self.depth.saturating_add(1);
+        if next_depth > self.max_depth {
+            let msg = format!("JSON nesting depth exceeds limit {}", self.max_depth);
+            *self.failure = Some(msg.clone());
+            return Err(DeError::custom(msg));
+        }
+        let mut seen = HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key.clone()) {
+                let msg = format!("duplicate JSON key rejected under F0.1: '{key}'");
+                *self.failure = Some(msg.clone());
+                return Err(DeError::custom(msg));
+            }
+            map.next_value_seed(StrictJsonValueSeed {
+                depth: next_depth,
+                max_depth: self.max_depth,
+                failure: self.failure,
+            })?;
+        }
+        Ok(())
+    }
+}
+
 /// Parses a `SafetyEpochLease` JSON payload under strict F0.1 semantics
 /// (rejecting duplicate keys, unknown fields, excessive nesting, and trailing tokens).
-pub fn parse_lease_json_strict(_raw: &[u8]) -> Result<SafetyEpochLease, SafetyLeaseError> {
-    Err(SafetyLeaseError::Corrupted(
-        "parse_lease_json_strict not yet implemented".into(),
-    ))
+pub fn parse_lease_json_strict(raw: &[u8]) -> Result<SafetyEpochLease, SafetyLeaseError> {
+    let mut failure: Option<String> = None;
+    let mut deserializer = serde_json::Deserializer::from_slice(raw);
+    let seed = StrictJsonValueSeed {
+        depth: 0,
+        max_depth: MAX_LEASE_JSON_DEPTH,
+        failure: &mut failure,
+    };
+    let parsed = seed.deserialize(&mut deserializer);
+    if let Some(reason) = failure {
+        return Err(SafetyLeaseError::Corrupted(reason));
+    }
+    parsed.map_err(|e| SafetyLeaseError::Corrupted(e.to_string()))?;
+    deserializer
+        .end()
+        .map_err(|e| SafetyLeaseError::Corrupted(format!("trailing JSON tokens: {e}")))?;
+
+    serde_json::from_slice::<SafetyEpochLease>(raw)
+        .map_err(|e| SafetyLeaseError::Corrupted(e.to_string()))
 }
 
 /// Parses a `SafetyEpochLease` JSON payload under strict F0.1 semantics and verifies
 /// its cryptographic signatures, anchor derivation, safety flags, and wall-clock TTL.
 pub fn parse_and_verify_lease_json(
-    _raw: &[u8],
-    _trusted_keys: &HashMap<String, VerifyingKey>,
-    _min_threshold: u32,
-    _now_unix_secs: u64,
+    raw: &[u8],
+    trusted_keys: &HashMap<String, VerifyingKey>,
+    min_threshold: u32,
+    now_unix_secs: u64,
 ) -> Result<SafetyEpochLease, SafetyLeaseError> {
-    Err(SafetyLeaseError::Corrupted(
-        "parse_and_verify_lease_json not yet implemented".into(),
-    ))
+    let lease = parse_lease_json_strict(raw)?;
+    let _max_valid_unix =
+        verify_lease_stateless(&lease, trusted_keys, min_threshold.max(1), now_unix_secs)?;
+    Ok(lease)
 }
 
 /// Hex-key adapter over [`parse_and_verify_lease_json`] for FFI/PyO3 callers.
 pub fn parse_and_verify_lease_json_with_hex_keys(
-    _raw: &[u8],
-    _trusted_keys_hex: &HashMap<String, String>,
-    _min_threshold: u32,
-    _now_unix_secs: u64,
+    raw: &[u8],
+    trusted_keys_hex: &HashMap<String, String>,
+    min_threshold: u32,
+    now_unix_secs: u64,
 ) -> Result<SafetyEpochLease, SafetyLeaseError> {
-    Err(SafetyLeaseError::Corrupted(
-        "parse_and_verify_lease_json_with_hex_keys not yet implemented".into(),
-    ))
+    let mut trusted_keys = HashMap::with_capacity(trusted_keys_hex.len());
+    for (key_id, vk_hex) in trusted_keys_hex {
+        let vk_bytes = hex::decode(vk_hex.trim()).map_err(|_| {
+            SafetyLeaseError::Corrupted(format!("invalid trusted verifying key hex for {key_id}"))
+        })?;
+        let vk_arr: [u8; 32] = vk_bytes.try_into().map_err(|_| {
+            SafetyLeaseError::Corrupted(format!(
+                "invalid trusted verifying key length for {key_id}"
+            ))
+        })?;
+        let vk = VerifyingKey::from_bytes(&vk_arr).map_err(|_| {
+            SafetyLeaseError::Corrupted(format!(
+                "invalid trusted Ed25519 verifying key for {key_id}"
+            ))
+        })?;
+        trusted_keys.insert(key_id.clone(), vk);
+    }
+    parse_and_verify_lease_json(raw, &trusted_keys, min_threshold, now_unix_secs)
 }
 
 /// Returns the lowercase hex-encoded deterministic 32-byte `evm_proof_hash`.
@@ -148,6 +301,7 @@ pub fn derive_evm_proof_hash_hex(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseSignature {
     pub key_id: String,
     pub verifying_key_hex: String,
@@ -155,6 +309,7 @@ pub struct LeaseSignature {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SafetyEpochLease {
     pub version: u32,
     pub epoch_id: u64,
@@ -361,8 +516,7 @@ impl SharedMemoryLeaseBus {
     pub fn read_lease(&self) -> Result<SafetyEpochLease, SafetyLeaseError> {
         let raw = std::fs::read(&self.path)
             .map_err(|e| SafetyLeaseError::Unavailable(format!("{}: {e}", self.path.display())))?;
-        serde_json::from_slice::<SafetyEpochLease>(&raw)
-            .map_err(|e| SafetyLeaseError::Corrupted(e.to_string()))
+        parse_lease_json_strict(&raw)
     }
 
     /// Immediately invalidates the host-local lease in shared memory upon local E-stop
@@ -451,109 +605,8 @@ impl SafetyEpochLeaseVerifier {
         now_unix_secs: u64,
         now_monotonic: Instant,
     ) -> Result<(), SafetyLeaseError> {
-        if lease.version != SAFETY_EPOCH_LEASE_VERSION {
-            return Err(SafetyLeaseError::UnsupportedVersion(lease.version));
-        }
-        if lease.juno_block_height == 0 || lease.juno_block_time_secs == 0 {
-            return Err(SafetyLeaseError::InvalidAnchor(
-                "juno block height/time must be non-zero".into(),
-            ));
-        }
-        if lease.juno_block_hash.trim().is_empty() {
-            return Err(SafetyLeaseError::InvalidAnchor(
-                "juno_block_hash must be non-empty".into(),
-            ));
-        }
-        validate_evm_proof_hash(
-            &lease.evm_proof_hash,
-            lease.juno_block_height,
-            lease.juno_block_time_secs,
-            &lease.juno_block_hash,
-        )?;
-        if lease.ttl_secs == 0 {
-            return Err(SafetyLeaseError::InvalidTtl(
-                "ttl_secs must be greater than zero".into(),
-            ));
-        }
-
-        let required_threshold = lease.threshold.max(self.min_threshold);
-        let payload = lease.canonical_signing_bytes();
-        let mut seen_key_ids = HashSet::new();
-        let mut valid_sigs: u32 = 0;
-
-        for sig_entry in &lease.signatures {
-            if !seen_key_ids.insert(sig_entry.key_id.as_str()) {
-                return Err(SafetyLeaseError::InvalidSignature {
-                    key_id: sig_entry.key_id.clone(),
-                    reason: "duplicate_key_id".into(),
-                });
-            }
-            let trusted_vk = self
-                .trusted_keys
-                .get(&sig_entry.key_id)
-                .ok_or_else(|| SafetyLeaseError::UnknownKey(sig_entry.key_id.clone()))?;
-            let expected_vk_hex = hex::encode(trusted_vk.as_bytes());
-            if sig_entry.verifying_key_hex != expected_vk_hex {
-                return Err(SafetyLeaseError::InvalidSignature {
-                    key_id: sig_entry.key_id.clone(),
-                    reason: "verifying_key_mismatch".into(),
-                });
-            }
-            let sig_bytes = hex::decode(sig_entry.signature_hex.trim()).map_err(|_| {
-                SafetyLeaseError::InvalidSignature {
-                    key_id: sig_entry.key_id.clone(),
-                    reason: "invalid_signature_hex".into(),
-                }
-            })?;
-            let sig_arr: [u8; 64] =
-                sig_bytes
-                    .try_into()
-                    .map_err(|_| SafetyLeaseError::InvalidSignature {
-                        key_id: sig_entry.key_id.clone(),
-                        reason: "invalid_signature_length".into(),
-                    })?;
-            let signature = Signature::from_bytes(&sig_arr);
-            trusted_vk
-                .verify_strict(&payload, &signature)
-                .map_err(|e| SafetyLeaseError::InvalidSignature {
-                    key_id: sig_entry.key_id.clone(),
-                    reason: e.to_string(),
-                })?;
-            valid_sigs = valid_sigs.saturating_add(1);
-        }
-
-        if valid_sigs < required_threshold {
-            return Err(SafetyLeaseError::InsufficientThreshold {
-                got: valid_sigs,
-                required: required_threshold,
-            });
-        }
-
-        if lease.local_estop_revoked {
-            return Err(SafetyLeaseError::LocalEStopRevoked(
-                lease
-                    .revocation_reason
-                    .clone()
-                    .unwrap_or_else(|| "local_estop".into()),
-            ));
-        }
-        if lease.global_estop {
-            return Err(SafetyLeaseError::GlobalEStopActive);
-        }
-        if lease.safety_veto_active {
-            return Err(SafetyLeaseError::OnChainVetoActive);
-        }
-
-        if now_unix_secs.saturating_add(lease.max_clock_skew_secs) < lease.issued_at_unix_secs {
-            return Err(SafetyLeaseError::FutureIssued);
-        }
-        let max_valid_unix = lease
-            .issued_at_unix_secs
-            .saturating_add(lease.ttl_secs)
-            .saturating_add(lease.max_clock_skew_secs);
-        if now_unix_secs > max_valid_unix {
-            return Err(SafetyLeaseError::ExpiredWallClock);
-        }
+        let max_valid_unix =
+            verify_lease_stateless(lease, &self.trusted_keys, self.min_threshold, now_unix_secs)?;
 
         let mut state = self.state.lock().map_err(|_| {
             SafetyLeaseError::Unavailable("safety epoch lease verifier state lock poisoned".into())
@@ -592,6 +645,119 @@ impl SafetyEpochLeaseVerifier {
 
         Ok(())
     }
+}
+
+fn verify_lease_stateless(
+    lease: &SafetyEpochLease,
+    trusted_keys: &HashMap<String, VerifyingKey>,
+    min_threshold: u32,
+    now_unix_secs: u64,
+) -> Result<u64, SafetyLeaseError> {
+    if lease.version != SAFETY_EPOCH_LEASE_VERSION {
+        return Err(SafetyLeaseError::UnsupportedVersion(lease.version));
+    }
+    if lease.juno_block_height == 0 || lease.juno_block_time_secs == 0 {
+        return Err(SafetyLeaseError::InvalidAnchor(
+            "juno block height/time must be non-zero".into(),
+        ));
+    }
+    if lease.juno_block_hash.trim().is_empty() {
+        return Err(SafetyLeaseError::InvalidAnchor(
+            "juno_block_hash must be non-empty".into(),
+        ));
+    }
+    if lease.ttl_secs == 0 {
+        return Err(SafetyLeaseError::InvalidTtl(
+            "ttl_secs must be greater than zero".into(),
+        ));
+    }
+
+    let required_threshold = lease.threshold.max(min_threshold.max(1));
+    let payload = lease.canonical_signing_bytes();
+    let mut seen_key_ids = HashSet::new();
+    let mut valid_sigs: u32 = 0;
+
+    for sig_entry in &lease.signatures {
+        if !seen_key_ids.insert(sig_entry.key_id.as_str()) {
+            return Err(SafetyLeaseError::InvalidSignature {
+                key_id: sig_entry.key_id.clone(),
+                reason: "duplicate_key_id".into(),
+            });
+        }
+        let trusted_vk = trusted_keys
+            .get(&sig_entry.key_id)
+            .ok_or_else(|| SafetyLeaseError::UnknownKey(sig_entry.key_id.clone()))?;
+        let expected_vk_hex = hex::encode(trusted_vk.as_bytes());
+        if sig_entry.verifying_key_hex != expected_vk_hex {
+            return Err(SafetyLeaseError::InvalidSignature {
+                key_id: sig_entry.key_id.clone(),
+                reason: "verifying_key_mismatch".into(),
+            });
+        }
+        let sig_bytes = hex::decode(sig_entry.signature_hex.trim()).map_err(|_| {
+            SafetyLeaseError::InvalidSignature {
+                key_id: sig_entry.key_id.clone(),
+                reason: "invalid_signature_hex".into(),
+            }
+        })?;
+        let sig_arr: [u8; 64] =
+            sig_bytes
+                .try_into()
+                .map_err(|_| SafetyLeaseError::InvalidSignature {
+                    key_id: sig_entry.key_id.clone(),
+                    reason: "invalid_signature_length".into(),
+                })?;
+        let signature = Signature::from_bytes(&sig_arr);
+        trusted_vk
+            .verify_strict(&payload, &signature)
+            .map_err(|e| SafetyLeaseError::InvalidSignature {
+                key_id: sig_entry.key_id.clone(),
+                reason: e.to_string(),
+            })?;
+        valid_sigs = valid_sigs.saturating_add(1);
+    }
+
+    if valid_sigs < required_threshold {
+        return Err(SafetyLeaseError::InsufficientThreshold {
+            got: valid_sigs,
+            required: required_threshold,
+        });
+    }
+
+    validate_evm_proof_hash(
+        &lease.evm_proof_hash,
+        lease.juno_block_height,
+        lease.juno_block_time_secs,
+        &lease.juno_block_hash,
+    )?;
+
+    if lease.local_estop_revoked {
+        return Err(SafetyLeaseError::LocalEStopRevoked(
+            lease
+                .revocation_reason
+                .clone()
+                .unwrap_or_else(|| "local_estop".into()),
+        ));
+    }
+    if lease.global_estop {
+        return Err(SafetyLeaseError::GlobalEStopActive);
+    }
+    if lease.safety_veto_active {
+        return Err(SafetyLeaseError::OnChainVetoActive);
+    }
+
+    if now_unix_secs.saturating_add(lease.max_clock_skew_secs) < lease.issued_at_unix_secs {
+        return Err(SafetyLeaseError::FutureIssued);
+    }
+    let max_valid_unix = lease
+        .issued_at_unix_secs
+        .saturating_add(lease.ttl_secs)
+        .saturating_add(lease.max_clock_skew_secs);
+    if now_unix_secs > max_valid_unix {
+        return Err(SafetyLeaseError::ExpiredWallClock);
+    }
+
+    Ok(max_valid_unix)
 }
 
 fn validate_evm_proof_hash(
@@ -890,6 +1056,102 @@ mod tests {
         assert!(matches!(
             verifier.verify_lease_at(&forged, now, mono),
             Err(SafetyLeaseError::InvalidAnchor(_))
+        ));
+    }
+
+    #[test]
+    fn parse_and_verify_lease_json_enforces_f01_strict_json_and_crypto() {
+        let sk = SigningKey::from_bytes(&[0x46u8; 32]);
+        let lease = sample_lease(&sk, false, None);
+        let valid_json = serde_json::to_string(&lease).expect("serialize sample lease");
+        let now = 1_700_000_005;
+
+        let mut trusted_keys = HashMap::new();
+        trusted_keys.insert("dist-v1".to_string(), sk.verifying_key());
+
+        let verified = parse_and_verify_lease_json(valid_json.as_bytes(), &trusted_keys, 1, now)
+            .expect("valid lease JSON must parse and verify");
+        assert_eq!(verified, lease);
+
+        // Unknown top-level field rejected fail-closed
+        let unknown_root = valid_json.replacen('}', r#","extra_field":1}"#, 1);
+        assert!(matches!(
+            parse_lease_json_strict(unknown_root.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+        assert!(matches!(
+            parse_and_verify_lease_json(unknown_root.as_bytes(), &trusted_keys, 1, now),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Unknown nested field in signatures rejected fail-closed
+        let unknown_sig = valid_json.replacen(
+            r#""key_id":"dist-v1""#,
+            r#""key_id":"dist-v1","extra_sig":true"#,
+            1,
+        );
+        assert!(matches!(
+            parse_lease_json_strict(unknown_sig.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Duplicate top-level key rejected fail-closed
+        let dup_root = valid_json.replacen(
+            r#""local_estop_revoked":false"#,
+            r#""local_estop_revoked":true,"local_estop_revoked":false"#,
+            1,
+        );
+        assert!(matches!(
+            parse_lease_json_strict(dup_root.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Duplicate key via Unicode escape rejected fail-closed
+        let dup_unicode =
+            valid_json.replacen(r#""version":2"#, r#""version":2,"\u0076ersion":2"#, 1);
+        assert!(matches!(
+            parse_lease_json_strict(dup_unicode.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Duplicate key inside nested signature rejected fail-closed
+        let dup_nested = valid_json.replacen(
+            r#""key_id":"dist-v1""#,
+            r#""key_id":"rogue","key_id":"dist-v1""#,
+            1,
+        );
+        assert!(matches!(
+            parse_lease_json_strict(dup_nested.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Trailing tokens rejected fail-closed
+        let trailing = format!("{valid_json}{{}}");
+        assert!(matches!(
+            parse_lease_json_strict(trailing.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Excessive nesting depth rejected fail-closed
+        let deep = format!(
+            "{}{}",
+            "[".repeat(MAX_LEASE_JSON_DEPTH + 2),
+            "]".repeat(MAX_LEASE_JSON_DEPTH + 2)
+        );
+        assert!(matches!(
+            parse_lease_json_strict(deep.as_bytes()),
+            Err(SafetyLeaseError::Corrupted(_))
+        ));
+
+        // Tampered signed lease fails with InvalidSignature
+        let tampered = valid_json.replacen(
+            r#""juno_block_height":1000"#,
+            r#""juno_block_height":1001"#,
+            1,
+        );
+        assert!(matches!(
+            parse_and_verify_lease_json(tampered.as_bytes(), &trusted_keys, 1, now),
+            Err(SafetyLeaseError::InvalidSignature { .. })
         ));
     }
 }
