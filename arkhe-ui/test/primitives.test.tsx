@@ -39,10 +39,12 @@ import {
 } from '../src/components/primitives';
 import {
   ARKHE_AGI_ELEMENT_TAGS,
-  type ArkheAgiEvidenceInspectorElement,
+  ARKHE_AGI_READONLY_ELEMENT_TAGS,
+  type ArkheAgiEvidenceCopyDetail,
+  ArkheAgiEvidenceInspectorElement,
   type ArkheAgiFailClosedModalElement,
   type ArkheAgiSubmitDetail,
-  type ArkheAgiTopBarElement,
+  ArkheAgiTopBarElement,
   registerArkheElements,
 } from '../src/elements';
 import { cn } from '../src/lib/cn';
@@ -849,6 +851,174 @@ describe('AlertBanner', () => {
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('Custom Elements AGI somente leitura (arkhe-agi-top-bar e arkhe-agi-evidence-inspector)', () => {
+  it('registra os 2 Custom Elements somente leitura sem expor tags individuais de modais mutáveis', () => {
+    registerArkheElements();
+
+    expect(ARKHE_AGI_READONLY_ELEMENT_TAGS).toEqual([
+      'arkhe-agi-top-bar',
+      'arkhe-agi-evidence-inspector',
+    ]);
+    expect(customElements.get('arkhe-agi-top-bar')).toBe(ArkheAgiTopBarElement);
+    expect(customElements.get('arkhe-agi-evidence-inspector')).toBe(
+      ArkheAgiEvidenceInspectorElement,
+    );
+    expect(customElements.get('arkhe-agi-dispatch-action')).toBeUndefined();
+    expect(customElements.get('arkhe-agi-containment-control')).toBeUndefined();
+    expect(customElements.get('arkhe-agi-model-promotion')).toBeUndefined();
+  });
+
+  it('arkhe-agi-top-bar aplica defaults fail-closed, reage a atributos e passa axe-core', async () => {
+    registerArkheElements();
+    const host = document.createElement('div');
+    const bar = document.createElement('arkhe-agi-top-bar');
+    host.appendChild(bar);
+    document.body.appendChild(host);
+
+    try {
+      const section = must(bar.shadowRoot?.querySelector('section'));
+      expect(section.getAttribute('data-mode')).toBe('readonly');
+      expect(section.getAttribute('data-tau-state')).toBe('HOLD');
+      expect(section.getAttribute('data-freeze-gate')).toBe('NOT_AUTHORIZED');
+      expect(section.textContent).toContain('Somente leitura');
+      expect(section.textContent).toContain('tau: HOLD (HIPÓTESE)');
+      expect(section.textContent).toContain('Freeze Gate: NOT_AUTHORIZED');
+      expect(section.textContent).toContain('Simulação ≠ Autoridade · Sem autoridade de segurança');
+      expect(section.textContent).toContain('Runtime: local:offline');
+      expect(bar.shadowRoot?.querySelectorAll('button').length).toBe(0);
+
+      bar.setAttribute('tau', 'VERIFIED');
+      bar.setAttribute('runtime-status', 'preflight:v23 · release · c2pa:local');
+      bar.setAttribute('spec-version', 'Arkhe Preflight v23');
+
+      const updated = must(bar.shadowRoot?.querySelector('section'));
+      expect(updated.getAttribute('data-tau-state')).toBe('VERIFIED');
+      expect(updated.textContent).toContain('tau: VERIFIED (CONFIRMADO)');
+      expect(updated.textContent).toContain('Runtime: preflight:v23 · release · c2pa:local');
+
+      bar.setAttribute('tau', 'valor-desconhecido');
+      expect(bar.shadowRoot?.querySelector('section')?.getAttribute('data-tau-state')).toBe(
+        'INVALID',
+      );
+
+      const results = await axe.run(host);
+      expect(results.violations).toEqual([]);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('arkhe-agi-evidence-inspector renderiza recibo JCS somente leitura, copia com feedback aria-live e passa axe-core', async () => {
+    registerArkheElements();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const host = document.createElement('div');
+    const inspector = document.createElement('arkhe-agi-evidence-inspector');
+    inspector.setAttribute('evidence-id', 'preflight-ev-01');
+    inspector.setAttribute('title', 'Evidência Preflight');
+    inspector.setAttribute('kind', 'preflight.receipt.jcs.v1');
+    inspector.setAttribute('tau', 'VERIFIED');
+    inspector.setAttribute('digest', 'sha256:abc123');
+    inspector.setAttribute('jcs-sha256', 'sha256:def456');
+    inspector.setAttribute('signature-suite', 'Ed25519 + ML-DSA-65 / C2PA');
+    inspector.setAttribute('receipt-json', '{"scenario":"demo","overallStatus":"PASS"}');
+    host.appendChild(inspector);
+    document.body.appendChild(host);
+
+    try {
+      const section = must(inspector.shadowRoot?.querySelector('section'));
+      expect(section.getAttribute('data-mode')).toBe('readonly');
+      expect(section.getAttribute('data-tau-state')).toBe('VERIFIED');
+      expect(section.querySelector('[data-field="evidence-id"]')?.textContent).toBe(
+        'preflight-ev-01',
+      );
+      expect(section.querySelector('[data-field="evidence-jcs-sha256"]')?.textContent).toBe(
+        'sha256:def456',
+      );
+      expect(section.querySelector('[data-field="receipt-json"]')?.textContent).toContain(
+        '"overallStatus": "PASS"',
+      );
+
+      const copyEvents: ArkheAgiEvidenceCopyDetail[] = [];
+      inspector.addEventListener('arkhe-evidence-copy', (event) => {
+        copyEvents.push((event as CustomEvent<ArkheAgiEvidenceCopyDetail>).detail);
+      });
+
+      const copyBtn = must(
+        inspector.shadowRoot?.querySelector<HTMLButtonElement>('[data-action="copy-jcs-receipt"]'),
+      );
+      copyBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(writeText).toHaveBeenCalledWith('{"scenario":"demo","overallStatus":"PASS"}');
+      expect(copyEvents).toEqual([
+        {
+          evidenceId: 'preflight-ev-01',
+          jcsSha256: 'sha256:def456',
+          receiptJson: '{"scenario":"demo","overallStatus":"PASS"}',
+          copied: true,
+        },
+      ]);
+      expect(
+        inspector.shadowRoot?.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+      ).toContain('Recibo RFC 8785 JCS copiado');
+
+      // JSON inválido degrada fail-closed sem lançar exceção
+      inspector.setAttribute('receipt-json', '{invalido');
+      expect(
+        inspector.shadowRoot?.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+      ).toContain('Aviso fail-closed');
+
+      const results = await axe.run(host);
+      expect(results.violations).toEqual([]);
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: originalClipboard,
+      });
+      host.remove();
+    }
+  });
+
+  it('renderiza arkhe-agi-top-bar e arkhe-agi-evidence-inspector sem usar ShadowRoot.innerHTML (Trusted Types)', () => {
+    registerArkheElements();
+    const originalDescriptor = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'innerHTML');
+    Object.defineProperty(ShadowRoot.prototype, 'innerHTML', {
+      configurable: true,
+      get() {
+        return originalDescriptor?.get?.call(this) ?? '';
+      },
+      set() {
+        throw new TypeError('ShadowRoot.innerHTML is forbidden under Trusted Types');
+      },
+    });
+
+    const host = document.createElement('div');
+    try {
+      const bar = document.createElement('arkhe-agi-top-bar');
+      bar.setAttribute('tau', 'HOLD');
+      const inspector = document.createElement('arkhe-agi-evidence-inspector');
+      inspector.setAttribute('receipt-json', '{"ok":true}');
+      host.append(bar, inspector);
+      document.body.appendChild(host);
+
+      expect(bar.shadowRoot?.querySelector('section')?.getAttribute('data-tau-state')).toBe('HOLD');
+      expect(inspector.shadowRoot?.querySelector('pre')?.textContent).toContain('"ok": true');
+    } finally {
+      host.remove();
+      if (originalDescriptor) {
+        Object.defineProperty(ShadowRoot.prototype, 'innerHTML', originalDescriptor);
+      }
+    }
   });
 });
 
