@@ -1,6 +1,14 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
+import { AgiCommandPalette, AgiEpistemicTopBar } from './AgiCommandPalette';
+import type {
+  AgiCommandItem,
+  AgiNodeMode,
+  AgiShellEpistemicState,
+  AgiWorkspaceId,
+  AgiWorkspaceIsolatedState,
+} from './agi-shell-contract';
 import { DOCS_URLS } from './docs-links';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
@@ -25,6 +33,15 @@ export interface VerifierShellTab<T extends string = string> {
   disabled?: boolean;
 }
 
+export interface VerifierAgiShellConfig {
+  readonly state: AgiShellEpistemicState;
+  readonly workspaceState: AgiWorkspaceIsolatedState;
+  readonly commands: readonly AgiCommandItem[];
+  readonly onNodeModeChange: (mode: AgiNodeMode) => void;
+  readonly onWorkspaceChange: (workspaceId: AgiWorkspaceId) => void;
+  readonly onExecuteCommand: (command: AgiCommandItem) => void;
+}
+
 export interface VerifierShellProps<T extends string = string> {
   tabs: readonly VerifierShellTab<T>[];
   activeTab: T;
@@ -41,6 +58,8 @@ export interface VerifierShellProps<T extends string = string> {
   onOpenTrustRoots?: () => void;
   /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
   trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
+  /** Configuração opcional do shell epistêmico AGI (Top Bar `tau` + Command Palette `Cmd/Ctrl+K`). */
+  agiShell?: VerifierAgiShellConfig;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -65,6 +84,7 @@ export function VerifierShell<T extends string = string>({
   trustRootDrawerOpen = false,
   onOpenTrustRoots,
   trustRootTriggerRef,
+  agiShell,
   children,
   className,
   dataTestId,
@@ -72,6 +92,16 @@ export function VerifierShell<T extends string = string>({
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const activeProfileName = trustRootContext?.activeProfile.name ?? null;
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const openPalette = useCallback(() => {
+    setPaletteOpen(true);
+  }, []);
+
+  const closePalette = useCallback(() => {
+    setPaletteOpen(false);
+  }, []);
 
   return (
     <div className={className ? `ovb-app ${className}` : 'ovb-app'} data-testid={dataTestId}>
@@ -83,6 +113,7 @@ export function VerifierShell<T extends string = string>({
           docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
           showSearch={false}
+          onCommandPaletteOpen={agiShell ? openPalette : undefined}
           statusSlot={null}
           showLocaleSelector
           navigation={
@@ -128,6 +159,18 @@ export function VerifierShell<T extends string = string>({
           }
         />
 
+        {agiShell && (
+          <AgiEpistemicTopBar
+            state={agiShell.state}
+            workspaceState={agiShell.workspaceState}
+            paletteOpen={paletteOpen}
+            paletteTriggerRef={paletteTriggerRef}
+            onOpenPalette={openPalette}
+            onNodeModeChange={agiShell.onNodeModeChange}
+            onWorkspaceChange={agiShell.onWorkspaceChange}
+          />
+        )}
+
         <main id="ovb-main" tabIndex={-1} className="ovb-main">
           {header}
 
@@ -158,6 +201,17 @@ export function VerifierShell<T extends string = string>({
           {children}
         </main>
       </Tabs>
+
+      {agiShell && (
+        <AgiCommandPalette
+          open={paletteOpen}
+          state={agiShell.state}
+          commands={agiShell.commands}
+          fallbackFocusRef={paletteTriggerRef}
+          onClose={closePalette}
+          onExecuteCommand={agiShell.onExecuteCommand}
+        />
+      )}
     </div>
   );
 }
