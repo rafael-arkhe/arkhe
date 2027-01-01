@@ -153,12 +153,28 @@ describe('check-css-tokens static validation', () => {
       false,
       'vendor/arkhe-tokens-0.1.0.tgz não deve conter --palette-violet-',
     );
-    const chartSecondaryMatches = [
+    const paletteDefs = new Map(
+      [...vendoredTokensCss.matchAll(/(--palette-[a-z0-9-]+)\s*:\s*([^;]+);/gi)].map((m) => [
+        m[1].toLowerCase(),
+        m[2].trim().toLowerCase(),
+      ]),
+    );
+    const resolvePaletteVar = (rawValue) => {
+      const varMatch = /^var\(\s*(--palette-[a-z0-9-]+)\s*\)$/i.exec(rawValue);
+      return varMatch ? (paletteDefs.get(varMatch[1].toLowerCase()) ?? rawValue) : rawValue;
+    };
+    const chartSecondaryRaw = [
       ...vendoredTokensCss.matchAll(/--craft-chart-secondary\s*:\s*([^;]+);/gi),
     ].map((m) => m[1].trim().toLowerCase());
+    const chartSecondaryMatches = chartSecondaryRaw.map(resolvePaletteVar);
     assert.ok(
       chartSecondaryMatches.length >= 2,
       'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary',
+    );
+    assert.equal(
+      chartSecondaryRaw.every((val) => /^var\(--palette-craft-[a-z0-9-]+\)$/.test(val)),
+      true,
+      'vendor/arkhe-tokens-0.1.0.tgz deve referenciar var(--palette-craft-*) em --craft-chart-secondary',
     );
     assert.equal(
       chartSecondaryMatches.some((val) => val === '#c084fc' || val === '#6d28d9'),
@@ -168,12 +184,12 @@ describe('check-css-tokens static validation', () => {
     assert.equal(
       chartSecondaryMatches.includes('#2dd4bf'),
       true,
-      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #2dd4bf (tema escuro)',
+      'vendor/arkhe-tokens-0.1.0.tgz deve resolver --craft-chart-secondary para #2dd4bf (tema escuro)',
     );
     assert.equal(
       chartSecondaryMatches.includes('#0f766e'),
       true,
-      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #0f766e (tema claro)',
+      'vendor/arkhe-tokens-0.1.0.tgz deve resolver --craft-chart-secondary para #0f766e (tema claro)',
     );
     for (const canonicalToken of [
       '--accent-tint-bg',

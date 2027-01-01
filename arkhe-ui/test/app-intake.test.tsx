@@ -26,6 +26,7 @@ vi.mock('../src/app/updater-adapter', () => ({
 }));
 
 import { DesktopApp } from '../src/app/DesktopApp';
+import { OFFICIAL_RELEASE_TRUST_ROOT_JSON } from '../src/app/trust-root-store';
 
 function must<T>(value: T | null | undefined): T {
   if (value == null) {
@@ -57,6 +58,17 @@ async function flushAsync(): Promise<void> {
   });
 }
 
+async function activateLegacyTab(container: HTMLElement): Promise<void> {
+  const legacyTab = must(
+    container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]'),
+  );
+  click(legacyTab);
+  for (let i = 0; i < 40; i++) {
+    if (container.querySelector('[data-slot="file-dropzone"]')) break;
+    await flushAsync();
+  }
+}
+
 function dropFiles(dropzone: Element, files: File[]): void {
   const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
   Object.defineProperty(event, 'dataTransfer', {
@@ -78,6 +90,7 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
 
 describe('App — FileDropzone, auto-classificação e editor manual de JSON', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     verifyAttestationMock.mockReset();
     verifyAttestationMock.mockResolvedValue({
       ok: true,
@@ -102,9 +115,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   it('soltar atestação e trust root preenche o estado, mostra chips e produz ReportCard ao submeter', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
-
-    const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
-    expect(submitButton.disabled).toBe(true);
+    await activateLegacyTab(container);
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
@@ -117,6 +128,8 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(container.textContent).toContain('trust-root.json');
     expect(container.textContent).toContain('Atestação');
     expect(container.textContent).toContain('Raiz de confiança');
+
+    const submitButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
     expect(submitButton.disabled).toBe(false);
 
     const form = must(container.querySelector('main form'));
@@ -132,15 +145,7 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
   it('remover o chip da atestação limpa o JSON correspondente e volta a desactivar Verificar', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
-
-    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
-    if (legacyTab) {
-      click(legacyTab);
-      for (let i = 0; i < 40; i++) {
-        if (container.querySelector('[data-slot="file-dropzone"]')) break;
-        await flushAsync();
-      }
-    }
+    await activateLegacyTab(container);
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [
@@ -166,9 +171,10 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(submitButton.disabled).toBe(true);
   });
 
-  it('expandir "Editar JSON manualmente" revela os dois Textarea sincronizados com verifyAttestation', async () => {
+  it('alternar "Editar JSON manualmente" controla o Textarea de atestação sincronizado com verifyAttestation', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
+    await activateLegacyTab(container);
 
     const disclosureBtn = must(
       Array.from(container.querySelectorAll('button')).find((b) =>
@@ -177,6 +183,10 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     );
     const panel = container.querySelector('#manual-json-editor') as HTMLDivElement;
 
+    expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+
+    click(disclosureBtn);
     expect(disclosureBtn.getAttribute('aria-expanded')).toBe('false');
     expect(panel.hidden).toBe(true);
 
@@ -185,12 +195,9 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     expect(panel.hidden).toBe(false);
 
     const attestationTextarea = container.querySelector('#attestation') as HTMLTextAreaElement;
-    const trustRootTextarea = container.querySelector('#trust-root') as HTMLTextAreaElement;
     expect(attestationTextarea.tagName).toBe('TEXTAREA');
-    expect(trustRootTextarea.tagName).toBe('TEXTAREA');
 
     setTextareaValue(attestationTextarea, '{"edited":true}');
-    setTextareaValue(trustRootTextarea, '["abcd"]');
 
     const form = must(container.querySelector('main form'));
     act(() => {
@@ -198,21 +205,16 @@ describe('App — FileDropzone, auto-classificação e editor manual de JSON', (
     });
     await flushAsync();
 
-    expect(verifyAttestationMock).toHaveBeenCalledWith('{"edited":true}', '["abcd"]');
+    expect(verifyAttestationMock).toHaveBeenCalledWith(
+      '{"edited":true}',
+      OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+    );
   });
 
   it('mostra erro inline em português ao soltar arquivo .ovb ou JSON malformado', async () => {
     const { container } = render(<DesktopApp />);
     await flushAsync();
-
-    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
-    if (legacyTab) {
-      click(legacyTab);
-      for (let i = 0; i < 40; i++) {
-        if (container.querySelector('[data-slot="file-dropzone"]')) break;
-        await flushAsync();
-      }
-    }
+    await activateLegacyTab(container);
 
     const dropzone = must(container.querySelector('[data-slot="file-dropzone"]'));
     dropFiles(dropzone, [

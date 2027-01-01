@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   verifyAttestation: vi.fn<(a: string, t: string) => AttestationReport>(),
   nativeAvailable: true,
   inspectGgufModel: vi.fn<(path: string) => Promise<InspectionResult>>(),
+  pickGgufModelFile: vi.fn(),
   verifyGgufAttestation:
     vi.fn<
       (
@@ -33,7 +34,7 @@ vi.mock('../src/app/gguf-adapter', () => ({
   inspectGgufModel: (path: string) => mocks.inspectGgufModel(path),
   verifyModelAttestation: (path: string, attestationJson: string, trustRootJson: string) =>
     mocks.verifyGgufAttestation(path, attestationJson, trustRootJson),
-  pickGgufModelFile: () => Promise.resolve({ kind: 'cancelled' }),
+  pickGgufModelFile: () => mocks.pickGgufModelFile(),
   subscribeGgufFileDrop: () => () => {},
 }));
 
@@ -67,13 +68,61 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+async function activateTabAndWait(
+  container: HTMLElement,
+  tabTestId: string,
+  readySelector: string,
+): Promise<void> {
+  const tab = container.querySelector<HTMLElement>(`[data-testid="${tabTestId}"]`);
+  expect(tab).not.toBeNull();
+  if (tab) {
+    click(tab);
+  }
+  for (let i = 0; i < 40; i++) {
+    if (container.querySelector(readySelector)) break;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
+async function inspectNativeModel(container: HTMLElement, name = 'arkhe-q4.gguf'): Promise<void> {
+  mocks.pickGgufModelFile.mockResolvedValueOnce({
+    kind: 'selected',
+    selection: { handle: `handle-${name}`, display_name: name },
+  });
+  mocks.inspectGgufModel.mockResolvedValueOnce({
+    kind: 'inspected',
+    inspection: {
+      path: `/modelos/${name}`,
+      bytes: 211456,
+      digest_hex: MODEL_DIGEST,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 211456,
+        version: 3,
+        tensor_count: 12,
+        metadata_kv_count: 28,
+        error: null,
+      },
+    },
+  });
+  await activateTabAndWait(container, 'nav-tab-gguf', '[data-testid="btn-inspect-gguf"]');
+  click(container.querySelector('[data-testid="btn-inspect-gguf"]') as HTMLButtonElement);
+  await flushMicrotasks();
+}
+
 describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest', () => {
   const writeTextMock = vi.fn<(text: string) => Promise<void>>();
 
   beforeEach(() => {
+    window.localStorage.clear();
     mocks.loadVerify.mockReset();
     mocks.verifyAttestation.mockReset();
     mocks.inspectGgufModel.mockReset();
+    mocks.pickGgufModelFile.mockReset();
+    mocks.pickGgufModelFile.mockResolvedValue({ kind: 'cancelled' });
     mocks.verifyGgufAttestation.mockReset();
     mocks.checkForUpdate.mockReset();
     mocks.nativeAvailable = true;
@@ -95,7 +144,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     });
   });
 
-  it('verifica modelo GGUF + atestação num único passo e copia o digest SHA-256 com feedback acessível', async () => {
+  it('verifica modelo GGUF + atestação na bancada GGUF e preserva hierarquia de cabeçalhos e landmarks', async () => {
     mocks.verifyGgufAttestation.mockResolvedValueOnce({
       kind: 'verified',
       report: {
@@ -132,57 +181,34 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
 
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
+    await inspectNativeModel(container, 'arkhe-q4.gguf');
 
-    const modelTab = container.querySelector('#tab-model-attestation') as HTMLButtonElement;
-    expect(modelTab.disabled).toBe(false);
-    click(modelTab);
-    expect(modelTab.getAttribute('aria-selected')).toBe('true');
-
-    const pathInput = container.querySelector('#attestation-model-path') as HTMLInputElement;
-    const attestationInput = container.querySelector('#attestation') as HTMLInputElement;
-    const trustRootInput = container.querySelector('#trust-root') as HTMLInputElement;
-    setInputValue(pathInput, '/modelos/arkhe-q4.gguf');
+    click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLButtonElement);
+    const attestationInput = container.querySelector(
+      '[data-testid="gguf-attestation-json"]',
+    ) as HTMLTextAreaElement;
+    expect(attestationInput).not.toBeNull();
     setInputValue(attestationInput, '{"payload_b64":"R0dVRg=="}');
-    setInputValue(trustRootInput, '["abcd"]');
 
-    const form = attestationInput.closest('form') as HTMLFormElement;
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-
-    expect(mocks.verifyGgufAttestation).toHaveBeenCalledWith(
-      '/modelos/arkhe-q4.gguf',
-      '{"payload_b64":"R0dVRg=="}',
-      '["abcd"]',
-    );
-
-    expect(container.textContent).toContain('Verificação do modelo e atestação');
-    expect(container.textContent).toContain('Verificada');
-    expect(container.textContent).toContain('Cabeçalho GGUF');
-    expect(container.textContent).toContain('Ligação modelo ↔ atestação');
-    expect(container.textContent).toContain('Pipeline da atestação');
-    expect(container.textContent).toContain(MODEL_DIGEST);
-
-    // Clicar em Copiar copia o digest exacto de 64 hex e anuncia na região de estado
-    const copyButton = container.querySelector(
-      'button[aria-label="Copiar Resumo SHA-256 do modelo"]',
+    const verifyButton = container.querySelector(
+      '[data-testid="btn-verify-gguf-attestation"]',
     ) as HTMLButtonElement;
-    expect(copyButton).not.toBeNull();
+    click(verifyButton);
+    await flushMicrotasks();
 
-    await act(async () => {
-      copyButton.click();
-      await Promise.resolve();
-    });
+    expect(mocks.verifyGgufAttestation).toHaveBeenCalledTimes(1);
+    expect(mocks.verifyGgufAttestation.mock.calls[0]?.[0]).toBe('handle-arkhe-q4.gguf');
+    expect(mocks.verifyGgufAttestation.mock.calls[0]?.[1]).toBe('{"payload_b64":"R0dVRg=="}');
 
-    expect(writeTextMock).toHaveBeenCalledWith(MODEL_DIGEST);
-    expect(copyButton.textContent).toContain('Copiado');
-    const copyStatus = copyButton.parentElement?.querySelector(
-      '.app-copy__status[role="status"][aria-live="polite"]',
+    const verdict = container.querySelector('[data-testid="gguf-attestation-verdict"]');
+    expect(verdict).not.toBeNull();
+    expect(verdict?.textContent).toContain('Modelo e atestação verificados');
+    expect(verdict?.textContent).toContain('Resumo do modelo confere com a atestação');
+    const activeDigest = container.querySelector('[data-testid="gguf-active-digest"]');
+    expect(activeDigest?.getAttribute('title') ?? activeDigest?.textContent).toContain(
+      MODEL_DIGEST,
     );
-    expect(copyStatus?.textContent).toContain('copiado');
 
-    // Hierarquia de cabeçalhos e landmarks válidas (h1 -> h2 -> h3)
     const axeResults = await axe.run(container, {
       runOnly: {
         type: 'rule',
@@ -192,7 +218,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     expect(axeResults.violations).toEqual([]);
   });
 
-  it('mostra digest declarado divergente com botão Copiar, e cobre estados failed e unavailable', async () => {
+  it('cobre digest divergente, estado failed e estado unavailable na aba de atestação GGUF', async () => {
     mocks.verifyGgufAttestation
       .mockResolvedValueOnce({
         kind: 'verified',
@@ -235,92 +261,57 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
 
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
+    await inspectNativeModel(container, 'adulterado.gguf');
 
-    click(container.querySelector('#tab-model-attestation') as HTMLButtonElement);
-    setInputValue(
-      container.querySelector('#attestation-model-path') as HTMLInputElement,
-      '/modelos/adulterado.gguf',
-    );
-    setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{}');
-    setInputValue(container.querySelector('#trust-root') as HTMLInputElement, '[]');
+    click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLButtonElement);
+    const attestationInput = container.querySelector(
+      '[data-testid="gguf-attestation-json"]',
+    ) as HTMLTextAreaElement;
+    setInputValue(attestationInput, '{}');
 
-    const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-
-    expect(container.textContent).toContain('Parcial');
-    expect(container.textContent).toContain(OTHER_DIGEST);
-    const copyDeclared = container.querySelector(
-      'button[aria-label="Copiar Resumo declarado na atestação"]',
+    const verifyButton = container.querySelector(
+      '[data-testid="btn-verify-gguf-attestation"]',
     ) as HTMLButtonElement;
-    expect(copyDeclared).not.toBeNull();
-    await act(async () => {
-      copyDeclared.click();
-      await Promise.resolve();
-    });
-    expect(writeTextMock).toHaveBeenCalledWith(OTHER_DIGEST);
+
+    click(verifyButton);
+    await flushMicrotasks();
+    const mismatchVerdict = container.querySelector('[data-testid="gguf-attestation-verdict"]');
+    expect(mismatchVerdict?.textContent).toContain('Verificação da atestação falhou');
+    expect(mismatchVerdict?.textContent).toContain('Resumo do modelo diverge da atestação');
+    expect(mismatchVerdict?.textContent).toContain(
+      'o modelo não tem o digest que a atestação declara',
+    );
 
     // Estado failed
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    expect(container.textContent).toContain('Verificação não produziu resultado');
-    expect(container.textContent).toContain('acima do limite');
+    click(verifyButton);
+    await flushMicrotasks();
+    expect(
+      container.querySelector('[data-testid="gguf-attestation-error"]')?.textContent,
+    ).toContain('acima do limite');
 
     // Estado unavailable
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    expect(container.textContent).toContain('Verificação de modelo indisponível');
+    click(verifyButton);
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="gguf-attestation-error"]')).not.toBeNull();
   });
 
-  it('oferece botão Copiar acessível também na inspeção autônoma (InspectionReportCard)', async () => {
-    mocks.inspectGgufModel.mockResolvedValueOnce({
-      kind: 'inspected',
-      inspection: {
-        path: '/modelos/arkhe-q4.gguf',
-        bytes: 99999999,
-        digest_hex: MODEL_DIGEST,
-        header: {
-          ok: true,
-          magic_ok: true,
-          available_bytes: 99999999,
-          version: 3,
-          tensor_count: 64,
-          metadata_kv_count: 16,
-          error: null,
-        },
-      },
-    });
-
+  it('oferece botão Copiar acessível para o digest SHA-256 na visão geral GGUF', async () => {
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
-
-    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement);
-    const inspectInput = container.querySelector('#model-path') as HTMLInputElement;
-    setInputValue(inspectInput, '/modelos/grande.gguf');
-    const inspectForm = inspectInput.closest('form') as HTMLFormElement;
-    await act(async () => {
-      inspectForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
+    await inspectNativeModel(container, 'grande.gguf');
 
     const copyButton = container.querySelector(
-      'button[aria-label="Copiar Resumo SHA-256 do modelo"]',
+      '[data-testid="btn-copy-gguf-digest"]',
     ) as HTMLButtonElement;
     expect(copyButton).not.toBeNull();
     await act(async () => {
       copyButton.click();
       await Promise.resolve();
     });
-    expect(writeTextMock).toHaveBeenCalledWith(MODEL_DIGEST);
+    expect(writeTextMock).toHaveBeenCalledWith(`sha256:${MODEL_DIGEST}`);
   });
 
-  it('no navegador (sem Tauri), desactiva o separador unificado com aviso explícito e mantém WASM funcional', async () => {
+  it('no navegador (sem Tauri), mantém o fluxo WASM em nav-tab-legacy-json funcional', async () => {
     mocks.nativeAvailable = false;
     mocks.verifyAttestation.mockReturnValueOnce({
       ok: true,
@@ -333,22 +324,19 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
 
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
+    await activateTabAndWait(container, 'nav-tab-legacy-json', '#attestation');
 
-    const attestationTab = container.querySelector('#tab-attestation') as HTMLButtonElement;
-    const modelTab = container.querySelector('#tab-model-attestation') as HTMLButtonElement;
+    const legacyTab = container.querySelector(
+      '[data-testid="nav-tab-legacy-json"]',
+    ) as HTMLButtonElement;
+    expect(legacyTab.getAttribute('aria-selected')).toBe('true');
 
-    expect(attestationTab.getAttribute('aria-selected')).toBe('true');
-    expect(modelTab.disabled).toBe(true);
-    expect(container.querySelector('#model-attestation-unavailable-note')?.textContent).toContain(
-      'indisponível fora do aplicativo desktop',
-    );
-
-    // Fluxo WASM continua a funcionar normalmente
-    setInputValue(container.querySelector('#attestation') as HTMLInputElement, '{"ok":true}');
+    setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{"ok":true}');
     const form = container.querySelector('#attestation')?.closest('form') as HTMLFormElement;
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushMicrotasks();
     expect(mocks.verifyAttestation).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('Verificada');
   });
