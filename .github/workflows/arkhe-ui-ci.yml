@@ -95,6 +95,45 @@ jobs:
           print(f"artifact_archive={data['wasmArtifact']['archive']}")
           PY
 
+  usf-studio-gate:
+    name: USF Studio · npm ci · UsfStudioView.test.tsx · slop:gate
+    needs: [changes, toolchain]
+    if: needs.changes.outputs.affected == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: arkhe-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node (fixado pelo manifesto, sem Rust)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.node-version }}
+          cache: 'npm'
+          cache-dependency-path: arkhe-ui/package-lock.json
+
+      - name: Fixar versão exata do npm conforme toolchain-manifest.json
+        env:
+          PINNED_NPM_VERSION: ${{ needs.toolchain.outputs.npm-version }}
+        run: |
+          CURRENT_NPM=$(npm --version)
+          if [ "$CURRENT_NPM" != "$PINNED_NPM_VERSION" ]; then
+            npm install -g "npm@${PINNED_NPM_VERSION}"
+          fi
+          echo "Node: $(node --version) | npm: $(npm --version)"
+
+      - name: Instalar dependências (lockfile congelado via npm ci)
+        run: npm ci
+
+      - name: Executar obrigatoriamente UsfStudioView.test.tsx e slop:gate (P4-R4)
+        run: npm run ci:usf-studio
+
   build-wasm:
     name: Build e empacotamento arkhe-verify-wasm
     needs: [changes, toolchain]
@@ -604,6 +643,7 @@ jobs:
     needs:
       - changes
       - toolchain
+      - usf-studio-gate
       - build-wasm
       - verify
       - sign-and-attest-wasm
@@ -621,6 +661,7 @@ jobs:
       AFFECTED: ${{ needs.changes.outputs.affected }}
       RES_CHANGES: ${{ needs.changes.result }}
       RES_TOOLCHAIN: ${{ needs.toolchain.result }}
+      RES_USF_STUDIO_GATE: ${{ needs.usf-studio-gate.result }}
       RES_BUILD_WASM: ${{ needs.build-wasm.result }}
       RES_VERIFY: ${{ needs.verify.result }}
       RES_SIGN: ${{ needs.sign-and-attest-wasm.result }}
@@ -642,6 +683,7 @@ jobs:
 
           if [[ "$AFFECTED" == "true" ]]; then
             for required_pair in \
+              "usf-studio-gate:${RES_USF_STUDIO_GATE}" \
               "build-wasm:${RES_BUILD_WASM}" \
               "verify:${RES_VERIFY}"; do
               req_name="${required_pair%%:*}"
@@ -655,6 +697,7 @@ jobs:
 
           for pair in \
             "toolchain:${RES_TOOLCHAIN}" \
+            "usf-studio-gate:${RES_USF_STUDIO_GATE}" \
             "build-wasm:${RES_BUILD_WASM}" \
             "verify:${RES_VERIFY}" \
             "sign-and-attest-wasm:${RES_SIGN}" \
