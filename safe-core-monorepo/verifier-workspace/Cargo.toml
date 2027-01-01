@@ -32,7 +32,7 @@ policy = []
 full = ["agi-invariants", "c2pa", "policy"]
 
 [dependencies]
-arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "f9351bc44c32fda85088fed0f3f86882e722fbb7" }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "27872b0491b1ec4d16f470f6663cc3c4f7054042" }
 arkhe-mmr = { path = "../crates/arkhe-mmr" }
 arkhe-pqc-core = { path = "../crates/arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
 arkhe-verify-primitives = { path = "../crates/arkhe-verify-primitives", features = ["ml-dsa-65"] }
