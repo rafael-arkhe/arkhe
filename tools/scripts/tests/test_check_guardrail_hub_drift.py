@@ -680,10 +680,90 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 "rafael-arkhe/arkhe-chain": "main",
                 "rafael-arkhe/arkhe-os": "main",
                 "rafael-arkhe/arkhe-solana": "init-arkhe-repo-structure-12616459070799208584",
+                "rafael-arkhe/DataTablesSrc": "master",
                 "rafael-arkhe/quadratic-agi": "create-quadratic-agi-repo-10910192364603196741",
                 "rafael-arkhe/rbb-arkhe": "master",
             },
         )
+
+    def test_canonical_manifest_datatablessrc_passes_drift_validation(self) -> None:
+        manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        repo_entries = manifest["repositories"]
+        repo_names = [entry["repo"] for entry in repo_entries]
+        self.assertEqual(len(repo_names), len(set(repo_names)))
+
+        matches = [
+            entry for entry in repo_entries if entry.get("repo") == "rafael-arkhe/DataTablesSrc"
+        ]
+        self.assertEqual(
+            matches,
+            [{"repo": "rafael-arkhe/DataTablesSrc", "branch": "master"}],
+        )
+
+        repo_root = Path(__file__).resolve().parents[3]
+        head_sha = _git(repo_root, "rev-parse", "HEAD")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "workspace"
+            sat_dir = ws / "DataTablesSrc"
+            for wf in manifest["workflows"]:
+                ref_input = str(wf.get("ref_input", "")).strip()
+                lines = [
+                    "name: Guardrail Caller",
+                    "on: [pull_request]",
+                    "permissions:",
+                    "  contents: read",
+                    "jobs:",
+                    "  check:",
+                    f"    uses: {wf['reusable_workflow']}@{head_sha}",
+                ]
+                if ref_input or wf.get("check_ci_parity"):
+                    lines.append("    with:")
+                    if ref_input:
+                        lines.append(f'      {ref_input}: "{head_sha}"')
+                    if wf.get("check_ci_parity"):
+                        lines.append("      validate_ci_parity: true")
+                _write(sat_dir / wf["workflow_path"], "\n".join(lines) + "\n")
+
+            _write(
+                sat_dir / ".github" / "workflows" / "security.yml",
+                "\n".join(
+                    [
+                        "name: Security Scan",
+                        "on: [pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  trivy:",
+                        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml@{head_sha}",
+                    ]
+                )
+                + "\n",
+            )
+
+            report_out = Path(tmp) / "datatablessrc-report.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = drift.main(
+                    [
+                        "--repo-root",
+                        str(repo_root),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(drift.DEFAULT_MANIFEST),
+                        "--source",
+                        "local",
+                        "--repos",
+                        "rafael-arkhe/DataTablesSrc",
+                        "--report-out",
+                        str(report_out),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["checked_repositories"], ["rafael-arkhe/DataTablesSrc"])
+            self.assertEqual(report["violation_count"], 0)
+            self.assertEqual(report["findings"], [])
 
     def test_canonical_manifest_tracks_all_guardrail_reusable_workflows(self) -> None:
         manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
