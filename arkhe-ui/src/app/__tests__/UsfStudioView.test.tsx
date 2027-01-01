@@ -2305,7 +2305,7 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
         ?.click();
     });
 
-    // Modal 4: agi-model-promotion (validação inline + bloqueio Freeze Gate)
+    // Modal 4: agi-model-promotion (validação inline + ConfirmDialog 2 etapas + O-06 + diff de hash + Freeze Gate)
     act(() => {
       container.querySelector<HTMLButtonElement>('[data-testid="usf-nav-agi-governance"]')?.click();
     });
@@ -2315,6 +2315,9 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
         ?.click();
     });
     expect(container.querySelector('[data-testid="usf-modal-agi-model-promotion"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-model-promotion-o06-status"]')?.textContent,
+    ).toContain('48/48');
     act(() => {
       container
         .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-model-promotion"]')
@@ -2323,22 +2326,48 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     const modelIdInput = container.querySelector<HTMLInputElement>(
       '[data-testid="input-agi-model-id"]',
     );
+    const modelDigestInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-model-candidate-digest"]',
+    );
     const modelJustInput = container.querySelector<HTMLTextAreaElement>(
       '[data-testid="input-agi-model-justification"]',
     );
     expect(modelIdInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(modelDigestInput?.getAttribute('aria-invalid')).toBe('true');
+    expect(container.querySelector('[data-testid="usf-confirm-agi-model-promotion"]')).toBeNull();
 
+    const candidateHash = `sha256:${sha256Hex('model:nc1-v4-promoted-candidate')}`;
     act(() => {
       if (modelIdInput) setControlValue(modelIdInput, 'arkhe-nc1-candidate-v4');
+      if (modelDigestInput) setControlValue(modelDigestInput, candidateHash);
       if (modelJustInput) {
         setControlValue(modelJustInput, 'Aprovado em benchmark negativo NC1 com 0 regressões.');
       }
     });
+    expect(
+      container
+        .querySelector('[data-testid="agi-model-promotion-hash-diff"]')
+        ?.getAttribute('data-hash-diff-status'),
+    ).toBe('CHANGED');
+
+    // Etapa 1/2: abre ConfirmDialog sem disparar veredito final antes da confirmação
     act(() => {
       container
         .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-model-promotion"]')
         ?.click();
     });
+    expect(
+      container.querySelector('[data-testid="usf-confirm-agi-model-promotion"]'),
+    ).not.toBeNull();
+    expect(container.querySelector('[data-testid="agi-model-promotion-status"]')).toBeNull();
+
+    // Etapa 2/2: confirma no ConfirmDialog e aplica bloqueio normativo Freeze Gate
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-confirm-agi-model-promotion"]')
+        ?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-confirm-agi-model-promotion"]')).toBeNull();
     expect(
       container.querySelector('[data-testid="agi-model-promotion-status"]')?.textContent,
     ).toContain('Freeze Gate: NOT_AUTHORIZED');
@@ -4084,5 +4113,60 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
     expect(computeUsfAgiModelHashDiff(currentHash, `sha256:${'0'.repeat(64)}`).status).toBe(
       'INVALID_CANDIDATE',
     );
+  });
+
+  it('bloqueia agi-model-promotion na etapa 2 (ConfirmDialog) quando O-06 está abaixo de 48/48', () => {
+    const incompleteO06 = makeValidAgiSnapshot({ o06_passed_count: 46 });
+    const { container } = renderUsfStudio({
+      initialView: 'agi-governance',
+      agiSnapshotOverride: incompleteO06,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-open-agi-model-promotion"]')
+        ?.click();
+    });
+    expect(
+      container
+        .querySelector('[data-testid="agi-model-promotion-o06-status"]')
+        ?.getAttribute('data-o06-satisfied'),
+    ).toBe('false');
+
+    const modelIdInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-model-id"]',
+    );
+    const modelDigestInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="input-agi-model-candidate-digest"]',
+    );
+    const modelJustInput = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="input-agi-model-justification"]',
+    );
+    act(() => {
+      if (modelIdInput) setControlValue(modelIdInput, 'arkhe-hybrid-v3');
+      if (modelDigestInput) {
+        setControlValue(modelDigestInput, `sha256:${sha256Hex('model:hybrid-v4-o06-fail')}`);
+      }
+      if (modelJustInput) {
+        setControlValue(modelJustInput, 'Tentativa de promoção com checklist O-06 incompleto.');
+      }
+    });
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-agi-model-promotion"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="usf-confirm-agi-model-promotion"]'),
+    ).not.toBeNull();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-confirm-agi-model-promotion"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="agi-model-promotion-status"]')?.textContent,
+    ).toContain('O-06 (46/48');
   });
 });
