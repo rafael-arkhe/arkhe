@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import type { Duplex } from "node:stream";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   BrowserP2PClient,
+  createSignedSdpOffer,
+  verifyAndAcceptSignedSdpEnvelope,
   type BrowserNodeHandshakeSigner,
 } from "../src/lib/browser-p2p-client.ts";
 import {
@@ -16,9 +20,11 @@ import {
   P2P_BROWSER_HANDSHAKE_PATH,
   PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
   SyntheticMetricForbiddenError,
+  WEBRTC_OOB_SDP_QR_PREFIX,
   assertHonestConnectivitySnapshot,
   assertValidEd25519PeerId,
   buildChallengeTranscript,
+  buildDecentralizedCspPolicy,
   buildHandshakeTranscript,
   buildPortableConnectSrcDirective,
   buildReceiptTranscript,
@@ -28,6 +34,8 @@ import {
   parseConfiguredP2Relays,
   type P2RelayEndpoint,
 } from "../src/lib/p2p-contract.ts";
+
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -408,79 +416,196 @@ test("neg_fail_closed_when_no_signed_relay_configured", async () => {
 });
 
 test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
-  assert.ok(
-    PORTABLE_P2P_CONNECT_SRC_DIRECTIVE.startsWith("connect-src 'self' "),
-    "Diretiva CSP portável deve iniciar com connect-src 'self'",
-  );
-  assert.ok(
-    !PORTABLE_P2P_CONNECT_SRC_DIRECTIVE.includes("*"),
-    "Diretiva CSP portável não pode conter wildcard '*'",
-  );
-  assert.ok(
-    !/(ws|http):\/\//i.test(PORTABLE_P2P_CONNECT_SRC_DIRECTIVE),
-    "Diretiva CSP portável não pode autorizar ws:// ou http:// em plaintext",
-  );
+  const policy = buildDecentralizedCspPolicy();
+  assert.equal(policy.connectSrcDirective, PORTABLE_P2P_CONNECT_SRC_DIRECTIVE);
+  assert.ok(policy.connectSrcDirective.startsWith("connect-src 'self' "));
+  assert.ok(!policy.connectSrcDirective.includes("*"), "connect-src não pode conter wildcards '*'");
+  assert.ok(!policy.connectSrcDirective.includes("ws://"), "connect-src não pode permitir ws://");
+  assert.ok(!policy.connectSrcDirective.includes("http://"), "connect-src não pode permitir http://");
   assert.doesNotMatch(
-    PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
-    /vercel|cloudflare|workers\.dev|pages\.dev/i,
-    "Diretiva CSP portável não pode acoplar relays a Vercel ou Cloudflare",
+    policy.connectSrcDirective,
+    /cloudflare|vercel|workers\.dev|pages\.dev|cf-ipfs/i,
+    "connect-src não pode depender de domínios Cloudflare ou Vercel",
   );
   for (const origin of ALLOWED_P2_CONNECT_SRC_ORIGINS) {
     assert.ok(
-      PORTABLE_P2P_CONNECT_SRC_DIRECTIVE.includes(origin),
-      `Diretiva CSP portável deve autorizar explicitamente ${origin}`,
+      policy.connectSrcDirective.includes(origin),
+      `Diretiva CSP descentralizada deve autorizar explicitamente ${origin}`,
     );
   }
 
-  const forbiddenOrigins = [
-    "wss://relay.workers.dev",
-    "https://arkhe.pages.dev",
-    "wss://relay.cloudflare.com",
-    "https://arkhe-computer.vercel.app",
-    "wss://relay.vercel.com",
+  // Rejeita fail-closed wildcards, plaintext e relays em domínios Cloudflare/Vercel
+  for (const forbiddenOrigin of [
     "wss://*.arkhe.computer",
     "ws://relay-1.arkhe.computer",
-  ];
-  for (const forbidden of forbiddenOrigins) {
+    "wss://relay.cloudflare.com",
+    "https://relay.workers.dev",
+    "https://arkhe.pages.dev",
+    "https://arkhe-gateway.cf-ipfs.com",
+    "wss://relay.vercel.app",
+    "https://relay.vercel.com",
+  ]) {
     assert.throws(
-      () => buildPortableConnectSrcDirective({ relayOrigins: [forbidden] }),
+      () => buildDecentralizedCspPolicy([forbiddenOrigin]),
       /FAIL_CLOSED/,
-      `CSP portável deve rejeitar fail-closed a origem proibida: ${forbidden}`,
+      `buildDecentralizedCspPolicy deve rejeitar origem proibida: ${forbiddenOrigin}`,
+    );
+    assert.throws(
+      () => buildPortableConnectSrcDirective({ relayOrigins: [forbiddenOrigin] }),
+      /FAIL_CLOSED/,
+      `buildPortableConnectSrcDirective deve rejeitar origem proibida: ${forbiddenOrigin}`,
     );
   }
 
+  // Paridade entre buildDecentralizedCspPolicy(), vercel.json e o manifesto estático IPFS/Arweave
+  const vercelConfig = JSON.parse(
+    readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
+  ) as { headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }> };
+  const globalRule = vercelConfig.headers.find((rule) => rule.source === "/(.*)");
+  const vercelCsp =
+    globalRule?.headers.find((entry) => entry.key === "Content-Security-Policy")?.value ?? "";
+  assert.equal(
+    vercelCsp,
+    policy.headerValue,
+    "CSP em vercel.json deve manter paridade exata com buildDecentralizedCspPolicy().headerValue",
+  );
+
+  const staticManifest = JSON.parse(
+    readFileSync(path.join(PROJECT_ROOT, "public", "decentralized-csp-manifest.json"), "utf8"),
+  ) as {
+    schema: string;
+    connectSrcDirective: string;
+    headers: Record<string, string>;
+    metaContent: string;
+  };
+  assert.equal(staticManifest.schema, "arkhe.decentralized-csp.v1");
+  assert.equal(staticManifest.connectSrcDirective, policy.connectSrcDirective);
+  assert.equal(staticManifest.headers["Content-Security-Policy"], policy.staticHeaderValue);
+  assert.equal(staticManifest.metaContent, policy.metaContent);
+  assert.doesNotMatch(
+    JSON.stringify(staticManifest),
+    /cloudflare|vercel|workers\.dev|pages\.dev/i,
+    "Manifesto estático descentralizado não pode acoplar Cloudflare/Vercel",
+  );
+
+  // UI /network não pode mais acoplar copy a vercel.json ou Cloudflare/Vercel
   const networkPageSource = readFileSync(
-    new URL("../src/app/network/page.tsx", import.meta.url),
+    path.join(PROJECT_ROOT, "src", "app", "network", "page.tsx"),
     "utf8",
   );
   assert.doesNotMatch(
     networkPageSource,
-    /vercel\.json/i,
-    "src/app/network/page.tsx não pode acoplar a política de conectividade a vercel.json",
+    /vercel\.json|vercel|cloudflare/i,
+    "src/app/network/page.tsx não pode acoplar copy a vercel.json, Vercel ou Cloudflare",
   );
   assert.match(
     networkPageSource,
-    /PORTABLE_P2P_CONNECT_SRC_DIRECTIVE/,
-    "src/app/network/page.tsx deve consumir PORTABLE_P2P_CONNECT_SRC_DIRECTIVE do contrato P2P",
+    /buildDecentralizedCspPolicy/,
+    "src/app/network/page.tsx deve derivar o resumo CSP de buildDecentralizedCspPolicy",
   );
 });
 
-test("pos_browser_limitations_include_symmetric_nat", () => {
-  const symmetricNatLimitation = BROWSER_NODE_LIMITATIONS.find(
+test("neg_webrtc_oob_sdp_rejects_unsigned_or_expired_envelope", async () => {
+  const offerSigner = await createTestSigner();
+  const otherSigner = await createTestSigner();
+  const baseNow = Date.parse("2027-01-01T12:00:00.000Z");
+  const sampleSdp = [
+    "v=0",
+    "o=- 4611731400430051336 2 IN IP4 127.0.0.1",
+    "s=-",
+    "t=0 0",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+    "a=setup:actpass",
+    "",
+  ].join("\r\n");
+
+  const validOffer = await createSignedSdpOffer({
+    sdp: sampleSdp,
+    signer: offerSigner,
+    ttlMs: 60_000,
+    nowMs: baseNow,
+  });
+
+  // 1. Sem assinatura Ed25519 deve falhar fechado
+  await assert.rejects(
+    () =>
+      verifyAndAcceptSignedSdpEnvelope(
+        { ...validOffer.envelope, signatureHex: "" },
+        { nowMs: baseNow + 1_000 },
+      ),
+    /FAIL_CLOSED/,
+  );
+
+  // 2. Assinatura adulterada (1 byte invertido) deve falhar fechado
+  const tamperedSig =
+    (validOffer.envelope.signatureHex.startsWith("0") ? "f" : "0") +
+    validOffer.envelope.signatureHex.slice(1);
+  await assert.rejects(
+    () =>
+      verifyAndAcceptSignedSdpEnvelope(
+        { ...validOffer.envelope, signatureHex: tamperedSig },
+        { nowMs: baseNow + 1_000 },
+      ),
+    /FAIL_CLOSED/,
+  );
+
+  // 3. SDP adulterado após assinatura deve falhar fechado
+  await assert.rejects(
+    () =>
+      verifyAndAcceptSignedSdpEnvelope(
+        { ...validOffer.envelope, sdp: `${sampleSdp}a=mid:tampered\r\n` },
+        { nowMs: baseNow + 1_000 },
+      ),
+    /FAIL_CLOSED/,
+  );
+
+  // 4. Envelope expirado (TTL vencido) deve falhar fechado
+  await assert.rejects(
+    () =>
+      verifyAndAcceptSignedSdpEnvelope(validOffer.qrPayload, {
+        nowMs: baseNow + 60_001,
+      }),
+    /FAIL_CLOSED.*expirado/i,
+  );
+
+  // 5. DID divergente da chave pública ou do expectedDid deve falhar fechado
+  await assert.rejects(
+    () =>
+      verifyAndAcceptSignedSdpEnvelope(
+        { ...validOffer.envelope, did: otherSigner.did },
+        { nowMs: baseNow + 1_000 },
+      ),
+    /FAIL_CLOSED.*DID/i,
+  );
+  await assert.rejects(
+    () =>
+      verifyAndAcceptSignedSdpEnvelope(validOffer.qrPayload, {
+        expectedDid: otherSigner.did,
+        nowMs: baseNow + 1_000,
+      }),
+    /FAIL_CLOSED.*DID/i,
+  );
+});
+
+test("pos_browser_limitations_include_symmetric_nat_and_oob_sdp_roundtrip", async () => {
+  // 1. BROWSER_NODE_LIMITATIONS inclui explicitamente SYMMETRIC_NAT_HOLE_PUNCH_LIMIT
+  const symmetricNatLimit = BROWSER_NODE_LIMITATIONS.find(
     (item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
   );
   assert.ok(
-    symmetricNatLimitation,
-    "BROWSER_NODE_LIMITATIONS deve incluir SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+    symmetricNatLimit,
+    "BROWSER_NODE_LIMITATIONS deve declarar SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
   );
-  assert.match(symmetricNatLimitation.title, /DCUtR/i);
-  assert.match(symmetricNatLimitation.title, /NAT simétrico/i);
-  assert.match(symmetricNatLimitation.description, /hole punching/i);
-  assert.match(symmetricNatLimitation.description, /Circuit Relay v2/i);
+  assert.match(symmetricNatLimit.title, /DCUtR/i);
+  assert.match(symmetricNatLimit.title, /NAT simétrico/i);
+  assert.match(symmetricNatLimit.description, /hole punching/i);
+  assert.match(symmetricNatLimit.description, /Circuit Relay v2/i);
 
-  const snapshot = createDisconnectedSnapshot("Sem relays configurados.");
+  const disconnectedSnapshot = createDisconnectedSnapshot("Sem relays configurados.");
   assert.ok(
-    snapshot.limitations.some((item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT"),
+    disconnectedSnapshot.limitations.some(
+      (item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+    ),
     "ConnectivitySnapshot desconectado deve carregar SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
   );
 
@@ -490,10 +615,75 @@ test("pos_browser_limitations_include_symmetric_nat", () => {
   assert.throws(
     () =>
       assertHonestConnectivitySnapshot({
-        ...snapshot,
+        ...disconnectedSnapshot,
         limitations: withoutSymmetricNat,
       }),
     SyntheticMetricForbiddenError,
     "Omitir SYMMETRIC_NAT_HOLE_PUNCH_LIMIT no snapshot deve lançar SyntheticMetricForbiddenError",
   );
+
+  // 2. Round-trip completo de oferta -> verificação + resposta SDP assinada via QR payload
+  const initiatorSigner = await createTestSigner();
+  const responderSigner = await createTestSigner();
+  const baseNow = Date.parse("2027-01-01T12:00:00.000Z");
+
+  const offerSdp = [
+    "v=0",
+    "o=- 100001 2 IN IP4 127.0.0.1",
+    "s=arkhe-oob-offer",
+    "t=0 0",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+    "a=setup:actpass",
+    "",
+  ].join("\r\n");
+
+  const answerSdp = [
+    "v=0",
+    "o=- 100002 2 IN IP4 127.0.0.1",
+    "s=arkhe-oob-answer",
+    "t=0 0",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+    "a=setup:active",
+    "",
+  ].join("\r\n");
+
+  const createdOffer = await createSignedSdpOffer({
+    sdp: offerSdp,
+    signer: initiatorSigner,
+    ttlMs: 120_000,
+    nowMs: baseNow,
+  });
+  assert.ok(createdOffer.qrPayload.startsWith(WEBRTC_OOB_SDP_QR_PREFIX));
+  assert.equal(createdOffer.envelope.kind, "offer");
+  assert.equal(createdOffer.envelope.did, initiatorSigner.did);
+
+  const responderAcceptance = await verifyAndAcceptSignedSdpEnvelope(createdOffer.qrPayload, {
+    expectedKind: "offer",
+    expectedDid: initiatorSigner.did,
+    nowMs: baseNow + 5_000,
+    answerSigner: responderSigner,
+    answerSdp,
+    answerTtlMs: 120_000,
+  });
+  assert.equal(responderAcceptance.accepted, true);
+  assert.equal(responderAcceptance.remoteDid, initiatorSigner.did);
+  assert.ok(assertValidEd25519PeerId(responderAcceptance.remotePeerId).length === 32);
+  assert.ok(responderAcceptance.answer, "aceite da oferta com answerSigner/answerSdp deve emitir resposta assinada");
+  assert.equal(responderAcceptance.answer.envelope.kind, "answer");
+  assert.equal(responderAcceptance.answer.envelope.sessionId, createdOffer.envelope.sessionId);
+  assert.ok(responderAcceptance.answer.qrPayload.startsWith(WEBRTC_OOB_SDP_QR_PREFIX));
+
+  const initiatorAcceptance = await verifyAndAcceptSignedSdpEnvelope(
+    responderAcceptance.answer.qrPayload,
+    {
+      expectedKind: "answer",
+      expectedDid: responderSigner.did,
+      expectedSessionId: createdOffer.envelope.sessionId,
+      nowMs: baseNow + 10_000,
+    },
+  );
+  assert.equal(initiatorAcceptance.accepted, true);
+  assert.equal(initiatorAcceptance.remoteDid, responderSigner.did);
+  assert.equal(initiatorAcceptance.envelope.sdp, answerSdp);
+  assert.equal(initiatorAcceptance.envelope.sessionId, createdOffer.envelope.sessionId);
 });
