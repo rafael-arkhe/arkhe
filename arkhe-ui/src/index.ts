@@ -114,9 +114,11 @@ export {
   type ArkheAgiCopyDetail,
   type ArkheAgiElementTagName,
   type ArkheAgiEvidenceInspectorAttributes,
+  ArkheAgiEvidenceInspectorElement,
   type ArkheAgiEvidenceInspectorElementContract,
   type ArkheAgiExpressivityClass,
   type ArkheAgiFailClosedModalAttributes,
+  ArkheAgiFailClosedModalElement,
   type ArkheAgiFailClosedModalElementContract,
   type ArkheAgiFreezeGateStatus,
   type ArkheAgiModalKind,
@@ -125,10 +127,12 @@ export {
   type ArkheAgiSubmitDetail,
   type ArkheAgiTauState,
   type ArkheAgiTopBarAttributes,
+  ArkheAgiTopBarElement,
   type ArkheAgiTopBarElementContract,
   type ArkheAgiValidationResult,
   ArkheUsfAuthorityBannerElement,
   registerArkheElements,
+  validateArkheAgiModalPreconditions,
 } from './elements';
 export * from './i18n';
 export { cn } from './lib/cn';
