@@ -857,25 +857,4 @@ theorem aaca_rl_safety_floor_counterexample :
       1 = CODE_ERR_AACA_RL_SAFETY_FLOOR := by
   decide
 
-#check @vjp_chain_rule_preservation
-#check @vjp_two_stage_composition
-#check @attention_convex_envelope_preservation
-#check @attention_perturbation_lipschitz_bound
-#check @rl_policy_safety_step_preservation
-#check @rl_policy_discounted_safety_lower_bound
-#check @validateVjpCertC_sound
-#check @validateAttentionEnvelopeC_sound
-#check @validateRlPolicySafetyC_sound
-#check @validateProofScopeC_sound
-#check @validateProofScopeC_rejects_empty_assumptions
-#check @attention_envelope_rejects_vacuous_max_abs
-#check @rl_policy_rejects_vacuous_horizon_or_negative_bound
-#check @aacaGoldenVectors_all_match
-#check @aaca_valid_cert_witness
-#check @aaca_unscoped_empty_assumptions_counterexample
-#check @aaca_missing_vanilla_gap_counterexample
-#check @aaca_vjp_violation_counterexample
-#check @aaca_attention_simplex_counterexample
-#check @aaca_rl_safety_floor_counterexample
-
 end AacaFormalVerification

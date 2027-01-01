@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -142,7 +143,24 @@ describe('check-css-tokens static validation', () => {
 
   it('slop:gate --strict tem 0 hard gates falhos e vendor/arkhe-tokens sem palette-violet nem --craft-chart-secondary roxo', async () => {
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const repoRoot = path.resolve(rootDir, '..');
     const vendorTgz = path.join(rootDir, 'vendor', 'arkhe-tokens-0.1.0.tgz');
+
+    // (a0) Paridade estrita de integridade SHA-512 entre o tarball vendorizado e todos os package-lock.json consumidores
+    const vendorHash = createHash('sha512').update(readFileSync(vendorTgz)).digest('base64');
+    const expectedIntegrity = `sha512-${vendorHash}`;
+    for (const lockfileRelPath of [
+      'arkhe-ui/package-lock.json',
+      'projects/arkhe-computer/package-lock.json',
+    ]) {
+      const lockfile = JSON.parse(readFileSync(path.join(repoRoot, lockfileRelPath), 'utf8'));
+      const lockIntegrity = lockfile.packages?.['node_modules/@arkhe/tokens']?.integrity;
+      assert.equal(
+        lockIntegrity,
+        expectedIntegrity,
+        `${lockfileRelPath} deve sincronizar packages["node_modules/@arkhe/tokens"].integrity com arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz`,
+      );
+    }
 
     // (a) Ausência de --palette-violet- no tarball vendorizado e presença dos tokens canônicos
     const vendoredTokensCss = execFileSync('tar', ['-xOzf', vendorTgz, 'package/dist/tokens.css'], {
@@ -153,12 +171,28 @@ describe('check-css-tokens static validation', () => {
       false,
       'vendor/arkhe-tokens-0.1.0.tgz não deve conter --palette-violet-',
     );
-    const chartSecondaryMatches = [
+    const paletteDefs = new Map(
+      [...vendoredTokensCss.matchAll(/(--palette-[a-z0-9-]+)\s*:\s*([^;]+);/gi)].map((m) => [
+        m[1].toLowerCase(),
+        m[2].trim().toLowerCase(),
+      ]),
+    );
+    const resolvePaletteVar = (rawValue) => {
+      const varMatch = /^var\(\s*(--palette-[a-z0-9-]+)\s*\)$/i.exec(rawValue);
+      return varMatch ? (paletteDefs.get(varMatch[1].toLowerCase()) ?? rawValue) : rawValue;
+    };
+    const chartSecondaryRaw = [
       ...vendoredTokensCss.matchAll(/--craft-chart-secondary\s*:\s*([^;]+);/gi),
     ].map((m) => m[1].trim().toLowerCase());
+    const chartSecondaryMatches = chartSecondaryRaw.map(resolvePaletteVar);
     assert.ok(
       chartSecondaryMatches.length >= 2,
       'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary',
+    );
+    assert.equal(
+      chartSecondaryRaw.every((val) => /^var\(--palette-craft-[a-z0-9-]+\)$/.test(val)),
+      true,
+      'vendor/arkhe-tokens-0.1.0.tgz deve referenciar var(--palette-craft-*) em --craft-chart-secondary',
     );
     assert.equal(
       chartSecondaryMatches.some((val) => val === '#c084fc' || val === '#6d28d9'),
@@ -168,12 +202,12 @@ describe('check-css-tokens static validation', () => {
     assert.equal(
       chartSecondaryMatches.includes('#2dd4bf'),
       true,
-      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #2dd4bf (tema escuro)',
+      'vendor/arkhe-tokens-0.1.0.tgz deve resolver --craft-chart-secondary para #2dd4bf (tema escuro)',
     );
     assert.equal(
       chartSecondaryMatches.includes('#0f766e'),
       true,
-      'vendor/arkhe-tokens-0.1.0.tgz deve declarar --craft-chart-secondary: #0f766e (tema claro)',
+      'vendor/arkhe-tokens-0.1.0.tgz deve resolver --craft-chart-secondary para #0f766e (tema claro)',
     );
     for (const canonicalToken of [
       '--accent-tint-bg',

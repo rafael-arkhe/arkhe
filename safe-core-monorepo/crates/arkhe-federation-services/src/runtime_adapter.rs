@@ -3,7 +3,7 @@
 
 use arkhe_runtime_client::{
     ArkheRuntimeClient, CognitionHandoffRequest, CognitionHandoffResponse, FederatedWorkRequest,
-    RuntimeClientError, RuntimeCredentialProvider, SimpleWorkRequest, SimpleWorkResponse,
+    ProposedWork, RuntimeClientError, RuntimeCredentialProvider, WorkExecutionResponse,
     RUNTIME_DEFAULT_SCOPE,
 };
 use serde_json::Value;
@@ -75,15 +75,15 @@ impl ArkheRuntimeFederationAdapter {
         &self.client
     }
 
-    /// Submete trabalho simples na rota de borda `/v1/work/simple`.
-    pub async fn submit_simple_work(
+    /// Submete trabalho canônico na rota `POST /v1/work`.
+    pub async fn submit_work(
         &self,
-        request: &SimpleWorkRequest,
+        request: &ProposedWork,
         actor: Option<&str>,
-    ) -> Result<SimpleWorkResponse, RuntimeClientError> {
+    ) -> Result<WorkExecutionResponse, RuntimeClientError> {
         let effective_actor = actor.unwrap_or(&self.default_actor);
         self.client
-            .submit_simple_work_for_actor(effective_actor, request)
+            .submit_work_for_actor(effective_actor, request)
             .await
     }
 
@@ -129,7 +129,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
-    async fn federation_adapter_authenticates_with_delegated_hmac_and_submits_simple_work() {
+    async fn federation_adapter_authenticates_with_delegated_hmac_and_submits_work() {
         let key = b"arkhe-federation-adapter-secret-32b".to_vec();
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -143,7 +143,7 @@ mod tests {
             let n = stream.read(&mut buf).await.expect("read");
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             assert!(
-                req.starts_with("POST /v1/work/simple HTTP/1.1"),
+                req.starts_with("POST /v1/work HTTP/1.1"),
                 "requisição inesperada: {req}"
             );
             let auth_line = req
@@ -178,23 +178,18 @@ mod tests {
         .expect("criar adaptador");
 
         let resp = adapter
-            .submit_simple_work(
-                &SimpleWorkRequest {
-                    prompt: "verificar postura federada".to_string(),
-                    capability: "simulate".to_string(),
-                    trust_anchor: Some("federation-node-alpha".to_string()),
-                    telemetry: None,
-                    telemetry_attestation: None,
-                    worker_record: None,
-                    review_decision: None,
-                    human_review: None,
-                    phi_c: None,
-                    declared_effect: None,
-                },
+            .submit_work(
+                &ProposedWork::from_prompt(
+                    "federation-node-alpha",
+                    "verificar postura federada",
+                    "simulate",
+                    Some("federation-node-alpha"),
+                    chrono::Utc::now().timestamp(),
+                ),
                 None,
             )
             .await
-            .expect("simple work via SDK canônico");
+            .expect("work via SDK canônico");
         assert_eq!(
             resp.record_hash,
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

@@ -3573,6 +3573,19 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
     "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
     "package.json deve consumir o tarball canônico @arkhe/tokens",
   );
+  const vendorTarballPath = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const expectedIntegrity = `sha512-${crypto
+    .createHash("sha512")
+    .update(fs.readFileSync(vendorTarballPath))
+    .digest("base64")}`;
+  const packageLock = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "package-lock.json"), "utf8"),
+  );
+  assert.equal(
+    packageLock.packages?.["node_modules/@arkhe/tokens"]?.integrity,
+    expectedIntegrity,
+    "projects/arkhe-computer/package-lock.json deve sincronizar packages['node_modules/@arkhe/tokens'].integrity com arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+  );
   assert.match(
     String(pkg.scripts?.["slop:gate"] ?? ""),
     /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
@@ -3610,6 +3623,73 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
     ".github/workflows/arkhe-computer-ci.yml deve executar npm run slop:gate após npm test",
   );
 
+  // Integridade fail-closed: SHA-512 do tarball canônico @arkhe/tokens deve bater com package-lock.json
+  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const lockfile = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "package-lock.json"), "utf8"),
+  );
+  const tarballBytes = fs.readFileSync(vendorTarball);
+
+  const assertTokensLockfileIntegrity = (lockfileDoc, tgzBuffer) => {
+    const entry = lockfileDoc?.packages?.["node_modules/@arkhe/tokens"];
+    assert.ok(
+      entry && typeof entry === "object",
+      'package-lock.json deve declarar packages["node_modules/@arkhe/tokens"]',
+    );
+    assert.equal(
+      entry.resolved,
+      "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+      'packages["node_modules/@arkhe/tokens"].resolved deve apontar para o tarball canônico',
+    );
+    const expectedIntegrity = `sha512-${crypto.createHash("sha512").update(tgzBuffer).digest("base64")}`;
+    assert.equal(
+      entry.integrity,
+      expectedIntegrity,
+      `Digest integrity de @arkhe/tokens em package-lock.json divergiu do tarball canônico ${vendorTarball}`,
+    );
+  };
+
+  assertTokensLockfileIntegrity(lockfile, tarballBytes);
+
+  // Simulação negativa: alterar 1 byte do digest integrity deve falhar fechado
+  const validDigestBytes = Buffer.from(
+    lockfile.packages["node_modules/@arkhe/tokens"].integrity.replace(/^sha512-/, ""),
+    "base64",
+  );
+  validDigestBytes[0] ^= 0x01;
+  const tamperedLockfile = structuredClone(lockfile);
+  tamperedLockfile.packages["node_modules/@arkhe/tokens"].integrity = `sha512-${validDigestBytes.toString("base64")}`;
+  assert.throws(
+    () => assertTokensLockfileIntegrity(tamperedLockfile, tarballBytes),
+    /Digest integrity de @arkhe\/tokens/,
+    "Alterar 1 byte do campo integrity deve falhar fechado",
+  );
+
+  // Blindagem de cache no CI: todos os jobs (verify, deploy-preview, deploy-production) devem incluir o tarball local em cache-dependency-path
+  const cacheDepBlocks = [
+    ...workflow.matchAll(
+      /^(\s*)cache-dependency-path:[ \t]*(.*)\r?\n((?:\1[ \t]+.+\r?\n)*)/gm,
+    ),
+  ];
+  assert.equal(
+    cacheDepBlocks.length,
+    3,
+    ".github/workflows/arkhe-computer-ci.yml deve declarar cache-dependency-path nos 3 jobs (verify, deploy-preview, deploy-production)",
+  );
+  for (const [, , inlineValue, multilineBlock] of cacheDepBlocks) {
+    const combinedPaths = `${inlineValue}\n${multilineBlock}`;
+    assert.match(
+      combinedPaths,
+      /projects\/arkhe-computer\/package-lock\.json/,
+      "cache-dependency-path deve incluir projects/arkhe-computer/package-lock.json",
+    );
+    assert.match(
+      combinedPaths,
+      /arkhe-ui\/vendor\/arkhe-tokens-0\.1\.0\.tgz/,
+      "cache-dependency-path deve incluir arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz contra drift de cache local",
+    );
+  }
+
   const gateScript = path.join(REPO_ROOT, "arkhe-ui", "scripts", "check-css-tokens.mjs");
   const passRun = spawnSync(
     process.execPath,
@@ -3629,7 +3709,6 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
   assert.match(passRun.stdout, /"em_dashes":0/);
 
   // Regressões sintéticas devem falhar fechado (exit code != 0)
-  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
   const baseStyles = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
 
   const runSyntheticCase = (stylesCss, tsxContent) => {

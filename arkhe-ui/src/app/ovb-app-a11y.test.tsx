@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render as renderBase } from '../../test/render';
 import { LocaleProvider } from '../i18n';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
+import { VERIFIER_A11Y_TEST_IDS, VERIFIER_SHELL_TAB_TEST_IDS } from './verification/shared-ui';
 import type { VerifyApi } from './verify-adapter';
 
 function render(ui: React.ReactElement) {
@@ -121,55 +122,74 @@ describe('App OVB accessibility remediation', () => {
     expect(focusables[0]).toBe(skipLink);
   });
 
-  it('exposes the shield status as a keyboard-focusable IconButton with accessible label and tooltip', async () => {
+  it('exposes the trust root trigger in TopNav as a keyboard-focusable dialog button with Escape close', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
     expect(container.querySelector('.ovb-topbar__icon')).toBeNull();
 
-    const shieldBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-shield-status"]',
+    const triggerBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="${VERIFIER_A11Y_TEST_IDS.trustRootTrigger}"]`,
     );
-    expect(shieldBtn).not.toBeNull();
-    expect(shieldBtn?.tagName).toBe('BUTTON');
-    expect(shieldBtn?.getAttribute('aria-label')).toBe('Verificação criptográfica offline');
+    expect(triggerBtn).not.toBeNull();
+    expect(triggerBtn?.tagName).toBe('BUTTON');
+    expect(triggerBtn?.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(triggerBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(triggerBtn?.getAttribute('aria-label')).toBeTruthy();
+    expect(triggerBtn?.getAttribute('title')).toBeTruthy();
 
-    const tooltipId = shieldBtn?.getAttribute('aria-describedby');
-    expect(tooltipId).toBeTruthy();
-    const tooltip = container.querySelector(`#${CSS.escape(tooltipId as string)}`);
-    expect(tooltip?.getAttribute('role')).toBe('tooltip');
-    expect(tooltip?.textContent).toBe('Verificação criptográfica offline');
-
-    // Escape dismisses the tooltip without throwing
     act(() => {
-      shieldBtn?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      triggerBtn?.focus();
     });
-    expect(shieldBtn?.closest('.ovb-shield')?.classList.contains('ovb-shield--dismissed')).toBe(
-      true,
-    );
+    expect(document.activeElement).toBe(triggerBtn);
+
+    click(triggerBtn as HTMLButtonElement);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await flushMicrotasks();
+
+    let drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    for (let i = 0; i < 50 && !drawer; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    }
+    expect(drawer).not.toBeNull();
+    expect(triggerBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(triggerBtn?.getAttribute('aria-controls')).toBe('trust-root-drawer');
+
+    // Escape closes the trust root drawer and restores aria-expanded="false"
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(triggerBtn?.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('reuses shared FileDropzone for OVB upload with excluded native file input (no invisible tab stops)', async () => {
+  it('exposes the OVB dropzone with excluded native file inputs (no invisible tab stops)', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
     const dropzone = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
     expect(dropzone).not.toBeNull();
-    expect(dropzone?.getAttribute('data-slot')).toBe('file-dropzone');
-    expect(dropzone?.getAttribute('role')).toBe('button');
-    expect(dropzone?.getAttribute('tabindex')).toBe('0');
+    expect(dropzone?.getAttribute('aria-label')).toBeTruthy();
 
     const fileInputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
     );
-    expect(fileInputs).toHaveLength(1);
-    expect(fileInputs[0].getAttribute('data-slot')).toBe('file-dropzone-input');
-    expect(fileInputs[0].tabIndex).toBe(-1);
-    expect(fileInputs[0].getAttribute('aria-hidden')).toBe('true');
-    expect(fileInputs[0].className).toContain('hidden');
+    expect(fileInputs.length).toBeGreaterThan(0);
+    for (const input of fileInputs) {
+      expect(input.tabIndex).toBe(-1);
+      expect(input.getAttribute('aria-hidden')).toBe('true');
+      expect(input.className).toContain('hidden');
+    }
 
-    // Bundle summary and Re-verify button remain accessible
+    // Bundle summary, upload trigger, and Re-verify button remain accessible
     expect(container.querySelector('[data-testid="ovb-bundle-summary"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-upload-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-reverify-ovb"]')).not.toBeNull();
   });
 
@@ -204,7 +224,9 @@ describe('App OVB accessibility remediation', () => {
     expect(results.violations).toEqual([]);
 
     // Also verify switching to legacy mode still works
-    const toggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    const toggle = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
     expect(toggle).not.toBeNull();
     click(toggle as HTMLElement);
     let legacyForm: Element | null = null;

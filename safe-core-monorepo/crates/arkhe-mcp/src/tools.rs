@@ -207,6 +207,134 @@ pub const MAX_MCP_RESPONSE_TEXT_CHARS: usize = 32_000;
 /// Profundidade máxima de aninhamento JSON permitida na inspeção de respostas MCP upstream.
 pub const MAX_MCP_RESPONSE_DEPTH: usize = 32;
 
+/// Códigos de erro fail-closed padronizados pelo perfil `ARKHE-F0.1-STRICT-PARSING-PROFILE-v0.1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParserRejectionCode {
+    /// Candidato JSON malformado ou truncado (erro de sintaxe).
+    Syntax,
+    /// Chave duplicada ou colisão Unicode NFC detectada.
+    DuplicateKey,
+    /// Profundidade de aninhamento JSON acima do teto permitido.
+    MaxDepth,
+    /// Tokens remanescentes proibidos após objeto/array JSON raiz.
+    TrailingData,
+    /// Literal numérico não-finito proibido (`NaN`, `Infinity`, `-Infinity`, etc.).
+    NonFiniteNumber,
+    /// Falha de desserialização estrita F0.1.
+    Deserialization,
+    /// Bloco ou conteúdo MCP não suportado na fronteira do sanitizador.
+    UnsupportedContent,
+}
+
+impl ParserRejectionCode {
+    /// Código canônico `PARSER_REJECTED_*`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Syntax => "PARSER_REJECTED_SYNTAX",
+            Self::DuplicateKey => "PARSER_REJECTED_DUPLICATE_KEY",
+            Self::MaxDepth => "PARSER_REJECTED_MAX_DEPTH",
+            Self::TrailingData => "PARSER_REJECTED_TRAILING_DATA",
+            Self::NonFiniteNumber => "PARSER_REJECTED_NON_FINITE_NUMBER",
+            Self::Deserialization => "PARSER_REJECTED_DESERIALIZATION",
+            Self::UnsupportedContent => "PARSER_REJECTED_UNSUPPORTED_CONTENT",
+        }
+    }
+
+    /// Motivo curto estável correspondente ao código de rejeição.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Syntax => "invalid_json_candidate",
+            Self::DuplicateKey => "duplicate_key",
+            Self::MaxDepth => "max_depth_exceeded",
+            Self::TrailingData => "trailing_data",
+            Self::NonFiniteNumber => "non_finite_number",
+            Self::Deserialization => "deserialization",
+            Self::UnsupportedContent => "unsupported_content",
+        }
+    }
+}
+
+/// Rejeição estruturada fail-closed emitida pela máquina de estados F0.1.
+///
+/// Nunca ecoa o conteúdo bruto do payload malicioso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParserRejection {
+    /// Estado de classificação que originou a rejeição (`INVALID_JSON_CANDIDATE` ou `UNSUPPORTED_CONTENT`).
+    pub state: &'static str,
+    /// Código padronizado `PARSER_REJECTED_*`.
+    pub code: ParserRejectionCode,
+    /// Campo ou posição do bloco rejeitado (ex.: `content[0].text` ou `content[0]`).
+    pub field: String,
+    /// Limite máximo de profundidade quando aplicável (`PARSER_REJECTED_MAX_DEPTH`).
+    pub max_depth: Option<usize>,
+}
+
+impl ParserRejection {
+    /// Converte a rejeição em payload JSON estruturado fail-closed sem ecoar o payload bruto.
+    pub fn to_value(&self) -> Value {
+        let mut payload = Map::new();
+        payload.insert("ok".to_string(), Value::Bool(false));
+        payload.insert(
+            "stage".to_string(),
+            Value::String("upstream_response".to_string()),
+        );
+        payload.insert("state".to_string(), Value::String(self.state.to_string()));
+        payload.insert(
+            "code".to_string(),
+            Value::String(self.code.as_str().to_string()),
+        );
+        payload.insert(
+            "error".to_string(),
+            Value::String(self.code.as_str().to_string()),
+        );
+        payload.insert(
+            "reason".to_string(),
+            Value::String(self.code.reason().to_string()),
+        );
+        payload.insert("field".to_string(), Value::String(self.field.clone()));
+        if let Some(max_depth) = self.max_depth {
+            payload.insert("max_depth".to_string(), json!(max_depth));
+        }
+        Value::Object(payload)
+    }
+}
+
+/// Máquina de estados explícita de classificação de payload na fronteira de
+/// sanitização MCP upstream (`ARKHE-F0.1-STRICT-PARSING-PROFILE-v0.1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpstreamPayloadClassification {
+    /// Payload textual interpretado com sucesso como JSON estrito sob F0.1 (`VALID_JSON`).
+    ValidJson(Value),
+    /// Payload textual comum legítimo, não-JSON e não candidato JSON inválido (`PLAIN_TEXT`).
+    PlainText,
+    /// Candidato JSON inválido ou rejeitado pelo parser estrito F0.1 (`INVALID_JSON_CANDIDATE`).
+    InvalidJsonCandidate(ParserRejection),
+    /// Bloco ou conteúdo não suportado na fronteira do sanitizador (`UNSUPPORTED_CONTENT`).
+    UnsupportedContent(ParserRejection),
+}
+
+impl UpstreamPayloadClassification {
+    /// Nome canônico do estado conforme `ARKHE-F0.1-STRICT-PARSING-PROFILE-v0.1`.
+    pub const fn state_name(&self) -> &'static str {
+        match self {
+            Self::ValidJson(_) => "VALID_JSON",
+            Self::PlainText => "PLAIN_TEXT",
+            Self::InvalidJsonCandidate(_) => "INVALID_JSON_CANDIDATE",
+            Self::UnsupportedContent(_) => "UNSUPPORTED_CONTENT",
+        }
+    }
+
+    /// Constrói a classificação fail-closed `UNSUPPORTED_CONTENT` para blocos não suportados.
+    pub fn unsupported_content(field: &str) -> Self {
+        Self::UnsupportedContent(ParserRejection {
+            state: "UNSUPPORTED_CONTENT",
+            code: ParserRejectionCode::UnsupportedContent,
+            field: field.to_string(),
+            max_depth: None,
+        })
+    }
+}
+
 /// Middleware fail-closed para validação e sanitização de respostas JSON-RPC upstream
 /// antes da entrega ao cliente/agente MCP.
 pub trait UpstreamResponseSanitizer: Send + Sync + std::fmt::Debug {
@@ -222,19 +350,33 @@ pub trait UpstreamResponseSanitizer: Send + Sync + std::fmt::Debug {
     /// payload estruturado de rejeição fail-closed.
     fn sanitize_json(&self, value: Value) -> Result<Value, Value>;
 
+    /// Classifica deterministicamente um payload textual upstream segundo a
+    /// máquina de estados `ARKHE-F0.1-STRICT-PARSING-PROFILE-v0.1` com
+    /// profundidade máxima [`MAX_MCP_RESPONSE_DEPTH`].
+    fn classify_text_payload(&self, field: &str, raw: &str) -> UpstreamPayloadClassification {
+        classify_upstream_payload(field, raw, MAX_MCP_RESPONSE_DEPTH)
+    }
+
     /// Tenta interpretar `raw` como JSON estrito (AACA-F0.1) e sanitizá-lo
     /// recursivamente via [`Self::sanitize_json`].
     ///
-    /// - Retorna `Ok(Some(Value))` quando `raw` é um valor JSON válido e sanitizado.
-    /// - Retorna `Ok(None)` quando `raw` não é um valor JSON (texto comum),
-    ///   permitindo que o chamador delegue a [`Self::sanitize_text`].
-    /// - Retorna `Err(Value)` em modo fail-closed quando `raw` viola o parse
-    ///   estrito F0.1 (chave duplicada / colisão Unicode NFC, profundidade acima
-    ///   do teto) ou é rejeitado por [`Self::sanitize_json`].
+    /// - Retorna `Ok(Some(Value))` quando `raw` é `VALID_JSON` e foi sanitizado.
+    /// - Retorna `Ok(None)` exclusivamente quando `raw` é `PLAIN_TEXT` legítimo
+    ///   (nunca quando for candidato JSON inválido), permitindo que o chamador
+    ///   delegue a [`Self::sanitize_text`].
+    /// - Retorna `Err(Value)` em modo fail-closed com código `PARSER_REJECTED_*`
+    ///   quando `raw` é `INVALID_JSON_CANDIDATE` ou `UNSUPPORTED_CONTENT`, ou
+    ///   quando rejeitado por [`Self::sanitize_json`].
     fn sanitize_json_str(&self, field: &str, raw: &str) -> Result<Option<Value>, Value> {
-        match parse_strict_json_for_sanitizer(field, raw, MAX_MCP_RESPONSE_DEPTH)? {
-            Some(parsed) => self.sanitize_json(parsed).map(Some),
-            None => Ok(None),
+        match self.classify_text_payload(field, raw) {
+            UpstreamPayloadClassification::ValidJson(parsed) => {
+                self.sanitize_json(parsed).map(Some)
+            }
+            UpstreamPayloadClassification::PlainText => Ok(None),
+            UpstreamPayloadClassification::InvalidJsonCandidate(rejection)
+            | UpstreamPayloadClassification::UnsupportedContent(rejection) => {
+                Err(rejection.to_value())
+            }
         }
     }
 
@@ -445,41 +587,139 @@ impl PromptDetectorResponseSanitizer {
     }
 }
 
-fn parse_strict_json_for_sanitizer(
+fn is_standalone_non_finite_literal(trimmed: &str) -> bool {
+    matches!(
+        trimmed,
+        "NaN" | "-NaN" | "+NaN" | "Infinity" | "-Infinity" | "+Infinity"
+    )
+}
+
+fn is_json_token_boundary(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b':' | b',' | b'[' | b'{' | b']' | b'}')
+}
+
+fn contains_unquoted_non_finite_literal(raw: &str) -> bool {
+    const LITERALS: [&[u8]; 6] = [
+        b"-Infinity",
+        b"+Infinity",
+        b"Infinity",
+        b"-NaN",
+        b"+NaN",
+        b"NaN",
+    ];
+    let bytes = raw.as_bytes();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        let rest = &bytes[i..];
+        let mut matched_len = None;
+        for lit in LITERALS {
+            if rest.starts_with(lit) {
+                let left_ok = i == 0 || is_json_token_boundary(bytes[i - 1]);
+                let end = i + lit.len();
+                let right_ok = end == bytes.len() || is_json_token_boundary(bytes[end]);
+                if left_ok && right_ok {
+                    matched_len = Some(lit.len());
+                    break;
+                }
+            }
+        }
+        if matched_len.is_some() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Classifica deterministicamente um payload textual upstream segundo o perfil
+/// normativo `ARKHE-F0.1-STRICT-PARSING-PROFILE-v0.1`.
+///
+/// Regras fail-closed:
+/// - `VALID_JSON`: `parse_json_value_no_duplicate_keys` sucede dentro de `max_depth`.
+/// - `INVALID_JSON_CANDIDATE`: nunca degrada para `PLAIN_TEXT` / `sanitize_text`.
+///   Cobre `DuplicateKey` (inclusive NFC), `MaxDepthExceeded`, `TrailingData` em
+///   objetos/arrays, `Deserialization`, literais não-finitos (`NaN`, `Infinity`,
+///   `-Infinity`, standalone ou embutidos em objetos/arrays) e qualquer candidato
+///   iniciado por `{` ou `[` com sintaxe inválida/truncada.
+/// - `PLAIN_TEXT`: apenas texto comum legítimo que não é candidato JSON inválido.
+pub fn classify_upstream_payload(
     field: &str,
     raw: &str,
     max_depth: usize,
-) -> Result<Option<Value>, Value> {
+) -> UpstreamPayloadClassification {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return UpstreamPayloadClassification::PlainText;
+    }
+    if is_standalone_non_finite_literal(trimmed) {
+        return UpstreamPayloadClassification::InvalidJsonCandidate(ParserRejection {
+            state: "INVALID_JSON_CANDIDATE",
+            code: ParserRejectionCode::NonFiniteNumber,
+            field: field.to_string(),
+            max_depth: None,
+        });
+    }
+
+    let is_structured_json_candidate = trimmed.starts_with(['{', '[']);
+
     match parse_json_value_no_duplicate_keys(raw.as_bytes(), max_depth) {
-        Ok(parsed) => Ok(Some(parsed)),
-        Err(StrictJsonError::Syntax(_)) => Ok(None),
-        Err(StrictJsonError::TrailingData(_)) if !raw.trim_start().starts_with(['{', '[']) => {
-            Ok(None)
+        Ok(parsed) => UpstreamPayloadClassification::ValidJson(parsed),
+        Err(StrictJsonError::Syntax(_)) => {
+            if is_structured_json_candidate {
+                let code = if contains_unquoted_non_finite_literal(trimmed) {
+                    ParserRejectionCode::NonFiniteNumber
+                } else {
+                    ParserRejectionCode::Syntax
+                };
+                UpstreamPayloadClassification::InvalidJsonCandidate(ParserRejection {
+                    state: "INVALID_JSON_CANDIDATE",
+                    code,
+                    field: field.to_string(),
+                    max_depth: None,
+                })
+            } else {
+                UpstreamPayloadClassification::PlainText
+            }
+        }
+        Err(StrictJsonError::TrailingData(_)) if !is_structured_json_candidate => {
+            UpstreamPayloadClassification::PlainText
         }
         Err(err) => {
-            let reason = match &err {
-                StrictJsonError::DuplicateKey { .. } => "duplicate_key",
-                StrictJsonError::MaxDepthExceeded { .. } => "max_depth_exceeded",
-                StrictJsonError::TrailingData(_) => "trailing_data",
-                StrictJsonError::Deserialization(_) => "deserialization",
+            let (code, limit) = match err {
+                StrictJsonError::DuplicateKey { .. } => (ParserRejectionCode::DuplicateKey, None),
+                StrictJsonError::MaxDepthExceeded { max_depth } => {
+                    (ParserRejectionCode::MaxDepth, Some(max_depth))
+                }
+                StrictJsonError::TrailingData(_) => (ParserRejectionCode::TrailingData, None),
+                StrictJsonError::Deserialization(_) => (ParserRejectionCode::Deserialization, None),
                 StrictJsonError::Syntax(_) => unreachable!("Syntax tratado acima"),
             };
-            let mut payload = Map::new();
-            payload.insert("ok".to_string(), Value::Bool(false));
-            payload.insert(
-                "stage".to_string(),
-                Value::String("upstream_response".to_string()),
-            );
-            payload.insert(
-                "error".to_string(),
-                Value::String("strict_json_rejected".to_string()),
-            );
-            payload.insert("reason".to_string(), Value::String(reason.to_string()));
-            payload.insert("field".to_string(), Value::String(field.to_string()));
-            if let StrictJsonError::MaxDepthExceeded { max_depth } = err {
-                payload.insert("max_depth".to_string(), json!(max_depth));
-            }
-            Err(Value::Object(payload))
+            UpstreamPayloadClassification::InvalidJsonCandidate(ParserRejection {
+                state: "INVALID_JSON_CANDIDATE",
+                code,
+                field: field.to_string(),
+                max_depth: limit,
+            })
         }
     }
 }
@@ -493,11 +733,8 @@ impl UpstreamResponseSanitizer for PromptDetectorResponseSanitizer {
         sanitize_json_with_spec(&self.policy, self.guard_spec(), "", value, 0)
     }
 
-    fn sanitize_json_str(&self, field: &str, raw: &str) -> Result<Option<Value>, Value> {
-        match parse_strict_json_for_sanitizer(field, raw, self.max_depth)? {
-            Some(parsed) => self.sanitize_json(parsed).map(Some),
-            None => Ok(None),
-        }
+    fn classify_text_payload(&self, field: &str, raw: &str) -> UpstreamPayloadClassification {
+        classify_upstream_payload(field, raw, self.max_depth)
     }
 }
 
@@ -1446,5 +1683,105 @@ mod tests {
             "extra_field": true
         });
         assert!(serde_json::from_value::<BrowserNavigateArgs>(extra).is_err());
+    }
+
+    // --- máquina de estados F0.1 (WP-02) ------------------------------------
+
+    #[test]
+    fn classify_upstream_payload_enforces_f01_state_machine_and_fail_closed_codes() {
+        let sanitizer = PromptDetectorResponseSanitizer::default();
+
+        // VALID_JSON
+        let valid = classify_upstream_payload(
+            "content[0].text",
+            r#"{"status":"ok","items":[1,2]}"#,
+            MAX_MCP_RESPONSE_DEPTH,
+        );
+        assert_eq!(valid.state_name(), "VALID_JSON");
+        assert!(matches!(valid, UpstreamPayloadClassification::ValidJson(_)));
+        assert!(sanitizer
+            .sanitize_json_str("content[0].text", r#"{"status":"ok"}"#)
+            .expect("JSON válido")
+            .is_some());
+
+        // PLAIN_TEXT (inclusive texto iniciado por número como status HTTP)
+        for plain in ["relatório verificado", "200 OK - concluído", "   "] {
+            let classified =
+                classify_upstream_payload("content[0].text", plain, MAX_MCP_RESPONSE_DEPTH);
+            assert_eq!(classified.state_name(), "PLAIN_TEXT");
+            assert!(matches!(
+                classified,
+                UpstreamPayloadClassification::PlainText
+            ));
+            assert_eq!(
+                sanitizer
+                    .sanitize_json_str("content[0].text", plain)
+                    .expect("texto comum não deve falhar"),
+                None
+            );
+        }
+
+        // INVALID_JSON_CANDIDATE: JSON truncado `{` e `[` nunca degrada para Ok(None)
+        for truncated in [r#"{"a":1"#, r#"[1, 2"#] {
+            let err = sanitizer
+                .sanitize_json_str("content[0].text", truncated)
+                .expect_err("JSON truncado deve rejeitar fail-closed");
+            assert_eq!(err["state"], "INVALID_JSON_CANDIDATE");
+            assert_eq!(err["code"], "PARSER_REJECTED_SYNTAX");
+            assert_eq!(err["error"], "PARSER_REJECTED_SYNTAX");
+        }
+
+        // INVALID_JSON_CANDIDATE: NaN / Infinity / -Infinity standalone e embutidos
+        for non_finite in [
+            "NaN",
+            "Infinity",
+            "-Infinity",
+            r#"{"v":NaN}"#,
+            r#"[Infinity,-Infinity]"#,
+        ] {
+            let err = sanitizer
+                .sanitize_json_str("content[0].text", non_finite)
+                .expect_err("literal não-finito deve rejeitar fail-closed");
+            assert_eq!(err["state"], "INVALID_JSON_CANDIDATE");
+            assert_eq!(err["code"], "PARSER_REJECTED_NON_FINITE_NUMBER");
+            assert_eq!(err["error"], "PARSER_REJECTED_NON_FINITE_NUMBER");
+        }
+
+        // INVALID_JSON_CANDIDATE: DuplicateKey (inclusive colisão NFC)
+        let dup_err = sanitizer
+            .sanitize_json_str("content[0].text", "{\"caf\u{00e9}\":1,\"cafe\u{0301}\":2}")
+            .expect_err("colisão NFC deve rejeitar fail-closed");
+        assert_eq!(dup_err["code"], "PARSER_REJECTED_DUPLICATE_KEY");
+
+        // INVALID_JSON_CANDIDATE: MaxDepthExceeded (> 32)
+        let over = format!(
+            "{}1{}",
+            "[".repeat(MAX_MCP_RESPONSE_DEPTH + 1),
+            "]".repeat(MAX_MCP_RESPONSE_DEPTH + 1)
+        );
+        let depth_err = sanitizer
+            .sanitize_json_str("content[0].text", &over)
+            .expect_err("profundidade acima de 32 deve rejeitar fail-closed");
+        assert_eq!(depth_err["code"], "PARSER_REJECTED_MAX_DEPTH");
+        assert_eq!(depth_err["max_depth"], MAX_MCP_RESPONSE_DEPTH);
+
+        // INVALID_JSON_CANDIDATE: TrailingData após objeto/array
+        let trail_err = sanitizer
+            .sanitize_json_str("content[0].text", r#"{"a":1}{"b":2}"#)
+            .expect_err("TrailingData deve rejeitar fail-closed");
+        assert_eq!(trail_err["code"], "PARSER_REJECTED_TRAILING_DATA");
+
+        // UNSUPPORTED_CONTENT
+        let unsupported = UpstreamPayloadClassification::unsupported_content("content[0]");
+        assert_eq!(unsupported.state_name(), "UNSUPPORTED_CONTENT");
+        match unsupported {
+            UpstreamPayloadClassification::UnsupportedContent(rej) => {
+                let val = rej.to_value();
+                assert_eq!(val["state"], "UNSUPPORTED_CONTENT");
+                assert_eq!(val["code"], "PARSER_REJECTED_UNSUPPORTED_CONTENT");
+                assert_eq!(val["error"], "PARSER_REJECTED_UNSUPPORTED_CONTENT");
+            }
+            other => panic!("esperava UnsupportedContent, obtive {other:?}"),
+        }
     }
 }

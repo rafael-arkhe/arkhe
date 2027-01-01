@@ -7,6 +7,28 @@ import type { VerifyApi } from '../verify-adapter';
 
 export { TechnicalDetails } from '@arkhe/ui';
 
+/**
+ * Canonical `data-testid` contract for top-level `VerifierShell` navigation tabs.
+ */
+export const VERIFIER_SHELL_TAB_TEST_IDS = {
+  ovb: 'nav-tab-ovb',
+  'legacy-json': 'nav-tab-legacy-json',
+  gguf: 'nav-tab-gguf',
+  'trust-roots': 'nav-tab-trust-roots',
+  updates: 'nav-tab-updates',
+  'usf-studio': 'nav-tab-usf-studio',
+} as const;
+
+/**
+ * Canonical `data-testid` contract for verifier accessibility and error-recovery hooks.
+ */
+export const VERIFIER_A11Y_TEST_IDS = {
+  trustRootTrigger: 'trust-root-topbar-trigger',
+  ovbErrorBanner: 'ovb-error-banner',
+  legacyFailureDetailsPrefix: 'legacy-failure',
+  ovbCheckDetailSuffix: '-detail',
+} as const;
+
 const MODAL_FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',

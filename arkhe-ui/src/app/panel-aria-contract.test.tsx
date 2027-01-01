@@ -6,7 +6,7 @@ import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
-import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY, type SupportedLocale } from '../i18n/types';
+import { DEFAULT_LOCALE, type SupportedLocale } from '../i18n/types';
 import type {
   AttestationReport,
   OvbPhaseKey,
@@ -201,8 +201,8 @@ function changeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string):
 describe('Panel ARIA and key-only WASM phase contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     window.history.replaceState(null, '', '/');
-    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     document.documentElement.lang = DEFAULT_LOCALE;
     mocks.nativeInspectionAvailable.mockReturnValue(false);
     mocks.updaterAvailable.mockReturnValue(false);
@@ -210,7 +210,8 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
 
   afterEach(() => {
     cleanupAll();
-    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     document.documentElement.lang = DEFAULT_LOCALE;
   });
 
@@ -826,7 +827,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
   });
 
   describe('DesktopApp', () => {
-    it('supports keyboard tab navigation across VerifierShell tabs, announces OVB verdicts once via LiveAnnouncerProvider, and links trust-root-manager-json errors', async () => {
+    it('supports VerifierShell roving tabIndex, announces OVB verdicts once via LiveAnnouncerProvider, and links trust-root-manager-json errors', async () => {
       const api: VerifyApi = {
         verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
         tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
@@ -854,9 +855,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
         () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
       );
 
-      const tabOvb = container.querySelector<HTMLButtonElement>('#desktop-shell-tab-ovb');
+      const tabOvb = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
       const tabLegacy = container.querySelector<HTMLButtonElement>(
-        '#desktop-shell-tab-legacy-json',
+        '[data-testid="nav-tab-legacy-json"]',
       );
       const tabTrustRoots = container.querySelector<HTMLButtonElement>(
         '[data-testid="nav-tab-trust-roots"]',
@@ -875,7 +876,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       expect(ovbPill?.getAttribute('role')).toBeNull();
       expect(ovbPill?.getAttribute('aria-live')).toBeNull();
 
-      // ArrowRight from OVB moves focus and selection to Legacy JSON tab
+      // ArrowRight from OVB moves roving tabIndex, focus, and selection to Legacy JSON
       tabOvb?.focus();
       if (tabOvb) pressKey(tabOvb, 'ArrowRight');
       await flushMicrotasks();
@@ -885,17 +886,20 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       expect(tabLegacy?.getAttribute('aria-selected')).toBe('true');
       expect(tabOvb?.tabIndex).toBe(-1);
 
-      // Switch to Trust Roots workflow, duplicate read-only preset into editable custom profile, and trigger error
+      // Switch to Trust Roots tab, duplicate read-only preset, and trigger validation error
       expect(tabTrustRoots).not.toBeNull();
       if (tabTrustRoots) click(tabTrustRoots);
-      await waitForCondition(() => container.querySelector('#trust-root-manager-json') !== null);
+      await waitForCondition(
+        () => container.querySelector('[data-testid="trust-root-duplicate-btn"]') !== null,
+      );
 
       const duplicateBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="trust-root-duplicate-btn"]',
       );
-      expect(duplicateBtn).not.toBeNull();
       if (duplicateBtn) click(duplicateBtn);
-      await flushMicrotasks();
+      await waitForCondition(
+        () => container.querySelector('[data-testid="trust-root-readonly-banner"]') === null,
+      );
 
       const managerTextarea = container.querySelector<HTMLTextAreaElement>(
         '#trust-root-manager-json',
@@ -915,7 +919,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
     });
 
-    it('announces legacy verification via LiveAnnouncerProvider and scopes update progress live region in UpdatesView', async () => {
+    it('announces legacy verification via LiveAnnouncerProvider and exposes polite live region on update progress', async () => {
       const api: VerifyApi = {
         verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
         tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
@@ -954,33 +958,31 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
         </LocaleProvider>,
       );
 
-      await flushMicrotasks();
+      await waitForCondition(
+        () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+      );
 
-      // Navigate to Legacy JSON tab and trigger sample verification -> announced via LiveAnnouncerProvider
+      // Switch to Legacy JSON workflow, submit verification, and confirm polite announcement
       const legacyTab = container.querySelector<HTMLButtonElement>(
         '[data-testid="nav-tab-legacy-json"]',
       );
       expect(legacyTab).not.toBeNull();
       if (legacyTab) click(legacyTab);
+      await waitForCondition(() => container.querySelector('form.app-chamber__form') !== null);
+
+      const submitBtn = container.querySelector<HTMLButtonElement>(
+        'form.app-chamber__form button[type="submit"]',
+      );
+      expect(submitBtn).not.toBeNull();
+      if (submitBtn) click(submitBtn);
       await waitForCondition(
-        () => container.querySelector('[data-testid="legacy-active-trust-root-strip"]') !== null,
+        () => container.querySelector('[data-testid="legacy-attestation-report"]') !== null,
       );
 
-      const loadSampleBtn = Array.from(
-        container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((b) => b.textContent?.includes(EN.app.attestationForm.loadSampleButton));
-      expect(loadSampleBtn).toBeDefined();
-      if (loadSampleBtn) click(loadSampleBtn);
-      await waitForCondition(() =>
-        (
-          container.querySelector('[data-slot="live-announcer-polite"]')?.textContent ?? ''
-        ).includes(EN.app.reportCard.verdicts.verified),
-      );
+      const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+      expect(polite?.textContent).toContain(EN.app.reportCard.verdicts.verified);
 
-      const politeLiveRegion = container.querySelector('[data-slot="live-announcer-polite"]');
-      expect(politeLiveRegion?.textContent).toContain(EN.app.reportCard.verdicts.verified);
-
-      // Navigate to Updates workflow and check download progress live region
+      // Navigate to Updates workflow and check UpdatesPanel progress live region
       const updatesTab = container.querySelector<HTMLButtonElement>(
         '[data-testid="nav-tab-updates"]',
       );
@@ -994,24 +996,20 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
         '[data-testid="btn-check-updates"]',
       );
       if (checkBtn) click(checkBtn);
-      await waitForCondition(() =>
-        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).some((b) =>
-          b.textContent?.includes(EN.app.updateResultCard.installButton),
-        ),
+      await waitForCondition(
+        () => container.querySelector('[data-testid="btn-start-install"]') !== null,
       );
 
-      const installBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-        (b) => b.textContent?.includes(EN.app.updateResultCard.installButton),
+      const installBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-start-install"]',
       );
       if (installBtn) click(installBtn);
-      await waitForCondition(() =>
-        Array.from(container.querySelectorAll<HTMLButtonElement>('button')).some((b) =>
-          b.textContent?.includes(EN.app.updateResultCard.confirmInstallButton),
-        ),
+      await waitForCondition(
+        () => container.querySelector('[data-testid="btn-confirm-install"]') !== null,
       );
 
-      const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-        (b) => b.textContent?.includes(EN.app.updateResultCard.confirmInstallButton),
+      const confirmBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-confirm-install"]',
       );
       if (confirmBtn) click(confirmBtn);
       await waitForCondition(
@@ -1019,11 +1017,11 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
 
       const progressSection = container.querySelector('[data-testid="update-install-progress"]');
-      const phaseLabel = container.querySelector('.app-update__progress-label');
-      const byteStats = container.querySelector('.app-update__progress-stats');
+      const phaseLabel = progressSection?.querySelector('.app-update__progress-label');
+      const byteStats = progressSection?.querySelector('[data-testid="update-progress-stats"]');
       expect(progressSection?.getAttribute('role')).toBe('status');
       expect(progressSection?.getAttribute('aria-live')).toBe('polite');
-      expect(phaseLabel).not.toBeNull();
+      expect(phaseLabel?.textContent?.trim().length).toBeGreaterThan(0);
       expect(byteStats).not.toBeNull();
       expect(byteStats?.getAttribute('role')).toBeNull();
       expect(byteStats?.getAttribute('aria-live')).toBeNull();

@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """
 AACA-EXT-ORCH-AGI-001 — M1/M4 Ledger, Lineage Continuity, Anti-Rollback & Crash Recovery
-Single-File Self-Contained Homologation Candidate: LedgerV0617 (v0.6.17-draft)
+Single-File Homologation Candidate: LedgerV0617 (v0.6.17-draft)
 
-Zero local external module dependencies (Python stdlib + `cryptography` Ed25519 only).
-All primitives (`AuthorityTrustStore`, `PrincipalSigner`, `KernelFileLock`,
-`MultiKernelFileLock`, `MonotonicEpochWitness`, `assert_safe_path_no_symlinks`,
-`write_atomic_exclusive_link`, `write_atomic_replace`, `write_append_fsync`,
-`unlink_and_sync`, `apply_event_semantic`, `replay_v0617`, `compute_m4_pass`,
-`AnchorAuthorityService`, `quarantine_and_recover_segment`, and `LedgerV0617`)
-are contained in this single file so static and dynamic auditors can verify every
-contract without missing imports.
+Delegates F0.1 cryptographic, identifier, trust-store, and strict JSON validation
+primitives (`HEX64_RE`, `HEX128_RE`, `SAFE_ID_RE`, `AuthorityTrustStore`,
+`PrincipalSigner`, `strict_json_loads`, `strict_json_load`, `validate_identifier`,
+`validate_hex64`, `validate_sig_hex`, `canonical_json`, `canonical_bytes`,
+`sha256_*`) directly to `tools.ledger_v0616.crypto_and_locks_v0616` as SSOT.
 
 Closes all P0 and P1 findings from the v0.6.16 static audit (plus preserves H-165..H-172):
   - P0-01 (H-173): `quarantine_and_recover_segment()` verifies the source ledger against
@@ -63,64 +60,61 @@ Epistemic & Deployment Scope Boundaries (Explicitly Enforced):
 
 import copy
 import datetime
-import hashlib
 import json
 import multiprocessing
 import os
 import platform
-import re
 import shutil
 import sys
 import tempfile
 import time
 import uuid
 from contextlib import contextmanager
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 from unittest import mock
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-    Ed25519PublicKey,
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from tools.ledger_v0616.crypto_and_locks_v0616 import (
+    AUTHORITY_SCOPE,
+    HEX64_RE,
+    HEX128_RE,
+    OPERATION_ROLES,
+    SAFE_ID_RE,
+    VALID_ROLES,
+    AdjudicationError,
+    AuthorityTrustStore,
+    FaultInjectedError,
+    IntegrityError,
+    PrincipalSigner,
+    canonical_bytes,
+    canonical_json,
+    is_hex64,
+    is_nonneg_int,
+    is_pos_int,
+    sha256_bytes,
+    sha256_file,
+    sha256_json,
+    strict_json_load,
+    strict_json_loads,
+    validate_hex64,
+    validate_identifier,
+    validate_sig_hex,
 )
+
+strict_json_loads_v0617 = strict_json_loads
 
 
 # ===========================================================================
-# LAYER 1: CRYPTOGRAPHY (Ed25519), PATH PROVENANCE, FAULT-HOOKED I/O & LOCKS
+# LAYER 1: CRYPTOGRAPHY (SSOT), PATH PROVENANCE, FAULT-HOOKED I/O & LOCKS
 # ===========================================================================
 
 POLICY_VERSION = "ocrh-policy-v0.6.17"
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-
-AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
 ANCHOR_DEPLOYMENT_SCOPE = "LOCAL_SIGNED_ANCHOR_WITH_DISJOINT_LOCAL_WITNESS_NOT_REMOTE_BFT_OR_TPM"
 EXTERNAL_WRITER_SCOPE = "DETECTS_UNAUTHORIZED_MUTATION_FAIL_CLOSED_DOES_NOT_PREVENT_SAME_UID_RAW_DISK_DOS"
 _O_BIN = getattr(os, "O_BINARY", 0)
-
-VALID_ROLES = frozenset({
-    "observer",
-    "adjudicator",
-    "m4_gate",
-    "orchestrator",
-    "operator",
-    "recovery_approver",
-    "anchor_authority",
-    "epoch_witness",
-})
-
-OPERATION_ROLES: Dict[str, FrozenSet[str]] = {
-    "REGISTER_EVIDENCE": frozenset({"observer"}),
-    "ADJUDICATE_EVIDENCE": frozenset({"adjudicator"}),
-    "ISSUE_RECEIPT": frozenset({"m4_gate"}),
-    "TRANSITION_HYPOTHESIS": frozenset({"orchestrator", "m4_gate"}),
-    "MANAGE_DEPENDENCY": frozenset({"operator", "orchestrator"}),
-    "MANAGE_INVESTIGATION": frozenset({"operator", "adjudicator"}),
-    "APPROVE_RECOVERY": frozenset({"recovery_approver"}),
-    "SIGN_ANCHOR_REGISTRY": frozenset({"anchor_authority"}),
-    "SEAL_ANCHOR_EPOCH": frozenset({"epoch_witness"}),
-}
 
 FAULT_STAGES = frozenset({
     "BEFORE_WRITE",
@@ -130,18 +124,6 @@ FAULT_STAGES = frozenset({
     "AFTER_ANCHOR_BEFORE_JOURNAL_CLEANUP",
     "DURING_JOURNAL_CLEANUP",
 })
-
-
-class IntegrityError(Exception):
-    """Raised when any structural, cryptographic, lineage, witness, or recovery invariant fails."""
-
-
-class AdjudicationError(IntegrityError):
-    """Raised when role authorization or evidence adjudication rules fail."""
-
-
-class FaultInjectedError(RuntimeError):
-    """Raised deterministically at injected persistence sub-boundaries during fault testing."""
 
 
 class _FaultRule:
@@ -182,185 +164,6 @@ def _fault_matches(op_tag: str, stage: str) -> bool:
 def _fault_point(op_tag: str, stage: str) -> None:
     if _fault_matches(op_tag, stage):
         raise FaultInjectedError(f"FAULT_INJECTED:{op_tag}:{stage}")
-
-
-def is_nonneg_int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
-
-
-def is_pos_int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and v > 0
-
-
-def is_hex64(v) -> bool:
-    return isinstance(v, str) and bool(HEX64_RE.match(v))
-
-
-def validate_identifier(val: object, field_name: str = "id") -> str:
-    if not isinstance(val, str) or not SAFE_ID_RE.match(val):
-        raise IntegrityError(f"INVALID_IDENTIFIER ({field_name}={val!r})")
-    return val
-
-
-def canonical_json(obj) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def canonical_bytes(obj) -> bytes:
-    return canonical_json(obj).encode("utf-8")
-
-
-def sha256_bytes(b: bytes) -> str:
-    return hashlib.sha256(b).hexdigest()
-
-
-def sha256_json(obj) -> str:
-    return sha256_bytes(canonical_bytes(obj))
-
-
-def sha256_file(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
-
-
-# ---------------------------------------------------------------------------
-# Ed25519 Per-Principal Signer & Public-Key Trust Store (I-5)
-# ---------------------------------------------------------------------------
-
-class PrincipalSigner:
-    """Holds an individual principal's Ed25519 private key (never stored in Ledger/TrustStore)."""
-
-    def __init__(self, principal_id: str, role: str, private_key: Ed25519PrivateKey):
-        validate_identifier(principal_id, "principal_id")
-        if role not in VALID_ROLES:
-            raise AdjudicationError(f"UNKNOWN_ROLE ({role})")
-        self.principal_id = principal_id
-        self.role = role
-        self._sk = private_key
-
-    @classmethod
-    def generate(cls, principal_id: str, role: str) -> "PrincipalSigner":
-        return cls(principal_id, role, Ed25519PrivateKey.generate())
-
-    @classmethod
-    def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> "PrincipalSigner":
-        return cls(principal_id, role, Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex)))
-
-    def private_key_hex(self) -> str:
-        return self._sk.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).hex()
-
-    def public_key_hex(self) -> str:
-        return self._sk.public_key().public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        ).hex()
-
-    def sign_obj(self, domain_tag: str, obj: dict) -> str:
-        msg = domain_tag.encode("utf-8") + b"\x00" + canonical_bytes(obj)
-        return self._sk.sign(msg).hex()
-
-
-class AuthorityTrustStore:
-    """
-    Verifies principal signatures using Ed25519 public keys ONLY.
-    Enforces closed per-operation role grants and revocation status.
-    """
-
-    def __init__(self, records: Optional[Dict[str, dict]] = None):
-        self._records: Dict[str, dict] = {}
-        if records:
-            for pid, rec in records.items():
-                self.register_principal(
-                    principal_id=pid,
-                    public_key_hex=rec["public_key_hex"],
-                    roles=rec["roles"],
-                    active=rec.get("active", True),
-                )
-
-    def register_principal(
-        self,
-        principal_id: str,
-        public_key_hex: str,
-        roles: Iterable[str],
-        active: bool = True,
-    ) -> None:
-        validate_identifier(principal_id, "principal_id")
-        if not isinstance(public_key_hex, str) or not HEX64_RE.match(public_key_hex):
-            raise IntegrityError(f"INVALID_ED25519_PUBKEY_HEX ({principal_id})")
-        role_set = sorted(set(roles))
-        if not role_set or any(r not in VALID_ROLES for r in role_set):
-            raise IntegrityError(f"INVALID_PRINCIPAL_ROLES ({principal_id}: {role_set})")
-        if not isinstance(active, bool):
-            raise IntegrityError("ACTIVE_FLAG_MUST_BE_BOOL")
-        try:
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
-        except Exception as exc:
-            raise IntegrityError(f"INVALID_ED25519_PUBKEY_BYTES ({principal_id})") from exc
-        self._records[principal_id] = {
-            "principal_id": principal_id,
-            "public_key_hex": public_key_hex,
-            "roles": role_set,
-            "active": active,
-        }
-
-    def revoke_principal(self, principal_id: str) -> None:
-        if principal_id not in self._records:
-            raise IntegrityError(f"UNKNOWN_PRINCIPAL ({principal_id})")
-        self._records[principal_id]["active"] = False
-
-    def to_dict(self) -> dict:
-        return {
-            "schema": "aaca-trust-store-v0.6.17",
-            "authority_scope": AUTHORITY_SCOPE,
-            "principals": {k: dict(v) for k, v in sorted(self._records.items())},
-        }
-
-    def trust_store_digest(self) -> str:
-        return sha256_json(self.to_dict())
-
-    def verify_action_signature(
-        self,
-        operation: str,
-        principal_id: object,
-        claimed_role: object,
-        domain_tag: str,
-        signed_payload: dict,
-        signature_hex: object,
-    ) -> None:
-        allowed_roles = OPERATION_ROLES.get(operation)
-        if not allowed_roles:
-            raise AdjudicationError(f"UNKNOWN_OPERATION ({operation})")
-        if not isinstance(principal_id, str) or principal_id not in self._records:
-            raise AdjudicationError(f"UNKNOWN_PRINCIPAL ({principal_id!r})")
-        rec = self._records[principal_id]
-        if not rec["active"]:
-            raise AdjudicationError(f"REVOKED_PRINCIPAL ({principal_id})")
-        if not isinstance(claimed_role, str) or claimed_role not in allowed_roles or claimed_role not in rec["roles"]:
-            raise AdjudicationError(
-                f"UNAUTHORIZED_ROLE ({principal_id} with role={claimed_role!r} cannot {operation})"
-            )
-        if not isinstance(signature_hex, str) or len(signature_hex) != 128:
-            raise AdjudicationError("MALFORMED_ED25519_SIGNATURE_HEX")
-        try:
-            sig_bytes = bytes.fromhex(signature_hex)
-        except ValueError as exc:
-            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE") from exc
-        pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(rec["public_key_hex"]))
-        msg = domain_tag.encode("utf-8") + b"\x00" + canonical_bytes(signed_payload)
-        try:
-            pub.verify(sig_bytes, msg)
-        except InvalidSignature as exc:
-            raise AdjudicationError(f"ED25519_SIGNATURE_INVALID ({principal_id} on {operation})") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -1170,10 +973,7 @@ def replay_bytes_v0617(raw_bytes: bytes, trust_store: AuthorityTrustStore) -> Pr
             raise IntegrityError(f"INVALID_UTF8_ON_REPLAY line={lineno}") from exc
         if not s.strip():
             raise IntegrityError(f"EMPTY_LINE_FORBIDDEN line={lineno}")
-        try:
-            ev = json.loads(s)
-        except json.JSONDecodeError as exc:
-            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}") from exc
+        ev = strict_json_loads(s, context=f"INVALID_JSON_ON_REPLAY line={lineno}")
         expected_prev = apply_event_semantic(proj, ev, expected_prev, trust_store)
     return proj
 
@@ -1411,9 +1211,8 @@ ANCHOR_COMMIT_INTENT_KEYS = frozenset({
 def load_json_fail_closed(path: str, error_code: str = "CORRUPT_JSON_SIDECAR"):
     """Fail-closed UTF-8 JSON loader converting JSON/UTF-8/OS decode errors into `IntegrityError`."""
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        return strict_json_load(path, context=f"{error_code} ({path})")
+    except OSError as exc:
         raise IntegrityError(f"{error_code} ({path})") from exc
 
 
@@ -1866,13 +1665,13 @@ class MonotonicEpochWitness:
         for seq, raw_line in enumerate(lines, start=1):
             if not raw_line.endswith(b"\n"):
                 raise IntegrityError(f"WITNESS_CHAIN_MISSING_NEWLINE line={seq}")
-            s = raw_line.decode("utf-8").strip()
+            try:
+                s = raw_line.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                raise IntegrityError(f"WITNESS_CHAIN_CORRUPT_JSON line={seq}") from exc
             if not s:
                 raise IntegrityError(f"WITNESS_CHAIN_EMPTY_LINE line={seq}")
-            try:
-                rec = json.loads(s)
-            except json.JSONDecodeError as exc:
-                raise IntegrityError(f"WITNESS_CHAIN_CORRUPT_JSON line={seq}") from exc
+            rec = strict_json_loads(s, context=f"WITNESS_CHAIN_CORRUPT_JSON line={seq}")
 
             if not isinstance(rec, dict) or set(rec.keys()) != WITNESS_SEAL_KEYS:
                 raise IntegrityError("WITNESS_SEAL_SCHEMA_KEYS_INVALID")
@@ -2782,7 +2581,7 @@ def _extract_semantic_prefix(orig_bytes: bytes, trust_store: AuthorityTrustStore
             s = raw_line.decode("utf-8").strip()
             if not s:
                 raise IntegrityError(f"EMPTY_LINE_IN_SOURCE line={idx + 1}")
-            ev = json.loads(s)
+            ev = strict_json_loads(s, context=f"INVALID_JSON_IN_SOURCE line={idx + 1}")
             cand = copy.deepcopy(proj)
             expected_prev = apply_event_semantic(cand, ev, expected_prev, trust_store)
             proj = cand
@@ -4364,13 +4163,13 @@ def run_comprehensive_suite_v0617(evidence_dir: str) -> dict:
         rb_led_p = os.path.join(l_root, "rb_test.jsonl")
         register_new_ledger(rb_led_p, anc, ledger_id="led-rb-01")
         old_signed_anchor_bytes = open(anc_p, "rb").read()
-        old_doc = json.loads(old_signed_anchor_bytes.decode("utf-8"))
+        old_doc = strict_json_loads(old_signed_anchor_bytes, context="TEST_OLD_ANCHOR")
 
         l_rb = LedgerV0617(rb_led_p, anc)
         l_rb.transition("c1", "H-RB", "CREATE", "INIT", signer=signers["orchestrator"])
         l_rb.register_evidence("e-rb", "H-RB", "SUPPORT", "obs-rb", signer=signers["observer"])
         current_signed_anchor_bytes = open(anc_p, "rb").read()
-        cur_doc = json.loads(current_signed_anchor_bytes.decode("utf-8"))
+        cur_doc = strict_json_loads(current_signed_anchor_bytes, context="TEST_CUR_ANCHOR")
         assert cur_doc["registry_epoch"] > old_doc["registry_epoch"]
 
         # Overwrite `anchor_registry.json` with the older validly-signed epoch bytes!
@@ -4480,7 +4279,7 @@ def run_comprehensive_suite_v0617(evidence_dir: str) -> dict:
         # (d) Valid signature + valid digest + written to disk, BUT semantically illegal (`RESOLVE` without M4 receipt!)
         sv_sem = {
             "hypothesis_id": "H1", "episode_id": "H1-ep1", "state_version": 2,
-            "previous_state_digest": json.loads(saved_175_bytes.decode("utf-8"))["to_state_digest"],
+            "previous_state_digest": strict_json_loads(saved_175_bytes, context="TEST_SAVED_175")["to_state_digest"],
             "epistemic_status": "RESOLVED", "evidence_ids": [], "policy_version": POLICY_VERSION,
         }
         sv_sem["state_digest"] = sha256_json(sv_sem)
@@ -4722,7 +4521,7 @@ def run_comprehensive_suite_v0617(evidence_dir: str) -> dict:
 
         tx_j_p = tx_intent_journal_path(tx177_p)
         valid_tx_intent_bytes = open(tx_j_p, "rb").read()
-        valid_tx_intent = json.loads(valid_tx_intent_bytes.decode("utf-8"))
+        valid_tx_intent = strict_json_loads(valid_tx_intent_bytes, context="TEST_TX_INTENT")
 
         # H-177 (P1-02): Corrupt EVERY ONE of the 10 fields individually (+ extra key, missing key, corrupt JSON, bad sig, bad event_digest)
         tx_corruptions = []
@@ -4817,7 +4616,7 @@ def run_comprehensive_suite_v0617(evidence_dir: str) -> dict:
         # Attack 2: Advance journal `phase` to `"PENDING_PUBLISHED"` while MF and MK do not exist!
         imp_j_p = recovery_op_journal_path(imp_r)
         saved_imp_j = open(imp_j_p, "rb").read()
-        tampered_j = json.loads(saved_imp_j.decode("utf-8"))
+        tampered_j = strict_json_loads(saved_imp_j, context="TEST_RECOVERY_JOURNAL")
         tampered_j["phase"] = "PENDING_PUBLISHED"
         write_atomic_replace(imp_j_p, canonical_bytes(tampered_j))
         phase_lie_blocked = expect_err(
@@ -5077,7 +4876,7 @@ def run_comprehensive_suite_v0617(evidence_dir: str) -> dict:
         # ===================================================================
         # BLOCK 5 — Manifest Provenance (H-169) & Full Public API Homologation (H-172)
         # ===================================================================
-        valid_mf = json.load(open(manifest_sidecar_path(s173_p + ".rec"), encoding="utf-8"))
+        valid_mf = strict_json_load(manifest_sidecar_path(s173_p + ".rec"), context="TEST_MANIFEST")
         mid_dir = os.path.join(l_root, "sym_mid")
         os.makedirs(mid_dir, exist_ok=True)
         orig_islink = os.path.islink

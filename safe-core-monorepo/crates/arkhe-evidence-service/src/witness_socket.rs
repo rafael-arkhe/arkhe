@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use arkhe_core::strict_json::{from_slice_strict, DEFAULT_MAX_JSON_DEPTH};
 use arkhe_evidence_client::{
     decode_32, EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness,
     WitnessCosignature,
@@ -29,8 +28,15 @@ use crate::witness::RemoteWitness;
 /// Tempo limite padrão de E/S para chamadas RPC à testemunha via socket local.
 pub const DEFAULT_WITNESS_IO_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Tempo limite padrão de leitura/escrita por conexão aceita no servidor Unix da testemunha.
+pub const DEFAULT_WITNESS_READ_TIMEOUT: Duration = DEFAULT_WITNESS_IO_TIMEOUT;
+
 /// Número máximo padrão de conexões UDS atendidas simultaneamente pelo servidor da testemunha.
 pub const DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS: usize = 64;
+
+/// Alias compatível para o número máximo padrão de conexões simultâneas atendidas pelo servidor Unix da testemunha.
+pub const DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS: usize =
+    DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS;
 
 /// Tamanho máximo (em bytes) aceito para um frame RPC NDJSON da testemunha via socket local.
 pub const MAX_WITNESS_RPC_LINE_BYTES: usize = 256 * 1024;
@@ -100,6 +106,24 @@ pub fn current_process_uid() -> Result<u32, EvidenceClientError> {
 #[cfg(not(unix))]
 pub fn current_process_uid() -> Result<u32, EvidenceClientError> {
     Ok(0)
+}
+
+/// Limites de proteção contra DoS aplicados ao servidor Unix da testemunha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WitnessServerLimits {
+    /// Limite máximo de conexões simultâneas atendidas (controlado por semáforo).
+    pub max_concurrent_connections: usize,
+    /// Tempo limite máximo de leitura/escrita por conexão antes de encerrá-la (fail-closed).
+    pub read_timeout: Duration,
+}
+
+impl Default for WitnessServerLimits {
+    fn default() -> Self {
+        Self {
+            max_concurrent_connections: DEFAULT_WITNESS_MAX_CONCURRENT_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
+        }
+    }
 }
 
 /// Configuração do servidor de testemunha independente sobre Unix domain socket.
@@ -342,13 +366,12 @@ pub fn load_witness_state(
             path.display()
         )));
     }
-    let state: WitnessPersistedState =
-        from_slice_strict(&bytes, DEFAULT_MAX_JSON_DEPTH).map_err(|e| {
-            EvidenceClientError::Serialization(format!(
-                "estado persistido da testemunha '{}' corrompido: {e}",
-                path.display()
-            ))
-        })?;
+    let state: WitnessPersistedState = crate::decode_strict_json(&bytes).map_err(|e| {
+        EvidenceClientError::Serialization(format!(
+            "estado persistido da testemunha '{}' corrompido: {e}",
+            path.display()
+        ))
+    })?;
     Ok(Some(state))
 }
 
@@ -383,10 +406,34 @@ fn save_witness_state_atomic(
 }
 
 /// Inicia um servidor de testemunha independente sobre Unix domain socket autenticado
-/// com `SO_PEERCRED`, permissões restritas (`0o600` por padrão) e estado persistido em disco.
+/// com `SO_PEERCRED`, permissões restritas (`0o600` por padrão), limites padrão de DoS
+/// e estado persistido em disco.
 pub async fn spawn_witness_unix_server(
     config: WitnessServerConfig,
 ) -> Result<WitnessServerHandle, EvidenceClientError> {
+    let limits = WitnessServerLimits {
+        max_concurrent_connections: config.max_concurrent_connections,
+        read_timeout: config.read_timeout,
+    };
+    spawn_witness_unix_server_with_limits(config, limits).await
+}
+
+/// Inicia um servidor de testemunha independente sobre Unix domain socket com limites
+/// explícitos de concorrência e `read_timeout` ([`WitnessServerLimits`]).
+pub async fn spawn_witness_unix_server_with_limits(
+    config: WitnessServerConfig,
+    limits: WitnessServerLimits,
+) -> Result<WitnessServerHandle, EvidenceClientError> {
+    if limits.max_concurrent_connections == 0 {
+        return Err(EvidenceClientError::Rejected(
+            "max_concurrent_connections da testemunha deve ser maior que zero".to_string(),
+        ));
+    }
+    if limits.read_timeout.is_zero() {
+        return Err(EvidenceClientError::Rejected(
+            "read_timeout da testemunha deve ser maior que zero".to_string(),
+        ));
+    }
     if config.witness_id.trim().is_empty() {
         return Err(EvidenceClientError::Rejected(
             "witness_id não pode ser vazio".to_string(),
@@ -409,16 +456,6 @@ pub async fn spawn_witness_unix_server(
             "modo do socket da testemunha {:04o} permite acesso a outros usuários",
             config.socket_mode
         )));
-    }
-    if config.max_concurrent_connections == 0 {
-        return Err(EvidenceClientError::Rejected(
-            "max_concurrent_connections da testemunha deve ser maior que zero".to_string(),
-        ));
-    }
-    if config.read_timeout.is_zero() {
-        return Err(EvidenceClientError::Rejected(
-            "read_timeout da testemunha deve ser maior que zero".to_string(),
-        ));
     }
 
     let initial_state = load_witness_state(&config.state_path)?;
@@ -470,8 +507,8 @@ pub async fn spawn_witness_unix_server(
     let descriptor = runtime.descriptor();
     let allowed_uids = Arc::new(config.allowed_peer_uids);
     let socket_path = config.socket_path;
-    let connection_semaphore = Arc::new(Semaphore::new(config.max_concurrent_connections));
-    let read_timeout = config.read_timeout;
+    let connection_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_connections));
+    let read_timeout = limits.read_timeout;
 
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
@@ -521,7 +558,9 @@ async fn handle_witness_connection(
                     kind: WitnessErrorKind::Rejected,
                     message: "falha ao verificar credenciais SO_PEERCRED do cliente".to_string(),
                 };
-                let _ = write_witness_response(&mut stream, &resp).await;
+                let _ =
+                    tokio::time::timeout(read_timeout, write_witness_response(&mut stream, &resp))
+                        .await;
                 return;
             }
         };
@@ -530,7 +569,8 @@ async fn handle_witness_connection(
                 kind: WitnessErrorKind::Rejected,
                 message: format!("UID {} não autorizado via SO_PEERCRED", cred.uid()),
             };
-            let _ = write_witness_response(&mut stream, &resp).await;
+            let _ = tokio::time::timeout(read_timeout, write_witness_response(&mut stream, &resp))
+                .await;
             return;
         }
     }
@@ -550,16 +590,17 @@ async fn handle_witness_connection(
                 kind: WitnessErrorKind::Rejected,
                 message: format!("requisição da testemunha rejeitada: {e}"),
             };
-            let _ = write_witness_response(&mut writer_half, &resp).await;
+            let _ = tokio::time::timeout(
+                read_timeout,
+                write_witness_response(&mut writer_half, &resp),
+            )
+            .await;
             return;
         }
         Ok(Err(_)) | Err(_) => return,
     };
 
-    let resp = match from_slice_strict::<WitnessRpcRequest>(
-        line.trim().as_bytes(),
-        DEFAULT_MAX_JSON_DEPTH,
-    ) {
+    let resp = match crate::decode_strict_json::<WitnessRpcRequest>(line.trim().as_bytes()) {
         Ok(req) => runtime.handle_request(req).await,
         Err(e) => WitnessRpcResponse::Error {
             kind: WitnessErrorKind::Rejected,
@@ -567,7 +608,11 @@ async fn handle_witness_connection(
         },
     };
 
-    let _ = write_witness_response(&mut writer_half, &resp).await;
+    let _ = tokio::time::timeout(
+        read_timeout,
+        write_witness_response(&mut writer_half, &resp),
+    )
+    .await;
 }
 
 async fn read_bounded_line_async<R: AsyncBufRead + Unpin>(
@@ -787,13 +832,12 @@ async fn send_witness_rpc(
             }
         };
 
-        from_slice_strict::<WitnessRpcResponse>(line.trim().as_bytes(), DEFAULT_MAX_JSON_DEPTH)
-            .map_err(|e| {
-                EvidenceClientError::Serialization(format!(
-                    "resposta JSON inválida da testemunha '{}': {e}",
-                    socket_path.display()
-                ))
-            })
+        crate::decode_strict_json::<WitnessRpcResponse>(line.trim().as_bytes()).map_err(|e| {
+            EvidenceClientError::Serialization(format!(
+                "resposta JSON inválida da testemunha '{}': {e}",
+                socket_path.display()
+            ))
+        })
     };
 
     tokio::time::timeout(io_timeout, fut).await.map_err(|_| {
@@ -1150,7 +1194,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn witness_server_times_out_idle_client() {
+        let dir = TempDir::new().expect("tempdir");
+        let sock_path = dir.path().join("w-idle.sock");
+        let state_path = dir.path().join("w-idle.state.json");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-idle".to_string());
+
+        let handle = spawn_witness_unix_server_with_limits(
+            WitnessServerConfig {
+                witness_id: "witness-idle-check".to_string(),
+                signing_key: SigningKey::from_bytes(&non_trivial_seed(15)),
+                auth_token: token.clone(),
+                socket_path: sock_path.clone(),
+                state_path,
+                allowed_peer_uids: vec![uid],
+                socket_mode: 0o600,
+                max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+                read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
+            },
+            WitnessServerLimits {
+                max_concurrent_connections: 1,
+                read_timeout: Duration::from_millis(120),
+            },
+        )
+        .await
+        .expect("spawn witness with limits");
+
+        // 1. Cliente ocioso ocupa a única permissão sem enviar bytes.
+        let mut idle_stream = UnixStream::connect(&sock_path)
+            .await
+            .expect("connect idle client");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        // 2. Enquanto o semáforo está saturado, nova conexão excedente é descartada fail-closed.
+        let mut excess_stream = UnixStream::connect(&sock_path)
+            .await
+            .expect("connect excess client");
+        let mut excess_buf = [0u8; 16];
+        let excess_read = tokio::time::timeout(
+            Duration::from_millis(60),
+            excess_stream.read(&mut excess_buf),
+        )
+        .await
+        .expect("conexão excedente deve encerrar rapidamente sem travar");
+        assert!(
+            matches!(excess_read, Ok(0) | Err(_)),
+            "conexão excedente deve ser encerrada ao saturar o semáforo, obtido {excess_read:?}"
+        );
+
+        // 3. Cliente ocioso deve receber EOF assim que `read_timeout` expirar.
+        let mut idle_buf = [0u8; 16];
+        let idle_read =
+            tokio::time::timeout(Duration::from_secs(2), idle_stream.read(&mut idle_buf))
+                .await
+                .expect("servidor deve encerrar cliente ocioso dentro do prazo")
+                .expect("leitura no socket ocioso");
+        assert_eq!(
+            idle_read, 0,
+            "servidor deve encerrar conexão ociosa com EOF após read_timeout"
+        );
+
+        // 4. Após liberação da permissão, cliente legítimo volta a ser atendido normalmente.
+        let client = RemoteSocketWitness::connect_and_describe(
+            &sock_path,
+            token,
+            DEFAULT_WITNESS_IO_TIMEOUT,
+            Some("witness-idle-check"),
+            None,
+        )
+        .await
+        .expect("cliente legítimo deve conectar após timeout do cliente ocioso");
+        assert_eq!(client.witness_id(), "witness-idle-check");
+
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn witness_server_enforces_concurrency_limit_read_timeout_and_strict_json_f01() {
+        use arkhe_core::strict_json::{from_slice_strict, DEFAULT_MAX_JSON_DEPTH};
+
         let dir = TempDir::new().expect("tempdir");
         let sock_path = dir.path().join("w-harden.sock");
         let state_path = dir.path().join("w-harden.state.json");

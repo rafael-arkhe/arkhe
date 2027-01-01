@@ -680,10 +680,168 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 "rafael-arkhe/arkhe-chain": "main",
                 "rafael-arkhe/arkhe-os": "main",
                 "rafael-arkhe/arkhe-solana": "init-arkhe-repo-structure-12616459070799208584",
+                "rafael-arkhe/DataTablesSrc": "master",
+                "rafael-arkhe/LMCache": "dev",
                 "rafael-arkhe/quadratic-agi": "create-quadratic-agi-repo-10910192364603196741",
                 "rafael-arkhe/rbb-arkhe": "master",
             },
         )
+
+    def test_canonical_manifest_datatablessrc_passes_drift_validation(self) -> None:
+        manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        repo_entries = manifest["repositories"]
+        repo_names = [entry["repo"] for entry in repo_entries]
+        self.assertEqual(len(repo_names), len(set(repo_names)))
+
+        matches = [
+            entry for entry in repo_entries if entry.get("repo") == "rafael-arkhe/DataTablesSrc"
+        ]
+        self.assertEqual(
+            matches,
+            [{"repo": "rafael-arkhe/DataTablesSrc", "branch": "master"}],
+        )
+
+        repo_root = Path(__file__).resolve().parents[3]
+        head_sha = _git(repo_root, "rev-parse", "HEAD")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "workspace"
+            sat_dir = ws / "DataTablesSrc"
+            for wf in manifest["workflows"]:
+                ref_input = str(wf.get("ref_input", "")).strip()
+                lines = [
+                    "name: Guardrail Caller",
+                    "on: [pull_request]",
+                    "permissions:",
+                    "  contents: read",
+                    "jobs:",
+                    "  check:",
+                    f"    uses: {wf['reusable_workflow']}@{head_sha}",
+                ]
+                if ref_input or wf.get("check_ci_parity"):
+                    lines.append("    with:")
+                    if ref_input:
+                        lines.append(f'      {ref_input}: "{head_sha}"')
+                    if wf.get("check_ci_parity"):
+                        lines.append("      validate_ci_parity: true")
+                _write(sat_dir / wf["workflow_path"], "\n".join(lines) + "\n")
+
+            _write(
+                sat_dir / ".github" / "workflows" / "security.yml",
+                "\n".join(
+                    [
+                        "name: Security Scan",
+                        "on: [pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  trivy:",
+                        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml@{head_sha}",
+                    ]
+                )
+                + "\n",
+            )
+
+            report_out = Path(tmp) / "datatablessrc-report.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = drift.main(
+                    [
+                        "--repo-root",
+                        str(repo_root),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(drift.DEFAULT_MANIFEST),
+                        "--source",
+                        "local",
+                        "--repos",
+                        "rafael-arkhe/DataTablesSrc",
+                        "--report-out",
+                        str(report_out),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["checked_repositories"], ["rafael-arkhe/DataTablesSrc"])
+            self.assertEqual(report["violation_count"], 0)
+            self.assertEqual(report["findings"], [])
+
+    def test_canonical_manifest_lmcache_passes_drift_validation(self) -> None:
+        manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+        repo_entries = manifest["repositories"]
+        repo_names = [entry["repo"] for entry in repo_entries]
+        self.assertEqual(len(repo_names), len(set(repo_names)))
+
+        matches = [entry for entry in repo_entries if entry.get("repo") == "rafael-arkhe/LMCache"]
+        self.assertEqual(
+            matches,
+            [{"repo": "rafael-arkhe/LMCache", "branch": "dev"}],
+        )
+
+        repo_root = Path(__file__).resolve().parents[3]
+        head_sha = _git(repo_root, "rev-parse", "HEAD")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "workspace"
+            sat_dir = ws / "LMCache"
+            for wf in manifest["workflows"]:
+                ref_input = str(wf.get("ref_input", "")).strip()
+                lines = [
+                    "name: Guardrail Caller",
+                    "on: [pull_request]",
+                    "permissions:",
+                    "  contents: read",
+                    "jobs:",
+                    "  check:",
+                    f"    uses: {wf['reusable_workflow']}@{head_sha}",
+                ]
+                if ref_input or wf.get("check_ci_parity"):
+                    lines.append("    with:")
+                    if ref_input:
+                        lines.append(f'      {ref_input}: "{head_sha}"')
+                    if wf.get("check_ci_parity"):
+                        lines.append("      validate_ci_parity: true")
+                _write(sat_dir / wf["workflow_path"], "\n".join(lines) + "\n")
+
+            _write(
+                sat_dir / ".github" / "workflows" / "security.yml",
+                "\n".join(
+                    [
+                        "name: Security Scan",
+                        "on: [pull_request]",
+                        "permissions:",
+                        "  contents: read",
+                        "jobs:",
+                        "  trivy:",
+                        f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml@{head_sha}",
+                    ]
+                )
+                + "\n",
+            )
+
+            report_out = Path(tmp) / "lmcache-report.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = drift.main(
+                    [
+                        "--repo-root",
+                        str(repo_root),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(drift.DEFAULT_MANIFEST),
+                        "--source",
+                        "local",
+                        "--repos",
+                        "rafael-arkhe/LMCache",
+                        "--report-out",
+                        str(report_out),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            report = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["checked_repositories"], ["rafael-arkhe/LMCache"])
+            self.assertEqual(report["violation_count"], 0)
+            self.assertEqual(report["findings"], [])
 
     def test_canonical_manifest_tracks_all_guardrail_reusable_workflows(self) -> None:
         manifest = json.loads(drift.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
@@ -3216,6 +3374,167 @@ class TestCheckGuardrailHubDrift(unittest.TestCase):
                 self.assertIn(f"glossary_ref: {latest_ptbr_sha}", recovered_text)
             finally:
                 _git(hub, "checkout", default_branch)
+
+    def test_verify_guard_preflight_blocks_sync_local_on_violation_and_allows_clean_repo(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            hub = ws / "arkhe"
+            hub.mkdir(parents=True, exist_ok=True)
+            _git(hub, "init")
+            _git(hub, "config", "user.name", "Test")
+            _git(hub, "config", "user.email", "test@example.com")
+
+            _write(
+                hub / ".github" / "workflows" / "reusable-ci-supply-chain-guard.yml",
+                "name: supply-chain v1\n",
+            )
+            _write(hub / "tools" / "scripts" / "ci_supply_chain_guard.py", "# v1\n")
+            _git(hub, "add", ".")
+            _git(hub, "commit", "-m", "initial supply-chain guard")
+            older_sha = _git(hub, "rev-parse", "HEAD")
+
+            # Copy the real ci_supply_chain_guard.py into the temp hub so pre-flight executes it.
+            real_guard = Path(__file__).resolve().parents[1] / "ci_supply_chain_guard.py"
+            _write(
+                hub / "tools" / "scripts" / "ci_supply_chain_guard.py",
+                real_guard.read_text(encoding="utf-8"),
+            )
+            _git(hub, "add", "tools/scripts/ci_supply_chain_guard.py")
+            _git(hub, "commit", "-m", "update ci_supply_chain_guard.py")
+            latest_sha = _git(hub, "rev-parse", "HEAD")
+            _git(hub, "update-ref", "refs/remotes/origin/main", latest_sha)
+
+            manifest = hub / "tools" / "scripts" / "guardrail-hub-manifest.json"
+            self._write_manifest(
+                manifest,
+                ["rafael-arkhe/sat-guard"],
+                workflows=[
+                    {
+                        "workflow_path": ".github/workflows/ci-supply-chain-guard.yml",
+                        "reusable_workflow": (
+                            "rafael-arkhe/arkhe/.github/workflows/"
+                            "reusable-ci-supply-chain-guard.yml"
+                        ),
+                        "ref_input": "guard_ref",
+                        "check_ci_parity": False,
+                        "hub_paths": [
+                            ".github/workflows/reusable-ci-supply-chain-guard.yml",
+                            "tools/scripts/ci_supply_chain_guard.py",
+                        ],
+                    }
+                ],
+            )
+
+            sat_dir = ws / "sat-guard"
+            guard_caller = sat_dir / ".github" / "workflows" / "ci-supply-chain-guard.yml"
+            stale_caller_text = (
+                "name: CI Supply Chain Guard\n"
+                "on: [pull_request]\n"
+                "permissions:\n"
+                "  contents: read\n"
+                "jobs:\n"
+                "  supply-chain-guard:\n"
+                f"    uses: rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml@{older_sha}\n"
+                "    with:\n"
+                f"      guard_ref: {older_sha}\n"
+            )
+            _write(guard_caller, stale_caller_text)
+
+            # Introduce a real ci_supply_chain_guard.py violation (unpinned action tag @v4).
+            bad_workflow = sat_dir / ".github" / "workflows" / "ci.yml"
+            _write(
+                bad_workflow,
+                "name: CI\n"
+                "on: [pull_request]\n"
+                "permissions:\n"
+                "  contents: read\n"
+                "jobs:\n"
+                "  test:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                "      - uses: actions/checkout@v4\n",
+            )
+
+            # 1) --sync-local --verify-guard must fail closed (EXIT=1) BEFORE mutating the caller.
+            report_fail = ws / "report-verify-guard-fail.json"
+            fail_buf = io.StringIO()
+            with contextlib.redirect_stdout(fail_buf):
+                rc_fail = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--sync-local",
+                        "--verify-guard",
+                        "--report-out",
+                        str(report_fail),
+                    ]
+                )
+            self.assertEqual(rc_fail, 1)
+            self.assertEqual(
+                guard_caller.read_text(encoding="utf-8"),
+                stale_caller_text,
+                "satellite workflow must NOT be mutated when --verify-guard pre-flight fails",
+            )
+            fail_report = json.loads(report_fail.read_text(encoding="utf-8"))
+            self.assertEqual(fail_report["synced_files"], [])
+            self.assertEqual(fail_report["violation_count"], 1)
+            self.assertEqual(fail_report["findings"][0]["category"], "verify-guard-failed")
+            self.assertEqual(fail_report["findings"][0]["repo"], "rafael-arkhe/sat-guard")
+
+            # 2) --verify-guard with --source github must fail closed.
+            gh_buf = io.StringIO()
+            with contextlib.redirect_stdout(gh_buf):
+                rc_gh = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "github",
+                        "--verify-guard",
+                    ]
+                )
+            self.assertEqual(rc_gh, 1)
+
+            # 3) Fixing the violation allows --sync-local --verify-guard to promote the pin.
+            bad_workflow.unlink()
+            report_ok = ws / "report-verify-guard-ok.json"
+            ok_buf = io.StringIO()
+            with contextlib.redirect_stdout(ok_buf):
+                rc_ok = drift.main(
+                    [
+                        "--repo-root",
+                        str(hub),
+                        "--workspace-root",
+                        str(ws),
+                        "--manifest",
+                        str(manifest),
+                        "--source",
+                        "local",
+                        "--sync-local",
+                        "--verify-guard",
+                        "--report-out",
+                        str(report_ok),
+                    ]
+                )
+            self.assertEqual(rc_ok, 0)
+            updated_caller = guard_caller.read_text(encoding="utf-8")
+            self.assertIn(f"reusable-ci-supply-chain-guard.yml@{latest_sha}", updated_caller)
+            self.assertIn(f"guard_ref: {latest_sha}", updated_caller)
+            ok_report = json.loads(report_ok.read_text(encoding="utf-8"))
+            self.assertEqual(ok_report["violation_count"], 0)
+            self.assertEqual(len(ok_report["synced_files"]), 1)
 
 
 if __name__ == "__main__":

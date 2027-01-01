@@ -30,6 +30,7 @@ pub enum EpistemicOrigin {
 
 /// Mandatory epistemic provenance envelope attached to every spectrum and measurement.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EpistemicEnvelope {
     /// Epistemic origin of the spectral data.
     pub origin: EpistemicOrigin,
@@ -103,10 +104,53 @@ impl EpistemicEnvelope {
             && self.authority_eligible
             && !self.solver_or_instrument.trim().is_empty()
     }
+
+    /// Valida consistência fail-closed entre os campos espelhados (`origin`, `authority_eligible`)
+    /// e o envelope de proveniência canônico (`self`), exigindo concordância estrita e
+    /// identificador de instrumento/solver não vazio.
+    pub fn validate_consistency(
+        &self,
+        origin: EpistemicOrigin,
+        authority_eligible: bool,
+    ) -> Result<(), ThzSensorError> {
+        if self.origin != origin || self.authority_eligible != authority_eligible {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: origin.combine(self.origin),
+            });
+        }
+        if !self.origin.is_experimental() && self.authority_eligible {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        if self.solver_or_instrument.trim().is_empty() {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        Ok(())
+    }
+
+    /// Trava epistêmica fail-closed: exige consistência estrita com `(origin, authority_eligible)`
+    /// e elegibilidade experimental completa (`is_authority_eligible()`).
+    pub fn require_operational_authority(
+        &self,
+        origin: EpistemicOrigin,
+        authority_eligible: bool,
+    ) -> Result<(), ThzSensorError> {
+        self.validate_consistency(origin, authority_eligible)?;
+        if !self.is_authority_eligible() {
+            return Err(ThzSensorError::AuthorityPromotionRejected {
+                origin: self.origin,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Amplitude complexa (`re + j·im`) para parâmetros de espalhamento S e coeficientes de reflexão.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ComplexAmp {
     /// Parte real da amplitude complexa.
     pub re: f64,
@@ -116,6 +160,7 @@ pub struct ComplexAmp {
 
 /// Ponto espectral com parâmetros de espalhamento (`S11`, `S21`) e reflexão polarizada (`r_xx`, `r_xy`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SParameterPoint {
     /// Frequência da amostra em THz.
     pub freq_thz: f64,
@@ -131,6 +176,7 @@ pub struct SParameterPoint {
 
 /// Métricas de conversão de polarização (PCR) derivadas de `r_xx` e `r_xy`.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolarizationMetrics {
     /// Razão de conversão de polarização `PCR(ω) = |r_xy|² / (|r_xx|² + |r_xy|²)` em cada frequência, `[0, 1]`.
     pub pcr: Vec<f64>,
@@ -144,11 +190,8 @@ pub struct PolarizationMetrics {
 
 /// Envelope espectral completo com parâmetros S, métricas PCR e proveniência epistêmica.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AbsorptionSpectrum {
-    /// Proveniência epistêmica dos dados espectrais.
-    pub origin: EpistemicOrigin,
-    /// Elegibilidade para autoridade operacional (`false` para simulações e substitutos analíticos).
-    pub authority_eligible: bool,
     /// Pontos de parâmetros S e coeficientes de reflexão co-/cross-polarizados.
     pub s_parameters: Vec<SParameterPoint>,
     /// Métricas de conversão de polarização (PCR).
@@ -165,7 +208,7 @@ pub struct AbsorptionSpectrum {
     pub peak2_freq: f64,
     /// Absorção de pico interpolada da banda 2.
     pub peak2_abs: f64,
-    /// Epistemic provenance of this spectrum.
+    /// Envelope único de proveniência epistêmica deste espectro.
     pub provenance: EpistemicEnvelope,
 }
 
@@ -425,8 +468,6 @@ impl AbsorptionSpectrum {
         let provenance = EpistemicEnvelope::for_origin(origin, default_source);
 
         Ok(Self {
-            origin,
-            authority_eligible: origin.is_authority_eligible(),
             s_parameters: points,
             polarization: PolarizationMetrics {
                 pcr,
@@ -496,12 +537,25 @@ impl AbsorptionSpectrum {
         Self::from_sparameters(origin, points)
     }
 
-    /// Trava epistêmica fail-closed: rejeita promoção de simulações ou substitutos analíticos
-    /// para autoridade operacional mesmo em caso de tentativa de adulteração da flag.
+    /// Retorna a origem epistêmica registrada no envelope `provenance`.
+    pub const fn origin(&self) -> EpistemicOrigin {
+        self.provenance.origin
+    }
+
+    /// Retorna `true` somente quando o envelope `provenance` é elegível para
+    /// autoridade operacional em modo fail-closed (origem experimental,
+    /// `authority_eligible == true` e `solver_or_instrument` não vazio).
+    pub fn is_authority_eligible(&self) -> bool {
+        self.provenance.is_authority_eligible()
+    }
+
+    /// Trava epistêmica fail-closed: rejeita promoção de simulações, substitutos
+    /// analíticos ou envelopes sem instrumento identificado para autoridade
+    /// operacional, mesmo em caso de tentativa de adulteração da flag.
     pub fn require_operational_authority(&self) -> Result<(), ThzSensorError> {
-        if !self.authority_eligible || !self.origin.is_authority_eligible() {
+        if !self.is_authority_eligible() {
             return Err(ThzSensorError::AuthorityPromotionRejected {
-                origin: self.origin,
+                origin: self.origin(),
             });
         }
         Ok(())
@@ -603,8 +657,6 @@ mod tests {
     #[test]
     fn peak_shift_is_in_ghz() {
         let mut a = AbsorptionSpectrum {
-            origin: EpistemicOrigin::AnalyticalSurrogate,
-            authority_eligible: false,
             s_parameters: Vec::new(),
             polarization: PolarizationMetrics::default(),
             frequencies: vec![0.0],
@@ -645,8 +697,8 @@ mod tests {
         let spec = AbsorptionSpectrum::from_sparameters(EpistemicOrigin::FullWaveSimulation, pts)
             .expect("espectro passivo deve ser aceito");
 
-        assert_eq!(spec.origin, EpistemicOrigin::FullWaveSimulation);
-        assert!(!spec.authority_eligible);
+        assert_eq!(spec.origin(), EpistemicOrigin::FullWaveSimulation);
+        assert!(!spec.is_authority_eligible());
         // A(1.0) = 1 - 0.04 - 0.01 = 0.95; A(1.5) = 1 - 0.09 - 0.16 = 0.75
         assert!((spec.absorption[0] - 0.95).abs() < 1e-12);
         assert!((spec.absorption[1] - 0.75).abs() < 1e-12);
@@ -680,7 +732,7 @@ mod tests {
         let spec =
             AbsorptionSpectrum::from_sparam_table(EpistemicOrigin::HardwareMeasurement, table)
                 .expect("tabela VNA válida");
-        assert!(spec.authority_eligible);
+        assert!(spec.is_authority_eligible());
         assert!(spec.require_operational_authority().is_ok());
         assert_eq!(spec.s_parameters.len(), 2);
         assert!((spec.absorption[0] - 0.99).abs() < 1e-12);

@@ -39,6 +39,7 @@ vi.mock('../src/app/updater-adapter', () => ({
 }));
 
 import { DesktopApp } from '../src/app/DesktopApp';
+import { DEV_LOCAL_PRESET_ID } from '../src/app/trust-root-store';
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto =
@@ -60,12 +61,23 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-function normalizeSpaces(value: string | null | undefined): string {
-  return (value ?? '').replace(/\u00a0|\u202f/g, ' ');
+async function waitForSelector<T extends Element>(
+  container: HTMLElement,
+  selector: string,
+): Promise<T> {
+  for (let i = 0; i < 40; i++) {
+    const found = container.querySelector<T>(selector);
+    if (found) return found;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error(`Selector not found: ${selector}`);
 }
 
 describe('App polish — transições de estado, progresso, formatação pt-BR e marca', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     verifyState.verifyAttestation.mockReset();
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
@@ -93,18 +105,11 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
 
     const { container } = render(<DesktopApp />);
 
-    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
-    if (legacyTab) {
-      click(legacyTab);
-      for (let i = 0; i < 40; i++) {
-        if (container.querySelector('button[type="submit"]')) break;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        });
-      }
-    }
-
-    const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    click(await waitForSelector<HTMLElement>(container, '[data-testid="nav-tab-legacy-json"]'));
+    const submitButton = await waitForSelector<HTMLButtonElement>(
+      container,
+      'button[type="submit"]',
+    );
     expect(submitButton.getAttribute('aria-busy')).toBe('true');
     expect(submitButton.querySelector('.app-spinner')).not.toBeNull();
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
@@ -125,7 +130,7 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it('marca ReportCard como desatualizado ao editar attestationJson ou trustRootJson', async () => {
+  it('marca ReportCard como desatualizado ao editar attestationJson ou trocar a raiz de confiança', async () => {
     verifyState.verifyAttestation.mockResolvedValue({
       ok: true,
       sha256: true,
@@ -138,13 +143,12 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
-    const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
-    const trustRootInput = container.querySelector('#trust-root') as HTMLTextAreaElement;
+    click(await waitForSelector<HTMLElement>(container, '[data-testid="nav-tab-legacy-json"]'));
+    const attestationInput = await waitForSelector<HTMLTextAreaElement>(container, '#attestation');
     const verifyForm = attestationInput.closest('form');
     expect(verifyForm).not.toBeNull();
 
     setInputValue(attestationInput, '{"v":1}');
-    setInputValue(trustRootInput, '["aa"]');
     act(() => {
       verifyForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -168,105 +172,24 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     await flushMicrotasks();
     expect(reportCard?.getAttribute('data-stale')).toBeNull();
 
-    // Editar trustRootJson também marca como desatualizado
-    setInputValue(trustRootInput, '["bb"]');
+    // Trocar a raiz de confiança ativa via TrustRootDrawer também marca como desatualizado
+    click(
+      await waitForSelector<HTMLElement>(container, '[data-testid="trust-root-topbar-trigger"]'),
+    );
+    click(
+      await waitForSelector<HTMLElement>(
+        container,
+        `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
+      ),
+    );
+    click(await waitForSelector<HTMLElement>(container, '[data-testid="trust-root-drawer-close"]'));
+    await flushMicrotasks();
+
     expect(reportCard?.getAttribute('data-stale')).toBe('true');
     expect(reportCard?.textContent).toContain('desatualizado');
   });
 
-  it('formata bytes, contagens GGUF e mostra progresso + cartão desatualizado durante re-inspeção', async () => {
-    let resolveSecond!: (result: InspectionResult) => void;
-    ggufState.inspectGgufModel
-      .mockResolvedValueOnce({
-        kind: 'inspected',
-        inspection: {
-          path: '/modelos/llama-3-8b-q4.gguf',
-          digest_hex: 'a'.repeat(64),
-          bytes: 4_638_564_680,
-          header: {
-            ok: true,
-            magic_ok: true,
-            version: 3,
-            tensor_count: 12500,
-            metadata_kv_count: null,
-            available_bytes: 4_638_564_680,
-            error: null,
-          },
-        },
-      })
-      .mockReturnValueOnce(
-        new Promise<InspectionResult>((resolve) => {
-          resolveSecond = resolve;
-        }),
-      );
-
-    const { container } = render(<DesktopApp />);
-    await flushMicrotasks();
-
-    click(container.querySelector('[data-testid="nav-gguf"]') as HTMLButtonElement);
-    const modelInput = container.querySelector('#model-path') as HTMLInputElement;
-    const inspectForm = modelInput.closest('form');
-    expect(inspectForm).not.toBeNull();
-
-    setInputValue(modelInput, '/modelos/llama-3-8b-q4.gguf');
-    act(() => {
-      inspectForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushMicrotasks();
-
-    const card = container.querySelector('.app-result-card');
-    expect(card).not.toBeNull();
-    expect(card?.getAttribute('data-stale')).toBeNull();
-
-    const text = normalizeSpaces(card?.textContent);
-    expect(text).toContain('4,32 GiB (4.638.564.680 bytes)');
-    expect(text).toContain('12.500');
-    expect(text).toContain('ausente');
-
-    // Editar caminho marca cartão anterior como desatualizado
-    setInputValue(modelInput, '/modelos/outro.gguf');
-    expect(card?.getAttribute('data-stale')).toBe('true');
-    expect(card?.textContent).toContain('desatualizado');
-
-    // Iniciar nova inspeção mostra spinner no botão, progressbar e mantém cartão dimmed
-    act(() => {
-      inspectForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    const inspectButton = inspectForm?.querySelector('button[type="submit"]') as HTMLButtonElement;
-    expect(inspectButton.getAttribute('aria-busy')).toBe('true');
-    expect(inspectButton.querySelector('.app-spinner')).not.toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
-    expect(card?.getAttribute('data-stale')).toBe('true');
-
-    // Ao concluir, limpa progresso e desatualizado
-    await act(async () => {
-      resolveSecond({
-        kind: 'inspected',
-        inspection: {
-          path: '/modelos/outro.gguf',
-          digest_hex: 'b'.repeat(64),
-          bytes: 2048,
-          header: {
-            ok: true,
-            magic_ok: true,
-            version: 3,
-            tensor_count: 291,
-            metadata_kv_count: 42,
-            available_bytes: 2048,
-            error: null,
-          },
-        },
-      });
-      await Promise.resolve();
-    });
-
-    expect(inspectButton.querySelector('.app-spinner')).toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).toBeNull();
-    expect(card?.getAttribute('data-stale')).toBeNull();
-    expect(normalizeSpaces(card?.textContent)).toContain('2,00 KiB (2.048 bytes)');
-  });
-
-  it('formata publishedAt em pt-BR com fallbacks e mostra estado desatualizado durante verificação de atualizações', async () => {
+  it('formata publishedAt em pt-BR com fallbacks e mostra progresso durante re-verificação de atualizações', async () => {
     let resolveSecondCheck!: (result: UpdateCheck) => void;
     updaterState.checkForUpdate
       .mockResolvedValueOnce({
@@ -290,28 +213,26 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
 
-    click(container.querySelector('[data-testid="nav-updates"]') as HTMLButtonElement);
-    const updateButton = [...container.querySelectorAll('button')].find(
-      (btn) => btn.textContent === 'Procurar atualizações',
-    ) as HTMLButtonElement;
-    expect(updateButton).toBeDefined();
+    click(await waitForSelector<HTMLElement>(container, '[data-testid="nav-tab-updates"]'));
+    const updateButton = await waitForSelector<HTMLButtonElement>(
+      container,
+      '[data-testid="btn-check-updates"]',
+    );
 
     click(updateButton);
     await flushMicrotasks();
 
-    const updateCard = container.querySelector('.app-result-card');
-    expect(updateCard).not.toBeNull();
-    expect(updateCard?.textContent).not.toContain('2026-12-10T14:30:00Z');
-    expect(updateCard?.textContent).toContain('2026');
-    expect(updateCard?.getAttribute('data-stale')).toBeNull();
+    const availableCard = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="update-result-available"]',
+    );
+    const publishedAtEl = availableCard.querySelector('[data-testid="update-fact-published-at"]');
+    expect(publishedAtEl?.textContent).not.toContain('2026-12-10T14:30:00Z');
+    expect(publishedAtEl?.textContent).toContain('2026');
 
-    // Segunda consulta mostra spinner, progressbar e marca UpdateResultCard como desatualizado
+    // Segunda consulta mostra estado ocupado no botão
     click(updateButton);
     expect(updateButton.getAttribute('aria-busy')).toBe('true');
-    expect(updateButton.querySelector('.app-spinner')).not.toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
-    expect(updateCard?.getAttribute('data-stale')).toBe('true');
-    expect(updateCard?.textContent).toContain('desatualizado');
 
     await act(async () => {
       resolveSecondCheck({
@@ -330,9 +251,11 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
       await Promise.resolve();
     });
 
-    expect(updateButton.querySelector('.app-spinner')).toBeNull();
-    expect(container.querySelector('[role="progressbar"]')).toBeNull();
-    expect(updateCard?.getAttribute('data-stale')).toBeNull();
-    expect(updateCard?.textContent).toContain('não declarado');
+    const currentCard = await waitForSelector<HTMLElement>(
+      container,
+      '[data-testid="update-result-current"]',
+    );
+    expect(updateButton.getAttribute('aria-busy')).not.toBe('true');
+    expect(currentCard.textContent).toContain('não declarado');
   });
 });

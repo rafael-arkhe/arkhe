@@ -2,6 +2,7 @@
 
 /// Analyte layer deposited on the sensor surface.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Analyte {
     /// Refractive index (RI) of the analyte (1.32–1.40 in the article).
     pub refractive_index: f64,

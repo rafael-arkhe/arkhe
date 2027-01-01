@@ -13,6 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 from .crypto_and_locks_v0616 import (
     HEX64_RE,
     HEX128_RE,
+    SAFE_ID_RE,
     AdjudicationError,
     AuthorityTrustStore,
     FaultInjectedError,
@@ -26,8 +27,13 @@ from .crypto_and_locks_v0616 import (
     sha256_bytes,
     sha256_file,
     sha256_json,
+    strict_json_load,
     strict_json_load_v0616,
+    strict_json_loads,
     strict_json_loads_v0616,
+    validate_hex64,
+    validate_identifier,
+    validate_sig_hex,
 )
 from .domain_semantics_v0616 import (
     ProjectionV0616,
@@ -150,6 +156,7 @@ __all__ = [
     "PrincipalSigner",
     "PrincipalSignerProtocol",
     "ProjectionV0616",
+    "SAFE_ID_RE",
     "activate_reserved_ledger",
     "apply_event_semantic",
     "canonical_bytes",
@@ -164,6 +171,11 @@ __all__ = [
     "sha256_file",
     "sha256_json",
     "sign_and_finalize_event",
+    "strict_json_load",
     "strict_json_load_v0616",
+    "strict_json_loads",
     "strict_json_loads_v0616",
+    "validate_hex64",
+    "validate_identifier",
+    "validate_sig_hex",
 ]

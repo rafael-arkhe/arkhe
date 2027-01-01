@@ -15,7 +15,8 @@ pub mod error;
 pub mod hash;
 pub mod memory_traits;
 pub mod safety;
-pub mod strict_json;
+/// Reexportação do parser JSON estrito canônico AACA-F0.1 (`arkhe-strict-json`).
+pub use arkhe_strict_json as strict_json;
 pub mod typed_value;
 pub mod unicode_norm;
 
