@@ -369,19 +369,13 @@ describe('tokens: arquitectura em duas camadas', () => {
 
   it('a camada 2 não contém hex nem rgba literais e distingue --danger de --danger-strong no tema escuro', () => {
     const literalColor = /#[0-9a-f]{3,8}\b|\brgba?\(/i;
-    // Isolamento temporário restrito aos 12 tokens emitidos por `buildCraftThemeLines` em
-    // `arkhe-chain/packages/tokens/scripts/build.mjs` até migração para referências `--palette-*`.
-    // Todos esses pares continuam validados explicitamente por razão de contraste WCAG abaixo.
-    const isTemporaryCraftLiteral = (name: string): boolean =>
-      name.startsWith('--craft-chart-') || name.startsWith('--craft-skeleton-');
 
     for (const [name, value] of Object.entries(rootTokens)) {
-      if (name.startsWith('--palette-') || isTemporaryCraftLiteral(name)) continue;
+      if (name.startsWith('--palette-')) continue;
       expect(value, `token escuro ${name} tem cor literal`).not.toMatch(literalColor);
     }
 
     for (const [name, value] of Object.entries(lightOverrides)) {
-      if (isTemporaryCraftLiteral(name)) continue;
       expect(value, `token claro ${name} tem cor literal`).not.toMatch(literalColor);
     }
 
@@ -389,7 +383,6 @@ describe('tokens: arquitectura em duas camadas', () => {
     expect(mediaLightBlocks.length).toBeGreaterThan(0);
     for (const block of mediaLightBlocks) {
       for (const [name, value] of Object.entries(parseDeclarations(block.body))) {
-        if (isTemporaryCraftLiteral(name)) continue;
         expect(value, `token prefers-color-scheme ${name} tem cor literal`).not.toMatch(
           literalColor,
         );

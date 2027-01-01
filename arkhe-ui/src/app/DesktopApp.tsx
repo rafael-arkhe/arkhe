@@ -13,7 +13,7 @@ import {
   useOptionalVerificationSession,
   VerificationSessionProvider,
 } from './VerificationSessionProvider';
-import { VerifierShell, type VerifierShellTab } from './VerifierShell';
+import { VERIFIER_SHELL_TAB_TEST_IDS, VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 import {
@@ -179,19 +179,31 @@ function DesktopAppShell({
 
   const tabs = useMemo<readonly VerifierShellTab<DesktopTab>[]>(
     () => [
-      { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
-      { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
-      { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
+      { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: VERIFIER_SHELL_TAB_TEST_IDS.ovb },
+      {
+        id: 'legacy-json',
+        label: catalog.app.ovb.navSwitchMode,
+        testId: VERIFIER_SHELL_TAB_TEST_IDS['legacy-json'],
+      },
+      {
+        id: 'gguf',
+        label: catalog.app.workflows.gguf.navLabel,
+        testId: VERIFIER_SHELL_TAB_TEST_IDS.gguf,
+      },
       {
         id: 'trust-roots',
         label: catalog.app.workflows.trustRoots.navLabel,
-        testId: 'nav-tab-trust-roots',
+        testId: VERIFIER_SHELL_TAB_TEST_IDS['trust-roots'],
       },
-      { id: 'updates', label: catalog.app.workflows.updates.navLabel, testId: 'nav-tab-updates' },
+      {
+        id: 'updates',
+        label: catalog.app.workflows.updates.navLabel,
+        testId: VERIFIER_SHELL_TAB_TEST_IDS.updates,
+      },
       {
         id: 'usf-studio',
         label: catalog.app.workflows.usfStudio.navLabel,
-        testId: 'nav-tab-usf-studio',
+        testId: VERIFIER_SHELL_TAB_TEST_IDS['usf-studio'],
       },
     ],
     [
