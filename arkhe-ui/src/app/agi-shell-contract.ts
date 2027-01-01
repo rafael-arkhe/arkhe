@@ -12,9 +12,29 @@
  * e exige banner persistente na interface.
  */
 
-import { USF_VIEWS, type UsfViewId } from './usf-studio-model';
+import type { UsfViewId } from './usf-studio-model';
 
-export const AGI_SHELL_TAU_STATES = Object.freeze([
+const AGI_UNIFIED_VIEWS: ReadonlyArray<{
+  readonly id: UsfViewId;
+  readonly shortLabel: string;
+  readonly label: string;
+}> = Object.freeze([
+  { id: 'workspace', shortLabel: '01', label: 'Workspace & Catálogo' },
+  { id: 'dependency-graph', shortLabel: '02', label: 'Grafo de Dependências' },
+  { id: 'execution-debugger', shortLabel: '03', label: 'Depurador de Execução' },
+  { id: 'policy-mount', shortLabel: '04', label: 'Políticas & Montagem' },
+  { id: 'artifacts-worm', shortLabel: '05', label: 'Artefatos & WORM' },
+  { id: 'conformance', shortLabel: '06', label: 'Conformidade & Vetores NEG' },
+  { id: 'xcf-review', shortLabel: '07', label: 'Revisão Cruzada XCF' },
+  { id: 'trust-identity', shortLabel: '08', label: 'Confiança & Identidade' },
+  { id: 'ipc-rpc', shortLabel: '09', label: 'Envelopes IPC / RPC' },
+  { id: 'agi-cognition', shortLabel: 'AGI-1', label: 'Cognição & Memória (L0–L3)' },
+  { id: 'agi-execution', shortLabel: 'AGI-2', label: 'Execução & Contenção (L4–L6)' },
+  { id: 'agi-evaluation', shortLabel: 'AGI-3', label: 'Avaliação, Calibração & Provas' },
+  { id: 'agi-governance', shortLabel: 'AGI-4', label: 'Governança ASI & Frota (L7–L10)' },
+]);
+
+export const AGI_SHELL_FRESHNESS_STATES = Object.freeze([
   'VERIFIED',
   'HOLD',
   'EXPIRED',
@@ -22,7 +42,7 @@ export const AGI_SHELL_TAU_STATES = Object.freeze([
   'INVALID',
 ] as const);
 
-export type AgiShellTauState = (typeof AGI_SHELL_TAU_STATES)[number];
+export type AgiShellTauState = (typeof AGI_SHELL_FRESHNESS_STATES)[number];
 
 export const AGI_AUTHORITY_BOUNDARY_SEAL = 'Simulação ≠ Autoridade ≠ AGI Demonstrada' as const;
 
@@ -438,7 +458,7 @@ export function buildAgiCommandCatalog(
     },
   ];
 
-  const navigationCommands: AgiCommandItem[] = USF_VIEWS.map((view) => ({
+  const navigationCommands: AgiCommandItem[] = AGI_UNIFIED_VIEWS.map((view) => ({
     id: `nav:usf:${view.id}`,
     category: 'navigation',
     title: `Visão ${view.shortLabel} · ${view.label}`,

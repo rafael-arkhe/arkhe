@@ -2,6 +2,22 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import {
+  AGI_NODE_MODES,
+  AGI_WORKSPACES,
+  type AgiCommandItem,
+  type AgiNodeMode,
+  type AgiShellEpistemicState,
+  type AgiShellTauState,
+  type AgiWorkspaceId,
+  type AgiWorkspaceStateMap,
+  buildAgiCommandCatalog,
+  buildAgiNativeNotificationPayload,
+  createInitialAgiShellState,
+  createIsolatedWorkspaceStateMap,
+  dispatchAgiNativeNotification,
+  resolveAgiShellTauSummaryPtBr,
+} from './agi-shell-contract';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
@@ -75,6 +91,36 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const ggufSession = useGgufSessionState();
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
+  const [agiShellState, setAgiShellState] = useState<AgiShellEpistemicState>(() =>
+    createInitialAgiShellState({
+      tau: 'HOLD',
+      nodeMode: 'browser-outbound',
+    }),
+  );
+  const [workspaceStates, setWorkspaceStates] = useState<AgiWorkspaceStateMap>(() =>
+    createIsolatedWorkspaceStateMap(),
+  );
+  const agiCommands = useMemo(() => buildAgiCommandCatalog({ includeUpdatesTab: false }), []);
+
+  const handleNodeModeChange = useCallback(
+    (nextMode: AgiNodeMode) => {
+      setAgiShellState((prev) => ({ ...prev, nodeMode: nextMode }));
+      announce(`Modo de nó alterado para ${AGI_NODE_MODES[nextMode].labelPtBr}.`, 'polite');
+    },
+    [announce],
+  );
+
+  const handleWorkspaceChange = useCallback(
+    (nextWorkspaceId: AgiWorkspaceId) => {
+      const profile = AGI_WORKSPACES.find((ws) => ws.id === nextWorkspaceId);
+      setAgiShellState((prev) => ({ ...prev, workspaceId: nextWorkspaceId }));
+      if (profile) {
+        announce(`Workspace isolado ativo: ${profile.labelPtBr}.`, 'polite');
+      }
+    },
+    [announce],
+  );
+
   const openTrustRoots = useCallback(() => {
     setDrawerMounted(true);
     setDrawerOpen(true);
@@ -127,6 +173,74 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
       );
     }
   }, []);
+
+  const handleExecuteAgiCommand = useCallback(
+    (command: AgiCommandItem) => {
+      const targetWorkspaceId = command.targetWorkspaceId ?? agiShellState.workspaceId;
+      const nextTau: AgiShellTauState =
+        command.notificationEvent === 'tau_expired' ? 'EXPIRED' : agiShellState.tau;
+
+      if (command.targetWorkspaceId || command.notificationEvent === 'tau_expired') {
+        setAgiShellState((prev) => ({
+          ...prev,
+          workspaceId: command.targetWorkspaceId ?? prev.workspaceId,
+          tau: nextTau,
+          reasonPtBr: resolveAgiShellTauSummaryPtBr(nextTau),
+        }));
+      }
+
+      if (command.targetTab && command.targetTab !== 'updates') {
+        handleModeChange(command.targetTab);
+      }
+      if (command.targetUsfView) {
+        handleUsfViewChange(command.targetUsfView);
+      }
+
+      const feedback = `Comando executado (${targetWorkspaceId}): ${command.title}.`;
+      setWorkspaceStates((prev) => {
+        const current = prev[targetWorkspaceId];
+        return {
+          ...prev,
+          [targetWorkspaceId]: {
+            ...current,
+            recentCommandIds: [command.id, ...current.recentCommandIds].slice(0, 12),
+            lastFeedbackPtBr: feedback,
+          },
+        };
+      });
+      announce(feedback, 'polite');
+
+      if (command.notificationEvent) {
+        const payload = buildAgiNativeNotificationPayload({
+          kind: command.notificationEvent,
+          workspaceId: targetWorkspaceId,
+          tau: nextTau,
+        });
+        void dispatchAgiNativeNotification(payload, agiShellState.nodeMode).then((result) => {
+          setWorkspaceStates((prev) => {
+            const current = prev[targetWorkspaceId];
+            return {
+              ...prev,
+              [targetWorkspaceId]: {
+                ...current,
+                notifications: [result, ...current.notifications].slice(0, 20),
+                lastFeedbackPtBr: `${result.payload.title} (${result.deliveredVia}).`,
+              },
+            };
+          });
+          announce(`${result.payload.title}: ${result.payload.body}`, 'assertive');
+        });
+      }
+    },
+    [
+      agiShellState.nodeMode,
+      agiShellState.tau,
+      agiShellState.workspaceId,
+      announce,
+      handleModeChange,
+      handleUsfViewChange,
+    ],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -270,6 +384,26 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
     </div>
   );
 
+  const activeWorkspaceState = workspaceStates[agiShellState.workspaceId];
+  const agiShell = useMemo(
+    () => ({
+      state: agiShellState,
+      workspaceState: activeWorkspaceState,
+      commands: agiCommands,
+      onNodeModeChange: handleNodeModeChange,
+      onWorkspaceChange: handleWorkspaceChange,
+      onExecuteCommand: handleExecuteAgiCommand,
+    }),
+    [
+      activeWorkspaceState,
+      agiCommands,
+      agiShellState,
+      handleExecuteAgiCommand,
+      handleNodeModeChange,
+      handleWorkspaceChange,
+    ],
+  );
+
   return (
     <>
       <VerifierShell
@@ -285,6 +419,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         trustRootDrawerOpen={drawerOpen}
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
+        agiShell={agiShell}
       >
         <TabPanel value="ovb" mountOnFirstVisit>
           <OvbVerifierPanel

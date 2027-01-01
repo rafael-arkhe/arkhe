@@ -2,6 +2,23 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import {
+  AGI_NODE_MODES,
+  AGI_WORKSPACES,
+  type AgiCommandItem,
+  type AgiNativeNotificationDependencies,
+  type AgiNodeMode,
+  type AgiShellEpistemicState,
+  type AgiShellTauState,
+  type AgiWorkspaceId,
+  type AgiWorkspaceStateMap,
+  buildAgiCommandCatalog,
+  buildAgiNativeNotificationPayload,
+  createInitialAgiShellState,
+  createIsolatedWorkspaceStateMap,
+  dispatchAgiNativeNotification,
+  resolveAgiShellTauSummaryPtBr,
+} from './agi-shell-contract';
 import { PreregSummaryCard, type PreregSummaryCardProps } from './PreregSummaryCard';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
@@ -72,6 +89,12 @@ export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updat
 export interface DesktopAppProps {
   /** Metadados do manifesto pré-registrado exibidos no resumo do cabeçalho. */
   preregSummary?: PreregSummaryCardProps | null;
+  /** Estado epistêmico criptográfico inicial `tau` do shell desktop (padrão fail-closed: `HOLD`). */
+  initialTauState?: AgiShellTauState;
+  /** Modo inicial de nó (`browser-outbound` vs `native-daemon`). */
+  initialNodeMode?: AgiNodeMode;
+  /** Dependências injetáveis opcionais da ponte de notificações nativas OS (testes determinísticos). */
+  notificationDeps?: AgiNativeNotificationDependencies;
 }
 
 interface DesktopAppShellProps {
@@ -79,6 +102,20 @@ interface DesktopAppShellProps {
   onRetryWasm: () => void;
   onRestartVerifier: () => void;
   preregSummary?: PreregSummaryCardProps | null;
+  initialTauState?: AgiShellTauState;
+  initialNodeMode?: AgiNodeMode;
+  notificationDeps?: AgiNativeNotificationDependencies;
+}
+
+function detectInitialDesktopNodeMode(override?: AgiNodeMode): AgiNodeMode {
+  if (override) return override;
+  if (
+    typeof globalThis !== 'undefined' &&
+    (globalThis as Record<string, unknown>).__TAURI_INTERNALS__
+  ) {
+    return 'native-daemon';
+  }
+  return 'browser-outbound';
 }
 
 function DesktopAppShell({
@@ -86,6 +123,9 @@ function DesktopAppShell({
   onRetryWasm,
   onRestartVerifier,
   preregSummary,
+  initialTauState,
+  initialNodeMode,
+  notificationDeps,
 }: DesktopAppShellProps) {
   const { catalog } = useLocale();
   const { activeProfile, createSessionProfile, previousProfileId, selectProfile } = useTrustRoots();
@@ -105,6 +145,36 @@ function DesktopAppShell({
   const [drawerMounted, setDrawerMounted] = useState(false);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const ggufSession = useGgufSessionState();
+
+  const [agiShellState, setAgiShellState] = useState<AgiShellEpistemicState>(() =>
+    createInitialAgiShellState({
+      tau: initialTauState ?? 'HOLD',
+      nodeMode: detectInitialDesktopNodeMode(initialNodeMode),
+    }),
+  );
+  const [workspaceStates, setWorkspaceStates] = useState<AgiWorkspaceStateMap>(() =>
+    createIsolatedWorkspaceStateMap(),
+  );
+  const agiCommands = useMemo(() => buildAgiCommandCatalog({ includeUpdatesTab: true }), []);
+
+  const handleNodeModeChange = useCallback(
+    (nextMode: AgiNodeMode) => {
+      setAgiShellState((prev) => ({ ...prev, nodeMode: nextMode }));
+      announce(`Modo de nó alterado para ${AGI_NODE_MODES[nextMode].labelPtBr}.`, 'polite');
+    },
+    [announce],
+  );
+
+  const handleWorkspaceChange = useCallback(
+    (nextWorkspaceId: AgiWorkspaceId) => {
+      const profile = AGI_WORKSPACES.find((ws) => ws.id === nextWorkspaceId);
+      setAgiShellState((prev) => ({ ...prev, workspaceId: nextWorkspaceId }));
+      if (profile) {
+        announce(`Workspace isolado ativo: ${profile.labelPtBr}.`, 'polite');
+      }
+    },
+    [announce],
+  );
 
   const openTrustRoots = useCallback(() => {
     setDrawerMounted(true);
@@ -161,6 +231,83 @@ function DesktopAppShell({
       );
     }
   }, []);
+
+  const handleExecuteAgiCommand = useCallback(
+    (command: AgiCommandItem) => {
+      const targetWorkspaceId = command.targetWorkspaceId ?? agiShellState.workspaceId;
+      const nextTau: AgiShellTauState =
+        command.notificationEvent === 'tau_expired' ? 'EXPIRED' : agiShellState.tau;
+
+      if (command.targetWorkspaceId) {
+        setAgiShellState((prev) => ({
+          ...prev,
+          workspaceId: command.targetWorkspaceId ?? prev.workspaceId,
+          tau: nextTau,
+          reasonPtBr: resolveAgiShellTauSummaryPtBr(nextTau),
+        }));
+      } else if (command.notificationEvent === 'tau_expired') {
+        setAgiShellState((prev) => ({
+          ...prev,
+          tau: 'EXPIRED',
+          reasonPtBr: resolveAgiShellTauSummaryPtBr('EXPIRED'),
+        }));
+      }
+
+      if (command.targetTab) {
+        handleTabChange(command.targetTab);
+      }
+      if (command.targetUsfView) {
+        handleUsfViewChange(command.targetUsfView);
+      }
+
+      const feedback = `Comando executado (${targetWorkspaceId}): ${command.title}.`;
+      setWorkspaceStates((prev) => {
+        const current = prev[targetWorkspaceId];
+        return {
+          ...prev,
+          [targetWorkspaceId]: {
+            ...current,
+            recentCommandIds: [command.id, ...current.recentCommandIds].slice(0, 12),
+            lastFeedbackPtBr: feedback,
+          },
+        };
+      });
+      announce(feedback, 'polite');
+
+      if (command.notificationEvent) {
+        const payload = buildAgiNativeNotificationPayload({
+          kind: command.notificationEvent,
+          workspaceId: targetWorkspaceId,
+          tau: nextTau,
+        });
+        void dispatchAgiNativeNotification(payload, agiShellState.nodeMode, notificationDeps).then(
+          (result) => {
+            setWorkspaceStates((prev) => {
+              const current = prev[targetWorkspaceId];
+              return {
+                ...prev,
+                [targetWorkspaceId]: {
+                  ...current,
+                  notifications: [result, ...current.notifications].slice(0, 20),
+                  lastFeedbackPtBr: `${result.payload.title} (${result.deliveredVia}).`,
+                },
+              };
+            });
+            announce(`${result.payload.title}: ${result.payload.body}`, 'assertive');
+          },
+        );
+      }
+    },
+    [
+      agiShellState.nodeMode,
+      agiShellState.tau,
+      agiShellState.workspaceId,
+      announce,
+      handleTabChange,
+      handleUsfViewChange,
+      notificationDeps,
+    ],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -288,6 +435,26 @@ function DesktopAppShell({
     </div>
   );
 
+  const activeWorkspaceState = workspaceStates[agiShellState.workspaceId];
+  const agiShell = useMemo(
+    () => ({
+      state: agiShellState,
+      workspaceState: activeWorkspaceState,
+      commands: agiCommands,
+      onNodeModeChange: handleNodeModeChange,
+      onWorkspaceChange: handleWorkspaceChange,
+      onExecuteCommand: handleExecuteAgiCommand,
+    }),
+    [
+      activeWorkspaceState,
+      agiCommands,
+      agiShellState,
+      handleExecuteAgiCommand,
+      handleNodeModeChange,
+      handleWorkspaceChange,
+    ],
+  );
+
   return (
     <>
       <VerifierShell
@@ -303,6 +470,7 @@ function DesktopAppShell({
         trustRootDrawerOpen={drawerOpen}
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
+        agiShell={agiShell}
         dataTestId="desktop-app"
       >
         <TabPanel value="ovb" mountOnFirstVisit>
@@ -405,7 +573,12 @@ function DesktopAppShell({
   );
 }
 
-export function DesktopApp({ preregSummary }: DesktopAppProps = {}) {
+export function DesktopApp({
+  preregSummary,
+  initialTauState,
+  initialNodeMode,
+  notificationDeps,
+}: DesktopAppProps = {}) {
   const existingTrustRoots = useOptionalTrustRoots();
   const existingVerificationSession = useOptionalVerificationSession();
   const existingUpdatesSession = useOptionalUpdatesSession();
@@ -417,6 +590,9 @@ export function DesktopApp({ preregSummary }: DesktopAppProps = {}) {
       onRetryWasm={onRetryWasm}
       onRestartVerifier={onRestartVerifier}
       preregSummary={preregSummary}
+      initialTauState={initialTauState}
+      initialNodeMode={initialNodeMode}
+      notificationDeps={notificationDeps}
     />
   );
   if (existingUpdatesSession === null) {

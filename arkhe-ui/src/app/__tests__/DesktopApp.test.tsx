@@ -937,3 +937,319 @@ describe('DesktopApp offline replication bundle verifier', () => {
     expect(validResult.promotionBlocked).toBe(false);
   });
 });
+
+describe('Standalone App AGI — Camadas 1 & 6 (Command Palette, Top Bar Epistêmica tau, Modo de Nó, Multi-Workspace e Notificações Nativas)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+
+    mocks.validateTrustRoot.mockResolvedValue({
+      ok: true,
+      keyCount: 1,
+      fingerprints: ['aaaa…aaaa'],
+      error: null,
+    });
+    mocks.loadVerify.mockResolvedValue({
+      verifyAttestation: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot: mocks.validateTrustRoot,
+      dispose: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    cleanupAll();
+  });
+
+  it('abre Command Palette via Cmd/Ctrl+K, filtra comandos, fecha com Escape restaurando o foco e passa axe-core = 0', async () => {
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp initialTauState="VERIFIED" initialNodeMode="native-daemon" />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-command-palette-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+    act(() => {
+      trigger?.focus();
+    });
+    expect(document.activeElement).toBe(trigger);
+
+    // Abertura global via Ctrl+K
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="agi-command-palette"]');
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="agi-command-palette-input"]',
+    );
+    expect(dialog).not.toBeNull();
+    expect(searchInput).not.toBeNull();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Auditoria WCAG 2.2 AA com Command Palette aberto
+    const axeOpen = await axe.run(container);
+    expect(axeOpen.violations).toHaveLength(0);
+
+    // Busca por WormGraph
+    setFieldValue(searchInput as HTMLInputElement, 'WormGraph');
+    const wormCmd = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-wormgraph:artifacts-worm"]',
+    );
+    expect(wormCmd).not.toBeNull();
+    expect(container.querySelector('[data-testid="agi-cmd-action-gate:dispatch"]')).toBeNull();
+
+    // Fechamento com Escape restaura o foco ao acionador
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="agi-command-palette"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Reabre com Meta+K (Cmd+K) e submete comando via Enter
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }),
+      );
+    });
+    const reopenedInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="agi-command-palette-input"]',
+    );
+    setFieldValue(reopenedInput as HTMLInputElement, 'Despachar ação no ActionGate');
+    act(() => {
+      reopenedInput?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="agi-command-palette"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-workspace-feedback"]')?.textContent,
+    ).toContain('Despachar ação no ActionGate');
+  });
+
+  it('mantém bloqueio fail-closed persistente e trava comandos mutantes quando tau != VERIFIED, com axe-core = 0', async () => {
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp initialTauState="HOLD" />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    // Top Bar Epistêmica Persistente
+    expect(
+      container.querySelector('[data-testid="agi-epistemic-tau-pill"]')?.textContent,
+    ).toContain('HOLD');
+    expect(container.querySelector('[data-testid="agi-freeze-gate-badge"]')?.textContent).toContain(
+      'Freeze Gate: NOT_AUTHORIZED',
+    );
+    expect(container.querySelector('[data-testid="agi-authority-seal"]')?.textContent).toBe(
+      'Simulação ≠ Autoridade ≠ AGI Demonstrada',
+    );
+    expect(container.querySelector('[data-testid="agi-endpoint-bitllm"]')?.textContent).toContain(
+      '127.0.0.1:7778',
+    );
+    expect(container.querySelector('[data-testid="agi-endpoint-arkhe-os"]')?.textContent).toContain(
+      'arkhe-os',
+    );
+    expect(container.querySelector('[data-testid="agi-endpoint-agievm"]')?.textContent).toContain(
+      'agievm',
+    );
+
+    // Banner fail-closed persistente
+    const banner = container.querySelector<HTMLElement>('[data-testid="agi-fail-closed-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute('role')).toBe('alert');
+    expect(banner?.textContent).toContain('Modo Fail-Closed Ativo');
+
+    // WCAG 2.2 AA em estado fail-closed
+    const axeFailClosed = await axe.run(container);
+    expect(axeFailClosed.violations).toHaveLength(0);
+
+    // Abre Command Palette e verifica bloqueio fail-closed em comandos mutantes
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const dispatchCmd = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-action-gate:dispatch"]',
+    );
+    const promoteCmd = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-model-registry:promote"]',
+    );
+    expect(dispatchCmd?.getAttribute('aria-disabled')).toBe('true');
+    expect(dispatchCmd?.getAttribute('data-blocked')).toBe('true');
+    expect(promoteCmd?.getAttribute('aria-disabled')).toBe('true');
+    expect(promoteCmd?.getAttribute('data-blocked')).toBe('true');
+
+    // Tentar acionar comando mutante sob tau = HOLD falha fechado sem fechar o modal
+    click(dispatchCmd as HTMLElement);
+    expect(container.querySelector('[data-testid="agi-command-palette"]')).not.toBeNull();
+    const blockedAlert = container.querySelector<HTMLElement>(
+      '[data-testid="agi-command-palette-blocked-alert"]',
+    );
+    expect(blockedAlert).not.toBeNull();
+    expect(blockedAlert?.getAttribute('role')).toBe('alert');
+    expect(blockedAlert?.textContent).toContain('Bloqueio fail-closed');
+  });
+
+  it('alterna modo de nó (Browser Node · Somente Saída vs. Native Full Node / Daemon) e aplica fronteira híbrida', async () => {
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp initialTauState="VERIFIED" initialNodeMode="browser-outbound" />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const browserBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-node-mode-browser"]',
+    );
+    const nativeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-node-mode-native"]',
+    );
+    expect(browserBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(nativeBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(
+      container.querySelector('[data-testid="agi-node-boundary-note"]')?.textContent,
+    ).toContain('somente saída');
+
+    // Em Browser Node, comando que exige Native Daemon fica bloqueado
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const updatesCmdBrowser = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-session:updates"]',
+    );
+    expect(updatesCmdBrowser?.getAttribute('aria-disabled')).toBe('true');
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    // Alterna para Native Full Node / Daemon
+    click(nativeBtn as HTMLElement);
+    expect(browserBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(nativeBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      container.querySelector('[data-testid="agi-node-boundary-note"]')?.textContent,
+    ).toContain('Daemon local');
+
+    // Agora o comando Desktop nativo está desbloqueado
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const updatesCmdNative = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-session:updates"]',
+    );
+    expect(updatesCmdNative?.getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('isola alertas por Multi-Workspace e aciona ponte de notificações nativas Tauri para quórum L10 e expiração de tau', async () => {
+    const tauriInvoke = vi.fn(async () => undefined);
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp
+              initialTauState="VERIFIED"
+              initialNodeMode="native-daemon"
+              notificationDeps={{
+                isTauriRuntime: () => true,
+                tauriInvoke,
+              }}
+            />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="agi-fail-closed-banner"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-notifications-indicator"]')?.textContent,
+    ).toContain('Alertas: 0');
+
+    // Dispara quórum L10 via Command Palette
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const quorumCmd = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-containment:quorum-l10"]',
+    );
+    click(quorumCmd as HTMLElement);
+    await flushMicrotasks();
+
+    expect(tauriInvoke).toHaveBeenCalledWith(
+      'plugin:notification|notify',
+      expect.objectContaining({
+        title: expect.stringContaining('Quórum L10'),
+      }),
+    );
+    expect(
+      container.querySelector('[data-testid="agi-notifications-indicator"]')?.textContent,
+    ).toContain('Alertas: 1');
+
+    // Dispara expiração de tau -> degrada para EXPIRED e ativa banner fail-closed
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const tauExpiredCmd = container.querySelector<HTMLButtonElement>(
+      '[data-testid="agi-cmd-containment:tau-expired-alert"]',
+    );
+    click(tauExpiredCmd as HTMLElement);
+    await flushMicrotasks();
+
+    expect(
+      container.querySelector('[data-testid="agi-epistemic-tau-pill"]')?.textContent,
+    ).toContain('EXPIRED');
+    expect(container.querySelector('[data-testid="agi-fail-closed-banner"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-notifications-indicator"]')?.textContent,
+    ).toContain('Alertas: 2');
+
+    // Alterna para outro workspace isolado -> contador de alertas começa em 0 (sem vazamento)
+    const wsSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="agi-workspace-select"]',
+    );
+    expect(wsSelect).not.toBeNull();
+    act(() => {
+      if (wsSelect) {
+        wsSelect.value = 'ws-audit-sandbox';
+        wsSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container.querySelector('[data-testid="agi-workspace-scope"]')?.textContent).toBe(
+      'audit-isolated',
+    );
+    expect(
+      container.querySelector('[data-testid="agi-notifications-indicator"]')?.textContent,
+    ).toContain('Alertas: 0');
+  });
+});
