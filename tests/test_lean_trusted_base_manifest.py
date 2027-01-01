@@ -412,4 +412,5 @@ def test_trusted_base_manifest_rejects_trailing_newline_in_sha256(tmp_path: Path
         ]
     )
     assert proc.returncode == 1
-    assert "must be a 64-char hex SHA-256" in proc.stderr
+    assert "lean_toolchain.sha256: must be a 64-char hex SHA-256" in proc.stderr
+    assert "lake_manifest.sha256: must be a 64-char hex SHA-256" in proc.stderr
