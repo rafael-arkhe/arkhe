@@ -237,3 +237,27 @@ def test_audit_bundle_rejects_unknown_active_view(bad_view: str) -> None:
     bundle["active_view"] = bad_view
     res = agi_validators.validate_usf_p7_audit_bundle(bundle)
     assert not res.ok
+
+
+def test_p4_r4_arkhe_ui_ci_and_usf_studio_runner_contract() -> None:
+    """Garante contrato P4-R4 de instalação limpa (npm ci) e execução obrigatória de UsfStudioView.test.tsx + slop:gate."""
+    pkg = json.loads((REPO_ROOT / "arkhe-ui" / "package.json").read_text(encoding="utf-8"))
+    scripts = pkg["scripts"]
+    assert scripts["test:usf-studio"] == "vitest run src/app/__tests__/UsfStudioView.test.tsx"
+    assert scripts["ci:usf-studio"] == "npm run test:usf-studio && npm run slop:gate -- --strict"
+
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "test-arkhe-ui-usf-studio:" in makefile
+    assert "cd arkhe-ui && npm ci && npm run ci:usf-studio" in makefile
+
+    workflow = (REPO_ROOT / ".github" / "workflows" / "arkhe-ui-ci.yml").read_text(encoding="utf-8")
+    assert "usf-studio-gate:" in workflow
+    assert "run: npm ci" in workflow
+    assert "run: npm run ci:usf-studio" in workflow
+    assert '"usf-studio-gate:${RES_USF_STUDIO_GATE}"' in workflow
+
+    test_file = (
+        REPO_ROOT / "arkhe-ui" / "src" / "app" / "__tests__" / "UsfStudioView.test.tsx"
+    ).read_text(encoding="utf-8")
+    assert "ADV-SA-02 / FC-10" in test_file
+    assert "TARGET_AUTH_REJECTED" in test_file
