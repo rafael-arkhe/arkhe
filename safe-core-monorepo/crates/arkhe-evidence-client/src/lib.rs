@@ -25,18 +25,19 @@ pub use arkhe_evidence_verify::{
     verify_mmr_consistency, verify_mmr_inclusion, AnchorSnapshot, Blake3Mmr, Blake3MmrCheckpoint,
     ChainError, ConsistencyProof, EvidenceRecord, EvidenceVerifyError, EvidentialReceipt,
     InclusionProof, MmrBatchDelta, MmrBatchOverlay, MmrCheckpoint, MmrConsistencyProof, MmrError,
-    MmrInclusionProof, MonotonicAnchorState, PinnedEnclaveTrust, SignedCheckpoint,
-    SpiffeClientCertVerifier, SpiffeIdentity, SpiffeServerCertVerifier, TeeAttestationEvidence,
-    TeePlatform, TrustedWitness, VerifiedReceipt, WitnessCosignature, ATTESTATION_CHAIN_DOMAIN,
-    BLAKE3_LEN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID, RECORD_HASH_DOMAIN,
-    REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
+    MmrInclusionProof, MonotonicAnchorState, PinnedEnclaveTrust, PqcTlsMode, PqcTlsProfile,
+    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, SpiffeServerCertVerifier,
+    TeeAttestationEvidence, TeePlatform, TrustedWitness, VerifiedReceipt, WitnessCosignature,
+    ATTESTATION_CHAIN_DOMAIN, BLAKE3_LEN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX,
+    PQC_TRANSITION_DEADLINE_UTC, PROFILE_ID, RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN,
+    WITNESS_COSIGN_DOMAIN,
 };
 pub use client::{EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient};
 pub use grpc::{
-    build_spiffe_tls_client_config, map_tonic_status, GrpcTransportConfig,
-    SpiffeMtlsChannelManager, TransportConnectError, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
-    DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL, DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
-    DEFAULT_MAX_CONNECTION_AGE,
+    build_spiffe_tls_client_config, build_spiffe_tls_client_config_with_profile, map_tonic_status,
+    GrpcTransportConfig, SpiffeMtlsChannelManager, TransportConnectError,
+    DEFAULT_GRPC_MAX_MESSAGE_SIZE, DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL,
+    DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT, DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_CONNECTION_AGE,
 };
 pub use types::{
     decode_32, verify_records_against_anchor, DaemonRequest, DaemonResponse, EvidenceClientError,

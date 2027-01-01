@@ -381,3 +381,115 @@ fn rust_and_solidity_share_identical_domain_typehashes() {
         "EAS_ATTESTATION_TYPEHASH_STR divergente do contrato Solidity"
     );
 }
+
+#[test]
+fn allowed_signers_t0_t4_ml_dsa_65_cosign_and_fail_closed_cutoff() {
+    use arkhe_pqc_identity::allowed_signers_pqc::{
+        compute_dual_sign_digest, AllowedSignerEntry, AllowedSignersPolicyVerifier,
+        AllowedSignersTransitionPolicy, AllowedSignersVerificationMode, DualSignedArtifact,
+        ALLOWED_SIGNERS_CUTOFF_UNIX_SECS, ALLOWED_SIGNERS_ML_DSA_65_CTX,
+    };
+    use arkhe_pqc_identity::SovereigntyVerifier;
+
+    // Verifica existência e integridade básica do contrato canônico em governance/.
+    let policy_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../governance/allowed-signers-pqc-transition.v1.json");
+    let policy_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&policy_path)
+            .expect("governance/allowed-signers-pqc-transition.v1.json deve existir"),
+    )
+    .expect("política allowed_signers deve ser JSON válido");
+    assert_eq!(
+        policy_json["transition_window"]["cutoff_unix_secs"].as_u64(),
+        Some(ALLOWED_SIGNERS_CUTOFF_UNIX_SECS)
+    );
+    assert_eq!(
+        policy_json["signature_policy"]["fips204_domain_context"].as_str(),
+        Some(std::str::from_utf8(ALLOWED_SIGNERS_ML_DSA_65_CTX).unwrap())
+    );
+
+    let (_, pk, _) = fixture_identity("allowed-signers-t0");
+    let seed32 = [0x3bu8; 32];
+    let (pqc_pk, pqc_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&seed32);
+    let _ = pk;
+    let pk_hex = hex_lower(&pqc_pk.to_bytes());
+
+    let signer_entry = AllowedSignerEntry {
+        repository: "arkhe-t0".to_string(),
+        principal: "release-signer@arkhe.org".to_string(),
+        ssh_key_type: "ssh-ed25519".to_string(),
+        ssh_public_key: "AAAAC3NzaC1lZDI1NTE5AAAAIArkheTransitionKeyExample".to_string(),
+        ml_dsa_65_pk_hex: pk_hex,
+    };
+
+    let transition_verifier = AllowedSignersPolicyVerifier::new(AllowedSignersTransitionPolicy {
+        mode: AllowedSignersVerificationMode::DualSignatureTransition,
+        cutoff_unix_secs: ALLOWED_SIGNERS_CUTOFF_UNIX_SECS,
+        signers: vec![signer_entry.clone()],
+    })
+    .expect("verificador de transição deve construir");
+
+    let strict_verifier = AllowedSignersPolicyVerifier::new(AllowedSignersTransitionPolicy {
+        mode: AllowedSignersVerificationMode::PqcStrict,
+        cutoff_unix_secs: ALLOWED_SIGNERS_CUTOFF_UNIX_SECS,
+        signers: vec![signer_entry],
+    })
+    .expect("verificador pqc_strict deve construir");
+
+    let artifact_hash = "ab".repeat(32);
+    let digest = compute_dual_sign_digest("arkhe-t0", "release-signer@arkhe.org", &artifact_hash);
+    let pqc_sig = pqc_sk
+        .sign_deterministic(&digest, ALLOWED_SIGNERS_ML_DSA_65_CTX)
+        .expect("assinatura ML-DSA-65");
+    let pqc_sig_hex = hex_lower(&pqc_sig);
+
+    let valid_dual = DualSignedArtifact {
+        repository: "arkhe-t0".to_string(),
+        principal: "release-signer@arkhe.org".to_string(),
+        artifact_sha3_256_hex: artifact_hash.clone(),
+        legacy_ssh_algorithm: Some("ssh-ed25519".to_string()),
+        legacy_ssh_signature_present: true,
+        ml_dsa_65_signature_hex: Some(pqc_sig_hex.clone()),
+    };
+
+    // 1. Dupla assinatura válida (ssh-ed25519 + ML-DSA-65) é aceita antes do cutoff e em pqc_strict.
+    let before_cutoff = ALLOWED_SIGNERS_CUTOFF_UNIX_SECS - 86_400;
+    let receipt = transition_verifier
+        .verify(&valid_dual, before_cutoff)
+        .expect("dupla assinatura válida deve ser aceita na transição");
+    assert!(receipt.pqc_verified);
+    assert_eq!(receipt.repository, "arkhe-t0");
+
+    let strict_receipt = strict_verifier
+        .verify(&valid_dual, ALLOWED_SIGNERS_CUTOFF_UNIX_SECS + 3_600)
+        .expect("assinatura ML-DSA-65 válida deve ser aceita em pqc_strict");
+    assert!(strict_receipt.pqc_verified);
+
+    // 2. Artefato apenas com ssh-ed25519 (sem co-assinatura ML-DSA-65) é rejeitado em pqc_strict e após 2028-01-01.
+    let legacy_only = DualSignedArtifact {
+        ml_dsa_65_signature_hex: None,
+        ..valid_dual.clone()
+    };
+    assert!(
+        strict_verifier.verify(&legacy_only, before_cutoff).is_err(),
+        "pqc_strict deve rejeitar artefato apenas ssh-ed25519"
+    );
+    assert!(
+        transition_verifier
+            .verify(&legacy_only, ALLOWED_SIGNERS_CUTOFF_UNIX_SECS)
+            .is_err(),
+        "após 2028-01-01 artefato apenas ssh-ed25519 deve falhar fechado"
+    );
+
+    // 3. Artefato adulterado falha na verificação ML-DSA-65 (FIPS 204).
+    let tampered = DualSignedArtifact {
+        artifact_sha3_256_hex: "cd".repeat(32),
+        ..valid_dual
+    };
+    assert!(
+        transition_verifier
+            .verify(&tampered, before_cutoff)
+            .is_err(),
+        "hash adulterado deve invalidar co-assinatura ML-DSA-65"
+    );
+}

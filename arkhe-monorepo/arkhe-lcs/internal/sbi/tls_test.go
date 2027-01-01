@@ -212,3 +212,116 @@ func TestServerTLSConfigRequiresClientCert(t *testing.T) {
 	}
 	_ = validConn.Close()
 }
+
+func TestPqcHybridMTLSAndStrictDowngradeRejection(t *testing.T) {
+	resetTLS()
+	t.Cleanup(resetTLS)
+
+	dir := t.TempDir()
+	pki := generateTestPKI(t, dir)
+	if err := InitMTLS(pki.serverCert, pki.serverKey, pki.caFile); err != nil {
+		t.Fatalf("InitMTLS: %v", err)
+	}
+
+	// 1. Perfil padrão habilita TLS 1.3 e prioriza X25519MLKEM768.
+	clientCfg := GetTLSConfig()
+	if clientCfg.MinVersion != tls.VersionTLS13 {
+		t.Fatalf("GetTLSConfig MinVersion: got %#x, want TLS 1.3 (%#x)", clientCfg.MinVersion, tls.VersionTLS13)
+	}
+	if len(clientCfg.CurvePreferences) == 0 || clientCfg.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("GetTLSConfig CurvePreferences[0]: got %v, want X25519MLKEM768", clientCfg.CurvePreferences)
+	}
+
+	// 2. Modo pqc_strict falha explicitamente se o grupo híbrido for desabilitado.
+	invalidStrict := PqcTLSProfile{
+		Mode:                  PqcStrict,
+		HybridKEMEnabled:      false,
+		TransitionDeadlineUTC: PqcTransitionDeadlineUTC,
+	}
+	if _, err := ServerTLSConfigWithProfile(invalidStrict); err == nil {
+		t.Fatal("esperado erro fail-closed ao desabilitar X25519MLKEM768 em modo pqc_strict")
+	}
+
+	// 3. Servidor pqc_strict aceita cliente híbrido X25519MLKEM768 e rejeita downgrade clássico ou TLS 1.2.
+	strictSrvCfg, err := ServerTLSConfigWithProfile(StrictPqcTLSProfile())
+	if err != nil {
+		t.Fatalf("ServerTLSConfigWithProfile(strict): %v", err)
+	}
+	if len(strictSrvCfg.CurvePreferences) != 1 || strictSrvCfg.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("strict CurvePreferences: got %v, want [X25519MLKEM768]", strictSrvCfg.CurvePreferences)
+	}
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", strictSrvCfg)
+	if err != nil {
+		t.Fatalf("tls.Listen(strict): %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				if tc, ok := conn.(*tls.Conn); ok {
+					_ = tc.Handshake()
+				}
+				var b [1]byte
+				_, _ = conn.Read(b[:])
+			}(c)
+		}
+	}()
+
+	validCertFile, validKeyFile := pki.issueLeaf(t, dir, "pqc-client", "gmlc.arkhe", nil, x509.ExtKeyUsageClientAuth)
+	validCert, err := tls.LoadX509KeyPair(validCertFile, validKeyFile)
+	if err != nil {
+		t.Fatalf("load client cert: %v", err)
+	}
+
+	// 3a. Cliente híbrido (X25519MLKEM768) sucede em TLS 1.3.
+	hybridConn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+		RootCAs:          pki.caPool,
+		Certificates:     []tls.Certificate{validCert},
+		ServerName:       "127.0.0.1",
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+	})
+	if err != nil {
+		t.Fatalf("cliente híbrido X25519MLKEM768 deveria suceder em pqc_strict: %v", err)
+	}
+	if hybridConn.ConnectionState().Version != tls.VersionTLS13 {
+		t.Fatalf("versão negociada: got %#x, want TLS 1.3", hybridConn.ConnectionState().Version)
+	}
+	_ = hybridConn.Close()
+
+	// 3b. Cliente clássico (apenas X25519) deve ser rejeitado em pqc_strict.
+	classicalConn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+		RootCAs:          pki.caPool,
+		Certificates:     []tls.Certificate{validCert},
+		ServerName:       "127.0.0.1",
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+	})
+	if err == nil {
+		var buf [1]byte
+		_, readErr := classicalConn.Read(buf[:])
+		_ = classicalConn.Close()
+		if readErr == nil {
+			t.Fatal("servidor pqc_strict deveria rejeitar cliente clássico X25519 sem X25519MLKEM768")
+		}
+	}
+
+	// 3c. Cliente TLS 1.2 deve ser rejeitado em pqc_strict.
+	tls12Conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+		RootCAs:      pki.caPool,
+		Certificates: []tls.Certificate{validCert},
+		ServerName:   "127.0.0.1",
+		MaxVersion:   tls.VersionTLS12,
+	})
+	if err == nil {
+		_ = tls12Conn.Close()
+		t.Fatal("servidor pqc_strict deveria rejeitar downgrade para TLS 1.2")
+	}
+}

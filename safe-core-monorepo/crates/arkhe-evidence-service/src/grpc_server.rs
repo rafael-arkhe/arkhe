@@ -133,11 +133,24 @@ impl AsyncWrite for SpiffeTlsStream {
     }
 }
 
-/// Constrói `rustls::ServerConfig` com mTLS + SPIFFE e ALPN `h2` para servidores gRPC.
+/// Constrói `rustls::ServerConfig` com mTLS + SPIFFE, perfil PQC híbrido padrão
+/// (`TLS 1.3` + `X25519MLKEM768`) e ALPN `h2` para servidores gRPC.
 pub fn build_rustls_grpc_server_config(
     tls_config: &MtlsServerConfig,
 ) -> Result<Arc<rustls::ServerConfig>, EvidenceClientError> {
-    let base = tls_config.build_rustls_config()?;
+    build_rustls_grpc_server_config_with_profile(
+        tls_config,
+        &arkhe_evidence_client::PqcTlsProfile::default(),
+    )
+}
+
+/// Constrói `rustls::ServerConfig` com mTLS + SPIFFE, perfil [`arkhe_evidence_client::PqcTlsProfile`]
+/// explícito e ALPN `h2` para servidores gRPC.
+pub fn build_rustls_grpc_server_config_with_profile(
+    tls_config: &MtlsServerConfig,
+    pqc_profile: &arkhe_evidence_client::PqcTlsProfile,
+) -> Result<Arc<rustls::ServerConfig>, EvidenceClientError> {
+    let base = tls_config.build_rustls_config_with_profile(pqc_profile)?;
     let mut cfg = (*base).clone();
     cfg.alpn_protocols = vec![b"h2".to_vec()];
     Ok(Arc::new(cfg))
@@ -339,10 +352,10 @@ mod tests {
             .expect("read client key")
             .expect("client key present");
 
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let pqc_profile = arkhe_evidence_client::PqcTlsProfile::default();
+        let provider = pqc_profile.build_crypto_provider().expect("pqc provider");
         let mut client_cfg = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(pqc_profile.protocol_versions())
             .expect("tls versions")
             .with_root_certificates(roots)
             .with_client_auth_cert(cli_chain, cli_priv)

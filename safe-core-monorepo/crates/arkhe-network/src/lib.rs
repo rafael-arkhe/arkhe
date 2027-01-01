@@ -16,6 +16,6 @@ pub use handler::{dispatch, DispatchError, MessageHandler};
 pub use message::{sign_message, verify_message, Message, MessageError, SignedMessage};
 pub use nonce::MessageNonceTracker;
 pub use tls::{
-    tls_1_3_only_client_config, TlsPqcMode, TlsPqcProfile, TlsProfileError,
-    PQC_TRANSITION_DEADLINE_UTC,
+    pqc_hybrid_tls_1_3_client_config, tls_1_3_only_client_config, TlsPqcMode, TlsPqcProfile,
+    TlsProfileError, PQC_TRANSITION_DEADLINE_UTC,
 };

@@ -88,20 +88,52 @@ pub enum TlsProfileError {
     Rustls(#[from] rustls::Error),
 }
 
-/// Builds a `ClientConfig` that will only ever negotiate TLS 1.3 — the
-/// handshake fails outright against a TLS 1.2-or-earlier server rather than
-/// falling back.
-pub fn tls_1_3_only_client_config(
+/// Constrói um `rustls::ClientConfig` restrito a TLS 1.3 com perfil KEM pós-quântico híbrido
+/// (`X25519MLKEM768` via `aws-lc-rs`). Falha fechado se o grupo híbrido for desabilitado em modo `pqc_strict`.
+pub fn pqc_hybrid_tls_1_3_client_config(
     root_store: RootCertStore,
-) -> Result<Arc<ClientConfig>, rustls::Error> {
-    let provider = rustls::crypto::CryptoProvider::get_default()
-        .cloned()
-        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
-    let config = ClientConfig::builder_with_provider(provider)
+    profile: TlsPqcProfile,
+) -> Result<Arc<ClientConfig>, TlsProfileError> {
+    profile.validate()?;
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.kx_groups = match profile.mode {
+        TlsPqcMode::PqcStrict => vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
+        TlsPqcMode::PqcHybridTransition => {
+            if profile.hybrid_kem_enabled {
+                vec![
+                    rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
+                    rustls::crypto::aws_lc_rs::kx_group::X25519,
+                    rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
+                    rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
+                ]
+            } else {
+                vec![
+                    rustls::crypto::aws_lc_rs::kx_group::X25519,
+                    rustls::crypto::aws_lc_rs::kx_group::SECP256R1,
+                    rustls::crypto::aws_lc_rs::kx_group::SECP384R1,
+                ]
+            }
+        }
+    };
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_root_certificates(root_store)
         .with_no_client_auth();
     Ok(Arc::new(config))
+}
+
+/// Constrói um `ClientConfig` restrito a TLS 1.3 com o perfil padrão de transição
+/// híbrida PQC (`X25519MLKEM768` prioritário até `2028-01-01T00:00:00Z`).
+pub fn tls_1_3_only_client_config(
+    root_store: RootCertStore,
+) -> Result<Arc<ClientConfig>, rustls::Error> {
+    match pqc_hybrid_tls_1_3_client_config(root_store, TlsPqcProfile::default()) {
+        Ok(cfg) => Ok(cfg),
+        Err(TlsProfileError::Rustls(err)) => Err(err),
+        Err(TlsProfileError::HybridKemDisabledInStrictMode) => Err(rustls::Error::General(
+            "grupo KEM híbrido desabilitado em modo pqc_strict".into(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -111,23 +143,44 @@ mod tests {
     #[test]
     fn client_config_builds_successfully_with_tls13_only() {
         let root_store = RootCertStore::empty();
-        // The real enforcement is `builder_with_protocol_versions(&[&rustls::version::TLS13])`
-        // inside tls_1_3_only_client_config itself — passing only TLS13 to
-        // that call is what makes the resulting config refuse to negotiate
-        // anything else. This test confirms that call succeeds against the
-        // real rustls API (it would return Err(NoCipherSuitesConfigured) or
-        // similar if the crypto provider had nothing to offer for TLS 1.3).
         let config = tls_1_3_only_client_config(root_store).unwrap();
         assert!(!config.crypto_provider().cipher_suites.is_empty());
+        assert_eq!(
+            config.crypto_provider().kx_groups.first().map(|g| g.name()),
+            Some(rustls::NamedGroup::X25519MLKEM768)
+        );
     }
 
     #[test]
     fn requesting_only_tls13_does_not_silently_include_tls12() {
-        // Sanity check on the version list itself, independent of the
-        // builder: rustls::ALL_VERSIONS has both entries, but we only ever
-        // pass a single-element slice containing TLS13 to the builder.
         let versions: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0].version, rustls::ProtocolVersion::TLSv1_3);
+    }
+
+    #[test]
+    fn pqc_strict_enforces_only_x25519mlkem768_and_fails_closed_when_disabled() {
+        let strict_cfg =
+            pqc_hybrid_tls_1_3_client_config(RootCertStore::empty(), TlsPqcProfile::pqc_strict())
+                .expect("pqc_strict com KEM híbrido habilitado deve construir");
+        let groups: Vec<rustls::NamedGroup> = strict_cfg
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups, vec![rustls::NamedGroup::X25519MLKEM768]);
+
+        let invalid = TlsPqcProfile {
+            mode: TlsPqcMode::PqcStrict,
+            hybrid_kem_enabled: false,
+            transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+        };
+        let err = pqc_hybrid_tls_1_3_client_config(RootCertStore::empty(), invalid)
+            .expect_err("pqc_strict com KEM híbrido desabilitado deve falhar fechado");
+        assert!(matches!(
+            err,
+            TlsProfileError::HybridKemDisabledInStrictMode
+        ));
     }
 }

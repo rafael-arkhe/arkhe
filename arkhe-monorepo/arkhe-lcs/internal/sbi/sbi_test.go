@@ -423,8 +423,11 @@ func TestServerTLSConfigEnforcesMTLS(t *testing.T) {
 	if len(cfg.Certificates) != 1 {
 		t.Errorf("len(Certificates) = %d, want 1", len(cfg.Certificates))
 	}
-	if cfg.MinVersion != tls.VersionTLS12 {
-		t.Errorf("MinVersion = %#x, want %#x", cfg.MinVersion, tls.VersionTLS12)
+	if cfg.MinVersion != tls.VersionTLS13 {
+		t.Errorf("MinVersion = %#x, want %#x", cfg.MinVersion, tls.VersionTLS13)
+	}
+	if len(cfg.CurvePreferences) == 0 || cfg.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Errorf("CurvePreferences = %v, want leading X25519MLKEM768", cfg.CurvePreferences)
 	}
 	if len(cfg.NextProtos) != 1 || cfg.NextProtos[0] != "h2" {
 		t.Errorf("NextProtos = %v, want [h2]", cfg.NextProtos)

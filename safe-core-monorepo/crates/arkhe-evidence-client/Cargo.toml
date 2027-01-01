@@ -25,7 +25,7 @@ ed25519-dalek = { workspace = true, optional = true }
 hex = { workspace = true }
 hyper-util = { version = "0.1", features = ["tokio"] }
 prost = { workspace = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true }

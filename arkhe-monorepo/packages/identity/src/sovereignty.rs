@@ -1010,4 +1010,166 @@ pub mod allowed_signers_pqc {
         /// Política de transição e chaves autorizadas.
         pub policy: AllowedSignersTransitionPolicy,
     }
+
+    impl AllowedSignersPolicyVerifier {
+        /// Cria um verificador fail-closed validando imediatamente a política.
+        pub fn new(policy: AllowedSignersTransitionPolicy) -> Result<Self, IdentityError> {
+            if policy.signers.is_empty() {
+                return Err(fail_closed(
+                    CTRL,
+                    "política allowed_signers não pode estar vazia",
+                ));
+            }
+            if policy.cutoff_unix_secs == 0 {
+                return Err(fail_closed(
+                    CTRL,
+                    "cutoff_unix_secs deve ser um carimbo UTC válido (> 0)",
+                ));
+            }
+            for entry in &policy.signers {
+                if !EXPECTED_REPOSITORIES.contains(&entry.repository.as_str()) {
+                    return Err(fail_closed(
+                        CTRL,
+                        format!(
+                            "repositório não reconhecido na política allowed_signers: {}",
+                            entry.repository
+                        ),
+                    ));
+                }
+                if entry.principal.trim().is_empty() {
+                    return Err(fail_closed(
+                        CTRL,
+                        "principal em allowed_signers não pode ser vazio",
+                    ));
+                }
+                if entry.ssh_key_type != "ssh-ed25519" {
+                    return Err(fail_closed(
+                        CTRL,
+                        format!(
+                            "tipo de chave SSH legado inválido `{}` (esperado `ssh-ed25519`)",
+                            entry.ssh_key_type
+                        ),
+                    ));
+                }
+                if entry.ssh_public_key.trim().is_empty() {
+                    return Err(fail_closed(
+                        CTRL,
+                        "chave pública ssh-ed25519 em allowed_signers não pode ser vazia",
+                    ));
+                }
+                let pk_bytes = decode_hex(CTRL, "ml_dsa_65_pk_hex", &entry.ml_dsa_65_pk_hex)?;
+                if pk_bytes.len() != arkhe_pqc_core::ML_DSA_65_PK_LEN {
+                    return Err(fail_closed(
+                        CTRL,
+                        format!(
+                            "ml_dsa_65_pk_hex deve ter {} bytes, recebido {}",
+                            arkhe_pqc_core::ML_DSA_65_PK_LEN,
+                            pk_bytes.len()
+                        ),
+                    ));
+                }
+            }
+            Ok(Self { policy })
+        }
+    }
+
+    impl SovereigntyVerifier for AllowedSignersPolicyVerifier {
+        type Input = DualSignedArtifact;
+        type Receipt = AllowedSignersReceipt;
+
+        fn verify(
+            &self,
+            input: &Self::Input,
+            now_unix_secs: u64,
+        ) -> Result<Self::Receipt, IdentityError> {
+            if !EXPECTED_REPOSITORIES.contains(&input.repository.as_str()) {
+                return Err(fail_closed(
+                    CTRL,
+                    format!(
+                        "repositório `{}` fora do escopo arkhe-t0..t4",
+                        input.repository
+                    ),
+                ));
+            }
+            let _ =
+                parse_nonzero_bytes32(CTRL, "artifact_sha3_256_hex", &input.artifact_sha3_256_hex)?;
+
+            let signer = self
+                .policy
+                .signers
+                .iter()
+                .find(|s| s.repository == input.repository && s.principal == input.principal)
+                .ok_or_else(|| {
+                    fail_closed(
+                        CTRL,
+                        format!(
+                            "principal `{}` não autorizado em `{}/allowed_signers`",
+                            input.principal, input.repository
+                        ),
+                    )
+                })?;
+
+            let after_cutoff = now_unix_secs >= self.policy.cutoff_unix_secs;
+            let pqc_sig_hex = match input.ml_dsa_65_signature_hex.as_deref() {
+                Some(sig) if !sig.trim().is_empty() => sig,
+                _ => {
+                    if self.policy.mode == AllowedSignersVerificationMode::PqcStrict {
+                        return Err(fail_closed(
+                            CTRL,
+                            "FAIL_CLOSED: assinatura ssh-ed25519 isolada proibida em modo pqc_strict (co-assinatura ML-DSA-65 obrigatória)",
+                        ));
+                    }
+                    if after_cutoff {
+                        return Err(fail_closed(
+                            CTRL,
+                            "FAIL_CLOSED: janela de transição encerrada em 2028-01-01T00:00:00Z (co-assinatura ML-DSA-65 obrigatória)",
+                        ));
+                    }
+                    return Err(fail_closed(
+                        CTRL,
+                        "FAIL_CLOSED: co-assinatura ML-DSA-65 ausente para artefato arkhe-t0..t4",
+                    ));
+                }
+            };
+
+            if self.policy.mode == AllowedSignersVerificationMode::DualSignatureTransition
+                && !after_cutoff
+                && (input.legacy_ssh_algorithm.as_deref() != Some("ssh-ed25519")
+                    || !input.legacy_ssh_signature_present)
+            {
+                return Err(fail_closed(
+                    CTRL,
+                    "modo dual_signature_transition exige trilha ssh-ed25519 + co-assinatura ML-DSA-65",
+                ));
+            }
+
+            let pk_bytes = decode_hex(CTRL, "ml_dsa_65_pk_hex", &signer.ml_dsa_65_pk_hex)?;
+            let sig_bytes = decode_hex(CTRL, "ml_dsa_65_signature_hex", pqc_sig_hex)?;
+            let digest = compute_dual_sign_digest(
+                &input.repository,
+                &input.principal,
+                &input.artifact_sha3_256_hex,
+            );
+            arkhe_pqc_core::verify_ml_dsa_65(
+                &pk_bytes,
+                &digest,
+                &sig_bytes,
+                ALLOWED_SIGNERS_ML_DSA_65_CTX,
+            )
+            .map_err(|e| {
+                fail_closed(
+                    CTRL,
+                    format!("falha na verificação ML-DSA-65 (FIPS 204): {e}"),
+                )
+            })?;
+
+            Ok(AllowedSignersReceipt {
+                control: CTRL.into(),
+                repository: input.repository.clone(),
+                principal: input.principal.clone(),
+                binding_digest_hex: encode_hex_lower(&digest),
+                pqc_verified: true,
+            })
+        }
+    }
 }
