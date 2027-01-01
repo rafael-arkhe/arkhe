@@ -603,7 +603,7 @@ dependencies = [
 [[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=f9351bc44c32fda85088fed0f3f86882e722fbb7#f9351bc44c32fda85088fed0f3f86882e722fbb7"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
 dependencies = [
  "arkhe-mmr",
  "async-trait",
@@ -780,7 +780,7 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=f9351bc44c32fda85088fed0f3f86882e722fbb7#f9351bc44c32fda85088fed0f3f86882e722fbb7"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -1009,7 +1009,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=f9351bc44c32fda85088fed0f3f86882e722fbb7#f9351bc44c32fda85088fed0f3f86882e722fbb7"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
 
 [[package]]
 name = "arkhe-lean-bridge"
@@ -1369,7 +1369,7 @@ dependencies = [
 [[package]]
 name = "arkhe-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=f9351bc44c32fda85088fed0f3f86882e722fbb7#f9351bc44c32fda85088fed0f3f86882e722fbb7"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
 dependencies = [
  "arkhe-core",
  "arkhe-telemetry",
@@ -1599,7 +1599,7 @@ dependencies = [
 [[package]]
 name = "arkhe-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=f9351bc44c32fda85088fed0f3f86882e722fbb7#f9351bc44c32fda85088fed0f3f86882e722fbb7"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=1a9a56dec01872f504454fa4b984b7f37eca4493#1a9a56dec01872f504454fa4b984b7f37eca4493"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
