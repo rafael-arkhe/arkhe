@@ -15,9 +15,7 @@ vi.mock('../src/app/verify-adapter', () => ({
 }));
 
 import { App } from '../src/app/App';
-import { LocaleProvider } from '../src/i18n';
-import { EN } from '../src/i18n/en';
-import { PT_BR } from '../src/i18n/pt-BR';
+import { EN, LocaleProvider, PT_BR } from '../src/i18n';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_CSS = readFileSync(resolve(__dirname, '../src/app/verifier.css'), 'utf8');
@@ -152,13 +150,12 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       await vi.dynamicImportSettled();
     });
 
-    let form: HTMLFormElement | null = null;
-    for (let i = 0; i < 100; i += 1) {
-      form = container.querySelector('form');
-      if (form) break;
+    let form = container.querySelector<HTMLFormElement>('form');
+    for (let i = 0; i < 50 && !form; i += 1) {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 15));
       });
+      form = container.querySelector<HTMLFormElement>('form');
     }
     expect(form).not.toBeNull();
     await act(async () => {

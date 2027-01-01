@@ -136,11 +136,12 @@ describe('App error hints, technical details, and recovery actions', () => {
     Object.defineProperty(corrupted, 'arrayBuffer', {
       value: async () => new Uint8Array([0, 1, 2, 3]).buffer,
     });
+    const ignored = new File(['notes'], 'notes.txt', { type: 'text/plain' });
 
     act(() => {
       const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(dropEvent, 'dataTransfer', {
-        value: { files: [corrupted] },
+        value: { files: [corrupted, ignored] },
       });
       dropzone?.dispatchEvent(dropEvent);
     });
@@ -149,6 +150,11 @@ describe('App error hints, technical details, and recovery actions', () => {
     await waitForCondition(() => {
       return container.querySelector(errorBannerSelector) !== null;
     });
+
+    // Intake notice reports the loaded .ovb and ignored non-.ovb file
+    const notice = container.querySelector('[data-testid="ovb-intake-notice"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.intakeIgnoredFiles(1));
 
     // Error banner shows mapped summary, recovery hint, and troubleshooting docs link
     const errorBanner = container.querySelector(errorBannerSelector);
@@ -161,28 +167,57 @@ describe('App error hints, technical details, and recovery actions', () => {
     );
     expect(errorBanner?.querySelector('[data-testid="ovb-error-docs-link"]')).not.toBeNull();
 
-    // Dismissing the error banner clears the alert
+    // Dismissing the banner clears it
     const dismissBtn = container.querySelector<HTMLElement>(
       '[data-testid="btn-dismiss-ovb-error"]',
     );
     expect(dismissBtn).not.toBeNull();
     click(dismissBtn as HTMLElement);
+    expect(container.querySelector(errorBannerSelector)).toBeNull();
 
-    await waitForCondition(() => {
-      return container.querySelector(errorBannerSelector) === null;
+    // Worker crash opens recovery modal with collapsible technical details and retry recovery
+    verifyOvbBundleMock.mockRejectedValueOnce(new Error('OVB verification worker timed out'));
+    const crashFile = new File([new Uint8Array([9, 8, 7, 6])], 'timeout-proof.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(crashFile, 'arrayBuffer', {
+      value: async () => new Uint8Array([9, 8, 7, 6]).buffer,
+    });
+    act(() => {
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEvent, 'dataTransfer', {
+        value: { files: [crashFile] },
+      });
+      dropzone?.dispatchEvent(dropEvent);
     });
 
-    // Selecting the demo.ovb row restores the verified demo report
-    const demoRow = container.querySelector<HTMLElement>(
-      '[data-testid="ovb-history-row"][data-bundle-name="demo.ovb"] button',
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-recovery-modal"]') !== null;
+    });
+
+    const detailsPanel = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-recovery-error-details-panel"]',
     );
-    expect(demoRow).not.toBeNull();
-    click(demoRow as HTMLElement);
+    const detailsToggle = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-recovery-error-details-toggle"]',
+    );
+    expect(detailsPanel?.hidden).toBe(true);
+    expect(detailsToggle?.getAttribute('aria-expanded')).toBe('false');
+
+    click(detailsToggle as HTMLElement);
+    expect(detailsPanel?.hidden).toBe(false);
+    expect(detailsToggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(detailsPanel?.textContent).toContain('OVB verification worker timed out');
+
+    // Retry from the recovery modal closes the modal and restores a verified verdict
+    const retryBtn = container.querySelector<HTMLElement>('[data-testid="btn-recovery-retry"]');
+    expect(retryBtn).not.toBeNull();
+    click(retryBtn as HTMLElement);
 
     await waitForCondition(() => {
       return (
-        container.querySelector('[data-testid="ovb-selected-bundle-name"]')?.textContent ===
-          'demo.ovb' && container.querySelector('[data-testid="ovb-overall-verdict"]') !== null
+        container.querySelector('[data-testid="ovb-recovery-modal"]') === null &&
+        container.querySelector('[data-testid="ovb-overall-verdict"]') !== null
       );
     });
   });

@@ -122,7 +122,7 @@ describe('App OVB accessibility remediation', () => {
     expect(focusables[0]).toBe(skipLink);
   });
 
-  it('exposes the topbar trust root trigger as a keyboard-focusable button with accessible label and dialog state', async () => {
+  it('exposes the trust root trigger in TopNav as a keyboard-focusable dialog button with Escape close', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
@@ -133,13 +133,43 @@ describe('App OVB accessibility remediation', () => {
     );
     expect(triggerBtn).not.toBeNull();
     expect(triggerBtn?.tagName).toBe('BUTTON');
+    expect(triggerBtn?.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(triggerBtn?.getAttribute('aria-expanded')).toBe('false');
     expect(triggerBtn?.getAttribute('aria-label')).toBeTruthy();
     expect(triggerBtn?.getAttribute('title')).toBeTruthy();
-    expect(triggerBtn?.getAttribute('aria-haspopup')).toBe('dialog');
+
+    act(() => {
+      triggerBtn?.focus();
+    });
+    expect(document.activeElement).toBe(triggerBtn);
+
+    click(triggerBtn as HTMLButtonElement);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await flushMicrotasks();
+
+    let drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    for (let i = 0; i < 50 && !drawer; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    }
+    expect(drawer).not.toBeNull();
+    expect(triggerBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(triggerBtn?.getAttribute('aria-controls')).toBe('trust-root-drawer');
+
+    // Escape closes the trust root drawer and restores aria-expanded="false"
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
     expect(triggerBtn?.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('exposes accessible OVB upload dropzone with excluded native file inputs (no invisible tab stops)', async () => {
+  it('exposes the OVB dropzone with excluded native file inputs (no invisible tab stops)', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
@@ -150,15 +180,16 @@ describe('App OVB accessibility remediation', () => {
     const fileInputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
     );
-    expect(fileInputs.length).toBeGreaterThanOrEqual(1);
+    expect(fileInputs.length).toBeGreaterThan(0);
     for (const input of fileInputs) {
       expect(input.tabIndex).toBe(-1);
       expect(input.getAttribute('aria-hidden')).toBe('true');
       expect(input.className).toContain('hidden');
     }
 
-    // Bundle summary and Re-verify button remain accessible
+    // Bundle summary, upload trigger, and Re-verify button remain accessible
     expect(container.querySelector('[data-testid="ovb-bundle-summary"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-upload-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-reverify-ovb"]')).not.toBeNull();
   });
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -142,7 +143,24 @@ describe('check-css-tokens static validation', () => {
 
   it('slop:gate --strict tem 0 hard gates falhos e vendor/arkhe-tokens sem palette-violet nem --craft-chart-secondary roxo', async () => {
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const repoRoot = path.resolve(rootDir, '..');
     const vendorTgz = path.join(rootDir, 'vendor', 'arkhe-tokens-0.1.0.tgz');
+
+    // (a0) Paridade estrita de integridade SHA-512 entre o tarball vendorizado e todos os package-lock.json consumidores
+    const vendorHash = createHash('sha512').update(readFileSync(vendorTgz)).digest('base64');
+    const expectedIntegrity = `sha512-${vendorHash}`;
+    for (const lockfileRelPath of [
+      'arkhe-ui/package-lock.json',
+      'projects/arkhe-computer/package-lock.json',
+    ]) {
+      const lockfile = JSON.parse(readFileSync(path.join(repoRoot, lockfileRelPath), 'utf8'));
+      const lockIntegrity = lockfile.packages?.['node_modules/@arkhe/tokens']?.integrity;
+      assert.equal(
+        lockIntegrity,
+        expectedIntegrity,
+        `${lockfileRelPath} deve sincronizar packages["node_modules/@arkhe/tokens"].integrity com arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz`,
+      );
+    }
 
     // (a) Ausência de --palette-violet- no tarball vendorizado e presença dos tokens canônicos
     const vendoredTokensCss = execFileSync('tar', ['-xOzf', vendorTgz, 'package/dist/tokens.css'], {

@@ -693,6 +693,7 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       const checkDetail = container.querySelector(
         `[data-testid$="${VERIFIER_A11Y_TEST_IDS.ovbCheckDetailSuffix}"]`,
       );
+      expect(checkDetail).not.toBeNull();
       expect(checkDetail?.querySelector('span[lang="en"]')?.textContent ?? null).toBe(
         expectLangEn ? 'Raw canonical English check detail' : null,
       );

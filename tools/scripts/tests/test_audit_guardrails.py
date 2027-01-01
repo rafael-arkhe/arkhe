@@ -905,5 +905,210 @@ class TestAuditGuardrailsPrTemplate(unittest.TestCase):
         self.assertEqual(audit.validate_pr_template(repo_root), [])
 
 
+class TestAuditGuardrailsArchitectureGuardPinDrift(unittest.TestCase):
+    OLD_SHA = "e25af7784dfcd2479c47d7306f4a9f99d8ae2c69"
+    NEW_SHA = "6182cec2129092184e1d110f814b6178bb3439a3"
+
+    def _write_guard_workflow(
+        self,
+        root: Path,
+        *,
+        uses_sha: str,
+        registry_ref: str,
+        registry_ref_comment: str = "",
+    ) -> None:
+        comment_suffix = f" {registry_ref_comment}" if registry_ref_comment else ""
+        _write(
+            root / ".github" / "workflows" / "architecture-registry-guard.yml",
+            "\n".join(
+                [
+                    "name: Guarda do Registro Arquitetural Canônico",
+                    "on: [push, pull_request]",
+                    "permissions:",
+                    "  contents: read",
+                    "jobs:",
+                    "  canonical-registry-guard:",
+                    f"    uses: rafael-arkhe/arkhe-chain/.github/workflows/reusable-architecture-guard.yml@{uses_sha}",
+                    "    with:",
+                    "      repo: rafael-arkhe/arkhe",
+                    f"      registry_ref: {registry_ref}{comment_suffix}",
+                    "",
+                ]
+            ),
+        )
+
+    def test_rejects_cargo_rev_diverging_from_architecture_guard_registry_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_guard_workflow(
+                root,
+                uses_sha=self.OLD_SHA,
+                registry_ref=self.OLD_SHA,
+            )
+            _write(
+                root / "Cargo.toml",
+                "\n".join(
+                    [
+                        "[workspace]",
+                        'members = ["crates/demo"]',
+                        "",
+                        "[workspace.dependencies]",
+                        f'arkhe-strict-json = {{ git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "{self.NEW_SHA}" }}',
+                        "",
+                    ]
+                ),
+            )
+            _write(
+                root / "crates" / "demo" / "Cargo.toml",
+                "\n".join(
+                    [
+                        "[package]",
+                        'name = "demo"',
+                        'version = "0.1.0"',
+                        "",
+                        "[dependencies]",
+                        f'arkhe-l10n = {{ git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "{self.NEW_SHA}" }}',
+                        "",
+                    ]
+                ),
+            )
+
+            findings = audit.validate_architecture_guard_pin_drift(root, ".github/workflows")
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f.category == "architecture-guard-pin-drift" for f in findings))
+            self.assertEqual([f.file for f in findings], ["Cargo.toml", "crates/demo/Cargo.toml"])
+            self.assertEqual(findings[0].line, 5)
+            self.assertIn(self.OLD_SHA, findings[0].message)
+            self.assertIn(self.NEW_SHA, findings[0].message)
+            self.assertIn("arkhe-strict-json", findings[0].message)
+
+            report_path = root / "report.json"
+            rc = audit.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-pr-template",
+                    "false",
+                    "--validate-toml",
+                    "false",
+                    "--validate-ci-parity",
+                    "false",
+                    "--validate-lint-coverage",
+                    "false",
+                    "--validate-workflow-yaml",
+                    "false",
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "fail")
+            self.assertTrue(report["checks"]["validate_architecture_guard_pins"])
+            self.assertEqual(report["finding_count"], 2)
+            self.assertTrue(
+                all(f["category"] == "architecture-guard-pin-drift" for f in report["findings"])
+            )
+
+    def test_rejects_uses_and_registry_ref_mismatch_and_empty_justification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_guard_workflow(
+                root,
+                uses_sha=self.NEW_SHA,
+                registry_ref=self.OLD_SHA,
+                registry_ref_comment="# architecture-guard-pin-drift-allow:   ",
+            )
+            _write(
+                root / "Cargo.toml",
+                "\n".join(
+                    [
+                        "[package]",
+                        'name = "demo"',
+                        'version = "0.1.0"',
+                        "",
+                        "[dependencies]",
+                        f'arkhe-l10n = {{ git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "{self.NEW_SHA}" }} # architecture-guard-pin-drift-allow:',
+                        "",
+                    ]
+                ),
+            )
+
+            findings = audit.validate_architecture_guard_pin_drift(root, ".github/workflows")
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f.category == "architecture-guard-pin-drift" for f in findings))
+
+    def test_allows_aligned_pins_and_explicit_non_empty_justification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_guard_workflow(
+                root,
+                uses_sha=self.NEW_SHA,
+                registry_ref=self.NEW_SHA,
+            )
+            _write(
+                root / "Cargo.toml",
+                "\n".join(
+                    [
+                        "[workspace]",
+                        'members = ["crates/demo"]',
+                        "",
+                        "[workspace.dependencies]",
+                        f'arkhe-strict-json = {{ git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "{self.NEW_SHA}" }}',
+                        "",
+                    ]
+                ),
+            )
+            _write(
+                root / "crates" / "demo" / "Cargo.toml",
+                '[package]\nname = "demo"\nversion = "0.1.0"\n',
+            )
+            self.assertEqual(
+                audit.validate_architecture_guard_pin_drift(root, ".github/workflows"),
+                [],
+            )
+
+            # Explicit non-empty justification allows intentional divergence.
+            self._write_guard_workflow(
+                root,
+                uses_sha=self.OLD_SHA,
+                registry_ref=self.OLD_SHA,
+                registry_ref_comment="# architecture-guard-pin-drift-allow: hotfix temporario aguardando PR #999",
+            )
+            self.assertEqual(
+                audit.validate_architecture_guard_pin_drift(root, ".github/workflows"),
+                [],
+            )
+
+    def test_ignores_repos_without_reusable_architecture_guard_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / ".github" / "workflows" / "architecture-registry-guard.yml",
+                "name: Canonical Repo Guard\non: [push]\njobs:\n  local:\n    runs-on: ubuntu-latest\n",
+            )
+            _write(
+                root / "Cargo.toml",
+                '[package]\nname = "canonical"\nversion = "0.1.0"\n',
+            )
+            self.assertEqual(
+                audit.validate_architecture_guard_pin_drift(root, ".github/workflows"),
+                [],
+            )
+
+    def test_real_repo_architecture_guard_pins_aligned(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        self.assertEqual(
+            audit.validate_architecture_guard_pin_drift(repo_root, ".github/workflows"),
+            [],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
