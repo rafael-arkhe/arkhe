@@ -8,8 +8,10 @@ in strict fail-closed mode.
 
 from __future__ import annotations
 
+import binascii
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +43,36 @@ DEFAULT_MAX_CLOCK_SKEW_SECS = 5
 DEFAULT_SAFETY_LEASE_BUS_PATH = "/dev/shm/arkhe-safety-epoch-lease.json"
 SAFETY_LEASE_BUS_PATH_ENV = "ARKHE_SAFETY_LEASE_PATH"
 
+_STRICT_LOWER_HEX_RE = re.compile(r"\A[0-9a-f]+\Z")
+_LEASE_SIGNATURE_REQUIRED_KEYS = frozenset({"key_id", "verifying_key_hex", "signature_hex"})
+_LEASE_SIGNATURE_ALLOWED_KEYS = _LEASE_SIGNATURE_REQUIRED_KEYS
+_SAFETY_EPOCH_LEASE_REQUIRED_KEYS = frozenset(
+    {
+        "version",
+        "epoch_id",
+        "juno_block_height",
+        "juno_block_time_secs",
+        "juno_block_hash",
+        "evm_proof_hash",
+        "global_estop",
+        "safety_veto_active",
+        "issued_at_unix_secs",
+        "ttl_secs",
+        "signatures",
+    }
+)
+_SAFETY_EPOCH_LEASE_OPTIONAL_KEYS = frozenset(
+    {
+        "local_estop_revoked",
+        "revocation_reason",
+        "max_clock_skew_secs",
+        "threshold",
+    }
+)
+_SAFETY_EPOCH_LEASE_ALLOWED_KEYS = (
+    _SAFETY_EPOCH_LEASE_REQUIRED_KEYS | _SAFETY_EPOCH_LEASE_OPTIONAL_KEYS
+)
+
 
 def _require_native_lease_core():
     if _native_lease_core is None:
@@ -60,6 +92,63 @@ class SafetyLeaseError(RuntimeError):
         self.message = message
 
 
+def _require_strict_int(value: Any, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SafetyLeaseError("CORRUPTED", f"{field_name} must be an integer")
+    return value
+
+
+def _require_strict_bool(value: Any, field_name: str) -> bool:
+    if not isinstance(value, bool):
+        raise SafetyLeaseError("CORRUPTED", f"{field_name} must be a boolean")
+    return value
+
+
+def _require_strict_str(value: Any, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise SafetyLeaseError("CORRUPTED", f"{field_name} must be a string")
+    return value
+
+
+def _decode_strict_hex(raw: str, expected_bytes: int, allow_0x: bool = False) -> bytes:
+    if not isinstance(raw, str):
+        raise ValueError("hex value must be a string")
+    hex_str = raw[2:] if allow_0x and raw.startswith("0x") else raw
+    if not _STRICT_LOWER_HEX_RE.match(hex_str):
+        raise ValueError("hex value must be strict lowercase ASCII [0-9a-f]")
+    expected_len = expected_bytes * 2
+    if len(hex_str) != expected_len:
+        raise ValueError(f"expected {expected_bytes} bytes ({expected_len} hex chars)")
+    return binascii.unhexlify(hex_str)
+
+
+def _loads_strict_json_object(raw: str) -> dict[str, Any]:
+    def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise SafetyLeaseError("CORRUPTED", f"duplicate JSON key: {key}")
+            obj[key] = value
+        return obj
+
+    def _reject_non_standard_constant(constant: str) -> Any:
+        raise SafetyLeaseError("CORRUPTED", f"non-standard JSON constant not allowed: {constant}")
+
+    try:
+        data = json.loads(
+            raw,
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_non_standard_constant,
+        )
+    except SafetyLeaseError:
+        raise
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise SafetyLeaseError("CORRUPTED", str(exc)) from exc
+    if not isinstance(data, dict):
+        raise SafetyLeaseError("CORRUPTED", "lease JSON root must be an object")
+    return data
+
+
 @dataclass(frozen=True)
 class LeaseSignature:
     key_id: str
@@ -70,14 +159,18 @@ class LeaseSignature:
     def from_dict(cls, data: dict[str, Any]) -> LeaseSignature:
         if not isinstance(data, dict):
             raise SafetyLeaseError("CORRUPTED", "signature entry must be an object")
-        try:
-            return cls(
-                key_id=str(data["key_id"]),
-                verifying_key_hex=str(data["verifying_key_hex"]),
-                signature_hex=str(data["signature_hex"]),
-            )
-        except KeyError as exc:
-            raise SafetyLeaseError("CORRUPTED", f"missing signature field: {exc}") from exc
+        keys = set(data.keys())
+        unknown = keys - _LEASE_SIGNATURE_ALLOWED_KEYS
+        if unknown:
+            raise SafetyLeaseError("CORRUPTED", f"unknown signature field(s): {sorted(unknown)}")
+        missing = _LEASE_SIGNATURE_REQUIRED_KEYS - keys
+        if missing:
+            raise SafetyLeaseError("CORRUPTED", f"missing signature field(s): {sorted(missing)}")
+        return cls(
+            key_id=_require_strict_str(data["key_id"], "key_id"),
+            verifying_key_hex=_require_strict_str(data["verifying_key_hex"], "verifying_key_hex"),
+            signature_hex=_require_strict_str(data["signature_hex"], "signature_hex"),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -164,33 +257,50 @@ class SafetyEpochLease:
     def from_dict(cls, data: dict[str, Any]) -> SafetyEpochLease:
         if not isinstance(data, dict):
             raise SafetyLeaseError("CORRUPTED", "lease JSON root must be an object")
-        try:
-            sigs_raw = data["signatures"]
-            if not isinstance(sigs_raw, list):
-                raise SafetyLeaseError("CORRUPTED", "signatures must be a list")
-            return cls(
-                version=int(data["version"]),
-                epoch_id=int(data["epoch_id"]),
-                juno_block_height=int(data["juno_block_height"]),
-                juno_block_time_secs=int(data["juno_block_time_secs"]),
-                juno_block_hash=str(data["juno_block_hash"]),
-                evm_proof_hash=str(data["evm_proof_hash"]),
-                global_estop=bool(data["global_estop"]),
-                safety_veto_active=bool(data["safety_veto_active"]),
-                local_estop_revoked=bool(data.get("local_estop_revoked", False)),
-                revocation_reason=data.get("revocation_reason"),
-                issued_at_unix_secs=int(data["issued_at_unix_secs"]),
-                ttl_secs=int(data["ttl_secs"]),
-                max_clock_skew_secs=int(
-                    data.get("max_clock_skew_secs", DEFAULT_MAX_CLOCK_SKEW_SECS)
-                ),
-                threshold=int(data.get("threshold", 1)),
-                signatures=[LeaseSignature.from_dict(s) for s in sigs_raw],
-            )
-        except SafetyLeaseError:
-            raise
-        except (KeyError, TypeError, ValueError) as exc:
-            raise SafetyLeaseError("CORRUPTED", f"invalid lease field: {exc}") from exc
+        keys = set(data.keys())
+        unknown = keys - _SAFETY_EPOCH_LEASE_ALLOWED_KEYS
+        if unknown:
+            raise SafetyLeaseError("CORRUPTED", f"unknown lease field(s): {sorted(unknown)}")
+        missing = _SAFETY_EPOCH_LEASE_REQUIRED_KEYS - keys
+        if missing:
+            raise SafetyLeaseError("CORRUPTED", f"missing lease field(s): {sorted(missing)}")
+
+        sigs_raw = data["signatures"]
+        if not isinstance(sigs_raw, list):
+            raise SafetyLeaseError("CORRUPTED", "signatures must be a list")
+
+        revocation_reason = data.get("revocation_reason")
+        if revocation_reason is not None and not isinstance(revocation_reason, str):
+            raise SafetyLeaseError("CORRUPTED", "revocation_reason must be a string or null")
+
+        return cls(
+            version=_require_strict_int(data["version"], "version"),
+            epoch_id=_require_strict_int(data["epoch_id"], "epoch_id"),
+            juno_block_height=_require_strict_int(data["juno_block_height"], "juno_block_height"),
+            juno_block_time_secs=_require_strict_int(
+                data["juno_block_time_secs"], "juno_block_time_secs"
+            ),
+            juno_block_hash=_require_strict_str(data["juno_block_hash"], "juno_block_hash"),
+            evm_proof_hash=_require_strict_str(data["evm_proof_hash"], "evm_proof_hash"),
+            global_estop=_require_strict_bool(data["global_estop"], "global_estop"),
+            safety_veto_active=_require_strict_bool(
+                data["safety_veto_active"], "safety_veto_active"
+            ),
+            local_estop_revoked=_require_strict_bool(
+                data.get("local_estop_revoked", False), "local_estop_revoked"
+            ),
+            revocation_reason=revocation_reason,
+            issued_at_unix_secs=_require_strict_int(
+                data["issued_at_unix_secs"], "issued_at_unix_secs"
+            ),
+            ttl_secs=_require_strict_int(data["ttl_secs"], "ttl_secs"),
+            max_clock_skew_secs=_require_strict_int(
+                data.get("max_clock_skew_secs", DEFAULT_MAX_CLOCK_SKEW_SECS),
+                "max_clock_skew_secs",
+            ),
+            threshold=_require_strict_int(data.get("threshold", 1), "threshold"),
+            signatures=[LeaseSignature.from_dict(s) for s in sigs_raw],
+        )
 
 
 class SharedMemoryLeaseBus:
@@ -205,9 +315,10 @@ class SharedMemoryLeaseBus:
         return cls(raw) if raw else None
 
     def write_lease(self, lease: SafetyEpochLease) -> None:
+        encoded = json.dumps(lease.to_dict(), allow_nan=False)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
-        tmp.write_text(json.dumps(lease.to_dict()), encoding="utf-8")
+        tmp.write_text(encoded, encoding="utf-8")
         os.replace(tmp, self.path)
 
     def read_lease(self) -> SafetyEpochLease:
@@ -215,23 +326,15 @@ class SharedMemoryLeaseBus:
             raw = self.path.read_text(encoding="utf-8")
         except OSError as exc:
             raise SafetyLeaseError("UNAVAILABLE", f"{self.path}: {exc}") from exc
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise SafetyLeaseError("CORRUPTED", str(exc)) from exc
+        data = _loads_strict_json_object(raw)
         return SafetyEpochLease.from_dict(data)
 
 
 def _validate_evm_proof_hash(raw: str) -> None:
-    trimmed = raw.strip()
-    if trimmed.startswith("0x"):
-        trimmed = trimmed[2:]
     try:
-        proof_bytes = bytes.fromhex(trimmed)
+        proof_bytes = _decode_strict_hex(raw, 32, allow_0x=True)
     except ValueError as exc:
-        raise SafetyLeaseError("INVALID_ANCHOR", "evm_proof_hash is not valid hex") from exc
-    if len(proof_bytes) != 32:
-        raise SafetyLeaseError("INVALID_ANCHOR", "evm_proof_hash must be 32 bytes")
+        raise SafetyLeaseError("INVALID_ANCHOR", f"evm_proof_hash is invalid: {exc}") from exc
     if all(b == 0 for b in proof_bytes):
         raise SafetyLeaseError("INVALID_ANCHOR", "evm_proof_hash must be non-zero")
 
@@ -251,13 +354,13 @@ class SafetyEpochLeaseVerifier:
                 self.trusted_keys[key_id] = raw_key
             elif isinstance(raw_key, str):
                 self.trusted_keys[key_id] = Ed25519PublicKey.from_public_bytes(
-                    bytes.fromhex(raw_key.strip())
+                    _decode_strict_hex(raw_key, 32, allow_0x=False)
                 )
             elif isinstance(raw_key, (bytes, bytearray)):
                 self.trusted_keys[key_id] = Ed25519PublicKey.from_public_bytes(bytes(raw_key))
             else:
                 raise TypeError(f"unsupported key type for {key_id}")
-        self.min_threshold = max(1, int(min_threshold))
+        self.min_threshold = max(1, _require_strict_int(min_threshold, "min_threshold"))
         self.bus = bus
         self._max_seen_height: int = 0
         self._max_seen_epoch: int = 0
@@ -308,15 +411,11 @@ class SafetyEpochLeaseVerifier:
                     "INVALID_SIGNATURE", f"verifying_key_mismatch for {sig_entry.key_id}"
                 )
             try:
-                sig_bytes = bytes.fromhex(sig_entry.signature_hex.strip())
+                sig_bytes = _decode_strict_hex(sig_entry.signature_hex, 64, allow_0x=False)
             except ValueError as exc:
                 raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"invalid_signature_hex for {sig_entry.key_id}"
+                    "INVALID_SIGNATURE", f"invalid_signature_hex for {sig_entry.key_id}: {exc}"
                 ) from exc
-            if len(sig_bytes) != 64:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"invalid_signature_length for {sig_entry.key_id}"
-                )
             try:
                 trusted_vk.verify(sig_bytes, payload)
             except InvalidSignature as exc:
