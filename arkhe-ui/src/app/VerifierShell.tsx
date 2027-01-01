@@ -10,6 +10,14 @@ import {
   useRef,
   useState,
 } from 'react';
+import { AgiCommandPalette, AgiEpistemicTopBar } from './AgiCommandPalette';
+import type {
+  AgiCommandItem,
+  AgiNodeMode,
+  AgiShellEpistemicState,
+  AgiWorkspaceId,
+  AgiWorkspaceIsolatedState,
+} from './agi-shell-contract';
 import { DOCS_URLS } from './docs-links';
 import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
 import {
@@ -40,6 +48,15 @@ export interface VerifierShellTab<T extends string = string> {
   disabled?: boolean;
 }
 
+export interface VerifierAgiShellConfig {
+  readonly state: AgiShellEpistemicState;
+  readonly workspaceState: AgiWorkspaceIsolatedState;
+  readonly commands: readonly AgiCommandItem[];
+  readonly onNodeModeChange: (mode: AgiNodeMode) => void;
+  readonly onWorkspaceChange: (workspaceId: AgiWorkspaceId) => void;
+  readonly onExecuteCommand: (command: AgiCommandItem) => void;
+}
+
 export interface VerifierShellProps<T extends string = string> {
   tabs: readonly VerifierShellTab<T>[];
   activeTab: T;
@@ -60,6 +77,8 @@ export interface VerifierShellProps<T extends string = string> {
   epistemicState?: EpistemicTopBarState;
   /** Ações adicionais registradas na Paleta de Comandos global (`Cmd/Ctrl+K`). */
   commandActions?: readonly CommandPaletteAction[];
+  /** Configuração opcional do shell epistêmico AGI (Top Bar `tau` + Command Palette `Cmd/Ctrl+K`). */
+  agiShell?: VerifierAgiShellConfig;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -87,6 +106,7 @@ export function VerifierShell<T extends string = string>({
   trustRootTriggerRef,
   epistemicState,
   commandActions,
+  agiShell,
   children,
   className,
   dataTestId,
@@ -98,6 +118,8 @@ export function VerifierShell<T extends string = string>({
   const commandPaletteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [agiPaletteOpen, setAgiPaletteOpen] = useState(false);
+  const agiPaletteTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const resolvedEpistemicState = useMemo(
     () => epistemicState ?? createFailClosedEpistemicTopBarState({ activeSurface: idPrefix }),
@@ -114,7 +136,18 @@ export function VerifierShell<T extends string = string>({
     setPaletteQuery('');
   }, []);
 
+  const openAgiPalette = useCallback(() => {
+    setAgiPaletteOpen(true);
+  }, []);
+
+  const closeAgiPalette = useCallback(() => {
+    setAgiPaletteOpen(false);
+  }, []);
+
   useEffect(() => {
+    if (agiShell) {
+      return;
+    }
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') {
         return;
@@ -129,7 +162,7 @@ export function VerifierShell<T extends string = string>({
 
     window.addEventListener('keydown', handleGlobalKeyDown, true);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
-  }, []);
+  }, [agiShell]);
 
   const resolvedCommandActions = useMemo<readonly CommandPaletteAction[]>(() => {
     const baseActions: CommandPaletteAction[] = tabs.map((tab) => ({
@@ -169,16 +202,19 @@ export function VerifierShell<T extends string = string>({
           docsHref={DOCS_URLS.index}
           docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
-          showSearch
-          onSearch={openCommandPalette}
+          showSearch={!agiShell}
+          onSearch={agiShell ? undefined : openCommandPalette}
+          onCommandPaletteOpen={agiShell ? openAgiPalette : undefined}
           statusSlot={
-            <EpistemicTopBar
-              state={resolvedEpistemicState}
-              onOpenCommandPalette={() => openCommandPalette('')}
-              commandPaletteOpen={paletteOpen}
-              commandPaletteId={paletteId}
-              commandPaletteTriggerRef={commandPaletteTriggerRef}
-            />
+            agiShell ? null : (
+              <EpistemicTopBar
+                state={resolvedEpistemicState}
+                onOpenCommandPalette={() => openCommandPalette('')}
+                commandPaletteOpen={paletteOpen}
+                commandPaletteId={paletteId}
+                commandPaletteTriggerRef={commandPaletteTriggerRef}
+              />
+            )
           }
           showLocaleSelector
           navigation={
@@ -224,6 +260,18 @@ export function VerifierShell<T extends string = string>({
           }
         />
 
+        {agiShell && (
+          <AgiEpistemicTopBar
+            state={agiShell.state}
+            workspaceState={agiShell.workspaceState}
+            paletteOpen={agiPaletteOpen}
+            paletteTriggerRef={agiPaletteTriggerRef}
+            onOpenPalette={openAgiPalette}
+            onNodeModeChange={agiShell.onNodeModeChange}
+            onWorkspaceChange={agiShell.onWorkspaceChange}
+          />
+        )}
+
         <main id="ovb-main" tabIndex={-1} className="ovb-main">
           {header}
 
@@ -255,16 +303,27 @@ export function VerifierShell<T extends string = string>({
         </main>
       </Tabs>
 
-      <CommandPalette
-        id={paletteId}
-        open={paletteOpen}
-        query={paletteQuery}
-        onQueryChange={setPaletteQuery}
-        onClose={closeCommandPalette}
-        actions={resolvedCommandActions}
-        epistemicState={resolvedEpistemicState}
-        returnFocusRef={commandPaletteTriggerRef}
-      />
+      {agiShell ? (
+        <AgiCommandPalette
+          open={agiPaletteOpen}
+          state={agiShell.state}
+          commands={agiShell.commands}
+          fallbackFocusRef={agiPaletteTriggerRef}
+          onClose={closeAgiPalette}
+          onExecuteCommand={agiShell.onExecuteCommand}
+        />
+      ) : (
+        <CommandPalette
+          id={paletteId}
+          open={paletteOpen}
+          query={paletteQuery}
+          onQueryChange={setPaletteQuery}
+          onClose={closeCommandPalette}
+          actions={resolvedCommandActions}
+          epistemicState={resolvedEpistemicState}
+          returnFocusRef={commandPaletteTriggerRef}
+        />
+      )}
     </div>
   );
 }

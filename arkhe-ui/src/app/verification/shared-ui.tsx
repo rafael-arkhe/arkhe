@@ -17,6 +17,7 @@ export const VERIFIER_SHELL_TAB_TEST_IDS = {
   'trust-roots': 'nav-tab-trust-roots',
   updates: 'nav-tab-updates',
   'usf-studio': 'nav-tab-usf-studio',
+  'cognitive-composer': 'nav-tab-cognitive-composer',
 } as const;
 
 /**
