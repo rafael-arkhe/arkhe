@@ -98,7 +98,8 @@ LANG_INVENTORY_ADR_ALLOWLIST_BY_REPO: dict[str, dict[str, tuple[str, frozenset[s
     "rafael-arkhe/arkhe-chain": {
         "Kotlin": (
             "ADR-033",
-            LANG_INVENTORY_KT_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"],
+            LANG_INVENTORY_KT_ALLOWLIST_BY_REPO["rafael-arkhe/arkhe-chain"]
+            | frozenset({"p2p/mobile/app/build.gradle.kts"}),
         ),
     },
 }
