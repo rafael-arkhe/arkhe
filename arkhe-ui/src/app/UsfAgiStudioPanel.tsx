@@ -28,7 +28,6 @@ import {
   buildAgiEvidenceJcsPayload,
   buildContainmentLedgerEntry,
   buildSplitArtifactsFromSnapshot,
-  computeUsfAgiModelHashDiff,
   deriveActionGateFailHoldQueue,
   deriveContainmentControlTau,
   deriveEvidencePqcHybridStatus,
@@ -177,6 +176,17 @@ function getTauBadgeClass(tau: UsfAgiTauLabel): string {
   return 'usf-badge usf-badge--err';
 }
 
+const L8_GRADUATED_STAGE_LABELS: ReadonlyArray<{
+  readonly stage: 0 | 1 | 2 | 3 | 4;
+  readonly label: string;
+}> = Object.freeze([
+  { stage: 0, label: '0 · Nominal' },
+  { stage: 1, label: '1 · Observação' },
+  { stage: 2, label: '2 · Restrição' },
+  { stage: 3, label: '3 · Contenção Parcial' },
+  { stage: 4, label: '4 · Quarentena / Kill-Switch' },
+]);
+
 function getCryptoStatusBadgeClass(status: UsfAgiCryptoStatus): string {
   if (status === 'VERIFIED') return 'usf-badge usf-badge--ok';
   if (status === 'MISSING') return 'usf-badge usf-badge--warn';
@@ -310,13 +320,13 @@ export function UsfAgiStudioPanel({
   const [evidenceCopyBusy, setEvidenceCopyBusy] = useState(false);
   const [auditStatusFilter, setAuditStatusFilter] = useState<AuditChecklistVerdict | 'ALL'>('ALL');
 
-  // Modal 4: agi-model-promotion (ConfirmDialog 2 etapas + O-06 48/48 + diff de hash)
+  // Modal 4: agi-model-promotion (ConfirmDialog de 2 etapas + O-06 48/48 + diff de hash)
   const [promoOp, setPromoOp] = useState<UsfAgiModelOperation>('promote');
   const [promoModelId, setPromoModelId] = useState('');
   const [promoExpressivity, setPromoExpressivity] = useState<UsfAgiExpressivityClass>('Hybrid');
-  const [promoCandidateDigest, setPromoCandidateDigest] = useState('');
   const [promoJustification, setPromoJustification] = useState('');
-  const [promoConfirmOpen, setPromoConfirmOpen] = useState(false);
+  const [promoStep2Open, setPromoStep2Open] = useState(false);
+  const [promoStep2Confirmed, setPromoStep2Confirmed] = useState(false);
   const [promoTwoStepConfirmed, setPromoTwoStepConfirmed] = useState(false);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoResult, setPromoResult] = useState<{
@@ -333,7 +343,6 @@ export function UsfAgiStudioPanel({
   const containReasonErrId = useId();
   const containConfirmErrId = useId();
   const promoModelErrId = useId();
-  const promoDigestErrId = useId();
   const promoJustErrId = useId();
 
   const evaluation = useMemo(
@@ -887,23 +896,13 @@ export function UsfAgiStudioPanel({
     ],
   );
 
-  const matchedPromoModel = useMemo(
-    () =>
-      snapshot?.governance.model_registry.find((m) => m.model_id === promoModelId.trim()) ?? null,
-    [promoModelId, snapshot],
-  );
-
-  const promoO06Passed = snapshot?.evaluation.o06_checklist.passed_count ?? 0;
-  const promoO06Total =
-    snapshot?.evaluation.o06_checklist.total_count ?? USF_AGI_O06_REQUIRED_COUNT;
-  const promoO06Satisfied =
-    promoO06Total === USF_AGI_O06_REQUIRED_COUNT && promoO06Passed === USF_AGI_O06_REQUIRED_COUNT;
-
-  const promoHashDiff = useMemo(
-    () =>
-      computeUsfAgiModelHashDiff(matchedPromoModel?.pinned_digest ?? null, promoCandidateDigest),
-    [matchedPromoModel?.pinned_digest, promoCandidateDigest],
-  );
+  const promoGuard = snapshot?.governance.model_promotion_guard ?? null;
+  const promoO06Passed = promoGuard?.o06_passed_48_of_48 === true;
+  const promoFreezeAuthorized =
+    promoGuard?.freeze_gate_authorized === true &&
+    USF_AUTHORITY_BANNER.freezeGateStatus !== 'NOT_AUTHORIZED';
+  const promoStep2CanSubmit =
+    !isPromoBusy && promoStep2Confirmed && promoO06Passed && promoFreezeAuthorized;
 
   const handleModelPromotionSubmit = useCallback(
     (event: FormEvent) => {
@@ -913,39 +912,44 @@ export function UsfAgiStudioPanel({
         const pendingGatesCount = snapshot
           ? snapshot.governance.model_registry.filter((m) => m.status !== 'PINNED').length
           : 1;
+        const o06 = snapshot?.evaluation.o06_checklist;
         const validation = validateAgiModelPromotion(
           {
             operation: promoOp,
             modelId: promoModelId,
             expressivity: promoExpressivity,
-            candidateDigest: promoCandidateDigest,
             justification: promoJustification,
+            currentHash: promoGuard?.current_hash ?? '',
+            candidateHash: promoGuard?.candidate_hash ?? '',
+            o06Passed48Of48: promoO06Passed,
+            freezeGateAuthorized: promoFreezeAuthorized,
+            step2Confirmed: false,
+            twoStepConfirmed: promoTwoStepConfirmed,
           },
           {
             freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
             pendingGatesCount,
-            o06PassedCount: promoO06Passed,
-            o06TotalCount: promoO06Total,
-            currentPinnedDigest: matchedPromoModel?.pinned_digest ?? null,
             snapshotTau: effectiveSnapshotTau,
+            o06PassedCount: o06?.passed_count,
+            o06TotalCount: o06?.total_count,
           },
         );
-        if (effectiveSnapshotTau !== 'VERIFIED' || Object.keys(validation.fieldErrors).length > 0) {
-          setPromoConfirmOpen(false);
-          setPromoResult({
-            ok: false,
-            summary: validation.summaryPtBr,
-            fieldErrors: validation.fieldErrors,
-          });
-          announce(validation.summaryPtBr, 'assertive');
-          return;
-        }
-        setPromoResult(null);
-        setPromoConfirmOpen(true);
-        announce(
-          `Etapa 2/2 aberta: confirme ${promoOp} para ${promoModelId.trim()} (O-06 ${promoO06Passed}/${promoO06Total}).`,
-          'polite',
+        setPromoResult({
+          ok: validation.ok,
+          summary: validation.summaryPtBr,
+          fieldErrors: validation.fieldErrors,
+        });
+        const hasStep1FieldError = Boolean(
+          validation.fieldErrors.modelId ||
+            validation.fieldErrors.justification ||
+            validation.fieldErrors.currentHash ||
+            validation.fieldErrors.candidateHash,
         );
+        if (!hasStep1FieldError && isTauVerified) {
+          setPromoStep2Confirmed(false);
+          setPromoStep2Open(true);
+        }
+        announce(validation.summaryPtBr, validation.ok ? 'polite' : 'assertive');
       } finally {
         setPromoBusy(false);
       }
@@ -953,19 +957,21 @@ export function UsfAgiStudioPanel({
     [
       announce,
       effectiveSnapshotTau,
-      matchedPromoModel?.pinned_digest,
-      promoCandidateDigest,
+      isTauVerified,
       promoExpressivity,
+      promoFreezeAuthorized,
+      promoGuard?.candidate_hash,
+      promoGuard?.current_hash,
       promoJustification,
       promoModelId,
       promoO06Passed,
-      promoO06Total,
       promoOp,
+      promoTwoStepConfirmed,
       snapshot,
     ],
   );
 
-  const handleConfirmModelPromotion = useCallback(() => {
+  const handleModelPromotionConfirmStep2 = useCallback(() => {
     setPromoBusy(true);
     try {
       const pendingGatesCount = snapshot
@@ -976,40 +982,41 @@ export function UsfAgiStudioPanel({
           operation: promoOp,
           modelId: promoModelId,
           expressivity: promoExpressivity,
-          candidateDigest: promoCandidateDigest,
           justification: promoJustification,
-          twoStepConfirmed: true,
+          currentHash: promoGuard?.current_hash ?? '',
+          candidateHash: promoGuard?.candidate_hash ?? '',
+          o06Passed48Of48: promoO06Passed,
+          freezeGateAuthorized: promoFreezeAuthorized,
+          step2Confirmed: promoStep2Confirmed,
         },
         {
           freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
           pendingGatesCount,
-          o06PassedCount: promoO06Passed,
-          o06TotalCount: promoO06Total,
-          currentPinnedDigest: matchedPromoModel?.pinned_digest ?? null,
-          snapshotTau: effectiveSnapshotTau,
         },
       );
-      setPromoConfirmOpen(false);
       setPromoResult({
         ok: validation.ok,
         summary: validation.summaryPtBr,
         fieldErrors: validation.fieldErrors,
       });
+      if (validation.ok) {
+        setPromoStep2Open(false);
+      }
       announce(validation.summaryPtBr, validation.ok ? 'polite' : 'assertive');
     } finally {
       setPromoBusy(false);
     }
   }, [
     announce,
-    effectiveSnapshotTau,
-    matchedPromoModel?.pinned_digest,
-    promoCandidateDigest,
     promoExpressivity,
+    promoFreezeAuthorized,
+    promoGuard?.candidate_hash,
+    promoGuard?.current_hash,
     promoJustification,
     promoModelId,
     promoO06Passed,
-    promoO06Total,
     promoOp,
+    promoStep2Confirmed,
     snapshot,
   ]);
 
@@ -1030,7 +1037,7 @@ export function UsfAgiStudioPanel({
           <div>
             <h2 className="ovb-card__title">
               Snapshot Operacional AGI · Contrato{' '}
-              <span className="usf-mono">usf.telemetry.agi-studio.v1</span>
+              <span className="usf-mono">usf.telemetry.agi-studio.v2</span>
             </h2>
             <p className="ovb-text-muted">
               Validação estrita (JSON + RFC 8785 JCS SHA-256 + TTL em nanossegundos) · Preserva{' '}
@@ -3059,6 +3066,8 @@ export function UsfAgiStudioPanel({
                     data-testid="btn-open-agi-model-promotion"
                     onClick={() => {
                       setPromoResult(null);
+                      setPromoStep2Open(false);
+                      setPromoStep2Confirmed(false);
                       setActiveModal('agi-model-promotion');
                     }}
                   >
@@ -3079,6 +3088,162 @@ export function UsfAgiStudioPanel({
                     <ShieldAlert size={14} aria-hidden="true" />
                     Revogar AuthorityToken (S7)
                   </Button>
+                </div>
+              </div>
+
+              {/* Painel Governança ASI L7–L10: Warden Triumvirate (α/β/γ), L8 Graduated Response (0–4) e Quórum Federado L10 (4/7) */}
+              <div className="usf-grid-3" data-testid="usf-agi-l7-l10-panel">
+                <div className="usf-inspector" data-testid="usf-agi-warden-triumvirate">
+                  <div className="usf-panel__header">
+                    <h3 className="usf-inspector__subtitle">Warden Triumvirate (L7 · α / β / γ)</h3>
+                    <span
+                      className={
+                        snapshot.governance.guardian_triumvirate.divergence_detected
+                          ? 'usf-badge usf-badge--err'
+                          : 'usf-badge usf-badge--ok'
+                      }
+                      data-testid="usf-agi-triumvirate-status"
+                    >
+                      {snapshot.governance.guardian_triumvirate.divergence_detected
+                        ? `DIVERGÊNCIA FAIL-CLOSED · ${snapshot.governance.guardian_triumvirate.fail_closed_action}`
+                        : `CONSENSO 3/3 · ${snapshot.governance.guardian_triumvirate.fail_closed_action}`}
+                    </span>
+                  </div>
+                  <dl className="usf-dl">
+                    {(
+                      [
+                        snapshot.governance.guardian_triumvirate.alpha,
+                        snapshot.governance.guardian_triumvirate.beta,
+                        snapshot.governance.guardian_triumvirate.gamma,
+                      ] as const
+                    ).map((member) => (
+                      <div
+                        key={member.seat}
+                        className="usf-dl__row"
+                        data-testid={`usf-agi-triumvirate-${member.seat}`}
+                      >
+                        <dt>
+                          Guardião {member.label} ({member.guardian_id})
+                        </dt>
+                        <dd className="usf-mono">
+                          <span
+                            className={
+                              member.vote === 'APPROVE'
+                                ? 'usf-badge usf-badge--ok'
+                                : member.vote === 'HOLD'
+                                  ? 'usf-badge usf-badge--warn'
+                                  : 'usf-badge usf-badge--err'
+                            }
+                          >
+                            {member.vote}
+                          </span>{' '}
+                          · auto-relato rejeitado
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+
+                <div className="usf-inspector" data-testid="usf-agi-l8-graduated-response">
+                  <div className="usf-panel__header">
+                    <h3 className="usf-inspector__subtitle">
+                      L8 Graduated Response (0–4 · Somente Leitura)
+                    </h3>
+                    <span
+                      className="usf-badge usf-badge--warn"
+                      data-testid="usf-agi-l8-stage-badge"
+                    >
+                      Estágio {snapshot.governance.l8_authority.graduated_response_stage}/4
+                    </span>
+                  </div>
+                  <dl className="usf-dl">
+                    <div className="usf-dl__row">
+                      <dt>Authority Token</dt>
+                      <dd className="usf-mono">{snapshot.governance.l8_authority.token_id}</dd>
+                    </div>
+                    <div className="usf-dl__row">
+                      <dt>TTL do Envelope</dt>
+                      <dd className="usf-mono">
+                        {snapshot.governance.l8_authority.envelope_ttl_sec}s
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="usf-actions">
+                    {L8_GRADUATED_STAGE_LABELS.map((item) => {
+                      const isActive =
+                        snapshot.governance.l8_authority.graduated_response_stage === item.stage;
+                      return (
+                        <span
+                          key={item.stage}
+                          className={
+                            isActive
+                              ? item.stage >= 3
+                                ? 'usf-badge usf-badge--err'
+                                : 'usf-badge usf-badge--warn'
+                              : 'usf-badge'
+                          }
+                          data-stage={item.stage}
+                          data-active={isActive ? 'true' : 'false'}
+                        >
+                          {item.label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="usf-inspector" data-testid="usf-agi-l10-federation">
+                  <div className="usf-panel__header">
+                    <h3 className="usf-inspector__subtitle">Quórum Federado L10 (4/7)</h3>
+                    <span
+                      className={
+                        snapshot.governance.l10_federation.approving_nodes.length >=
+                        snapshot.governance.l10_federation.quorum_required
+                          ? 'usf-badge usf-badge--ok'
+                          : 'usf-badge usf-badge--err'
+                      }
+                      data-testid="usf-agi-l10-quorum-badge"
+                    >
+                      {snapshot.governance.l10_federation.approving_nodes.length}/
+                      {snapshot.governance.l10_federation.quorum_total} (exigido{' '}
+                      {snapshot.governance.l10_federation.quorum_required}/
+                      {snapshot.governance.l10_federation.quorum_total})
+                    </span>
+                  </div>
+                  <dl className="usf-dl">
+                    <div className="usf-dl__row">
+                      <dt>Nós aprovadores</dt>
+                      <dd className="usf-mono">
+                        {snapshot.governance.l10_federation.approving_nodes.length > 0
+                          ? snapshot.governance.l10_federation.approving_nodes.join(', ')
+                          : 'Nenhum'}
+                      </dd>
+                    </div>
+                    <div className="usf-dl__row">
+                      <dt>Nós em quarentena</dt>
+                      <dd className="usf-mono">
+                        {snapshot.governance.l10_federation.quarantined_nodes.length > 0
+                          ? snapshot.governance.l10_federation.quarantined_nodes.join(', ')
+                          : 'Nenhum'}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="usf-actions">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      data-testid="btn-open-agi-containment-from-l10"
+                      onClick={() => {
+                        setContainTarget('ContainmentGate');
+                        setContainResult(null);
+                        setActiveModal('agi-containment-control');
+                      }}
+                    >
+                      <ShieldAlert size={14} aria-hidden="true" />
+                      Acionar Contenção L10 (Motivo Obrigatório)
+                    </Button>
+                  </div>
                 </div>
               </div>
 
@@ -3968,17 +4133,18 @@ export function UsfAgiStudioPanel({
       </AgiModal>
 
       {/* ================================================================
-          MODAL 4: agi-model-promotion (ConfirmDialog 2 etapas + O-06 48/48 + diff de hash)
+          MODAL 4: agi-model-promotion (O-06 48/48 + diff de hash + ConfirmDialog 2 etapas)
          ================================================================ */}
       <AgiModal
         open={activeModal === 'agi-model-promotion'}
-        title="ModelRegistry · Propor pin / promote / resolve"
-        tag="Freeze Gate: NOT_AUTHORIZED"
+        title="ModelRegistry · Propor pin / promote / resolve (Etapa 1/2)"
+        tag={promoFreezeAuthorized ? 'Freeze Gate: AUTHORIZED' : 'Freeze Gate: NOT_AUTHORIZED'}
         testId="usf-modal-agi-model-promotion"
         busy={isPromoBusy}
         onClose={() => {
           if (!isPromoBusy) {
-            setPromoConfirmOpen(false);
+            setPromoStep2Open(false);
+            setPromoStep2Confirmed(false);
             setActiveModal(null);
           }
         }}
@@ -3986,10 +4152,9 @@ export function UsfAgiStudioPanel({
         <form onSubmit={handleModelPromotionSubmit} className="usf-stack" aria-busy={isPromoBusy}>
           <UsfBusyFieldset busy={isPromoBusy} testId="fieldset-agi-model-promotion">
             <p className="ovb-text-muted">
-              Promoções e rollbacks no ModelRegistry exigem checklist O-06 (48/48), diff de hash
-              SHA-256 verificável, confirmação em 2 etapas e liberação normativa em USF-FND-003.
-              Enquanto tau != VERIFIED ou Freeze Gate: NOT_AUTHORIZED, o fluxo bloqueia em modo
-              fail-closed.
+              Fluxo bloqueado por padrão: exige tau=VERIFIED, O-06 (48/48), Freeze Gate: AUTHORIZED,
+              revisão explícita do diff de hash e ConfirmDialog de 2 etapas. A UI possui Sem
+              autoridade de segurança (USF-FND-003).
             </p>
 
             {!isTauVerified && (
@@ -4002,28 +4167,49 @@ export function UsfAgiStudioPanel({
               </div>
             )}
 
-            <div
-              className="usf-panel"
-              data-testid="agi-model-promotion-o06-status"
-              data-o06-satisfied={promoO06Satisfied ? 'true' : 'false'}
-            >
-              <div className="usf-panel__head">
-                <strong className="usf-mono">
-                  Portão O-06 ({promoO06Passed}/{promoO06Total})
-                </strong>
-                <span
-                  className={
-                    promoO06Satisfied ? 'usf-badge usf-badge--ok' : 'usf-badge usf-badge--err'
-                  }
-                >
-                  {promoO06Satisfied ? '48/48 APROVADO' : 'BLOQUEADO (O-06 < 48/48)'}
-                </span>
+            <dl className="usf-dl" data-testid="agi-promo-guard-summary">
+              <div className="usf-dl__row">
+                <dt>Portão O-06 (48/48)</dt>
+                <dd data-testid="agi-promo-o06-status">
+                  <span
+                    className={
+                      promoO06Passed ? 'usf-badge usf-badge--ok' : 'usf-badge usf-badge--err'
+                    }
+                  >
+                    {promoO06Passed ? 'O-06: 48/48 APROVADO' : 'O-06: BLOQUEADO (< 48/48)'}
+                  </span>
+                </dd>
               </div>
-              <p className="usf-mono-caption">
-                Exigido {USF_AGI_O06_REQUIRED_COUNT}/{USF_AGI_O06_REQUIRED_COUNT} itens O-06
-                verificados para liberar promoção no ModelRegistry.
-              </p>
-            </div>
+              <div className="usf-dl__row">
+                <dt>Freeze Gate</dt>
+                <dd data-testid="agi-promo-freeze-status">
+                  <span
+                    className={
+                      promoFreezeAuthorized ? 'usf-badge usf-badge--ok' : 'usf-badge usf-badge--err'
+                    }
+                  >
+                    {promoFreezeAuthorized ? 'AUTHORIZED' : 'Freeze Gate: NOT_AUTHORIZED'}
+                  </span>
+                </dd>
+              </div>
+              <div className="usf-dl__row" data-testid="agi-promo-hash-diff">
+                <dt>Diff de Hash (current_hash → candidate_hash)</dt>
+                <dd className="usf-mono">
+                  <div>
+                    Atual:{' '}
+                    <span data-testid="agi-promo-current-hash">
+                      {promoGuard?.current_hash ?? 'INDISPONIVEL_FAIL_CLOSED'}
+                    </span>
+                  </div>
+                  <div>
+                    Candidato:{' '}
+                    <span data-testid="agi-promo-candidate-hash">
+                      {promoGuard?.candidate_hash ?? 'INDISPONIVEL_FAIL_CLOSED'}
+                    </span>
+                  </div>
+                </dd>
+              </div>
+            </dl>
 
             <div className="usf-inspector" data-testid="agi-model-hash-delta-diff">
               <span className="usf-mono-caption">
@@ -4031,7 +4217,9 @@ export function UsfAgiStudioPanel({
                 {modelHashDelta.candidateModelId}) · O-06:{' '}
                 {snapshot?.evaluation.o06_checklist
                   ? `${snapshot.evaluation.o06_checklist.passed_count}/${snapshot.evaluation.o06_checklist.total_count}`
-                  : 'AUSENTE'}
+                  : promoO06Passed
+                    ? '48/48'
+                    : 'AUSENTE'}
               </span>
               <pre className="usf-pre">
                 {`- ${modelHashDelta.currentDigest}\n+ ${modelHashDelta.candidateDigest}`}
@@ -4086,55 +4274,6 @@ export function UsfAgiStudioPanel({
             </label>
 
             <label className="app-form__field">
-              <span className="app-form__label">Digest SHA-256 do candidato (sha256:64hex)</span>
-              <input
-                type="text"
-                className="usf-input usf-mono"
-                value={promoCandidateDigest}
-                placeholder="sha256:..."
-                aria-invalid={promoResult?.fieldErrors.candidateDigest ? 'true' : undefined}
-                aria-describedby={
-                  promoResult?.fieldErrors.candidateDigest ? promoDigestErrId : undefined
-                }
-                data-testid="input-agi-model-candidate-digest"
-                onChange={(e) => setPromoCandidateDigest(e.target.value)}
-              />
-              {promoResult?.fieldErrors.candidateDigest && (
-                <span id={promoDigestErrId} className="usf-mono-caption" role="alert">
-                  {promoResult.fieldErrors.candidateDigest}
-                </span>
-              )}
-            </label>
-
-            <div
-              className="usf-panel"
-              data-testid="agi-model-promotion-hash-diff"
-              data-hash-diff-status={promoHashDiff.status}
-            >
-              <strong className="usf-mono">Diff de Hash (ModelRegistry)</strong>
-              <dl className="usf-kv">
-                <div>
-                  <dt>Digest atual (pinned)</dt>
-                  <dd className="usf-mono" data-testid="agi-model-hash-current">
-                    {promoHashDiff.currentPinnedDigest ?? 'NENHUM_DIGEST_FIXADO'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Digest candidato</dt>
-                  <dd className="usf-mono" data-testid="agi-model-hash-candidate">
-                    {promoHashDiff.candidateDigest || 'AGUARDANDO_SHA256'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Delta</dt>
-                  <dd className="usf-mono-caption" data-testid="agi-model-hash-delta-label">
-                    {promoHashDiff.labelPtBr}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-
-            <label className="app-form__field">
               <span className="app-form__label">
                 Justificativa normativa e referência de benchmark negativo
               </span>
@@ -4187,7 +4326,8 @@ export function UsfAgiStudioPanel({
                 size="sm"
                 data-testid="btn-cancel-agi-model-promotion"
                 onClick={() => {
-                  setPromoConfirmOpen(false);
+                  setPromoStep2Open(false);
+                  setPromoStep2Confirmed(false);
                   setActiveModal(null);
                 }}
               >
@@ -4207,75 +4347,89 @@ export function UsfAgiStudioPanel({
         </form>
       </AgiModal>
 
-      {/* ConfirmDialog (Etapa 2/2) de agi-model-promotion */}
+      {/* ConfirmDialog Etapa 2/2: agi-model-promotion */}
       <AgiModal
-        open={activeModal === 'agi-model-promotion' && promoConfirmOpen}
-        title="Confirmar proposta no ModelRegistry (Etapa 2/2)"
-        tag={`O-06: ${promoO06Passed}/${promoO06Total}`}
-        testId="usf-confirm-agi-model-promotion"
+        open={activeModal === 'agi-model-promotion' && promoStep2Open}
+        title="ConfirmDialog · Promoção no ModelRegistry (Etapa 2/2)"
+        tag={promoFreezeAuthorized ? 'O-06 · AUTHORIZED' : 'BLOQUEADO FAIL-CLOSED'}
+        testId="usf-modal-agi-model-promotion-confirm"
         busy={isPromoBusy}
         onClose={() => {
-          if (!isPromoBusy) setPromoConfirmOpen(false);
+          if (!isPromoBusy) {
+            setPromoStep2Open(false);
+            setPromoStep2Confirmed(false);
+          }
         }}
       >
         <div className="usf-stack">
           <p className="ovb-text-muted">
-            Revise o diff de hash e o status do portão O-06 antes de confirmar a validação
-            fail-closed em USF-FND-003.
+            Revise o diff de hash e os portões normativos antes de confirmar. O envio permanece
+            bloqueado por padrão sem O-06 (48/48), Freeze Gate: AUTHORIZED e confirmação explícita
+            da etapa 2.
           </p>
-          <dl className="usf-kv">
-            <div>
-              <dt>Operação / Modelo</dt>
+          <dl className="usf-dl">
+            <div className="usf-dl__row">
+              <dt>Modelo / Operação</dt>
               <dd className="usf-mono">
-                {promoOp} · {promoModelId.trim()} ({promoExpressivity})
+                {promoModelId} · {promoOp} ({promoExpressivity})
               </dd>
             </div>
-            <div>
-              <dt>Portão O-06</dt>
+            <div className="usf-dl__row">
+              <dt>current_hash</dt>
+              <dd className="usf-mono">{promoGuard?.current_hash ?? 'INDISPONIVEL_FAIL_CLOSED'}</dd>
+            </div>
+            <div className="usf-dl__row">
+              <dt>candidate_hash</dt>
               <dd className="usf-mono">
-                {promoO06Passed}/{promoO06Total}{' '}
-                {promoO06Satisfied ? '(APROVADO)' : '(BLOQUEADO FAIL-CLOSED)'}
+                {promoGuard?.candidate_hash ?? 'INDISPONIVEL_FAIL_CLOSED'}
               </dd>
             </div>
-            <div>
-              <dt>Digest atual (pinned)</dt>
+            <div className="usf-dl__row">
+              <dt>O-06 (48/48)</dt>
+              <dd className="usf-mono">{promoO06Passed ? '48/48 APROVADO' : 'BLOQUEADO'}</dd>
+            </div>
+            <div className="usf-dl__row">
+              <dt>Freeze Gate</dt>
               <dd className="usf-mono">
-                {promoHashDiff.currentPinnedDigest ?? 'NENHUM_DIGEST_FIXADO'}
+                {promoFreezeAuthorized ? 'AUTHORIZED' : 'Freeze Gate: NOT_AUTHORIZED'}
               </dd>
-            </div>
-            <div>
-              <dt>Digest candidato</dt>
-              <dd className="usf-mono">{promoHashDiff.candidateDigest}</dd>
-            </div>
-            <div>
-              <dt>Delta de hash</dt>
-              <dd className="usf-mono-caption">{promoHashDiff.labelPtBr}</dd>
             </div>
           </dl>
-          <p className="usf-mono-caption" role="alert">
-            Freeze Gate: NOT_AUTHORIZED · Sem autoridade de segurança na UI · mediação obrigatória
-            em USF-FND-003.
-          </p>
+          <label className="usf-actions">
+            <input
+              type="checkbox"
+              checked={promoStep2Confirmed}
+              disabled={isPromoBusy}
+              data-testid="input-agi-promo-step2-confirm"
+              onChange={(e) => setPromoStep2Confirmed(e.target.checked)}
+            />
+            <span>
+              Confirmo a etapa 2 após revisar current_hash → candidate_hash e os portões O-06
+              (48/48) e Freeze Gate.
+            </span>
+          </label>
           <div className="usf-actions">
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              disabled={isPromoBusy}
-              data-testid="btn-cancel-confirm-agi-model-promotion"
-              onClick={() => setPromoConfirmOpen(false)}
+              data-testid="btn-cancel-agi-model-promotion-step2"
+              onClick={() => {
+                setPromoStep2Open(false);
+                setPromoStep2Confirmed(false);
+              }}
             >
-              Voltar
+              Voltar (Etapa 1)
             </Button>
             <Button
               type="button"
-              variant="primary"
+              variant="destructive"
               size="sm"
-              disabled={isPromoBusy}
-              data-testid="btn-confirm-agi-model-promotion"
-              onClick={handleConfirmModelPromotion}
+              disabled={!promoStep2CanSubmit}
+              data-testid="btn-confirm-agi-model-promotion-step2"
+              onClick={handleModelPromotionConfirmStep2}
             >
-              {isPromoBusy ? 'Validando…' : 'Confirmar Validação (Etapa 2/2)'}
+              Confirmar Envio (Etapa 2/2)
             </Button>
           </div>
         </div>

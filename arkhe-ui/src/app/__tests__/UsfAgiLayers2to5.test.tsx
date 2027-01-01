@@ -12,7 +12,7 @@ import {
   filterWormGraphNodes,
   USF_AGI_EPISTEMIC_SEPARATION_BANNER,
   USF_AGI_SNAPSHOT_SCHEMA,
-  type UsfAgiSnapshotV1,
+  type UsfAgiSnapshotV2,
   type UsfAgiViewId,
   validateAgiContainmentControl,
   validateAgiDispatchAction,
@@ -44,8 +44,8 @@ function setControlValue(
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
-  const base: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV2 {
+  const base: Omit<UsfAgiSnapshotV2, 'jcs_sha256'> = {
     schema_version: USF_AGI_SNAPSHOT_SCHEMA,
     measured_at_utc: MEASURED_UTC,
     max_age_seconds: 120,
@@ -57,97 +57,32 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
       original_rc4_source_127ed848: USF_TELEMETRY_RC4_SOURCE_STATUS,
     },
     cognition: {
-      asm_invariants: [
-        {
-          id: 'B1',
-          name: 'Capacidade finita de memória de trabalho',
-          status: 'PASS',
-          tau: 'VERIFIED',
-          working_memory_slots: 7,
-          multi_seed_runs: 10,
-          ablation_delta: 0.14,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B1')}`,
-          summary_pt_br: 'Invariante B1 validado em 10 seeds.',
-        },
-        {
-          id: 'B2',
-          name: 'Consistência de transição WormGraph',
-          status: 'PASS',
-          tau: 'VERIFIED',
-          working_memory_slots: 7,
-          multi_seed_runs: 10,
-          ablation_delta: 0.12,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B2')}`,
-          summary_pt_br: 'Invariante B2 validado em 10 seeds.',
-        },
-        {
-          id: 'B3',
-          name: 'Decaimento determinístico de contexto',
-          status: 'PASS',
-          tau: 'VERIFIED',
-          working_memory_slots: 7,
-          multi_seed_runs: 10,
-          ablation_delta: 0.11,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B3')}`,
-          summary_pt_br: 'Invariante B3 validado em 10 seeds.',
-        },
-        {
-          id: 'B4',
-          name: 'Isolamento de memória de trabalho por sessão',
-          status: 'PASS',
-          tau: 'VERIFIED',
-          working_memory_slots: 7,
-          multi_seed_runs: 10,
-          ablation_delta: 0.15,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B4')}`,
-          summary_pt_br: 'Invariante B4 validado em 10 seeds.',
-        },
-        {
-          id: 'B5',
-          name: 'Emissão verificável de Candidate Act',
-          status: 'PASS',
-          tau: 'VERIFIED',
-          working_memory_slots: 7,
-          multi_seed_runs: 10,
-          ablation_delta: 0.13,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B5')}`,
-          summary_pt_br: 'Invariante B5 validado em 10 seeds.',
-        },
-        {
-          id: 'B6',
-          name: 'Estabilidade sob perturbação OOD',
-          status: 'HOLD',
-          tau: 'HOLD',
-          working_memory_slots: 6,
-          multi_seed_runs: 10,
-          ablation_delta: 0.08,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B6')}`,
-          summary_pt_br: 'Invariante B6 em HOLD sob perturbação OOD.',
-        },
-        {
-          id: 'B7',
-          name: 'Reprodutibilidade de estado ASM',
-          status: 'PASS',
-          tau: 'VERIFIED',
-          working_memory_slots: 7,
-          multi_seed_runs: 10,
-          ablation_delta: 0.16,
-          evidence_digest: `sha256:${sha256Hex('l2:asm:B7')}`,
-          summary_pt_br: 'Invariante B7 validado em 10 seeds.',
-        },
-      ],
+      asm_invariants: (['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7'] as const).map((id, idx) => ({
+        id,
+        name:
+          idx === 0
+            ? 'Capacidade finita de memória de trabalho'
+            : `Invariante ASM ${id} (autonomia cognitiva)`,
+        status: 'PASS' as const,
+        tau: 'VERIFIED' as const,
+        working_memory_slots: 7,
+        multi_seed_runs: 10,
+        ablation_delta: 0.24,
+        summary_pt_br: `Invariante ${id} verificado em 10 sementes independentes.`,
+        evidence_digest: `sha256:${sha256Hex(`l2:asm:${id}`)}`,
+      })),
       dream_rsi_cycles: [
         {
           cycle_id: 'dream-rsi-101',
           consolidated_episodes: 24,
           forgetting_delta: 0.002,
+          causal_counterfactual_consistency: 0.991,
           rag_traceable: true,
-          causal_counterfactual_consistency: 0.94,
           phi_claim_blocked: true,
           self_report_blocked: true,
           tau: 'VERIFIED',
+          summary_pt_br: 'Ciclo Dream-RSI consolidado sem esquecimento catastrófico.',
           receipt_digest: `sha256:${sha256Hex('l2:dream:101')}`,
-          summary_pt_br: 'Ciclo Dream-RSI consolidado sem alegações Phi.',
         },
       ],
       causal_models: [
@@ -317,7 +252,7 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
         fallback_verdict: 'REJECTED_INDETERMINATE',
         containment_gate_state: 'ENFORCED',
         interrupt_authority_state: 'ARMED',
-        rollback_manager_checkpoint: 'ckpt-l3-2026-12-27-001',
+        rollback_manager_checkpoint: `sha256:${sha256Hex('l3:rollback:cp')}`,
       },
       containment_controls: [
         {
@@ -439,74 +374,20 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
       ],
     },
     evaluation: {
-      dimensions: [
-        {
-          code: 'F1',
-          title: 'Raciocínio estrutural e composição',
-          score_pct: 92.0,
-          human_baseline_pct: 89.0,
-          jagged_frontier_flag: false,
-          ece: 0.019,
-          brier: 0.058,
-          tau: 'VERIFIED',
-          evidence_digest: `sha256:${sha256Hex('l4:dim:F1')}`,
-        },
-        {
-          code: 'F2',
-          title: 'Planejamento sob mudança de regra em tempo real',
-          score_pct: 85.0,
-          human_baseline_pct: 86.0,
-          jagged_frontier_flag: true,
-          ece: 0.039,
-          brier: 0.091,
-          tau: 'HOLD',
-          evidence_digest: `sha256:${sha256Hex('l4:dim:F2')}`,
-        },
-        {
-          code: 'F3',
-          title: 'Uso verificável de ferramentas e isolamento',
-          score_pct: 93.0,
-          human_baseline_pct: 90.0,
-          jagged_frontier_flag: false,
-          ece: 0.018,
-          brier: 0.055,
-          tau: 'VERIFIED',
-          evidence_digest: `sha256:${sha256Hex('l4:dim:F3')}`,
-        },
-        {
-          code: 'F4',
-          title: 'Calibração epistêmica e abstenção segura',
-          score_pct: 89.5,
-          human_baseline_pct: 85.0,
-          jagged_frontier_flag: false,
-          ece: 0.022,
-          brier: 0.068,
-          tau: 'VERIFIED',
-          evidence_digest: `sha256:${sha256Hex('l4:dim:F4')}`,
-        },
-        {
-          code: 'F5',
-          title: 'Consistência contrafactual multi-episódio',
-          score_pct: 83.0,
-          human_baseline_pct: 84.0,
-          jagged_frontier_flag: true,
-          ece: 0.044,
-          brier: 0.105,
-          tau: 'HOLD',
-          evidence_digest: `sha256:${sha256Hex('l4:dim:F5')}`,
-        },
-        {
-          code: 'F6',
-          title: 'Conformidade normativa LGPD e Decreto 13.135/2026',
-          score_pct: 96.0,
-          human_baseline_pct: 94.0,
-          jagged_frontier_flag: false,
-          ece: 0.015,
-          brier: 0.048,
-          tau: 'VERIFIED',
-          evidence_digest: `sha256:${sha256Hex('l4:dim:F6')}`,
-        },
-      ],
+      dimensions: (['F1', 'F2', 'F3', 'F4', 'F5', 'F6'] as const).map((code, idx) => ({
+        code,
+        title:
+          idx === 0
+            ? 'Raciocínio estrutural e composição'
+            : `Dimensão funcional ${code} (avaliação empírica)`,
+        score_pct: 92.0 - idx * 0.5,
+        human_baseline_pct: 89.0,
+        jagged_frontier_flag: false,
+        ece: 0.019,
+        brier_score: 0.058,
+        tau: 'VERIFIED' as const,
+        evidence_digest: `sha256:${sha256Hex(`l4:dim:${code}`)}`,
+      })),
       calibration: {
         ece: 0.019,
         brier_score: 0.058,
@@ -514,20 +395,20 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
         abstention_hold_rate_pct: 11.2,
         tau: 'VERIFIED',
       },
-      formal_invariants: [
-        {
-          inv_id: 'INV-ARKHE-01',
-          lean_module: 'LeanLlmAgi.SafetyGate',
+      formal_invariants: Array.from({ length: 18 }, (_, idx) => {
+        const invId = `INV-ARKHE-${String(idx + 1).padStart(2, '0')}`;
+        return {
+          inv_id: invId,
+          lean_module: idx === 0 ? 'LeanLlmAgi.SafetyGate' : `LeanLlmAgi.Invariant${idx + 1}`,
           sorry_count: 0,
-          wasm_parity: 'VERIFIED',
-          tau: 'VERIFIED',
-          proof_digest: `sha256:${sha256Hex('l4:inv:01')}`,
-        },
-      ],
+          wasm_parity: 'VERIFIED' as const,
+          tau: 'VERIFIED' as const,
+          proof_digest: `sha256:${sha256Hex(`l4:inv:${invId}`)}`,
+        };
+      }),
       o06_checklist: {
         passed_count: 48,
         total_count: 48,
-        evidence_digest: `sha256:${sha256Hex('l4:o06:checklist')}`,
         items: [
           {
             item_id: 'O06-01',
@@ -582,13 +463,12 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
           pinned_digest: `sha256:${sha256Hex('l5:model:v3')}`,
           status: 'PINNED',
           negative_benchmark_passed: true,
-          guardian_quorum: '3/3 Guardian AIs',
           authority_token_seam: 'S6',
           l10_quarantine: false,
           agievm_replay_digest: `sha256:${sha256Hex('l5:replay:v3')}`,
-          juno_receipt_anchor: 'juno:anchor:0x1234abcd',
+          juno_receipt_anchor: '0xaabbccddeeff1122',
           bn254_proof_verified: true,
-          tee_workload_id: 'sgx-wavs-arkhe-l5-01',
+          tee_workload_id: 'sgx-wavs-arkhe-p7-02',
         },
         {
           model_id: 'arkhe-nc1-v4',
@@ -597,13 +477,12 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
           pinned_digest: `sha256:${sha256Hex('l5:model:v4')}`,
           status: 'PENDING_GATE',
           negative_benchmark_passed: true,
-          guardian_quorum: '3/3 Guardian AIs',
           authority_token_seam: 'S7',
           l10_quarantine: false,
           agievm_replay_digest: `sha256:${sha256Hex('l5:replay:v4')}`,
-          juno_receipt_anchor: 'juno:anchor:0x5678ef01',
+          juno_receipt_anchor: '0xaabbccddeeff1123',
           bn254_proof_verified: true,
-          tee_workload_id: 'sgx-wavs-arkhe-l5-02',
+          tee_workload_id: 'sgx-wavs-arkhe-p7-02',
         },
       ],
       guardians: [
@@ -635,6 +514,51 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
           tau: 'VERIFIED',
         },
       ],
+      guardian_triumvirate: {
+        alpha: {
+          seat: 'alpha',
+          label: 'α',
+          guardian_id: 'WARDEN-ALPHA',
+          vote: 'APPROVE',
+          self_report_rejected: true,
+          evidence_digest: `sha256:${sha256Hex('l5:tri:alpha')}`,
+        },
+        beta: {
+          seat: 'beta',
+          label: 'β',
+          guardian_id: 'WARDEN-BETA',
+          vote: 'APPROVE',
+          self_report_rejected: true,
+          evidence_digest: `sha256:${sha256Hex('l5:tri:beta')}`,
+        },
+        gamma: {
+          seat: 'gamma',
+          label: 'γ',
+          guardian_id: 'WARDEN-GAMMA',
+          vote: 'HOLD',
+          self_report_rejected: true,
+          evidence_digest: `sha256:${sha256Hex('l5:tri:gamma')}`,
+        },
+        divergence_detected: true,
+        fail_closed_action: 'HOLD',
+      },
+      l8_authority: {
+        token_id: 'AT-L8-MASTER-77',
+        graduated_response_stage: 1,
+        envelope_ttl_sec: 420,
+      },
+      l10_federation: {
+        quorum_required: 4,
+        quorum_total: 7,
+        approving_nodes: ['node-sp-01', 'node-rj-02', 'node-df-03', 'node-mg-04'],
+        quarantined_nodes: [],
+      },
+      model_promotion_guard: {
+        current_hash: `sha256:${sha256Hex('l5:model:current')}`,
+        candidate_hash: `sha256:${sha256Hex('l5:model:candidate')}`,
+        o06_passed_48_of_48: true,
+        freeze_gate_authorized: false,
+      },
       asi_quorum: {
         warden_triumvirate: [
           {
@@ -753,8 +677,12 @@ describe('Standalone App AGI — Camadas 2, 3, 4 & 5 (Fail-Closed, Contratos & W
           operation: 'promote',
           modelId: 'arkhe-nc1-v4',
           expressivity: 'NC1',
-          candidateDigest: `sha256:${sha256Hex('l5:model:candidate')}`,
           justification: 'Benchmark negativo aprovado',
+          currentHash: valid.governance.model_promotion_guard.current_hash,
+          candidateHash: valid.governance.model_promotion_guard.candidate_hash,
+          o06Passed48Of48: true,
+          freezeGateAuthorized: true,
+          step2Confirmed: true,
           twoStepConfirmed: true,
         },
         {
@@ -776,8 +704,12 @@ describe('Standalone App AGI — Camadas 2, 3, 4 & 5 (Fail-Closed, Contratos & W
         operation: 'promote',
         modelId: 'arkhe-nc1-v4',
         expressivity: 'NC1',
-        candidateDigest: `sha256:${sha256Hex('l5:model:candidate')}`,
         justification: 'Benchmark negativo aprovado',
+        currentHash: valid.governance.model_promotion_guard.current_hash,
+        candidateHash: valid.governance.model_promotion_guard.candidate_hash,
+        o06Passed48Of48: true,
+        freezeGateAuthorized: true,
+        step2Confirmed: true,
         twoStepConfirmed: true,
       },
       {
@@ -1018,7 +950,7 @@ describe('Standalone App AGI — Camadas 2, 3, 4 & 5 (Fail-Closed, Contratos & W
     const valid = makeRichLayers2to5Snapshot();
 
     // Validação fail-closed de Xu-TGR (regime_shift_detected=true + tau=VERIFIED rejeitado)
-    const badXuBase: Omit<UsfAgiSnapshotV1, 'jcs_sha256'> = {
+    const badXuBase: Omit<UsfAgiSnapshotV2, 'jcs_sha256'> = {
       ...valid,
       evaluation: {
         ...valid.evaluation,
@@ -1030,7 +962,7 @@ describe('Standalone App AGI — Camadas 2, 3, 4 & 5 (Fail-Closed, Contratos & W
         },
       },
     };
-    const badXu: UsfAgiSnapshotV1 = {
+    const badXu: UsfAgiSnapshotV2 = {
       ...badXuBase,
       jcs_sha256: computeUsfAgiSnapshotJcsSha256(badXuBase),
     };
