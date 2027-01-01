@@ -2178,7 +2178,7 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
     }
   });
 
-  it('switches isolated workspace and navigates 9+4 views via Cmd/Ctrl+K Command Palette with zero axe violations', async () => {
+  it('switches isolated workspace, probes BitLLM fail-closed, and navigates 9+4 views via Cmd/Ctrl+K Command Palette with zero axe violations', async () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <ThemeProvider>
@@ -2190,14 +2190,22 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
     );
 
     await waitForCondition(
-      () => container.querySelector('[data-testid="epistemic-top-bar"]') !== null,
+      () => container.querySelector('[data-testid="agi-epistemic-topbar"]') !== null,
+    );
+
+    // BitLLM loopback probe fails closed to OFFLINE outside Tauri runtime
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="agi-endpoint-bitllm"]')
+          ?.textContent?.includes('OFFLINE') ?? false,
     );
 
     expect(
       container
-        .querySelector('[data-testid="epistemic-workspace-id"]')
+        .querySelector('[data-testid="agi-epistemic-topbar"]')
         ?.getAttribute('data-workspace-id'),
-    ).toBe('ws-local-default');
+    ).toBe('ws-local-studio');
 
     // Open Command Palette with Ctrl+K and switch to isolated workspace ws-audit-sandbox
     act(() => {
@@ -2206,15 +2214,13 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
       );
     });
     const workspaceOption = container.querySelector<HTMLElement>(
-      '[data-testid="command-palette-option-workspace:ws-audit-sandbox"]',
+      '[data-testid="agi-cmd-session:workspace:ws-audit-sandbox"]',
     );
     expect(workspaceOption).not.toBeNull();
-    act(() => {
-      workspaceOption?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
+    click(workspaceOption as HTMLElement);
     expect(
       container
-        .querySelector('[data-testid="epistemic-workspace-id"]')
+        .querySelector('[data-testid="agi-epistemic-topbar"]')
         ?.getAttribute('data-workspace-id'),
     ).toBe('ws-audit-sandbox');
 
@@ -2225,13 +2231,10 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
       );
     });
     const agiGovOption = container.querySelector<HTMLElement>(
-      '[data-testid="command-palette-option-view:agi-governance"]',
+      '[data-testid="agi-cmd-nav:usf:agi-governance"]',
     );
     expect(agiGovOption).not.toBeNull();
-    expect(agiGovOption?.getAttribute('data-layer')).toBe('L10');
-    act(() => {
-      agiGovOption?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
+    click(agiGovOption as HTMLElement);
 
     await waitForCondition(
       () => container.querySelector('[data-testid="usf-nav-agi-governance"]') !== null,
@@ -2241,7 +2244,7 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
         .querySelector('[data-testid="usf-nav-agi-governance"]')
         ?.getAttribute('aria-current'),
     ).toBe('page');
-    expect(container.querySelector('[data-testid="epistemic-top-bar"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="agi-epistemic-topbar"]')).not.toBeNull();
 
     // Open Command Palette and check axe-core accessibility
     act(() => {
@@ -2249,7 +2252,7 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
         new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
       );
     });
-    expect(container.querySelector('[data-testid="command-palette-dialog"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="agi-command-palette"]')).not.toBeNull();
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
   });

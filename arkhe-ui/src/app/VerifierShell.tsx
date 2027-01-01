@@ -1,14 +1,30 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
-import { Command, KeyRound } from 'lucide-react';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useState } from 'react';
-import { CommandPalette } from './CommandPalette';
-import { DOCS_URLS } from './docs-links';
+import { KeyRound } from 'lucide-react';
 import {
-  buildDefaultCommandPaletteActions,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AgiCommandPalette, AgiEpistemicTopBar } from './AgiCommandPalette';
+import type {
+  AgiCommandItem,
+  AgiNodeMode,
+  AgiShellEpistemicState,
+  AgiWorkspaceId,
+  AgiWorkspaceIsolatedState,
+} from './agi-shell-contract';
+import { DOCS_URLS } from './docs-links';
+import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
+import {
   type CommandPaletteAction,
-  DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+  createFailClosedEpistemicTopBarState,
   type EpistemicTopBarState,
-} from './epistemic-top-bar';
+} from './epistemic-topbar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {
@@ -32,6 +48,15 @@ export interface VerifierShellTab<T extends string = string> {
   disabled?: boolean;
 }
 
+export interface VerifierAgiShellConfig {
+  readonly state: AgiShellEpistemicState;
+  readonly workspaceState: AgiWorkspaceIsolatedState;
+  readonly commands: readonly AgiCommandItem[];
+  readonly onNodeModeChange: (mode: AgiNodeMode) => void;
+  readonly onWorkspaceChange: (workspaceId: AgiWorkspaceId) => void;
+  readonly onExecuteCommand: (command: AgiCommandItem) => void;
+}
+
 export interface VerifierShellProps<T extends string = string> {
   tabs: readonly VerifierShellTab<T>[];
   activeTab: T;
@@ -48,14 +73,12 @@ export interface VerifierShellProps<T extends string = string> {
   onOpenTrustRoots?: () => void;
   /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
   trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
-  /** Estado fail-closed da Top Bar Epistêmica persistente. */
+  /** Estado epistêmico fail-closed exibido persistentemente na Top Bar Epistêmica. */
   epistemicState?: EpistemicTopBarState;
-  /** Ações declarativas do Command Palette global (`Cmd/Ctrl + K`). */
+  /** Ações adicionais registradas na Paleta de Comandos global (`Cmd/Ctrl+K`). */
   commandActions?: readonly CommandPaletteAction[];
-  /** Callback acionado ao selecionar uma ação no Command Palette. */
-  onExecuteCommand?: (action: CommandPaletteAction) => void;
-  /** Callback acionado ao trocar o workspace isolado via Command Palette. */
-  onSelectWorkspace?: (workspaceId: string) => void;
+  /** Configuração opcional do shell epistêmico AGI (Top Bar `tau` + Command Palette `Cmd/Ctrl+K`). */
+  agiShell?: VerifierAgiShellConfig;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -65,8 +88,8 @@ export interface VerifierShellProps<T extends string = string> {
  * Shared top-level application shell used by both Web (`App.tsx`) and Desktop (`DesktopApp.tsx`).
  *
  * Guarantees a single `#ovb-main` skip link via `TopNav`, deterministic WAI-ARIA `Tabs`
- * navigation in the top bar, persistent Epistemic Top Bar in `statusSlot`, global
- * `Cmd/Ctrl + K` Command Palette, consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
+ * navigation in the top bar, persistent `EpistemicTopBar` and `CommandPalette (Cmd/Ctrl+K)`,
+ * consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
  */
 export function VerifierShell<T extends string = string>({
   tabs,
@@ -83,8 +106,7 @@ export function VerifierShell<T extends string = string>({
   trustRootTriggerRef,
   epistemicState,
   commandActions,
-  onExecuteCommand,
-  onSelectWorkspace,
+  agiShell,
   children,
   className,
   dataTestId,
@@ -92,123 +114,84 @@ export function VerifierShell<T extends string = string>({
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const activeProfileName = trustRootContext?.activeProfile.name ?? null;
-
+  const paletteId = useId();
+  const commandPaletteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteInitialQuery, setPaletteInitialQuery] = useState('');
-  const [uncontrolledWorkspaceId, setUncontrolledWorkspaceId] = useState(
-    DEFAULT_EPISTEMIC_TOP_BAR_STATE.workspaceId,
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [agiPaletteOpen, setAgiPaletteOpen] = useState(false);
+  const agiPaletteTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const resolvedEpistemicState = useMemo(
+    () => epistemicState ?? createFailClosedEpistemicTopBarState({ activeSurface: idPrefix }),
+    [epistemicState, idPrefix],
   );
 
-  const resolvedEpistemicState: EpistemicTopBarState = epistemicState ?? {
-    ...DEFAULT_EPISTEMIC_TOP_BAR_STATE,
-    workspaceId: uncontrolledWorkspaceId,
-  };
-
-  const resolvedActions = useMemo(
-    () => commandActions ?? buildDefaultCommandPaletteActions(),
-    [commandActions],
-  );
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setPaletteInitialQuery('');
-        setPaletteOpen((open) => !open);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
-
-  const handleSelectAction = useCallback(
-    (action: CommandPaletteAction) => {
-      if (action.target?.kind === 'workspace') {
-        setUncontrolledWorkspaceId(action.target.workspaceId);
-        onSelectWorkspace?.(action.target.workspaceId);
-      }
-      onExecuteCommand?.(action);
-    },
-    [onExecuteCommand, onSelectWorkspace],
-  );
-
-  const handleTopNavSearch = useCallback((query: string) => {
-    setPaletteInitialQuery(query);
+  const openCommandPalette = useCallback((initialQuery = '') => {
+    setPaletteQuery(initialQuery);
     setPaletteOpen(true);
   }, []);
 
-  const tauBadgeClass =
-    resolvedEpistemicState.tau === 'VERIFIED'
-      ? `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`
-      : resolvedEpistemicState.tau === 'HOLD'
-        ? `${styles.epistemicBadge} ${styles.epistemicBadgeWarn}`
-        : `${styles.epistemicBadge} ${styles.epistemicBadgeFailClosed}`;
+  const closeCommandPalette = useCallback(() => {
+    setPaletteOpen(false);
+    setPaletteQuery('');
+  }, []);
 
-  const freezeBadgeClass =
-    resolvedEpistemicState.freezeGate === 'AUTHORIZED'
-      ? `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`
-      : `${styles.epistemicBadge} ${styles.epistemicBadgeFailClosed}`;
+  const openAgiPalette = useCallback(() => {
+    setAgiPaletteOpen(true);
+  }, []);
 
-  const bitllmBadgeClass =
-    resolvedEpistemicState.bitllmHealth === 'ONLINE'
-      ? `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`
-      : resolvedEpistemicState.bitllmHealth === 'DEGRADED'
-        ? `${styles.epistemicBadge} ${styles.epistemicBadgeWarn}`
-        : `${styles.epistemicBadge} ${styles.epistemicBadgeFailClosed}`;
+  const closeAgiPalette = useCallback(() => {
+    setAgiPaletteOpen(false);
+  }, []);
 
-  const epistemicStatusSlot = (
-    <fieldset
-      className={styles.epistemicBar}
-      aria-label="Top Bar Epistêmica"
-      data-testid="epistemic-top-bar"
-      style={{ border: 0, margin: 0, padding: 0 }}
-    >
-      <span
-        className={tauBadgeClass}
-        data-testid="epistemic-tau-badge"
-        data-epistemic-tau={resolvedEpistemicState.tau}
-      >
-        τ: {resolvedEpistemicState.tau}
-      </span>
-      <span
-        className={freezeBadgeClass}
-        data-testid="epistemic-freeze-gate"
-        data-freeze-gate={resolvedEpistemicState.freezeGate}
-      >
-        Freeze Gate: {resolvedEpistemicState.freezeGate}
-      </span>
-      <span
-        className={bitllmBadgeClass}
-        data-testid="epistemic-bitllm-health"
-        data-bitllm-health={resolvedEpistemicState.bitllmHealth}
-      >
-        BitLLM: {resolvedEpistemicState.bitllmHealth}
-      </span>
-      <span
-        className={styles.epistemicBadge}
-        data-testid="epistemic-workspace-id"
-        data-workspace-id={resolvedEpistemicState.workspaceId}
-      >
-        WS: {resolvedEpistemicState.workspaceId}
-      </span>
-      <button
-        type="button"
-        className={styles.commandTrigger}
-        data-testid="epistemic-command-palette-trigger"
-        aria-label="Abrir Command Palette (Ctrl+K)"
-        aria-haspopup="dialog"
-        aria-expanded={paletteOpen}
-        onClick={() => {
-          setPaletteInitialQuery('');
-          setPaletteOpen(true);
-        }}
-      >
-        <Command size={13} aria-hidden="true" />
-        <kbd className={styles.tabularNums}>Ctrl K</kbd>
-      </button>
-    </fieldset>
-  );
+  useEffect(() => {
+    if (agiShell) {
+      return;
+    }
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPaletteOpen((open) => {
+        if (!open) setPaletteQuery('');
+        return !open;
+      });
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
+  }, [agiShell]);
+
+  const resolvedCommandActions = useMemo<readonly CommandPaletteAction[]>(() => {
+    const baseActions: CommandPaletteAction[] = tabs.map((tab) => ({
+      id: `tab-${tab.id}`,
+      label: tab.label,
+      description: 'Alternar aba principal do shell verificável',
+      category: 'navigation',
+      disabled: tab.disabled,
+      keywords: [tab.id, 'aba', 'navegação'],
+      onSelect: () => onTabChange(tab.id),
+    }));
+
+    if (onOpenTrustRoots) {
+      baseActions.push({
+        id: 'open-trust-roots',
+        label: 'Raízes de confiança',
+        description: 'Abrir gaveta de perfis e âncoras de confiança',
+        category: 'verification',
+        keywords: ['trust', 'raiz', 'confiança', 'perfil'],
+        onSelect: onOpenTrustRoots,
+      });
+    }
+
+    if (commandActions && commandActions.length > 0) {
+      baseActions.push(...commandActions);
+    }
+
+    return baseActions;
+  }, [commandActions, onOpenTrustRoots, onTabChange, tabs]);
 
   return (
     <div className={className ? `ovb-app ${className}` : 'ovb-app'} data-testid={dataTestId}>
@@ -219,8 +202,20 @@ export function VerifierShell<T extends string = string>({
           docsHref={DOCS_URLS.index}
           docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
-          onSearch={handleTopNavSearch}
-          statusSlot={epistemicStatusSlot}
+          showSearch={!agiShell}
+          onSearch={agiShell ? undefined : openCommandPalette}
+          onCommandPaletteOpen={agiShell ? openAgiPalette : undefined}
+          statusSlot={
+            agiShell ? null : (
+              <EpistemicTopBar
+                state={resolvedEpistemicState}
+                onOpenCommandPalette={() => openCommandPalette('')}
+                commandPaletteOpen={paletteOpen}
+                commandPaletteId={paletteId}
+                commandPaletteTriggerRef={commandPaletteTriggerRef}
+              />
+            )
+          }
           showLocaleSelector
           navigation={
             <TabList className={styles.tabList} aria-label={navAriaLabel}>
@@ -265,6 +260,18 @@ export function VerifierShell<T extends string = string>({
           }
         />
 
+        {agiShell && (
+          <AgiEpistemicTopBar
+            state={agiShell.state}
+            workspaceState={agiShell.workspaceState}
+            paletteOpen={agiPaletteOpen}
+            paletteTriggerRef={agiPaletteTriggerRef}
+            onOpenPalette={openAgiPalette}
+            onNodeModeChange={agiShell.onNodeModeChange}
+            onWorkspaceChange={agiShell.onWorkspaceChange}
+          />
+        )}
+
         <main id="ovb-main" tabIndex={-1} className="ovb-main">
           {header}
 
@@ -296,14 +303,27 @@ export function VerifierShell<T extends string = string>({
         </main>
       </Tabs>
 
-      <CommandPalette
-        open={paletteOpen}
-        actions={resolvedActions}
-        workspaceId={resolvedEpistemicState.workspaceId}
-        initialQuery={paletteInitialQuery}
-        onClose={() => setPaletteOpen(false)}
-        onSelectAction={handleSelectAction}
-      />
+      {agiShell ? (
+        <AgiCommandPalette
+          open={agiPaletteOpen}
+          state={agiShell.state}
+          commands={agiShell.commands}
+          fallbackFocusRef={agiPaletteTriggerRef}
+          onClose={closeAgiPalette}
+          onExecuteCommand={agiShell.onExecuteCommand}
+        />
+      ) : (
+        <CommandPalette
+          id={paletteId}
+          open={paletteOpen}
+          query={paletteQuery}
+          onQueryChange={setPaletteQuery}
+          onClose={closeCommandPalette}
+          actions={resolvedCommandActions}
+          epistemicState={resolvedEpistemicState}
+          returnFocusRef={commandPaletteTriggerRef}
+        />
+      )}
     </div>
   );
 }
