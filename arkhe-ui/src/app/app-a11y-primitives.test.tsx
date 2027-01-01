@@ -1,3 +1,4 @@
+import { LiveAnnouncerProvider } from '@arkhe/ui';
 import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import { EN } from '../i18n/en';
 import { LocaleProvider } from '../i18n/LocaleProvider';
 import { PT_BR } from '../i18n/pt-BR';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
+import { VERIFIER_SHELL_TAB_TEST_IDS } from './verification/shared-ui';
 import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
 import { readOvbBundleBytes } from './verify-protocol';
 
@@ -136,29 +138,33 @@ describe('App accessibility — errors, live status regions, headings, and local
 
     const { container } = render(
       <LocaleProvider>
-        <App />
+        <LiveAnnouncerProvider>
+          <App />
+        </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
-    const resultsCardHeader = container.querySelector('.ovb-grid__main .ovb-card__header');
-    const liveStatus = resultsCardHeader?.querySelector(
+    const liveStatus = container.querySelector(
       '[role="status"][aria-live="polite"][aria-atomic="true"]',
     );
     expect(liveStatus).not.toBeNull();
 
     await flushMicrotasks();
-    expect(liveStatus?.textContent).toContain(PT_BR.app.ovb.verifyingLabel);
+    expect(container.querySelector('[data-testid="ovb-verifying-badge"]')?.textContent).toContain(
+      PT_BR.app.ovb.verifyingLabel,
+    );
 
     await act(async () => {
       ovbDeferred.resolve(makeOvbReport(true));
       await ovbDeferred.promise;
     });
 
-    expect(
-      resultsCardHeader?.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]'),
-    ).toBe(liveStatus);
-    expect(liveStatus?.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
-    expect(liveStatus?.textContent).toContain('Verificada');
+    expect(container.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]')).toBe(
+      liveStatus,
+    );
+    const verdictBadge = container.querySelector('[data-testid="ovb-overall-verdict"]');
+    expect(verdictBadge).not.toBeNull();
+    expect(verdictBadge?.textContent).toContain('Verificada');
 
     expect(container.querySelectorAll('h1')).toHaveLength(1);
     expect(container.querySelectorAll('h3')).toHaveLength(0);
@@ -195,7 +201,7 @@ describe('App accessibility — errors, live status regions, headings, and local
     await flushMicrotasks();
 
     const toggleLegacy = container.querySelector<HTMLElement>(
-      '[data-testid="nav-tab-legacy-json"]',
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
     );
     expect(toggleLegacy).not.toBeNull();
     if (toggleLegacy) click(toggleLegacy);
@@ -289,7 +295,7 @@ describe('App accessibility — errors, live status regions, headings, and local
     const select = container.querySelector<HTMLSelectElement>('[data-testid="locale-selector"]');
     expect(select).not.toBeNull();
     expect(document.documentElement.lang).toBe('pt-BR');
-    expect(document.title).toBe(PT_BR.documentTitle);
+    expect(document.title).toBe(PT_BR.app.documentTitles.ovb);
 
     const options = Array.from(select?.querySelectorAll('option') ?? []);
     expect(options.map((opt) => [opt.value, opt.getAttribute('lang')])).toEqual([
@@ -305,6 +311,6 @@ describe('App accessibility — errors, live status regions, headings, and local
     });
 
     expect(document.documentElement.lang).toBe('en');
-    expect(document.title).toBe(EN.documentTitle);
+    expect(document.title).toBe(EN.app.documentTitles.ovb);
   });
 });

@@ -43,6 +43,7 @@ import {
   Spinner,
   TechnicalDetails,
   TroubleshootingLink,
+  VERIFIER_A11Y_TEST_IDS,
   type WasmState,
 } from './shared-ui';
 import { useVerdictStaleness } from './useVerdictStaleness';
@@ -828,6 +829,7 @@ function LegacyAttestationPanelView({
             <TechnicalDetails
               detail={failure.rawDetail}
               ariaLabel={catalog.app.verificationFailureCard.detailsAriaLabel}
+              testIdPrefix={VERIFIER_A11Y_TEST_IDS.legacyFailureDetailsPrefix}
             />
           </div>
         </div>

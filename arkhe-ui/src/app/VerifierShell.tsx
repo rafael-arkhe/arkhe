@@ -4,19 +4,15 @@ import type { ReactNode, RefObject } from 'react';
 import { DOCS_URLS } from './docs-links';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
-import { TechnicalDetails, TroubleshootingLink, type WasmState } from './verification/shared-ui';
+import {
+  TechnicalDetails,
+  TroubleshootingLink,
+  VERIFIER_A11Y_TEST_IDS,
+  VERIFIER_SHELL_TAB_TEST_IDS,
+  type WasmState,
+} from './verification/shared-ui';
 
-/**
- * Canonical `data-testid` contract for top-level `VerifierShell` navigation tabs.
- */
-export const VERIFIER_SHELL_TAB_TEST_IDS = {
-  ovb: 'nav-tab-ovb',
-  'legacy-json': 'nav-tab-legacy-json',
-  gguf: 'nav-tab-gguf',
-  'trust-roots': 'nav-tab-trust-roots',
-  updates: 'nav-tab-updates',
-  'usf-studio': 'nav-tab-usf-studio',
-} as const;
+export { VERIFIER_SHELL_TAB_TEST_IDS };
 
 export function verifierShellTabTestId(tabId: string): string {
   return `nav-tab-${tabId}`;
@@ -113,7 +109,7 @@ export function VerifierShell<T extends string = string>({
                   ref={trustRootTriggerRef}
                   type="button"
                   className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
-                  data-testid="trust-root-topbar-trigger"
+                  data-testid={VERIFIER_A11Y_TEST_IDS.trustRootTrigger}
                   title={catalog.trustRoots.topbar.pillLabel(activeProfileName)}
                   aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfileName)}
                   aria-haspopup="dialog"

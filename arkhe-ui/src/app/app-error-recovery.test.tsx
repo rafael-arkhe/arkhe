@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
 import { DOCS_URLS, ERROR_CATEGORY_DOCS_URLS } from './docs-links';
+import { VERIFIER_A11Y_TEST_IDS, VERIFIER_SHELL_TAB_TEST_IDS } from './verification/shared-ui';
 import type {
   AttestationReport,
   OvbBundleInput,
@@ -115,7 +116,7 @@ describe('App error hints, technical details, and recovery actions', () => {
     tamperOvbReceiptByteMock.mockResolvedValue(new Uint8Array([1, 2, 3]));
   });
 
-  it('displays multi-file notice, mapped .ovb error hint + collapsible details, and restores demo bundle', async () => {
+  it('displays mapped .ovb error banner with hint, dismisses cleanly, and keeps demo bundle recoverable', async () => {
     const { container } = render(<App />);
 
     await waitForCondition(() => {
@@ -135,65 +136,55 @@ describe('App error hints, technical details, and recovery actions', () => {
     Object.defineProperty(corrupted, 'arrayBuffer', {
       value: async () => new Uint8Array([0, 1, 2, 3]).buffer,
     });
-    const extra1 = new File([new Uint8Array([5])], 'extra-1.ovb', { type: 'application/zip' });
-    const extra2 = new File([new Uint8Array([6])], 'extra-2.ovb', { type: 'application/zip' });
 
     act(() => {
       const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(dropEvent, 'dataTransfer', {
-        value: { files: [corrupted, extra1, extra2] },
+        value: { files: [corrupted] },
       });
       dropzone?.dispatchEvent(dropEvent);
     });
 
+    const errorBannerSelector = `[data-testid="${VERIFIER_A11Y_TEST_IDS.ovbErrorBanner}"]`;
     await waitForCondition(() => {
-      return container.querySelector('[data-testid="ovb-error-card"]') !== null;
+      return container.querySelector(errorBannerSelector) !== null;
     });
 
-    // Multi-file notice shows loaded file and ignored count
-    const notice = container.querySelector('[data-testid="ovb-multifile-notice"]');
-    expect(notice?.textContent).toBe(PT_BR.app.ovb.multiFileNotice('corrupted-proof.ovb', 2));
-
-    // Error card shows mapped summary and recovery hint
-    const errorCard = container.querySelector('[data-testid="ovb-error-card"]');
-    expect(errorCard?.textContent).toContain(PT_BR.errors.ovb.invalidArchive.summary);
-    expect(errorCard?.querySelector('.app-error-hint')?.textContent).toBe(
+    // Error banner shows mapped summary, recovery hint, and troubleshooting docs link
+    const errorBanner = container.querySelector(errorBannerSelector);
+    expect(errorBanner?.getAttribute('role')).toBe('alert');
+    expect(errorBanner?.querySelector('.ovb-error-banner__summary')?.textContent).toBe(
+      PT_BR.errors.ovb.invalidArchive.summary,
+    );
+    expect(errorBanner?.querySelector('.ovb-error-banner__hint')?.textContent).toBe(
       PT_BR.errors.ovb.invalidArchive.hint,
     );
+    expect(errorBanner?.querySelector('[data-testid="ovb-error-docs-link"]')).not.toBeNull();
 
-    // Collapsible technical details toggle reveals raw error
-    const detailsPanel = container.querySelector<HTMLElement>(
-      '[data-testid="ovb-error-details-panel"]',
+    // Dismissing the error banner clears the alert
+    const dismissBtn = container.querySelector<HTMLElement>(
+      '[data-testid="btn-dismiss-ovb-error"]',
     );
-    const detailsToggle = container.querySelector<HTMLElement>(
-      '[data-testid="ovb-error-details-toggle"]',
-    );
-    expect(detailsPanel?.hidden).toBe(true);
-    expect(detailsToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(dismissBtn).not.toBeNull();
+    click(dismissBtn as HTMLElement);
 
-    click(detailsToggle as HTMLElement);
-    expect(detailsPanel?.hidden).toBe(false);
-    expect(detailsToggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(detailsPanel?.textContent).toContain(
-      'Invalid ZIP central directory signature at byte 0',
-    );
+    await waitForCondition(() => {
+      return container.querySelector(errorBannerSelector) === null;
+    });
 
-    // Restore demo bundle clears both error and multi-file notice and re-verifies
-    const restoreBtn = container.querySelector<HTMLElement>('[data-testid="btn-restore-demo-ovb"]');
-    expect(restoreBtn?.textContent).toContain(PT_BR.app.ovb.restoreDemoButton);
-    click(restoreBtn as HTMLElement);
+    // Selecting the demo.ovb row restores the verified demo report
+    const demoRow = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="demo.ovb"] button',
+    );
+    expect(demoRow).not.toBeNull();
+    click(demoRow as HTMLElement);
 
     await waitForCondition(() => {
       return (
-        container.querySelector('[data-testid="ovb-error-card"]') === null &&
-        container.querySelector('[data-testid="ovb-multifile-notice"]') === null &&
-        container.querySelector('[data-testid="ovb-overall-verdict"]') !== null
+        container.querySelector('[data-testid="ovb-selected-bundle-name"]')?.textContent ===
+          'demo.ovb' && container.querySelector('[data-testid="ovb-overall-verdict"]') !== null
       );
     });
-
-    expect(container.querySelector('[data-testid="ovb-bundle-summary"]')?.textContent).toContain(
-      'demo.ovb',
-    );
   });
 
   it('announces and renders legacy intakeErrors and clears them on sample load', async () => {
@@ -204,7 +195,9 @@ describe('App error hints, technical details, and recovery actions', () => {
     });
 
     click(
-      container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]') as HTMLElement,
+      container.querySelector<HTMLElement>(
+        `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+      ) as HTMLElement,
     );
 
     await waitForCondition(() => {
@@ -263,7 +256,9 @@ describe('App error hints, technical details, and recovery actions', () => {
     });
 
     click(
-      container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]') as HTMLElement,
+      container.querySelector<HTMLElement>(
+        `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+      ) as HTMLElement,
     );
 
     verifyAttestationMock.mockRejectedValueOnce(new Error('EOF while parsing JSON at line 1'));
@@ -283,10 +278,10 @@ describe('App error hints, technical details, and recovery actions', () => {
     );
 
     const detailsPanel = container.querySelector<HTMLElement>(
-      '[data-testid="legacy-failure-details-panel"]',
+      `[data-testid="${VERIFIER_A11Y_TEST_IDS.legacyFailureDetailsPrefix}-details-panel"]`,
     );
     const detailsToggle = container.querySelector<HTMLElement>(
-      '[data-testid="legacy-failure-details-toggle"]',
+      `[data-testid="${VERIFIER_A11Y_TEST_IDS.legacyFailureDetailsPrefix}-details-toggle"]`,
     );
     expect(detailsPanel?.hidden).toBe(true);
     click(detailsToggle as HTMLElement);
@@ -344,7 +339,9 @@ describe('App error hints, technical details, and recovery actions', () => {
     });
 
     await waitForCondition(() => {
-      return container.querySelector('[data-testid="ovb-error-banner"]') !== null;
+      return (
+        container.querySelector(`[data-testid="${VERIFIER_A11Y_TEST_IDS.ovbErrorBanner}"]`) !== null
+      );
     });
 
     const errorDocsLink = container.querySelector<HTMLAnchorElement>(
