@@ -125,3 +125,21 @@ jobs:
 
       - name: Check production code for direct verify_async calls
         run: python3 tools/scripts/check_tee_verify_async.py
+
+  pqc-transition-cbom-guard:
+    name: Guardrail fail-closed de transição PQC e CBOM (corte 2028-01-01)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+
+      - name: Validate PQC transition CBOM (fail-closed)
+        run: |
+          python3 tools/scripts/check_pqc_transition_cbom.py
+          python3 -O tools/scripts/check_pqc_transition_cbom.py --json >/dev/null
