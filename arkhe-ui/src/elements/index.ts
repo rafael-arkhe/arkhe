@@ -8,6 +8,141 @@
 
 export type ArkheElementStatus = 'verified' | 'partial' | 'pending' | 'error';
 
+/**
+ * Estados epistêmicos fail-closed (`tau`) para a barra superior e modais AGI.
+ * Somente `VERIFIED` libera ações de autoridade quando todas as demais
+ * pré-condições normativas também forem atendidas.
+ */
+export type ArkheAgiTauState = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'MISSING' | 'INVALID';
+
+/**
+ * Estado normativo do Freeze Gate (`USF-FND-003`).
+ */
+export type ArkheAgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'AUTHORIZED';
+
+/**
+ * Estado de saúde do runtime local BitLLM (`127.0.0.1:7778`).
+ */
+export type ArkheAgiBitllmHealth = 'ONLINE' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN';
+
+/**
+ * Estado de verificação pós-quântica (`Ed25519 + ML-DSA-65`) no inspetor de evidências.
+ */
+export type ArkheAgiPqcStatus = 'VERIFIED' | 'HOLD' | 'INVALID' | 'UNVERIFIED';
+
+/**
+ * Modais fail-closed AGI suportados por `<arkhe-agi-fail-closed-modal>`.
+ */
+export type ArkheAgiModalKind =
+  'agi-dispatch-action' | 'agi-containment-control' | 'agi-model-promotion';
+
+export type ArkheAgiContainmentAction =
+  'InterruptAuthority' | 'ContainmentGate' | 'AuthorityToken' | 'RollbackManager';
+
+export type ArkheAgiModelRegistryOp = 'pin' | 'promote' | 'resolve';
+
+export type ArkheAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
+
+export type ArkheAgiActionGateId = 'G1' | 'G2' | 'G3' | 'G4';
+
+export interface ArkheAgiTopBarAttributes {
+  tau?: ArkheAgiTauState | string;
+  'freeze-gate'?: ArkheAgiFreezeGateStatus | string;
+  'bitllm-health'?: ArkheAgiBitllmHealth | string;
+}
+
+export interface ArkheAgiEvidenceInspectorAttributes {
+  'payload-json'?: string;
+  'jcs-sha256'?: string;
+  'pqc-status'?: ArkheAgiPqcStatus | string;
+}
+
+export interface ArkheAgiFailClosedModalAttributes {
+  'modal-kind'?: ArkheAgiModalKind | string;
+  open?: string | boolean;
+  tau?: ArkheAgiTauState | string;
+  'freeze-gate'?: ArkheAgiFreezeGateStatus | string;
+  'action-scope'?: string;
+  'consent-scope'?: string;
+  'budget-cost'?: string;
+  'budget-remaining'?: string;
+  'pii-detected'?: string;
+  'safety-veto'?: string;
+  'gates-passed'?: string;
+  'target-id'?: string;
+  'containment-action'?: ArkheAgiContainmentAction | string;
+  reason?: string;
+  'explicit-confirmation'?: string;
+  'model-id'?: string;
+  'registry-op'?: ArkheAgiModelRegistryOp | string;
+  expressivity?: ArkheAgiExpressivityClass | string;
+  'evidence-digest'?: string;
+  'pending-gates'?: string;
+}
+
+export interface ArkheAgiValidationResult {
+  readonly allowed: boolean;
+  readonly verdict: 'ALLOWED' | 'BLOCKED_FAIL_CLOSED' | 'VALIDATION_ERROR';
+  readonly errors: readonly string[];
+  readonly summaryPtBr: string;
+}
+
+export interface ArkheAgiSubmitDetail {
+  readonly modalKind: ArkheAgiModalKind;
+  readonly verdict: 'ALLOWED';
+  readonly summaryPtBr: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+export interface ArkheAgiCloseDetail {
+  readonly modalKind: ArkheAgiModalKind;
+  readonly reason: 'button' | 'escape';
+}
+
+export interface ArkheAgiCopyDetail {
+  readonly jcsSha256: string;
+  readonly copied: boolean;
+}
+
+export interface ArkheAgiTopBarElementContract extends HTMLElement {
+  readonly tauState: ArkheAgiTauState;
+  readonly freezeGateStatus: ArkheAgiFreezeGateStatus;
+  readonly bitllmHealth: ArkheAgiBitllmHealth;
+  readonly isAuthorityLocked: boolean;
+}
+
+export interface ArkheAgiEvidenceInspectorElementContract extends HTMLElement {
+  readonly jcsSha256: string;
+  readonly pqcStatus: ArkheAgiPqcStatus;
+  readonly hasValidDigest: boolean;
+}
+
+export interface ArkheAgiFailClosedModalElementContract extends HTMLElement {
+  readonly modalKind: ArkheAgiModalKind;
+  evaluatePreconditions(): ArkheAgiValidationResult;
+  attemptSubmit(): ArkheAgiValidationResult;
+}
+
+export const ARKHE_AGI_ELEMENT_TAGS = Object.freeze([
+  'arkhe-agi-top-bar',
+  'arkhe-agi-evidence-inspector',
+  'arkhe-agi-fail-closed-modal',
+] as const);
+
+export type ArkheAgiElementTagName = (typeof ARKHE_AGI_ELEMENT_TAGS)[number];
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'arkhe-status-badge': ArkheStatusBadgeElement;
+    'arkhe-shell-bar': ArkheShellBarElement;
+    'arkhe-theme-toggle': ArkheThemeToggleElement;
+    'arkhe-usf-authority-banner': ArkheUsfAuthorityBannerElement;
+    'arkhe-agi-top-bar': ArkheAgiTopBarElementContract;
+    'arkhe-agi-evidence-inspector': ArkheAgiEvidenceInspectorElementContract;
+    'arkhe-agi-fail-closed-modal': ArkheAgiFailClosedModalElementContract;
+  }
+}
+
 const STATUS_VARS: Record<ArkheElementStatus, { bg: string; fg: string; border: string }> = {
   verified: {
     bg: 'var(--status-verified-bg, #0d2b28)',
