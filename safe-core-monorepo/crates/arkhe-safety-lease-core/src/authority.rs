@@ -19,6 +19,7 @@ use std::{
 use thiserror::Error;
 
 pub const AUTHORITY_TOKEN_DOMAIN: &[u8] = b"ARKHE:SAFETY:AUTHORITY_TOKEN:v1\0";
+pub const AUTHORITY_TOKEN_FIPS204_CONTEXT: &[u8] = b"arkhe-authority-token-v1";
 pub const LIVE_REVOCATION_TABLE_DOMAIN: &[u8] = b"ARKHE:SAFETY:LIVE_REVOCATION_TABLE:v1\0";
 pub const PROVISIONAL_PERMISSION_DOMAIN: &[u8] = b"ARKHE:SAFETY:PROVISIONAL_PERMISSION:v1\0";
 
@@ -33,8 +34,12 @@ pub enum AuthorityError {
     InvalidField(String),
     #[error("unknown authority signer key_id: {0}")]
     UnknownKey(String),
-    #[error("invalid Ed25519 signature for key_id={key_id}: {reason}")]
+    #[error("invalid signature for key_id={key_id}: {reason}")]
     InvalidSignature { key_id: String, reason: String },
+    #[error(
+        "legacy classical algorithm {algorithm} rejected under strict PQC policy (fail-closed)"
+    )]
+    LegacyAlgorithmRejected { algorithm: String },
     #[error("authority token expired (wall clock)")]
     TokenExpired,
     #[error("authority token issued too far in the future beyond clock skew tolerance")]
@@ -199,7 +204,73 @@ impl GraduatedResponse {
     }
 }
 
-/// Per-capability Ed25519-signed authority token revocable individually in O(1).
+/// Supported signature profiles for [`AuthorityToken`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AuthoritySignatureAlgorithm {
+    /// Legacy classical Ed25519 signature (allowed only under pre-2028 legacy policy).
+    #[default]
+    #[serde(rename = "ED25519")]
+    Ed25519,
+    /// Pure post-quantum NIST FIPS 204 ML-DSA-65 signature.
+    #[serde(rename = "ML_DSA_65")]
+    MlDsa65,
+    /// Fail-closed hybrid signature requiring both Ed25519 and ML-DSA-65.
+    #[serde(rename = "HYBRID_ED25519_ML_DSA_65")]
+    HybridEd25519MlDsa65,
+}
+
+impl AuthoritySignatureAlgorithm {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ED25519",
+            Self::MlDsa65 => "ML_DSA_65",
+            Self::HybridEd25519MlDsa65 => "HYBRID_ED25519_ML_DSA_65",
+        }
+    }
+}
+
+/// Post-quantum signature policy for [`AuthorityToken`] verification.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthorityPqcPolicy {
+    /// Pre-2028 transition mode: allows `ED25519`, `ML_DSA_65`, and `HYBRID_ED25519_ML_DSA_65`.
+    LegacyAllowEd25519,
+    /// Strict post-2027 PQC mode: rejects classical `ED25519` downgrade fail-closed.
+    #[default]
+    PqcStrict,
+}
+
+/// Trusted authority public key material supporting Ed25519, ML-DSA-65, or hybrid profiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorityTrustedKey {
+    pub ed25519_key: Option<VerifyingKey>,
+    pub ml_dsa_65_public_key: Option<Vec<u8>>,
+}
+
+impl AuthorityTrustedKey {
+    pub fn hybrid(ed25519_key: VerifyingKey, ml_dsa_65_public_key: Vec<u8>) -> Self {
+        Self {
+            ed25519_key: Some(ed25519_key),
+            ml_dsa_65_public_key: Some(ml_dsa_65_public_key),
+        }
+    }
+
+    pub fn ml_dsa_65_only(ml_dsa_65_public_key: Vec<u8>) -> Self {
+        Self {
+            ed25519_key: None,
+            ml_dsa_65_public_key: Some(ml_dsa_65_public_key),
+        }
+    }
+
+    pub fn legacy_ed25519(ed25519_key: VerifyingKey) -> Self {
+        Self {
+            ed25519_key: Some(ed25519_key),
+            ml_dsa_65_public_key: None,
+        }
+    }
+}
+
+/// Per-capability signed authority token revocable individually in O(1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthorityToken {
     pub token_id: String,
@@ -210,8 +281,18 @@ pub struct AuthorityToken {
     pub ttl_secs: u64,
     pub stage_ceiling: GraduatedStage,
     pub signer_key_id: String,
+    #[serde(default)]
+    pub signature_algorithm: AuthoritySignatureAlgorithm,
+    #[serde(default)]
     pub verifying_key_hex: String,
+    #[serde(default)]
     pub signature_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_65_verifying_key_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_65_signature_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fips204_context: Option<String>,
 }
 
 impl AuthorityToken {
@@ -240,8 +321,254 @@ impl AuthorityToken {
         let payload = self.canonical_signing_bytes();
         let sig = signing_key.sign(&payload);
         self.signer_key_id = key_id.into();
+        self.signature_algorithm = AuthoritySignatureAlgorithm::Ed25519;
         self.verifying_key_hex = hex::encode(signing_key.verifying_key().as_bytes());
         self.signature_hex = hex::encode(sig.to_bytes());
+        self.ml_dsa_65_verifying_key_hex = None;
+        self.ml_dsa_65_signature_hex = None;
+        self.fips204_context = None;
+    }
+
+    /// Signs this [`AuthorityToken`] using pure NIST FIPS 204 ML-DSA-65 via `arkhe-pqc-core`
+    /// with the non-empty domain context [`AUTHORITY_TOKEN_FIPS204_CONTEXT`].
+    pub fn sign_with_ml_dsa_65(
+        &mut self,
+        key_id: impl Into<String>,
+        ml_dsa_65_sk: &arkhe_pqc_core::MlDsa65PrivateKey,
+    ) -> Result<(), AuthorityError> {
+        let key_id = key_id.into();
+        let payload = self.canonical_signing_bytes();
+        let ml_sig = ml_dsa_65_sk
+            .sign_deterministic(&payload, AUTHORITY_TOKEN_FIPS204_CONTEXT)
+            .map_err(|e| AuthorityError::InvalidSignature {
+                key_id: key_id.clone(),
+                reason: format!("ml_dsa_65_sign_failed: {e}"),
+            })?;
+        self.signer_key_id = key_id;
+        self.signature_algorithm = AuthoritySignatureAlgorithm::MlDsa65;
+        self.verifying_key_hex.clear();
+        self.signature_hex.clear();
+        self.ml_dsa_65_verifying_key_hex = Some(hex::encode(ml_dsa_65_sk.public_key().to_bytes()));
+        self.ml_dsa_65_signature_hex = Some(hex::encode(ml_sig));
+        self.fips204_context =
+            Some(String::from_utf8_lossy(AUTHORITY_TOKEN_FIPS204_CONTEXT).into_owned());
+        Ok(())
+    }
+
+    /// Signs this [`AuthorityToken`] in fail-closed hybrid mode (`HYBRID_ED25519_ML_DSA_65`)
+    /// combining Ed25519 + NIST FIPS 204 ML-DSA-65 via `arkhe-pqc-core`.
+    pub fn sign_with_hybrid(
+        &mut self,
+        key_id: impl Into<String>,
+        ed_sk: &SigningKey,
+        ml_dsa_65_sk: &arkhe_pqc_core::MlDsa65PrivateKey,
+    ) -> Result<(), AuthorityError> {
+        let key_id = key_id.into();
+        let payload = self.canonical_signing_bytes();
+        let ed_sig = ed_sk.sign(&payload);
+        let ml_sig = ml_dsa_65_sk
+            .sign_deterministic(&payload, AUTHORITY_TOKEN_FIPS204_CONTEXT)
+            .map_err(|e| AuthorityError::InvalidSignature {
+                key_id: key_id.clone(),
+                reason: format!("ml_dsa_65_sign_failed: {e}"),
+            })?;
+        self.signer_key_id = key_id;
+        self.signature_algorithm = AuthoritySignatureAlgorithm::HybridEd25519MlDsa65;
+        self.verifying_key_hex = hex::encode(ed_sk.verifying_key().as_bytes());
+        self.signature_hex = hex::encode(ed_sig.to_bytes());
+        self.ml_dsa_65_verifying_key_hex = Some(hex::encode(ml_dsa_65_sk.public_key().to_bytes()));
+        self.ml_dsa_65_signature_hex = Some(hex::encode(ml_sig));
+        self.fips204_context =
+            Some(String::from_utf8_lossy(AUTHORITY_TOKEN_FIPS204_CONTEXT).into_owned());
+        Ok(())
+    }
+
+    /// Verifies only the cryptographic signature of this [`AuthorityToken`] under `policy`
+    /// in fail-closed mode.
+    pub fn verify_signature_with_policy(
+        &self,
+        trusted_keys: &HashMap<String, AuthorityTrustedKey>,
+        policy: AuthorityPqcPolicy,
+    ) -> Result<(), AuthorityError> {
+        let trusted = trusted_keys
+            .get(&self.signer_key_id)
+            .ok_or_else(|| AuthorityError::UnknownKey(self.signer_key_id.clone()))?;
+        let payload = self.canonical_signing_bytes();
+
+        match self.signature_algorithm {
+            AuthoritySignatureAlgorithm::Ed25519 => {
+                if policy == AuthorityPqcPolicy::PqcStrict {
+                    return Err(AuthorityError::LegacyAlgorithmRejected {
+                        algorithm: self.signature_algorithm.as_str().to_string(),
+                    });
+                }
+                let vk = trusted.ed25519_key.as_ref().ok_or_else(|| {
+                    AuthorityError::InvalidSignature {
+                        key_id: self.signer_key_id.clone(),
+                        reason: "missing_trusted_ed25519_key".into(),
+                    }
+                })?;
+                verify_ed25519_with_vk(
+                    vk,
+                    &self.signer_key_id,
+                    &self.verifying_key_hex,
+                    &self.signature_hex,
+                    &payload,
+                )
+            }
+            AuthoritySignatureAlgorithm::MlDsa65 => {
+                let ctx = resolve_authority_fips204_context(
+                    &self.signer_key_id,
+                    self.fips204_context.as_deref(),
+                )?;
+                let ml_pk = trusted.ml_dsa_65_public_key.as_deref().ok_or_else(|| {
+                    AuthorityError::InvalidSignature {
+                        key_id: self.signer_key_id.clone(),
+                        reason: "missing_trusted_ml_dsa_65_key".into(),
+                    }
+                })?;
+                verify_ml_dsa_65_with_pk(
+                    ml_pk,
+                    &self.signer_key_id,
+                    self.ml_dsa_65_verifying_key_hex.as_deref(),
+                    self.ml_dsa_65_signature_hex.as_deref(),
+                    &payload,
+                    ctx,
+                )
+            }
+            AuthoritySignatureAlgorithm::HybridEd25519MlDsa65 => {
+                let ctx = resolve_authority_fips204_context(
+                    &self.signer_key_id,
+                    self.fips204_context.as_deref(),
+                )?;
+                let vk = trusted.ed25519_key.as_ref().ok_or_else(|| {
+                    AuthorityError::InvalidSignature {
+                        key_id: self.signer_key_id.clone(),
+                        reason: "missing_trusted_hybrid_ed25519_key".into(),
+                    }
+                })?;
+                let ml_pk = trusted.ml_dsa_65_public_key.as_deref().ok_or_else(|| {
+                    AuthorityError::InvalidSignature {
+                        key_id: self.signer_key_id.clone(),
+                        reason: "missing_trusted_hybrid_ml_dsa_65_key".into(),
+                    }
+                })?;
+                verify_ed25519_with_vk(
+                    vk,
+                    &self.signer_key_id,
+                    &self.verifying_key_hex,
+                    &self.signature_hex,
+                    &payload,
+                )?;
+                verify_ml_dsa_65_with_pk(
+                    ml_pk,
+                    &self.signer_key_id,
+                    self.ml_dsa_65_verifying_key_hex.as_deref(),
+                    self.ml_dsa_65_signature_hex.as_deref(),
+                    &payload,
+                    ctx,
+                )
+            }
+        }
+    }
+
+    /// Full fail-closed verification of this [`AuthorityToken`] under [`AuthorityPqcPolicy`],
+    /// including epoch, freshness, scope, stage ceiling, and live revocation table checks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_at_with_policy(
+        &self,
+        trusted_keys: &HashMap<String, AuthorityTrustedKey>,
+        policy: AuthorityPqcPolicy,
+        expected_epoch_id: Option<u64>,
+        required_scope: Option<&str>,
+        current_stage: Option<GraduatedStage>,
+        revocation_table: &LiveRevocationTable,
+        revocation_trusted_keys: &HashMap<String, VerifyingKey>,
+        now_unix_secs: u64,
+        max_clock_skew_secs: u64,
+        min_revocation_sequence: Option<u64>,
+    ) -> Result<(), AuthorityError> {
+        if self.token_id.trim().is_empty() {
+            return Err(AuthorityError::InvalidField(
+                "token_id must be non-empty".into(),
+            ));
+        }
+        if self.subject_did.trim().is_empty() {
+            return Err(AuthorityError::InvalidField(
+                "subject_did must be non-empty".into(),
+            ));
+        }
+        if self.capability_scope.trim().is_empty() {
+            return Err(AuthorityError::InvalidField(
+                "capability_scope must be non-empty".into(),
+            ));
+        }
+        if self.ttl_secs == 0 {
+            return Err(AuthorityError::InvalidField(
+                "ttl_secs must be greater than zero".into(),
+            ));
+        }
+
+        self.verify_signature_with_policy(trusted_keys, policy)?;
+
+        if let Some(expected_epoch) = expected_epoch_id {
+            if self.epoch_id != expected_epoch {
+                return Err(AuthorityError::EpochMismatch {
+                    token_epoch: self.epoch_id,
+                    expected_epoch,
+                });
+            }
+        }
+
+        if now_unix_secs.saturating_add(max_clock_skew_secs) < self.issued_at_unix_secs {
+            return Err(AuthorityError::TokenFutureIssued);
+        }
+        let max_valid_unix = self
+            .issued_at_unix_secs
+            .saturating_add(self.ttl_secs)
+            .saturating_add(max_clock_skew_secs);
+        if now_unix_secs > max_valid_unix {
+            return Err(AuthorityError::TokenExpired);
+        }
+
+        if let Some(required) = required_scope {
+            if self.capability_scope != required {
+                return Err(AuthorityError::ScopeMismatch {
+                    token_scope: self.capability_scope.clone(),
+                    required_scope: required.to_string(),
+                });
+            }
+        }
+
+        if let Some(stage) = current_stage {
+            if stage > self.stage_ceiling {
+                return Err(AuthorityError::StageCeilingExceeded {
+                    current: stage,
+                    ceiling: self.stage_ceiling,
+                });
+            }
+        }
+
+        if revocation_table.epoch_id != self.epoch_id {
+            return Err(AuthorityError::EpochMismatch {
+                token_epoch: self.epoch_id,
+                expected_epoch: revocation_table.epoch_id,
+            });
+        }
+        revocation_table.verify(
+            revocation_trusted_keys,
+            Some(self.epoch_id),
+            now_unix_secs,
+            max_clock_skew_secs,
+            min_revocation_sequence,
+        )?;
+        if revocation_table.is_revoked(&self.token_id) {
+            return Err(AuthorityError::TokenRevoked {
+                token_id: self.token_id.clone(),
+            });
+        }
+
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -298,6 +625,16 @@ impl AuthorityToken {
             return Err(AuthorityError::InvalidField(
                 "ttl_secs must be greater than zero".into(),
             ));
+        }
+
+        if self.signature_algorithm != AuthoritySignatureAlgorithm::Ed25519 {
+            return Err(AuthorityError::InvalidSignature {
+                key_id: self.signer_key_id.clone(),
+                reason: format!(
+                    "legacy Ed25519 verifier rejects algorithm {}",
+                    self.signature_algorithm.as_str()
+                ),
+            });
         }
 
         verify_single_ed25519(
@@ -906,16 +1243,13 @@ fn is_valid_hex_32(raw: &str) -> bool {
     }
 }
 
-fn verify_single_ed25519(
-    trusted_keys: &HashMap<String, VerifyingKey>,
+fn verify_ed25519_with_vk(
+    trusted_vk: &VerifyingKey,
     key_id: &str,
     verifying_key_hex: &str,
     signature_hex: &str,
     payload: &[u8],
 ) -> Result<(), AuthorityError> {
-    let trusted_vk = trusted_keys
-        .get(key_id)
-        .ok_or_else(|| AuthorityError::UnknownKey(key_id.to_string()))?;
     let expected_vk_hex = hex::encode(trusted_vk.as_bytes());
     if verifying_key_hex != expected_vk_hex {
         return Err(AuthorityError::InvalidSignature {
@@ -941,6 +1275,95 @@ fn verify_single_ed25519(
             key_id: key_id.to_string(),
             reason: e.to_string(),
         })
+}
+
+fn resolve_authority_fips204_context(
+    key_id: &str,
+    fips204_context: Option<&str>,
+) -> Result<&'static [u8], AuthorityError> {
+    let raw = fips204_context.ok_or_else(|| AuthorityError::InvalidSignature {
+        key_id: key_id.to_string(),
+        reason: "missing_fips204_context".into(),
+    })?;
+    if raw.trim().is_empty() {
+        return Err(AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "empty_fips204_context_rejected".into(),
+        });
+    }
+    if raw.as_bytes() != AUTHORITY_TOKEN_FIPS204_CONTEXT {
+        return Err(AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: format!("unauthorized_fips204_context:{raw}"),
+        });
+    }
+    Ok(AUTHORITY_TOKEN_FIPS204_CONTEXT)
+}
+
+fn verify_ml_dsa_65_with_pk(
+    trusted_ml_pk: &[u8],
+    key_id: &str,
+    ml_vk_hex: Option<&str>,
+    ml_sig_hex: Option<&str>,
+    payload: &[u8],
+    fips204_context: &[u8],
+) -> Result<(), AuthorityError> {
+    if trusted_ml_pk.len() != arkhe_pqc_core::ML_DSA_65_PK_LEN {
+        return Err(AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "invalid_trusted_ml_dsa_65_pk_length".into(),
+        });
+    }
+    let expected_pk_hex = hex::encode(trusted_ml_pk);
+    let provided_pk_hex = ml_vk_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "missing_ml_dsa_65_verifying_key".into(),
+        })?;
+    if provided_pk_hex != expected_pk_hex {
+        return Err(AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "ml_dsa_65_verifying_key_mismatch".into(),
+        });
+    }
+    let sig_hex = ml_sig_hex
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "missing_ml_dsa_65_signature".into(),
+        })?;
+    let sig_bytes = hex::decode(sig_hex).map_err(|_| AuthorityError::InvalidSignature {
+        key_id: key_id.to_string(),
+        reason: "invalid_ml_dsa_65_signature_hex".into(),
+    })?;
+    arkhe_pqc_core::verify_ml_dsa_65(trusted_ml_pk, payload, &sig_bytes, fips204_context).map_err(
+        |e| AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: format!("ml_dsa_65_verify_failed: {e}"),
+        },
+    )
+}
+
+fn verify_single_ed25519(
+    trusted_keys: &HashMap<String, VerifyingKey>,
+    key_id: &str,
+    verifying_key_hex: &str,
+    signature_hex: &str,
+    payload: &[u8],
+) -> Result<(), AuthorityError> {
+    let trusted_vk = trusted_keys
+        .get(key_id)
+        .ok_or_else(|| AuthorityError::UnknownKey(key_id.to_string()))?;
+    verify_ed25519_with_vk(
+        trusted_vk,
+        key_id,
+        verifying_key_hex,
+        signature_hex,
+        payload,
+    )
 }
 
 fn current_unix_nanos() -> u128 {
@@ -972,8 +1395,12 @@ mod tests {
             ttl_secs,
             stage_ceiling: ceiling,
             signer_key_id: String::new(),
+            signature_algorithm: AuthoritySignatureAlgorithm::Ed25519,
             verifying_key_hex: String::new(),
             signature_hex: String::new(),
+            ml_dsa_65_verifying_key_hex: None,
+            ml_dsa_65_signature_hex: None,
+            fips204_context: None,
         };
         token.sign_with("authority-dist-v1", sk);
         token
@@ -1507,5 +1934,155 @@ mod tests {
 
         let _ = std::fs::remove_file(&table_path);
         let _ = std::fs::remove_file(bus.state_path());
+    }
+
+    #[test]
+    fn authority_token_pqc_strict_accepts_hybrid_and_ml_dsa_65_and_rejects_downgrade_and_partial() {
+        let ed_sk = SigningKey::from_bytes(&[0x61u8; 32]);
+        let (ml_pk, ml_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x62u8; 32]);
+
+        let mut pqc_trusted = HashMap::new();
+        pqc_trusted.insert(
+            "authority-pqc-v1".to_string(),
+            AuthorityTrustedKey::hybrid(ed_sk.verifying_key(), ml_pk.to_bytes().to_vec()),
+        );
+        let mut rev_trusted = HashMap::new();
+        rev_trusted.insert("authority-pqc-v1".to_string(), ed_sk.verifying_key());
+
+        let now = 1_700_000_200;
+        let mut rev_table = LiveRevocationTable::new(9, 1, now, 120);
+        rev_table.sign_with("authority-pqc-v1", &ed_sk);
+
+        let base_token = || AuthorityToken {
+            token_id: "tok-pqc-1".into(),
+            subject_did: "did:arkhe:agent-pqc".into(),
+            capability_scope: "containment_reset".into(),
+            epoch_id: 9,
+            issued_at_unix_secs: now,
+            ttl_secs: 60,
+            stage_ceiling: GraduatedStage::Throttled,
+            signer_key_id: String::new(),
+            signature_algorithm: AuthoritySignatureAlgorithm::Ed25519,
+            verifying_key_hex: String::new(),
+            signature_hex: String::new(),
+            ml_dsa_65_verifying_key_hex: None,
+            ml_dsa_65_signature_hex: None,
+            fips204_context: None,
+        };
+
+        // 1. Classical Ed25519 downgrade MUST fail closed under PqcStrict.
+        let mut legacy_tok = base_token();
+        legacy_tok.sign_with("authority-pqc-v1", &ed_sk);
+        assert_eq!(
+            legacy_tok.verify_at_with_policy(
+                &pqc_trusted,
+                AuthorityPqcPolicy::PqcStrict,
+                Some(9),
+                Some("containment_reset"),
+                Some(GraduatedStage::Nominal),
+                &rev_table,
+                &rev_trusted,
+                now + 5,
+                5,
+                None,
+            ),
+            Err(AuthorityError::LegacyAlgorithmRejected {
+                algorithm: "ED25519".into(),
+            })
+        );
+
+        // 2. Hybrid token with missing ML-DSA-65 component MUST fail closed.
+        let mut hybrid_tok = base_token();
+        hybrid_tok
+            .sign_with_hybrid("authority-pqc-v1", &ed_sk, &ml_sk)
+            .expect("sign hybrid");
+        let mut partial_missing_ml = hybrid_tok.clone();
+        partial_missing_ml.ml_dsa_65_signature_hex = None;
+        assert!(matches!(
+            partial_missing_ml
+                .verify_signature_with_policy(&pqc_trusted, AuthorityPqcPolicy::PqcStrict),
+            Err(AuthorityError::InvalidSignature { .. })
+        ));
+
+        // 3. Hybrid token with corrupted ML-DSA-65 signature MUST fail closed.
+        let mut corrupted_ml = hybrid_tok.clone();
+        let mut ml_bytes = hex::decode(corrupted_ml.ml_dsa_65_signature_hex.as_ref().unwrap())
+            .expect("decode ml sig");
+        ml_bytes[0] ^= 0xff;
+        corrupted_ml.ml_dsa_65_signature_hex = Some(hex::encode(ml_bytes));
+        assert!(matches!(
+            corrupted_ml.verify_signature_with_policy(&pqc_trusted, AuthorityPqcPolicy::PqcStrict),
+            Err(AuthorityError::InvalidSignature { .. })
+        ));
+
+        // 4. Hybrid token with corrupted Ed25519 signature MUST fail closed.
+        let mut corrupted_ed = hybrid_tok.clone();
+        let mut ed_bytes = hex::decode(&corrupted_ed.signature_hex).expect("decode ed sig");
+        ed_bytes[0] ^= 0xff;
+        corrupted_ed.signature_hex = hex::encode(ed_bytes);
+        assert!(matches!(
+            corrupted_ed.verify_signature_with_policy(&pqc_trusted, AuthorityPqcPolicy::PqcStrict),
+            Err(AuthorityError::InvalidSignature { .. })
+        ));
+
+        // 5. Empty FIPS 204 context MUST fail closed.
+        let mut empty_ctx = hybrid_tok.clone();
+        empty_ctx.fips204_context = Some(String::new());
+        assert!(matches!(
+            empty_ctx.verify_signature_with_policy(&pqc_trusted, AuthorityPqcPolicy::PqcStrict),
+            Err(AuthorityError::InvalidSignature { .. })
+        ));
+
+        // 6. Valid HYBRID_ED25519_ML_DSA_65 token MUST succeed under PqcStrict.
+        hybrid_tok
+            .verify_at_with_policy(
+                &pqc_trusted,
+                AuthorityPqcPolicy::PqcStrict,
+                Some(9),
+                Some("containment_reset"),
+                Some(GraduatedStage::Nominal),
+                &rev_table,
+                &rev_trusted,
+                now + 5,
+                5,
+                None,
+            )
+            .expect("valid hybrid token must verify");
+
+        // 7. Valid pure ML_DSA_65 token MUST succeed under PqcStrict.
+        let mut ml_tok = base_token();
+        ml_tok
+            .sign_with_ml_dsa_65("authority-pqc-v1", &ml_sk)
+            .expect("sign ml-dsa-65");
+        ml_tok
+            .verify_at_with_policy(
+                &pqc_trusted,
+                AuthorityPqcPolicy::PqcStrict,
+                Some(9),
+                Some("containment_reset"),
+                Some(GraduatedStage::Nominal),
+                &rev_table,
+                &rev_trusted,
+                now + 5,
+                5,
+                None,
+            )
+            .expect("valid ML-DSA-65 token must verify");
+
+        // 8. Legacy Ed25519 token is accepted ONLY when LegacyAllowEd25519 is explicitly enabled.
+        legacy_tok
+            .verify_at_with_policy(
+                &pqc_trusted,
+                AuthorityPqcPolicy::LegacyAllowEd25519,
+                Some(9),
+                Some("containment_reset"),
+                Some(GraduatedStage::Nominal),
+                &rev_table,
+                &rev_trusted,
+                now + 5,
+                5,
+                None,
+            )
+            .expect("legacy token allowed under explicit pre-2028 policy");
     }
 }
