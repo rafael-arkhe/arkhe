@@ -1,7 +1,22 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { DOCS_URLS } from './docs-links';
+import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
+import {
+  type CommandPaletteAction,
+  createFailClosedEpistemicTopBarState,
+  type EpistemicTopBarState,
+} from './epistemic-topbar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {
@@ -41,6 +56,10 @@ export interface VerifierShellProps<T extends string = string> {
   onOpenTrustRoots?: () => void;
   /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
   trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
+  /** Estado epistêmico fail-closed exibido persistentemente na Top Bar Epistêmica. */
+  epistemicState?: EpistemicTopBarState;
+  /** Ações adicionais registradas na Paleta de Comandos global (`Cmd/Ctrl+K`). */
+  commandActions?: readonly CommandPaletteAction[];
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -50,7 +69,8 @@ export interface VerifierShellProps<T extends string = string> {
  * Shared top-level application shell used by both Web (`App.tsx`) and Desktop (`DesktopApp.tsx`).
  *
  * Guarantees a single `#ovb-main` skip link via `TopNav`, deterministic WAI-ARIA `Tabs`
- * navigation in the top bar, consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
+ * navigation in the top bar, persistent `EpistemicTopBar` and `CommandPalette (Cmd/Ctrl+K)`,
+ * consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
  */
 export function VerifierShell<T extends string = string>({
   tabs,
@@ -65,6 +85,8 @@ export function VerifierShell<T extends string = string>({
   trustRootDrawerOpen = false,
   onOpenTrustRoots,
   trustRootTriggerRef,
+  epistemicState,
+  commandActions,
   children,
   className,
   dataTestId,
@@ -72,6 +94,71 @@ export function VerifierShell<T extends string = string>({
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const activeProfileName = trustRootContext?.activeProfile.name ?? null;
+  const paletteId = useId();
+  const commandPaletteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
+
+  const resolvedEpistemicState = useMemo(
+    () => epistemicState ?? createFailClosedEpistemicTopBarState({ activeSurface: idPrefix }),
+    [epistemicState, idPrefix],
+  );
+
+  const openCommandPalette = useCallback((initialQuery = '') => {
+    setPaletteQuery(initialQuery);
+    setPaletteOpen(true);
+  }, []);
+
+  const closeCommandPalette = useCallback(() => {
+    setPaletteOpen(false);
+    setPaletteQuery('');
+  }, []);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPaletteOpen((open) => {
+        if (!open) setPaletteQuery('');
+        return !open;
+      });
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
+  }, []);
+
+  const resolvedCommandActions = useMemo<readonly CommandPaletteAction[]>(() => {
+    const baseActions: CommandPaletteAction[] = tabs.map((tab) => ({
+      id: `tab-${tab.id}`,
+      label: tab.label,
+      description: 'Alternar aba principal do shell verificável',
+      category: 'navigation',
+      disabled: tab.disabled,
+      keywords: [tab.id, 'aba', 'navegação'],
+      onSelect: () => onTabChange(tab.id),
+    }));
+
+    if (onOpenTrustRoots) {
+      baseActions.push({
+        id: 'open-trust-roots',
+        label: 'Raízes de confiança',
+        description: 'Abrir gaveta de perfis e âncoras de confiança',
+        category: 'verification',
+        keywords: ['trust', 'raiz', 'confiança', 'perfil'],
+        onSelect: onOpenTrustRoots,
+      });
+    }
+
+    if (commandActions && commandActions.length > 0) {
+      baseActions.push(...commandActions);
+    }
+
+    return baseActions;
+  }, [commandActions, onOpenTrustRoots, onTabChange, tabs]);
 
   return (
     <div className={className ? `ovb-app ${className}` : 'ovb-app'} data-testid={dataTestId}>
@@ -82,8 +169,17 @@ export function VerifierShell<T extends string = string>({
           docsHref={DOCS_URLS.index}
           docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
-          showSearch={false}
-          statusSlot={null}
+          showSearch
+          onSearch={openCommandPalette}
+          statusSlot={
+            <EpistemicTopBar
+              state={resolvedEpistemicState}
+              onOpenCommandPalette={() => openCommandPalette('')}
+              commandPaletteOpen={paletteOpen}
+              commandPaletteId={paletteId}
+              commandPaletteTriggerRef={commandPaletteTriggerRef}
+            />
+          }
           showLocaleSelector
           navigation={
             <TabList className={styles.tabList} aria-label={navAriaLabel}>
@@ -158,6 +254,17 @@ export function VerifierShell<T extends string = string>({
           {children}
         </main>
       </Tabs>
+
+      <CommandPalette
+        id={paletteId}
+        open={paletteOpen}
+        query={paletteQuery}
+        onQueryChange={setPaletteQuery}
+        onClose={closeCommandPalette}
+        actions={resolvedCommandActions}
+        epistemicState={resolvedEpistemicState}
+        returnFocusRef={commandPaletteTriggerRef}
+      />
     </div>
   );
 }
