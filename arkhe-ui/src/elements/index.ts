@@ -9,7 +9,8 @@
 export type ArkheElementStatus = 'verified' | 'partial' | 'pending' | 'error';
 
 /**
- * Estados epistêmicos fail-closed (`tau`) para a barra superior e modais AGI.
+ * Estados epistêmicos fail-closed (`tau`) para a barra superior, inspetor e modais AGI.
+ * Valores ausentes assumem `HOLD` e valores desconhecidos degradam fail-closed para `INVALID`.
  * Somente `VERIFIED` libera ações de autoridade quando todas as demais
  * pré-condições normativas também forem atendidas.
  */
@@ -19,6 +20,11 @@ export type ArkheAgiTauState = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'MISSING' | 'IN
  * Estado normativo do Freeze Gate (`USF-FND-003`).
  */
 export type ArkheAgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'AUTHORIZED';
+
+/**
+ * Estado estendido do portão de congelamento exibido pela barra epistêmica AGI somente leitura.
+ */
+export type ArkheAgiFreezeGateState = 'NOT_AUTHORIZED' | 'FROZEN' | 'AUTHORIZED';
 
 /**
  * Estado de saúde do runtime local BitLLM (`127.0.0.1:7778`).
@@ -45,16 +51,38 @@ export type ArkheAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 
 export type ArkheAgiActionGateId = 'G1' | 'G2' | 'G3' | 'G4';
 
+/**
+ * Tags dos 2 Custom Elements AGI somente leitura exportados para consumo
+ * agnóstico de framework (ex.: Angular 21 com Signals).
+ */
+export const ARKHE_AGI_READONLY_ELEMENT_TAGS = Object.freeze([
+  'arkhe-agi-top-bar',
+  'arkhe-agi-evidence-inspector',
+] as const);
+
+export type ArkheAgiReadonlyElementTag = (typeof ARKHE_AGI_READONLY_ELEMENT_TAGS)[number];
+
 export interface ArkheAgiTopBarAttributes {
-  tau?: ArkheAgiTauState | string;
-  'freeze-gate'?: ArkheAgiFreezeGateStatus | string;
-  'bitllm-health'?: ArkheAgiBitllmHealth | string;
+  readonly tau?: ArkheAgiTauState | string;
+  readonly 'freeze-gate'?: ArkheAgiFreezeGateStatus | ArkheAgiFreezeGateState | string;
+  readonly 'bitllm-health'?: ArkheAgiBitllmHealth | string;
+  readonly 'runtime-status'?: string;
+  readonly 'authority-boundary'?: string;
+  readonly 'spec-version'?: string;
+  readonly label?: string;
 }
 
 export interface ArkheAgiEvidenceInspectorAttributes {
-  'payload-json'?: string;
-  'jcs-sha256'?: string;
-  'pqc-status'?: ArkheAgiPqcStatus | string;
+  readonly 'payload-json'?: string;
+  readonly 'receipt-json'?: string;
+  readonly 'jcs-sha256'?: string;
+  readonly 'pqc-status'?: ArkheAgiPqcStatus | string;
+  readonly 'evidence-id'?: string;
+  readonly title?: string;
+  readonly kind?: string;
+  readonly tau?: ArkheAgiTauState | string;
+  readonly digest?: string;
+  readonly 'signature-suite'?: string;
 }
 
 export interface ArkheAgiFailClosedModalAttributes {
@@ -104,6 +132,16 @@ export interface ArkheAgiCopyDetail {
   readonly copied: boolean;
 }
 
+/**
+ * Payload do evento `arkhe-evidence-copy` disparado na cópia somente leitura do recibo RFC 8785 JCS.
+ */
+export interface ArkheAgiEvidenceCopyDetail {
+  readonly evidenceId: string;
+  readonly jcsSha256: string;
+  readonly receiptJson: string;
+  readonly copied: boolean;
+}
+
 export interface ArkheAgiTopBarElementContract extends HTMLElement {
   readonly tauState: ArkheAgiTauState;
   readonly freezeGateStatus: ArkheAgiFreezeGateStatus;
@@ -142,7 +180,6 @@ declare global {
     'arkhe-agi-fail-closed-modal': ArkheAgiFailClosedModalElement;
   }
 }
-
 const STATUS_VARS: Record<ArkheElementStatus, { bg: string; fg: string; border: string }> = {
   verified: {
     bg: 'var(--status-verified-bg, #0d2b28)',
@@ -525,7 +562,8 @@ const SWISS_REDUCED_MOTION_CSS = `
 `;
 
 function normalizeAgiTau(raw: string | null | undefined): ArkheAgiTauState {
-  const upper = (raw ?? 'HOLD').trim().toUpperCase();
+  if (raw == null || raw.trim() === '') return 'HOLD';
+  const upper = raw.trim().toUpperCase();
   if (
     upper === 'VERIFIED' ||
     upper === 'HOLD' ||
@@ -537,12 +575,26 @@ function normalizeAgiTau(raw: string | null | undefined): ArkheAgiTauState {
   }
   if (upper === 'VERIFICADO') return 'VERIFIED';
   if (upper === 'NAO_DEMONSTRADO' || upper === 'INDETERMINATE') return 'HOLD';
-  return 'HOLD';
+  return 'INVALID';
+}
+
+function resolveAgiFreezeGateState(raw: string | null | undefined): ArkheAgiFreezeGateState {
+  if (raw == null || raw.trim() === '') return 'NOT_AUTHORIZED';
+  const upper = raw.trim().toUpperCase();
+  if (upper === 'AUTHORIZED' || upper === 'FROZEN' || upper === 'NOT_AUTHORIZED') {
+    return upper;
+  }
+  return 'NOT_AUTHORIZED';
 }
 
 function normalizeFreezeGate(raw: string | null | undefined): ArkheAgiFreezeGateStatus {
-  const upper = (raw ?? 'NOT_AUTHORIZED').trim().toUpperCase();
-  return upper === 'AUTHORIZED' ? 'AUTHORIZED' : 'NOT_AUTHORIZED';
+  return resolveAgiFreezeGateState(raw) === 'AUTHORIZED' ? 'AUTHORIZED' : 'NOT_AUTHORIZED';
+}
+
+function mapAgiTauToCanonicalPtBr(tau: ArkheAgiTauState): string {
+  if (tau === 'VERIFIED') return 'CONFIRMADO';
+  if (tau === 'HOLD') return 'HIPÓTESE';
+  return 'NÃO ENCONTRADO';
 }
 
 function normalizeBitllmHealth(raw: string | null | undefined): ArkheAgiBitllmHealth {
@@ -798,14 +850,22 @@ function pqcStatusTone(pqc: ArkheAgiPqcStatus): ArkheElementStatus {
 
 /**
  * `<arkhe-agi-top-bar tau="HOLD" freeze-gate="NOT_AUTHORIZED" bitllm-health="ONLINE">`
- * Barra epistêmica superior fail-closed (*Swiss Technical Studio*, `@arkhe/tokens`).
+ * Barra epistêmica superior fail-closed somente leitura (*Swiss Technical Studio*, `@arkhe/tokens`).
  */
 export class ArkheAgiTopBarElement
   extends BaseHTMLElement
   implements ArkheAgiTopBarElementContract
 {
   static get observedAttributes(): string[] {
-    return ['tau', 'freeze-gate', 'bitllm-health'];
+    return [
+      'tau',
+      'freeze-gate',
+      'bitllm-health',
+      'runtime-status',
+      'authority-boundary',
+      'spec-version',
+      'label',
+    ];
   }
 
   get tauState(): ArkheAgiTauState {
@@ -838,12 +898,17 @@ export class ArkheAgiTopBarElement
     const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
 
     const tau = this.tauState;
-    const freezeGate = this.freezeGateStatus;
+    const freezeGateDisplay = resolveAgiFreezeGateState(this.getAttribute('freeze-gate'));
     const bitllm = this.bitllmHealth;
     const locked = this.isAuthorityLocked;
+    const runtimeStatus = this.getAttribute('runtime-status')?.trim() || 'local:offline';
+    const authorityBoundary =
+      this.getAttribute('authority-boundary')?.trim() || 'Sem autoridade de segurança';
+    const specVersion = this.getAttribute('spec-version')?.trim() || 'USF-P7 · AGI Somente Leitura';
+    const ariaLabel = this.getAttribute('label')?.trim() || 'Barra epistêmica AGI fail-closed';
 
     const tauVars = STATUS_VARS[tauStatusTone(tau)];
-    const freezeVars = STATUS_VARS[freezeGate === 'AUTHORIZED' ? 'verified' : 'error'];
+    const freezeVars = STATUS_VARS[freezeGateDisplay === 'AUTHORIZED' ? 'verified' : 'error'];
     const bitllmVars = STATUS_VARS[healthStatusTone(bitllm)];
     const lockVars = STATUS_VARS[locked ? 'error' : 'verified'];
 
@@ -875,7 +940,7 @@ export class ArkheAgiTopBarElement
       .pill {
         display: inline-flex;
         align-items: center;
-        gap: 0.375rem;
+        gap: 0.25rem;
         border-radius: 9999px;
         border: 1px solid transparent;
         padding: 0.125rem 0.625rem;
@@ -884,6 +949,12 @@ export class ArkheAgiTopBarElement
         font-weight: 600;
         font-variant-numeric: tabular-nums;
         line-height: 1.35;
+      }
+      .pill--readonly {
+        background-color: var(--status-pending-bg, #232327);
+        color: var(--status-pending-fg, #d4d4d8);
+        border-color: var(--status-pending-border, #232327);
+        font-family: var(--font-sans, system-ui, sans-serif);
       }
       .pill--tau {
         background-color: ${tauVars.bg};
@@ -909,26 +980,51 @@ export class ArkheAgiTopBarElement
         font-size: 0.8125rem;
         color: var(--text-secondary, #a1a1aa);
       }
+      .meta {
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        color: var(--text-secondary, #a1a1aa);
+      }
       ${SWISS_REDUCED_MOTION_CSS}
     `;
 
     const bar = doc.createElement('section');
     bar.className = 'bar';
-    bar.setAttribute('aria-label', 'Barra epistêmica AGI fail-closed');
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', ariaLabel);
+    bar.setAttribute('data-mode', 'readonly');
+    bar.setAttribute('data-tau-state', tau);
+    bar.setAttribute('data-freeze-gate', freezeGateDisplay);
     bar.setAttribute('data-authority-locked', locked ? 'true' : 'false');
 
     const group = doc.createElement('div');
     group.className = 'group';
 
+    const readonlyPill = doc.createElement('span');
+    readonlyPill.className = 'pill pill--readonly';
+    readonlyPill.textContent = 'Somente leitura';
+
+    const tauWrapper = doc.createElement('span');
+    tauWrapper.className = 'pill pill--tau';
+    tauWrapper.setAttribute('role', 'status');
+    tauWrapper.setAttribute('aria-live', 'polite');
+    tauWrapper.setAttribute('data-tau-state', tau);
+
     const tauPill = doc.createElement('span');
-    tauPill.className = 'pill pill--tau';
     tauPill.setAttribute('data-testid', 'agi-top-bar-tau');
     tauPill.textContent = `tau: ${tau}`;
+
+    const tauCaption = doc.createElement('span');
+    tauCaption.textContent = ` (${mapAgiTauToCanonicalPtBr(tau)})`;
+
+    tauWrapper.append(tauPill, tauCaption);
 
     const freezePill = doc.createElement('span');
     freezePill.className = 'pill pill--freeze';
     freezePill.setAttribute('data-testid', 'agi-top-bar-freeze-gate');
-    freezePill.textContent = `Freeze Gate: ${freezeGate}`;
+    freezePill.setAttribute('data-freeze-gate', freezeGateDisplay);
+    freezePill.textContent = `Freeze Gate: ${freezeGateDisplay}`;
 
     const bitllmPill = doc.createElement('span');
     bitllmPill.className = 'pill pill--bitllm';
@@ -940,13 +1036,17 @@ export class ArkheAgiTopBarElement
     lockPill.setAttribute('data-testid', 'agi-top-bar-lock');
     lockPill.textContent = locked ? 'Autoridade bloqueada (fail-closed)' : 'Pré-condição liberada';
 
-    group.append(tauPill, freezePill, bitllmPill, lockPill);
+    group.append(readonlyPill, tauWrapper, freezePill, bitllmPill, lockPill);
 
     const boundary = doc.createElement('span');
     boundary.className = 'boundary';
-    boundary.textContent = 'Simulação ≠ Autoridade · Sem autoridade de segurança (USF-FND-003)';
+    boundary.textContent = `Simulação ≠ Autoridade · ${authorityBoundary} (USF-FND-003)`;
 
-    bar.append(group, boundary);
+    const meta = doc.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = `Runtime: ${runtimeStatus} · ${specVersion}`;
+
+    bar.append(group, boundary, meta);
     root.replaceChildren(styleEl, bar);
   }
 }
@@ -960,9 +1060,22 @@ export class ArkheAgiEvidenceInspectorElement
   implements ArkheAgiEvidenceInspectorElementContract
 {
   private copyStatusText = '';
+  private copyButton: HTMLButtonElement | null = null;
+  private feedbackEl: HTMLDivElement | null = null;
 
   static get observedAttributes(): string[] {
-    return ['payload-json', 'jcs-sha256', 'pqc-status'];
+    return [
+      'payload-json',
+      'receipt-json',
+      'jcs-sha256',
+      'pqc-status',
+      'evidence-id',
+      'title',
+      'kind',
+      'tau',
+      'digest',
+      'signature-suite',
+    ];
   }
 
   get jcsSha256(): string {
@@ -981,32 +1094,75 @@ export class ArkheAgiEvidenceInspectorElement
     this.render();
   }
 
+  disconnectedCallback(): void {
+    this.copyButton?.removeEventListener('click', this.handleCopy);
+    this.copyButton = null;
+    this.feedbackEl = null;
+  }
+
   attributeChangedCallback(): void {
     this.render();
   }
 
+  private getRawPayload(): string {
+    return this.getAttribute('receipt-json') ?? this.getAttribute('payload-json') ?? '';
+  }
+
   private handleCopy = (): void => {
-    const rawPayload = this.getAttribute('payload-json') ?? '';
-    let copied = false;
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.clipboard &&
-      typeof navigator.clipboard.writeText === 'function'
-    ) {
-      void navigator.clipboard.writeText(rawPayload || this.jcsSha256).catch(() => {});
-      copied = true;
-    }
-    this.copyStatusText = copied
-      ? 'Recibo JCS copiado para a área de transferência.'
+    const evidenceId = this.getAttribute('evidence-id')?.trim() || 'sem-evidencia';
+    const jcsSha256Raw = this.jcsSha256;
+    const jcsSha256Display = jcsSha256Raw || 'indisponível';
+    const rawPayload = this.getRawPayload();
+    const receiptJson = rawPayload || '{}';
+
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    const hasClipboard = Boolean(clipboard && typeof clipboard.writeText === 'function');
+
+    this.copyStatusText = hasClipboard
+      ? 'Recibo RFC 8785 JCS copiado para a área de transferência (Recibo JCS).'
       : 'Recibo JCS pronto para cópia local.';
+    if (this.feedbackEl) {
+      this.feedbackEl.textContent = this.copyStatusText;
+    }
+
     this.dispatchEvent(
       new CustomEvent<ArkheAgiCopyDetail>('arkhe-copy', {
-        detail: { jcsSha256: this.jcsSha256, copied },
+        detail: { jcsSha256: jcsSha256Raw, copied: hasClipboard },
         bubbles: true,
         composed: true,
       }),
     );
-    this.render();
+
+    const finalizeEvidenceCopy = (copied: boolean): void => {
+      this.copyStatusText = copied
+        ? 'Recibo RFC 8785 JCS copiado para a área de transferência (Recibo JCS).'
+        : 'Área de transferência indisponível neste contexto (Recibo JCS).';
+      if (this.feedbackEl) {
+        this.feedbackEl.textContent = this.copyStatusText;
+      }
+      const detail: ArkheAgiEvidenceCopyDetail = {
+        evidenceId,
+        jcsSha256: jcsSha256Display,
+        receiptJson,
+        copied,
+      };
+      this.dispatchEvent(
+        new CustomEvent<ArkheAgiEvidenceCopyDetail>('arkhe-evidence-copy', {
+          detail,
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    };
+
+    if (hasClipboard && clipboard) {
+      void Promise.resolve(clipboard.writeText(rawPayload || jcsSha256Raw)).then(
+        () => finalizeEvidenceCopy(true),
+        () => finalizeEvidenceCopy(false),
+      );
+      return;
+    }
+    finalizeEvidenceCopy(false);
   };
 
   private formatPayload(raw: string): { formatted: string; validJson: boolean } {
@@ -1026,12 +1182,25 @@ export class ArkheAgiEvidenceInspectorElement
     if (!doc) return;
     const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
 
+    this.copyButton?.removeEventListener('click', this.handleCopy);
+
+    const evidenceId = this.getAttribute('evidence-id')?.trim() || 'sem-evidencia';
+    const titleText =
+      this.getAttribute('title')?.trim() ||
+      'Inspetor de Evidência (RFC 8785 JCS · Ed25519 + ML-DSA-65)';
+    const kind = this.getAttribute('kind')?.trim() || 'receipt.jcs.v1';
+    const tau = normalizeAgiTau(this.getAttribute('tau'));
+    const digestAttr = this.getAttribute('digest')?.trim() || 'indisponível';
     const digest = this.jcsSha256;
+    const jcsDisplay = digest || 'indisponível';
+    const signatureSuite =
+      this.getAttribute('signature-suite')?.trim() || 'Ed25519 + ML-DSA-65 / C2PA';
     const validDigest = this.hasValidDigest;
     const pqc = this.pqcStatus;
+    const tauVars = STATUS_VARS[tauStatusTone(tau)];
     const pqcVars = STATUS_VARS[pqcStatusTone(pqc)];
     const digestVars = STATUS_VARS[validDigest ? 'verified' : 'error'];
-    const { formatted, validJson } = this.formatPayload(this.getAttribute('payload-json') ?? '');
+    const { formatted, validJson } = this.formatPayload(this.getRawPayload());
 
     const styleEl = doc.createElement('style');
     styleEl.textContent = `
@@ -1080,6 +1249,17 @@ export class ArkheAgiEvidenceInspectorElement
         font-weight: 600;
         font-variant-numeric: tabular-nums;
       }
+      .pill--readonly {
+        background-color: var(--status-pending-bg, #232327);
+        color: var(--status-pending-fg, #d4d4d8);
+        border-color: var(--status-pending-border, #232327);
+        font-family: var(--font-sans, system-ui, sans-serif);
+      }
+      .pill--tau {
+        background-color: ${tauVars.bg};
+        color: ${tauVars.fg};
+        border-color: ${tauVars.border};
+      }
       .pill--pqc {
         background-color: ${pqcVars.bg};
         color: ${pqcVars.fg};
@@ -1089,6 +1269,29 @@ export class ArkheAgiEvidenceInspectorElement
         background-color: ${digestVars.bg};
         color: ${digestVars.fg};
         border-color: ${digestVars.border};
+        word-break: break-all;
+      }
+      .meta-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+        gap: 0.5rem 1rem;
+        margin: 0;
+      }
+      .meta-item {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+      }
+      dt {
+        font-size: 0.75rem;
+        color: var(--text-secondary, #a1a1aa);
+      }
+      dd {
+        margin: 0;
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        color: var(--text-primary, #fafafa);
         word-break: break-all;
       }
       .copy-btn {
@@ -1139,26 +1342,41 @@ export class ArkheAgiEvidenceInspectorElement
 
     const section = doc.createElement('section');
     section.className = 'inspector';
-    section.setAttribute('aria-label', 'Inspetor de evidência criptográfica AGI');
+    section.setAttribute('role', 'region');
+    section.setAttribute('aria-label', `${titleText} (${evidenceId})`);
+    section.setAttribute('data-mode', 'readonly');
+    section.setAttribute('data-tau-state', tau);
+    section.setAttribute('data-evidence-id', evidenceId);
 
     const header = doc.createElement('div');
     header.className = 'header';
 
     const title = doc.createElement('h3');
     title.className = 'title';
-    title.textContent = 'Inspetor de Evidência (RFC 8785 JCS · Ed25519 + ML-DSA-65)';
+    title.textContent = titleText;
 
     const copyBtn = doc.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'copy-btn';
     copyBtn.setAttribute('data-testid', 'agi-evidence-copy-btn');
-    copyBtn.textContent = 'Copiar recibo JCS';
+    copyBtn.setAttribute('data-action', 'copy-jcs-receipt');
+    copyBtn.textContent = 'Copiar Recibo RFC 8785 JCS';
     copyBtn.addEventListener('click', this.handleCopy);
+    this.copyButton = copyBtn;
 
     header.append(title, copyBtn);
 
     const meta = doc.createElement('div');
     meta.className = 'meta';
+
+    const readonlyPill = doc.createElement('span');
+    readonlyPill.className = 'pill pill--readonly';
+    readonlyPill.textContent = 'Somente leitura';
+
+    const tauPill = doc.createElement('span');
+    tauPill.className = 'pill pill--tau';
+    tauPill.setAttribute('data-tau-state', tau);
+    tauPill.textContent = `tau: ${tau} (${mapAgiTauToCanonicalPtBr(tau)})`;
 
     const pqcPill = doc.createElement('span');
     pqcPill.className = 'pill pill--pqc';
@@ -1172,8 +1390,30 @@ export class ArkheAgiEvidenceInspectorElement
       ? `JCS SHA-256: ${digest}`
       : `JCS SHA-256 inválido (fail-closed): ${digest || 'ausente'}`;
 
-    meta.append(pqcPill, digestPill);
-    section.append(header, meta);
+    meta.append(readonlyPill, tauPill, pqcPill, digestPill);
+
+    const dl = doc.createElement('dl');
+    dl.className = 'meta-list';
+    const rows: readonly [string, string, string][] = [
+      ['ID da Evidência', evidenceId, 'evidence-id'],
+      ['Tipo de Evidência', kind, 'evidence-kind'],
+      ['Digest', digestAttr, 'evidence-digest'],
+      ['SHA-256 RFC 8785 JCS', jcsDisplay, 'evidence-jcs-sha256'],
+      ['Suíte Criptográfica', signatureSuite, 'evidence-signature-suite'],
+    ];
+    for (const [term, value, slot] of rows) {
+      const item = doc.createElement('div');
+      item.className = 'meta-item';
+      const dt = doc.createElement('dt');
+      dt.textContent = term;
+      const dd = doc.createElement('dd');
+      dd.setAttribute('data-field', slot);
+      dd.textContent = value;
+      item.append(dt, dd);
+      dl.append(item);
+    }
+
+    section.append(header, meta, dl);
 
     if (!validDigest || !validJson) {
       const alertEl = doc.createElement('div');
@@ -1188,6 +1428,7 @@ export class ArkheAgiEvidenceInspectorElement
 
     const pre = doc.createElement('pre');
     pre.setAttribute('data-testid', 'agi-evidence-payload');
+    pre.setAttribute('data-field', 'receipt-json');
     pre.textContent = formatted;
     section.append(pre);
 
@@ -1196,7 +1437,10 @@ export class ArkheAgiEvidenceInspectorElement
     live.setAttribute('role', 'status');
     live.setAttribute('aria-live', 'polite');
     live.setAttribute('data-testid', 'agi-evidence-live');
-    live.textContent = this.copyStatusText;
+    live.textContent = !validJson
+      ? 'Aviso fail-closed: payload JSON não estruturado exibido em modo bruto somente leitura.'
+      : this.copyStatusText;
+    this.feedbackEl = live;
     section.append(live);
 
     root.replaceChildren(styleEl, section);

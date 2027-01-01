@@ -125,6 +125,7 @@ serde_json = "1"
 # para permitir o empacotamento `.apk` sem conflitos.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
+tauri-plugin-notification = "2"
 # A actualização in-app (Opção D). Versão **medida no registo**, não presumida:
 # `cargo info tauri-plugin-hashtree-updater` → 0.2.52 é a última publicada (a
 # série começa em 0.2.45). Depende de `tauri = "2"`, portanto casa com o
