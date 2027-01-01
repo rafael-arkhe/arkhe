@@ -84,7 +84,14 @@ const UsfStudioView = lazy(() =>
   })),
 );
 
-export type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates' | 'usf-studio';
+const CognitiveComposerView = lazy(() =>
+  import('./CognitiveComposerView').then((mod) => ({
+    default: mod.CognitiveComposerView,
+  })),
+);
+
+export type DesktopTab =
+  'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates' | 'usf-studio' | 'cognitive-composer';
 
 export interface DesktopAppProps {
   /** Metadados do manifesto pré-registrado exibidos no resumo do cabeçalho. */
@@ -208,7 +215,7 @@ function DesktopAppShell({
     if (typeof window === 'undefined') return;
     const nextSearch = buildVerifierModeSearch(
       window.location.search,
-      nextTab === 'updates' ? 'ovb' : nextTab,
+      nextTab === 'updates' || nextTab === 'cognitive-composer' ? 'ovb' : nextTab,
     );
     if (nextSearch !== window.location.search) {
       window.history.replaceState(
@@ -352,10 +359,16 @@ function DesktopAppShell({
         label: catalog.app.workflows.usfStudio.navLabel,
         testId: VERIFIER_SHELL_TAB_TEST_IDS['usf-studio'],
       },
+      {
+        id: 'cognitive-composer',
+        label: catalog.app.workflows.cognitiveComposer.navLabel,
+        testId: VERIFIER_SHELL_TAB_TEST_IDS['cognitive-composer'],
+      },
     ],
     [
       catalog.app.ovb.navSwitchMode,
       catalog.app.ovb.navVerifier,
+      catalog.app.workflows.cognitiveComposer.navLabel,
       catalog.app.workflows.gguf.navLabel,
       catalog.app.workflows.trustRoots.navLabel,
       catalog.app.workflows.updates.navLabel,
@@ -385,6 +398,11 @@ function DesktopAppShell({
           title: catalog.app.workflows.usfStudio.title,
           subtitle: catalog.app.workflows.usfStudio.lede,
         };
+      case 'cognitive-composer':
+        return {
+          title: catalog.app.workflows.cognitiveComposer.title,
+          subtitle: catalog.app.workflows.cognitiveComposer.lede,
+        };
       case 'legacy-json':
         return {
           title: catalog.app.workflows.verify.title,
@@ -400,6 +418,8 @@ function DesktopAppShell({
     activeTab,
     catalog.app.ovb.subtitle,
     catalog.app.ovb.title,
+    catalog.app.workflows.cognitiveComposer.lede,
+    catalog.app.workflows.cognitiveComposer.title,
     catalog.app.workflows.gguf.lede,
     catalog.app.workflows.gguf.title,
     catalog.app.workflows.trustRoots.lede,
@@ -555,6 +575,12 @@ function DesktopAppShell({
               onViewChange={handleUsfViewChange}
               onNavigateMode={handleTabChange}
             />
+          </Suspense>
+        </TabPanel>
+
+        <TabPanel value="cognitive-composer" mountOnFirstVisit>
+          <Suspense fallback={tabLoadingFallback}>
+            <CognitiveComposerView />
           </Suspense>
         </TabPanel>
       </VerifierShell>
