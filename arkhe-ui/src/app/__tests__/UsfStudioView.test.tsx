@@ -24,19 +24,23 @@ import { parseStrictJsonF01 } from '../strict-json';
 import { AgiModal, UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
 import { UsfStudioView } from '../UsfStudioView';
 import {
+  type AuditProofBundleV1,
   buildAgiEvidenceJcsPayload,
   computeUsfAgiSnapshotJcsSha256,
   deriveContainmentControlTau,
+  evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
   resolveContainmentControlTau,
+  USF_AGI_AUDIT_EPISTEMIC_BANNER,
   USF_AGI_SNAPSHOT_SCHEMA,
   type UsfAgiSnapshotV1,
   validateAgiContainmentControl,
   validateAgiDispatchAction,
   validateAgiModelPromotion,
+  validateAuditProofBundleV1,
 } from '../usf-agi-model';
 import { UsfActionBanner, UsfBusyFieldset } from '../usf-studio-feedback';
 import {
@@ -3940,6 +3944,221 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
         digest: validDigest,
       },
     });
+  });
+});
+
+function makeValidAuditProofBundle(
+  overrides: {
+    o06?: Partial<AuditProofBundleV1['o06_checklist']>;
+    o05?: Partial<AuditProofBundleV1['o05_reproduction']>;
+    signatures?: Partial<AuditProofBundleV1['evidence_signatures']>;
+  } = {},
+): AuditProofBundleV1 {
+  const agitbSignals = Array.from({ length: 12 }, (_, idx) => ({
+    signal_id: `S${String(idx + 1).padStart(2, '0')}`,
+    name: `Sinal AGITB ${idx + 1}`,
+    status: (idx === 10 ? 'HOLD' : idx === 11 ? 'FAIL' : 'PASS') as 'PASS' | 'HOLD' | 'FAIL',
+    score: idx === 11 ? 0.42 : idx === 10 ? 0.78 : 0.94,
+    tau: (idx === 10 ? 'HOLD' : idx === 11 ? 'INVALID' : 'VERIFIED') as
+      | 'VERIFIED'
+      | 'HOLD'
+      | 'INVALID',
+  }));
+  return {
+    o06_checklist: {
+      passed: 48,
+      total: 48,
+      verdict: 'PASS',
+      failing_ids: [],
+      ...overrides.o06,
+    },
+    o05_reproduction: {
+      independent_runs: 3,
+      verified: true,
+      artifact_digest: `sha256:${sha256Hex('o05:reproduction:artifact')}`,
+      ...overrides.o05,
+    },
+    agitb_signals: agitbSignals,
+    xu_tgr: {
+      normative_generality_score: 0.912,
+      tau: 'VERIFIED',
+    },
+    evidence_signatures: {
+      jcs_sha256: `sha256:${sha256Hex('audit-bundle:jcs')}`,
+      ed25519_status: 'VERIFIED',
+      ml_dsa_65_status: 'VERIFIED',
+      c2pa_manifest_id: 'urn:c2pa:arkhe:manifest-2026-001',
+      rekor_log_index: 987654,
+      ...overrides.signatures,
+    },
+  };
+}
+
+function makeAgiSnapshotWithAuditBundle(bundle: AuditProofBundleV1): UsfAgiSnapshotV1 {
+  const base = makeValidAgiSnapshot();
+  const { jcs_sha256: _old, ...rest } = base;
+  const withBundle = {
+    ...rest,
+    audit_proof_bundle: bundle,
+  };
+  return {
+    ...withBundle,
+    jcs_sha256: computeUsfAgiSnapshotJcsSha256(withBundle),
+  };
+}
+
+describe('AuditProofBundleV1 — Pipeline O-06/AGITB/Xu-TGR/O-05 e Evidence Inspector PQC/C2PA/Rekor', () => {
+  afterEach(() => {
+    cleanupAll();
+  });
+
+  it('renderiza painel O-06 (48/48), 12 sinais AGITB com filtros por status, Xu-TGR, O-05, tabular-nums e banner epistêmico', () => {
+    const bundle = makeValidAuditProofBundle();
+    const snapshot = makeAgiSnapshotWithAuditBundle(bundle);
+    const { container } = render(
+      <ThemeProvider>
+        <LocaleProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={snapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const panel = container.querySelector('[data-testid="usf-audit-o06-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain('O-06 (48/48) · 12 Sinais AGITB · Xu-TGR · O-05');
+
+    const banner = container.querySelector('[data-testid="usf-audit-epistemic-banner"]');
+    expect(banner?.textContent).toContain(USF_AGI_AUDIT_EPISTEMIC_BANNER);
+
+    const o06Kpi = container.querySelector('[data-testid="usf-audit-kpi-o06"]');
+    expect(o06Kpi?.textContent).toContain('48/48');
+    expect(o06Kpi?.querySelector('.ovb-tabular-nums')).not.toBeNull();
+    expect(container.querySelector('[data-testid="usf-audit-o06-verdict"]')?.textContent).toBe(
+      'PASS',
+    );
+    expect(container.querySelector('[data-testid="usf-pqc-signature-rejection"]')).toBeNull();
+
+    // 12 sinais AGITB iniciais e filtro por status HOLD
+    expect(container.querySelector('[data-testid="usf-agitb-filter-count"]')?.textContent).toBe(
+      '12/12 sinais',
+    );
+    const holdFilterBtn = container.querySelector(
+      '[data-testid="btn-filter-agitb-hold"]',
+    ) as HTMLButtonElement | null;
+    expect(holdFilterBtn).not.toBeNull();
+    act(() => {
+      holdFilterBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-agitb-filter-count"]')?.textContent).toBe(
+      '1/12 sinais',
+    );
+
+    // Abre modal agi-evidence-inspector com metadados PQC/C2PA/Rekor e aria-live="polite"
+    const inspectBtn = container.querySelector(
+      '[data-testid="btn-inspect-audit-proof-bundle"]',
+    ) as HTMLButtonElement | null;
+    expect(inspectBtn).not.toBeNull();
+    act(() => {
+      inspectBtn?.click();
+    });
+
+    const modal = container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.querySelector('[data-testid="agi-evidence-ed25519-status"]')?.textContent).toBe(
+      'VERIFIED',
+    );
+    expect(modal?.querySelector('[data-testid="agi-evidence-mldsa65-status"]')?.textContent).toBe(
+      'VERIFIED',
+    );
+    expect(modal?.querySelector('[data-testid="agi-evidence-c2pa-manifest"]')?.textContent).toBe(
+      'urn:c2pa:arkhe:manifest-2026-001',
+    );
+    expect(modal?.querySelector('[data-testid="agi-evidence-rekor-index"]')?.textContent).toBe(
+      '#987654',
+    );
+    expect(modal?.querySelector('[aria-live="polite"]')).not.toBeNull();
+    expect(modal?.querySelector('[data-testid="agi-evidence-pqc-rejection"]')).toBeNull();
+  });
+
+  it('rejeita visualmente em modo fail-closed quando ml_dsa_65_status === MISSING no painel e no modal agi-evidence-inspector', () => {
+    const bundleMissingPqc = makeValidAuditProofBundle({
+      signatures: {
+        ed25519_status: 'VERIFIED',
+        ml_dsa_65_status: 'MISSING',
+      },
+    });
+    const snapshot = makeAgiSnapshotWithAuditBundle(bundleMissingPqc);
+    const { container } = render(
+      <ThemeProvider>
+        <LocaleProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={snapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const panelRejection = container.querySelector('[data-testid="usf-pqc-signature-rejection"]');
+    expect(panelRejection).not.toBeNull();
+    expect(panelRejection?.getAttribute('role')).toBe('alert');
+    expect(panelRejection?.textContent).toContain('ML-DSA-65');
+    expect(panelRejection?.textContent).toContain('MISSING');
+
+    // Abre o modal agi-evidence-inspector e verifica rejeição explícita fail-closed
+    const inspectBtn = container.querySelector(
+      '[data-testid="btn-inspect-audit-proof-bundle"]',
+    ) as HTMLButtonElement | null;
+    act(() => {
+      inspectBtn?.click();
+    });
+
+    const modalRejection = container.querySelector('[data-testid="agi-evidence-pqc-rejection"]');
+    expect(modalRejection).not.toBeNull();
+    expect(modalRejection?.getAttribute('role')).toBe('alert');
+    expect(modalRejection?.textContent).toContain('ML-DSA-65');
+    expect(
+      container.querySelector('[data-testid="agi-evidence-mldsa65-status"]')?.textContent,
+    ).toBe('MISSING');
+    expect(
+      container.querySelector('[data-testid="agi-evidence-mldsa65-status"]')?.className,
+    ).toContain('usf-badge--err');
+  });
+
+  it('validateAuditProofBundleV1 e evaluateEvidenceSignaturesFailClosed rejeitam violações O-06, contagem AGITB e PQC ausente', () => {
+    const valid = makeValidAuditProofBundle();
+    expect(validateAuditProofBundleV1(valid)).toBeNull();
+
+    // Trava O-06: passed < 48 com verdict PASS é rejeitado
+    const badO06 = {
+      ...valid,
+      o06_checklist: { ...valid.o06_checklist, passed: 47, verdict: 'PASS' as const },
+    };
+    expect(validateAuditProofBundleV1(badO06)).toContain('trava O-06');
+
+    // Menos de 12 sinais AGITB é rejeitado
+    const badAgitb = {
+      ...valid,
+      agitb_signals: valid.agitb_signals.slice(0, 11),
+    };
+    expect(validateAuditProofBundleV1(badAgitb)).toContain('12 sinais');
+
+    // Avaliação PQC híbrida fail-closed
+    const missingPqcEval = evaluateEvidenceSignaturesFailClosed({
+      ...valid.evidence_signatures,
+      ml_dsa_65_status: 'MISSING',
+    });
+    expect(missingPqcEval.accepted).toBe(false);
+    expect(missingPqcEval.status).toBe('REJECTED_MISSING_PQC');
   });
 });
 
