@@ -22,6 +22,7 @@ GOLDEN_VECTORS_PATH = (
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
+import _arkhe_safety_lease_core  # noqa: E402
 from kernel_isolation_engine import (  # noqa: E402
     DEFAULT_MAX_CLOCK_SKEW_SECS,
     SAFETY_EPOCH_LEASE_VERSION,
@@ -48,13 +49,18 @@ def make_lease(
     local_estop_revoked: bool = False,
     threshold: int = 1,
 ) -> SafetyEpochLease:
+    block_hash = "juno_block_hash_nominal"
     lease = SafetyEpochLease(
         version=SAFETY_EPOCH_LEASE_VERSION,
         epoch_id=epoch_id,
         juno_block_height=height,
         juno_block_time_secs=issued_at,
-        juno_block_hash="juno_block_hash_nominal",
-        evm_proof_hash="ab" * 32,
+        juno_block_hash=block_hash,
+        evm_proof_hash=_arkhe_safety_lease_core.derive_evm_proof_hash(
+            height,
+            issued_at,
+            block_hash,
+        ),
         global_estop=global_estop,
         safety_veto_active=safety_veto_active,
         local_estop_revoked=local_estop_revoked,
@@ -357,6 +363,131 @@ class TestSafetyEpochLease(unittest.TestCase):
             verifier.verify_lease_at(legacy, int(legacy_vec["now_unix_secs"]), 100.0)
         self.assertEqual(ctx.exception.code, "UNSUPPORTED_VERSION")
 
+    def test_strict_f01_json_parsing_and_native_crypto_delegation(self):
+        self.assertTrue(hasattr(_arkhe_safety_lease_core, "parse_lease_json"))
+        self.assertTrue(hasattr(_arkhe_safety_lease_core, "parse_and_verify_lease_json"))
+        self.assertTrue(hasattr(_arkhe_safety_lease_core, "derive_evm_proof_hash"))
+
+        verifier = SafetyEpochLeaseVerifier(
+            trusted_keys={"dist-v1": self.k1.public_key()},
+            min_threshold=1,
+            bus=self.bus,
+        )
+        now = int(time.time())
+        valid = make_lease(
+            height=600,
+            epoch_id=20,
+            issued_at=now,
+            ttl_secs=30,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        valid_dict = valid.to_dict()
+
+        # 1. Unknown top-level field MUST fail closed with CORRUPTED
+        with_unknown_root = dict(valid_dict)
+        with_unknown_root["unexpected_field"] = "injected"
+        self.lease_path.write_text(json.dumps(with_unknown_root), encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_from_bus()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            SafetyEpochLease.from_dict(with_unknown_root)
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # 2. Unknown nested field in signatures entry MUST fail closed with CORRUPTED
+        with_unknown_sig = dict(valid_dict)
+        with_unknown_sig["signatures"] = [{**valid_dict["signatures"][0], "extra_sig_field": True}]
+        self.lease_path.write_text(json.dumps(with_unknown_sig), encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_from_bus()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # 3. Duplicate top-level JSON key MUST fail closed with CORRUPTED
+        valid_raw = json.dumps(valid_dict)
+        dup_root_raw = valid_raw.replace(
+            '"local_estop_revoked": false',
+            '"local_estop_revoked": true, "local_estop_revoked": false',
+            1,
+        )
+        self.lease_path.write_text(dup_root_raw, encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_from_bus()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # 4. Duplicate key via Unicode escape MUST fail closed with CORRUPTED
+        dup_unicode_raw = valid_raw.replace(
+            '"version": 2',
+            '"version": 2, "\\u0076ersion": 2',
+            1,
+        )
+        self.lease_path.write_text(dup_unicode_raw, encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # 5. Duplicate key inside nested signatures entry MUST fail closed with CORRUPTED
+        dup_nested_raw = valid_raw.replace(
+            '"key_id": "dist-v1"',
+            '"key_id": "rogue", "key_id": "dist-v1"',
+            1,
+        )
+        self.lease_path.write_text(dup_nested_raw, encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # 6. Trailing tokens after root JSON object MUST fail closed with CORRUPTED
+        self.lease_path.write_text(valid_raw + "{}", encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            self.bus.read_lease()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+        # 7. Signed lease with mismatched evm_proof_hash derivation MUST fail closed with INVALID_ANCHOR
+        forged_anchor = SafetyEpochLease(
+            version=SAFETY_EPOCH_LEASE_VERSION,
+            epoch_id=21,
+            juno_block_height=601,
+            juno_block_time_secs=now,
+            juno_block_hash="juno_block_hash_nominal",
+            evm_proof_hash="de" * 32,
+            global_estop=False,
+            safety_veto_active=False,
+            local_estop_revoked=False,
+            revocation_reason=None,
+            issued_at_unix_secs=now,
+            ttl_secs=30,
+            max_clock_skew_secs=DEFAULT_MAX_CLOCK_SKEW_SECS,
+            threshold=1,
+        )
+        forged_anchor.sign_with("dist-v1", self.k1)
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(forged_anchor, now, 100.0)
+        self.assertEqual(ctx.exception.code, "INVALID_ANCHOR")
+
+        # 8. Epoch regression MUST fail closed even when juno_block_height advances
+        verifier.verify_lease_at(valid, now, 100.0)
+        regressed_epoch = make_lease(
+            height=602,
+            epoch_id=19,
+            issued_at=now,
+            ttl_secs=30,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(regressed_epoch, now, 101.0)
+        self.assertEqual(ctx.exception.code, "EPOCH_REPLAY")
+
     def test_strict_json_rejects_duplicate_keys_and_non_standard_constants(self):
         now_unix = 1_700_000_500
         lease = make_lease(
@@ -487,7 +618,9 @@ class TestSafetyEpochLease(unittest.TestCase):
         )
 
         # 2. evm_proof_hash rejects uppercase, 0X prefix, and any whitespace
-        valid_proof = "ab" * 32
+        valid_proof = _arkhe_safety_lease_core.derive_evm_proof_hash(
+            620, now_unix, "juno_block_hash_nominal"
+        )
         for bad_proof in (
             valid_proof.upper(),
             f"0X{valid_proof}",
@@ -541,13 +674,16 @@ class TestSafetyEpochLease(unittest.TestCase):
             self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
 
         # Valid lowercase 0x-prefixed evm_proof_hash remains accepted
+        prefixed_proof = _arkhe_safety_lease_core.derive_evm_proof_hash(
+            622, now_unix, "juno_block_hash_0x"
+        )
         prefixed = SafetyEpochLease(
             version=SAFETY_EPOCH_LEASE_VERSION,
             epoch_id=32,
             juno_block_height=622,
             juno_block_time_secs=now_unix,
             juno_block_hash="juno_block_hash_0x",
-            evm_proof_hash=f"0x{valid_proof}",
+            evm_proof_hash=f"0x{prefixed_proof}",
             global_estop=False,
             safety_veto_active=False,
             local_estop_revoked=False,
