@@ -18,6 +18,7 @@ import {
   buildAgiEvidenceJcsPayload,
   buildContainmentLedgerEntry,
   computeUsfAgiModelHashDiff,
+  deriveActionGateFailHoldQueue,
   deriveContainmentControlTau,
   estimateComposerTokens,
   evaluateEvidenceSignaturesFailClosed,
@@ -506,9 +507,34 @@ export function UsfAgiStudioPanel({
             item.name,
             item.decision,
             item.policy_ref,
+            item.blocking_reason ?? '',
           ])
         : [],
     [searchQuery, snapshot],
+  );
+
+  const failHoldQueue = useMemo(
+    () =>
+      snapshot
+        ? deriveActionGateFailHoldQueue(
+            snapshot.execution.action_gates,
+            snapshot.execution.g_fail_hold_queue,
+          )
+        : [],
+    [snapshot],
+  );
+
+  const filteredFailHoldQueue = useMemo(
+    () =>
+      filterAgiCollection(failHoldQueue, searchQuery, (item) => [
+        item.item_id,
+        item.gate_id,
+        item.queue_state,
+        item.decision,
+        item.blocking_reason,
+        item.policy_ref,
+      ]),
+    [failHoldQueue, searchQuery],
   );
 
   const filteredContainment = useMemo(
@@ -617,7 +643,7 @@ export function UsfAgiStudioPanel({
         return {
           shown: filteredGates.length,
           total: snapshot.execution.action_gates.length,
-          unit: 'portões G1–G4',
+          unit: 'portões G0–G5',
         };
       case 'agi-evaluation':
         return {
@@ -1572,19 +1598,20 @@ export function UsfAgiStudioPanel({
       )}
 
       {/* ================================================================
-          11. EXECUÇÃO & CONTENÇÃO FAIL-CLOSED (ActionGate G1–G4 / SafetyPlane / Kill-Switch)
+          11. EXECUÇÃO & CONTENÇÃO FAIL-CLOSED (ActionGate G0–G5 / SafetyPlane / Virtax / Kill-Switch)
          ================================================================ */}
       {activeView === 'agi-execution' && snapshot && (
         <section className="usf-panel" data-testid="usf-view-agi-execution">
           <div className="usf-panel__header">
             <div>
               <h2 className="ovb-card__title">
-                11. Execução &amp; Contenção Fail-Closed (ActionGate G1–G4 · SafetyPlane ·
-                Kill-Switch)
+                11. Execução &amp; Contenção Fail-Closed (ActionGate G0–G5 · SafetyPlane ·
+                Virtax/Firecracker · Kill-Switch)
               </h2>
               <p className="ovb-text-muted">
-                Portões sequenciais G1–G4, SAFETY_VETO não-sobreponível, consent_scope LGPD/PII,
-                fallback REJECTED_INDETERMINATE e controles de contenção determinísticos.
+                Portões sequenciais G0–G5 (OpenAC+/PQC até Canário/TEE/ZK), fila G_FAIL / Hold com
+                motivo de bloqueio, resumo Virtax / Firecracker, SAFETY_VETO não-sobreponível e
+                controles de contenção determinísticos.
               </p>
             </div>
             <div className="usf-actions">
@@ -1599,7 +1626,7 @@ export function UsfAgiStudioPanel({
                 }}
               >
                 <Sparkles size={14} aria-hidden="true" />
-                Despachar Ação (G1–G4)
+                Despachar Ação (G0–G5)
               </Button>
               <Button
                 type="button"
@@ -1882,10 +1909,10 @@ export function UsfAgiStudioPanel({
               </>
             )}
 
-          <h3 className="usf-inspector__subtitle">Portões ActionGate G1–G4</h3>
+          <h3 className="usf-inspector__subtitle">Portões ActionGate G0–G5</h3>
           {filteredGates.length === 0 ? (
             <div className="usf-inspector" data-testid="usf-agi-empty-state">
-              <p className="ovb-text-muted">Nenhum portão G1–G4 encontrado para o filtro atual.</p>
+              <p className="ovb-text-muted">Nenhum portão G0–G5 encontrado para o filtro atual.</p>
             </div>
           ) : (
             <div className="usf-table-wrap">
@@ -1925,6 +1952,115 @@ export function UsfAgiStudioPanel({
               </table>
             </div>
           )}
+
+          <h3 className="usf-inspector__subtitle">
+            Fila G_FAIL / Hold ({filteredFailHoldQueue.length})
+          </h3>
+          {filteredFailHoldQueue.length === 0 ? (
+            <div className="usf-inspector">
+              <p className="ovb-text-muted">Nenhum bloqueio ativo na fila G_FAIL / Hold.</p>
+            </div>
+          ) : (
+            <div className="usf-table-wrap">
+              <table className="usf-table" data-testid="usf-agi-gfail-hold-table">
+                <thead>
+                  <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Portão</th>
+                    <th scope="col">Fila</th>
+                    <th scope="col">Decisão</th>
+                    <th scope="col">Motivo de Bloqueio</th>
+                    <th scope="col">Política</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredFailHoldQueue.map((entry) => (
+                    <tr key={entry.item_id}>
+                      <td className="usf-mono">{entry.item_id}</td>
+                      <td className="usf-mono">{entry.gate_id}</td>
+                      <td>
+                        <span
+                          className={
+                            entry.queue_state === 'HOLD'
+                              ? 'usf-badge usf-badge--warn'
+                              : 'usf-badge usf-badge--err'
+                          }
+                        >
+                          {entry.queue_state}
+                        </span>
+                      </td>
+                      <td className="usf-mono">{entry.decision}</td>
+                      <td>{entry.blocking_reason}</td>
+                      <td className="usf-mono">{entry.policy_ref}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <h3 className="usf-inspector__subtitle">Resumo Virtax / Firecracker (microVM Sandbox)</h3>
+          <div className="usf-table-wrap">
+            <table className="usf-table" data-testid="usf-agi-virtax-summary-table">
+              <thead>
+                <tr>
+                  <th scope="col">Runtime</th>
+                  <th scope="col">Estado microVM</th>
+                  <th scope="col">microVMs / Snapshots</th>
+                  <th scope="col">Último Snapshot</th>
+                  <th scope="col">Jailer / Rollback</th>
+                  <th scope="col">Tau</th>
+                </tr>
+              </thead>
+              <tbody>
+                {snapshot.execution.virtax_firecracker ? (
+                  <tr>
+                    <td className="usf-mono">{snapshot.execution.virtax_firecracker.runtime_id}</td>
+                    <td className="usf-mono">
+                      {snapshot.execution.virtax_firecracker.microvm_state}
+                    </td>
+                    <td className="usf-mono">
+                      {snapshot.execution.virtax_firecracker.active_microvms} ativas ·{' '}
+                      {snapshot.execution.virtax_firecracker.snapshots_count} snapshots
+                    </td>
+                    <td className="usf-mono">
+                      {snapshot.execution.virtax_firecracker.last_snapshot_id}
+                    </td>
+                    <td>
+                      {snapshot.execution.virtax_firecracker.jailer_enforced
+                        ? 'Jailer ativo'
+                        : 'Jailer ausente'}{' '}
+                      ·{' '}
+                      {snapshot.execution.virtax_firecracker.rollback_ready
+                        ? 'Rollback pronto'
+                        : 'Rollback pendente'}
+                    </td>
+                    <td>
+                      <span
+                        className={getTauBadgeClass(snapshot.execution.virtax_firecracker.tau)}
+                        data-tau-raw={snapshot.execution.virtax_firecracker.tau}
+                      >
+                        {mapUsfAgiTauToCanonical(snapshot.execution.virtax_firecracker.tau)}
+                      </span>
+                    </td>
+                  </tr>
+                ) : (
+                  <tr>
+                    <td className="usf-mono">virtax-firecracker-local</td>
+                    <td className="usf-mono">HOLD</td>
+                    <td className="usf-mono">0 ativas · 0 snapshots</td>
+                    <td className="usf-mono">nenhum-snapshot</td>
+                    <td>Sem telemetria microVM verificada (fail-closed)</td>
+                    <td>
+                      <span className={getTauBadgeClass('HOLD')} data-tau-raw="HOLD">
+                        {mapUsfAgiTauToCanonical('HOLD')}
+                      </span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
           <h3 className="usf-inspector__subtitle">
             ContainmentGate · InterruptAuthority · RollbackManager
@@ -2885,7 +3021,7 @@ export function UsfAgiStudioPanel({
          ================================================================ */}
       <AgiModal
         open={activeModal === 'agi-dispatch-action'}
-        title="Despachar Ação AGI (ActionGate G1–G4 / SafetyPlane)"
+        title="Despachar Ação AGI (ActionGate G0–G5 / SafetyPlane)"
         tag="Freeze Gate: NOT_AUTHORIZED"
         testId="usf-modal-agi-dispatch-action"
         busy={isDispatchBusy}
@@ -3011,7 +3147,7 @@ export function UsfAgiStudioPanel({
                 onChange={(e) => setDispatchGatesConfirmed(e.target.checked)}
               />
               <span>
-                Confirmo pré-condições G1–G4 e fallback obrigatório REJECTED_INDETERMINATE.
+                Confirmo pré-condições G0–G5 e fallback obrigatório REJECTED_INDETERMINATE.
               </span>
             </label>
             {dispatchResult?.fieldErrors.gatesConfirmed && (

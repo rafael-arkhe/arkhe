@@ -247,6 +247,16 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
     execution: {
       action_gates: [
         {
+          gate_id: 'G0',
+          name: 'OpenAC+ e assinatura PQC (Ed25519 + ML-DSA-65)',
+          decision: 'ALLOW',
+          fail_closed: true,
+          latency_ms: 4,
+          policy_ref: 'USF-FND-003/G0',
+          evidence_digest: `sha256:${sha256Hex('l3:gate:G0')}`,
+          summary_pt_br: 'Portão G0 validado com OpenAC+ e assinatura PQC.',
+        },
+        {
           gate_id: 'G1',
           name: 'Validação de esquema e assinatura',
           decision: 'ALLOW',
@@ -285,6 +295,16 @@ function makeRichLayers2to5Snapshot(): UsfAgiSnapshotV1 {
           policy_ref: 'USF-FND-003/G4',
           evidence_digest: `sha256:${sha256Hex('l3:gate:G4')}`,
           summary_pt_br: 'Portão G4 com fallback REJECTED_INDETERMINATE.',
+        },
+        {
+          gate_id: 'G5',
+          name: 'Atestação TEE / ZK (BN254 + workload_id)',
+          decision: 'ALLOW',
+          fail_closed: true,
+          latency_ms: 12,
+          policy_ref: 'USF-FND-003/G5',
+          evidence_digest: `sha256:${sha256Hex('l3:gate:G5')}`,
+          summary_pt_br: 'Portão G5 validado com atestação TEE/ZK.',
         },
       ],
       safety_plane: {
