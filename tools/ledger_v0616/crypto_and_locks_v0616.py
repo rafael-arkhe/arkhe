@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
 HEX128_RE = re.compile(r"\A[0-9a-f]{128}\Z", re.ASCII)
-SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+SAFE_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z", re.ASCII)
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
 ANCHOR_DEPLOYMENT_SCOPE = "LOCAL_SIGNED_ANCHOR_FILE_NOT_REMOTE_IMMUTABLE_SERVICE"
 _O_BIN = getattr(os, "O_BINARY", 0)
@@ -52,6 +52,7 @@ VALID_ROLES = frozenset(
         "operator",
         "recovery_approver",
         "anchor_authority",
+        "epoch_witness",
     }
 )
 
@@ -64,6 +65,7 @@ OPERATION_ROLES: dict[str, frozenset[str]] = {
     "MANAGE_INVESTIGATION": frozenset({"operator", "adjudicator"}),
     "APPROVE_RECOVERY": frozenset({"recovery_approver"}),
     "SIGN_ANCHOR_REGISTRY": frozenset({"anchor_authority"}),
+    "SEAL_ANCHOR_EPOCH": frozenset({"epoch_witness"}),
 }
 
 
@@ -87,12 +89,35 @@ def is_pos_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v > 0
 
 
-def is_hex64(v) -> bool:
+def is_hex64(v: object) -> bool:
     return isinstance(v, str) and HEX64_RE.fullmatch(v) is not None
 
 
-def validate_identifier(val: str, field_name: str = "id") -> str:
-    if not isinstance(val, str) or not SAFE_ID_RE.match(val):
+def validate_hex64(
+    val: object,
+    field_name: str = "hex64",
+    *,
+    error_code: str | None = None,
+) -> str:
+    """Valida string hex ASCII minúscula de exatamente 64 caracteres (fail-closed F0.1)."""
+    if not isinstance(val, str) or HEX64_RE.fullmatch(val) is None:
+        if error_code is not None:
+            raise IntegrityError(error_code)
+        raise IntegrityError(f"INVALID_HEX64 ({field_name}={val!r})")
+    return val
+
+
+def validate_sig_hex(signature_hex: object) -> str:
+    """Valida assinatura Ed25519 em hex ASCII minúsculo de exatamente 128 caracteres (F0.1)."""
+    if not isinstance(signature_hex, str) or len(signature_hex) != 128:
+        raise AdjudicationError("MALFORMED_ED25519_SIGNATURE_HEX")
+    if HEX128_RE.fullmatch(signature_hex) is None:
+        raise AdjudicationError("NON_HEX_ED25519_SIGNATURE")
+    return signature_hex
+
+
+def validate_identifier(val: object, field_name: str = "id") -> str:
+    if not isinstance(val, str) or SAFE_ID_RE.fullmatch(val) is None:
         raise IntegrityError(f"INVALID_IDENTIFIER ({field_name}={val!r})")
     return val
 
@@ -229,6 +254,11 @@ def strict_json_load_v0616(
     return strict_json_loads_v0616(raw, context=context)
 
 
+# Aliases públicos canônicos F0.1 (SSOT para consumidores como orch_m1_m4_recovery_v0617.py)
+strict_json_loads = strict_json_loads_v0616
+strict_json_load = strict_json_load_v0616
+
+
 def sha256_bytes(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
@@ -270,10 +300,9 @@ class PrincipalSigner:
 
     @classmethod
     def from_private_hex(cls, principal_id: str, role: str, priv_hex: str) -> PrincipalSigner:
-        if not is_hex64(priv_hex):
-            raise IntegrityError("INVALID_ED25519_PRIVKEY_HEX")
+        clean_priv = validate_hex64(priv_hex, "priv_hex", error_code="INVALID_ED25519_PRIVKEY_HEX")
         try:
-            private_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv_hex))
+            private_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(clean_priv))
         except Exception as exc:
             raise IntegrityError(f"INVALID_ED25519_PRIVKEY_BYTES ({principal_id})") from exc
         return cls(principal_id, role, private_key)
@@ -322,8 +351,11 @@ class AuthorityTrustStore:
         active: bool = True,
     ) -> None:
         validate_identifier(principal_id, "principal_id")
-        if not is_hex64(public_key_hex):
-            raise IntegrityError(f"INVALID_ED25519_PUBKEY_HEX ({principal_id})")
+        clean_pub = validate_hex64(
+            public_key_hex,
+            "public_key_hex",
+            error_code=f"INVALID_ED25519_PUBKEY_HEX ({principal_id})",
+        )
         role_set = sorted(set(roles))
         if not role_set or any(r not in VALID_ROLES for r in role_set):
             raise IntegrityError(f"INVALID_PRINCIPAL_ROLES ({principal_id}: {role_set})")
@@ -331,12 +363,12 @@ class AuthorityTrustStore:
             raise IntegrityError("ACTIVE_FLAG_MUST_BE_BOOL")
         # Validate point decoding upfront
         try:
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(clean_pub))
         except Exception as exc:
             raise IntegrityError(f"INVALID_ED25519_PUBKEY_BYTES ({principal_id})") from exc
         self._records[principal_id] = {
             "principal_id": principal_id,
-            "public_key_hex": public_key_hex,
+            "public_key_hex": clean_pub,
             "roles": role_set,
             "active": active,
         }
@@ -359,11 +391,11 @@ class AuthorityTrustStore:
     def verify_action_signature(
         self,
         operation: str,
-        principal_id: str,
-        claimed_role: str,
+        principal_id: object,
+        claimed_role: object,
         domain_tag: str,
         signed_payload: dict,
-        signature_hex: str,
+        signature_hex: object,
     ) -> None:
         allowed_roles = OPERATION_ROLES.get(operation)
         if not allowed_roles:
@@ -373,15 +405,16 @@ class AuthorityTrustStore:
         rec = self._records[principal_id]
         if not rec["active"]:
             raise AdjudicationError(f"REVOKED_PRINCIPAL ({principal_id})")
-        if claimed_role not in allowed_roles or claimed_role not in rec["roles"]:
+        if (
+            not isinstance(claimed_role, str)
+            or claimed_role not in allowed_roles
+            or claimed_role not in rec["roles"]
+        ):
             raise AdjudicationError(
                 f"UNAUTHORIZED_ROLE ({principal_id} with role={claimed_role!r} cannot {operation})"
             )
-        if not isinstance(signature_hex, str) or len(signature_hex) != 128:
-            raise AdjudicationError("MALFORMED_ED25519_SIGNATURE_HEX")
-        if HEX128_RE.fullmatch(signature_hex) is None:
-            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE")
-        sig_bytes = bytes.fromhex(signature_hex)
+        clean_sig = validate_sig_hex(signature_hex)
+        sig_bytes = bytes.fromhex(clean_sig)
         pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(rec["public_key_hex"]))
         msg = domain_tag.encode("utf-8") + b"\x00" + canonical_bytes(signed_payload)
         try:
