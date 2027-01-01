@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 description = "Canonical v2 SafetyEpochLease binary encoder, Ed25519 signer, and fail-closed verifier shared across Rust and Python runtimes."
 
 [dependencies]
+arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "verify-only", "ml-dsa-65"] }
 ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }

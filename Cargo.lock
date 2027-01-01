@@ -1488,6 +1488,7 @@ dependencies = [
 name = "arkhe-safety-lease-core"
 version = "0.2.0"
 dependencies = [
+ "arkhe-pqc-core",
  "ed25519-dalek 3.0.0",
  "hex",
  "serde",

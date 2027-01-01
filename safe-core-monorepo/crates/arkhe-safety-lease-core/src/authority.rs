@@ -19,6 +19,7 @@ use std::{
 use thiserror::Error;
 
 pub const AUTHORITY_TOKEN_DOMAIN: &[u8] = b"ARKHE:SAFETY:AUTHORITY_TOKEN:v1\0";
+pub const AUTHORITY_TOKEN_FIPS204_CONTEXT: &[u8] = b"arkhe-authority-token-v1";
 pub const LIVE_REVOCATION_TABLE_DOMAIN: &[u8] = b"ARKHE:SAFETY:LIVE_REVOCATION_TABLE:v1\0";
 pub const PROVISIONAL_PERMISSION_DOMAIN: &[u8] = b"ARKHE:SAFETY:PROVISIONAL_PERMISSION:v1\0";
 
@@ -33,8 +34,10 @@ pub enum AuthorityError {
     InvalidField(String),
     #[error("unknown authority signer key_id: {0}")]
     UnknownKey(String),
-    #[error("invalid Ed25519 signature for key_id={key_id}: {reason}")]
+    #[error("invalid signature for key_id={key_id}: {reason}")]
     InvalidSignature { key_id: String, reason: String },
+    #[error("legacy classical algorithm {algorithm} rejected under strict PQC policy (fail-closed)")]
+    LegacyAlgorithmRejected { algorithm: String },
     #[error("authority token expired (wall clock)")]
     TokenExpired,
     #[error("authority token issued too far in the future beyond clock skew tolerance")]
@@ -199,7 +202,73 @@ impl GraduatedResponse {
     }
 }
 
-/// Per-capability Ed25519-signed authority token revocable individually in O(1).
+/// Supported signature profiles for [`AuthorityToken`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AuthoritySignatureAlgorithm {
+    /// Legacy classical Ed25519 signature (allowed only under pre-2028 legacy policy).
+    #[default]
+    #[serde(rename = "ED25519")]
+    Ed25519,
+    /// Pure post-quantum NIST FIPS 204 ML-DSA-65 signature.
+    #[serde(rename = "ML_DSA_65")]
+    MlDsa65,
+    /// Fail-closed hybrid signature requiring both Ed25519 and ML-DSA-65.
+    #[serde(rename = "HYBRID_ED25519_ML_DSA_65")]
+    HybridEd25519MlDsa65,
+}
+
+impl AuthoritySignatureAlgorithm {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ED25519",
+            Self::MlDsa65 => "ML_DSA_65",
+            Self::HybridEd25519MlDsa65 => "HYBRID_ED25519_ML_DSA_65",
+        }
+    }
+}
+
+/// Post-quantum signature policy for [`AuthorityToken`] verification.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthorityPqcPolicy {
+    /// Pre-2028 transition mode: allows `ED25519`, `ML_DSA_65`, and `HYBRID_ED25519_ML_DSA_65`.
+    LegacyAllowEd25519,
+    /// Strict post-2027 PQC mode: rejects classical `ED25519` downgrade fail-closed.
+    #[default]
+    PqcStrict,
+}
+
+/// Trusted authority public key material supporting Ed25519, ML-DSA-65, or hybrid profiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorityTrustedKey {
+    pub ed25519_key: Option<VerifyingKey>,
+    pub ml_dsa_65_public_key: Option<Vec<u8>>,
+}
+
+impl AuthorityTrustedKey {
+    pub fn hybrid(ed25519_key: VerifyingKey, ml_dsa_65_public_key: Vec<u8>) -> Self {
+        Self {
+            ed25519_key: Some(ed25519_key),
+            ml_dsa_65_public_key: Some(ml_dsa_65_public_key),
+        }
+    }
+
+    pub fn ml_dsa_65_only(ml_dsa_65_public_key: Vec<u8>) -> Self {
+        Self {
+            ed25519_key: None,
+            ml_dsa_65_public_key: Some(ml_dsa_65_public_key),
+        }
+    }
+
+    pub fn legacy_ed25519(ed25519_key: VerifyingKey) -> Self {
+        Self {
+            ed25519_key: Some(ed25519_key),
+            ml_dsa_65_public_key: None,
+        }
+    }
+}
+
+/// Per-capability signed authority token revocable individually in O(1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthorityToken {
     pub token_id: String,
@@ -210,8 +279,18 @@ pub struct AuthorityToken {
     pub ttl_secs: u64,
     pub stage_ceiling: GraduatedStage,
     pub signer_key_id: String,
+    #[serde(default)]
+    pub signature_algorithm: AuthoritySignatureAlgorithm,
+    #[serde(default)]
     pub verifying_key_hex: String,
+    #[serde(default)]
     pub signature_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_65_verifying_key_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_65_signature_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fips204_context: Option<String>,
 }
 
 impl AuthorityToken {
@@ -240,8 +319,12 @@ impl AuthorityToken {
         let payload = self.canonical_signing_bytes();
         let sig = signing_key.sign(&payload);
         self.signer_key_id = key_id.into();
+        self.signature_algorithm = AuthoritySignatureAlgorithm::Ed25519;
         self.verifying_key_hex = hex::encode(signing_key.verifying_key().as_bytes());
         self.signature_hex = hex::encode(sig.to_bytes());
+        self.ml_dsa_65_verifying_key_hex = None;
+        self.ml_dsa_65_signature_hex = None;
+        self.fips204_context = None;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -972,8 +1055,12 @@ mod tests {
             ttl_secs,
             stage_ceiling: ceiling,
             signer_key_id: String::new(),
+            signature_algorithm: AuthoritySignatureAlgorithm::Ed25519,
             verifying_key_hex: String::new(),
             signature_hex: String::new(),
+            ml_dsa_65_verifying_key_hex: None,
+            ml_dsa_65_signature_hex: None,
+            fips204_context: None,
         };
         token.sign_with("authority-dist-v1", sk);
         token

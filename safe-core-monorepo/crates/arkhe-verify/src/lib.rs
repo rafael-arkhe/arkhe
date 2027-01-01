@@ -119,11 +119,14 @@ pub use facade::{
     verify_sha256, verify_signature, verify_signature_for_suite, verify_witness_quorum,
 };
 pub use gguf::{
-    inspect_gguf_reader, inspect_gguf_reader_with_limits, model_digest, model_digest_reader,
-    parse_header, verify_model_attestation, verify_model_attestation_reader,
-    verify_model_attestation_reader_with_threshold, verify_model_digest, GgufAttestationReport,
-    GgufBindingMode, GgufHeaderReport, GgufMetadataEntry, GgufMetadataLimits, GgufModelReport,
-    GgufStreamInspection, Sha256Hasher, GGUF_MAGIC, HEADER_LEN, MAX_FULL_PAYLOAD_BINDING_BYTES,
+    gguf_signature_subject, inspect_gguf_reader, inspect_gguf_reader_with_limits, model_digest,
+    model_digest_reader, parse_header, verify_gguf_signature, verify_model_attestation,
+    verify_model_attestation_reader, verify_model_attestation_reader_with_threshold,
+    verify_model_attestation_with_policy, verify_model_digest, GgufArtifactSignature,
+    GgufAttestationReport, GgufBindingMode, GgufHeaderReport, GgufMetadataEntry,
+    GgufMetadataLimits, GgufModelReport, GgufPqcPolicy, GgufSignatureAlgorithm,
+    GgufSignatureReport, GgufStreamInspection, GgufTrustedKeys, Sha256Hasher, GGUF_FIPS204_CONTEXT,
+    GGUF_MAGIC, GGUF_SIGNATURE_DOMAIN, HEADER_LEN, MAX_FULL_PAYLOAD_BINDING_BYTES,
     SUPPORTED_VERSIONS,
 };
 pub use rekor::{

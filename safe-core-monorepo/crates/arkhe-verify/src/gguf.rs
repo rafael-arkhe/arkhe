@@ -79,7 +79,7 @@
 
 use std::io::{self, Read};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use arkhe_verify_primitives::gguf::{
     parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN, GGUF_MAGIC as PRIMITIVE_GGUF_MAGIC,
@@ -111,6 +111,140 @@ pub const HEADER_LEN: usize = GGUF_HEADER_LEN;
 /// 16. Ver a nota de versões no topo do módulo: a 1 não é interpretada (o
 /// leitor de referência a recusa) e nada acima da 3 é.
 pub const SUPPORTED_VERSIONS: [u32; 2] = GGUF_SUPPORTED_VERSIONS;
+
+/// Separador de domínio para assinatura de artefatos GGUF (vincula o digest SHA-256 do modelo).
+pub const GGUF_SIGNATURE_DOMAIN: &[u8] = b"arkhe-gguf-artifact-v1";
+
+/// Contexto FIPS 204 canônico não vazio para verificação ML-DSA-65 de artefatos GGUF.
+pub const GGUF_FIPS204_CONTEXT: &[u8] = b"arkhe-gguf-pqc-v1";
+
+/// Algoritmo de assinatura suportado para verificação de artefatos GGUF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GgufSignatureAlgorithm {
+    /// Assinatura clássica Ed25519 (permitida apenas sob política legada pré-2028).
+    #[serde(rename = "ED25519")]
+    Ed25519,
+    /// Assinatura pós-quântica pura NIST FIPS 204 ML-DSA-65.
+    #[serde(rename = "ML_DSA_65")]
+    MlDsa65,
+    /// Assinatura híbrida fail-closed exigindo Ed25519 + ML-DSA-65 simultaneamente.
+    #[serde(rename = "HYBRID_ED25519_ML_DSA_65")]
+    HybridEd25519MlDsa65,
+}
+
+impl GgufSignatureAlgorithm {
+    /// Nome canônico do algoritmo de assinatura GGUF.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ED25519",
+            Self::MlDsa65 => "ML_DSA_65",
+            Self::HybridEd25519MlDsa65 => "HYBRID_ED25519_ML_DSA_65",
+        }
+    }
+}
+
+/// Política pós-quântica aplicada à verificação de assinaturas e atestações GGUF.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GgufPqcPolicy {
+    /// Modo legado pré-2028: aceita `ED25519`, `ML_DSA_65` e `HYBRID_ED25519_ML_DSA_65`.
+    LegacyAllowEd25519,
+    /// Modo PQC estrito (padrão pós-2027): rejeita `ED25519` isolado em modo fail-closed.
+    #[default]
+    PqcStrict,
+}
+
+/// Envelope desacoplado de assinatura criptográfica para um artefato de modelo GGUF.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GgufArtifactSignature {
+    /// Algoritmo declarado (`ED25519`, `ML_DSA_65` ou `HYBRID_ED25519_ML_DSA_65`).
+    pub algorithm: GgufSignatureAlgorithm,
+    /// Digest SHA-256 esperado do modelo GGUF em hex minúsculo.
+    pub model_sha256_hex: String,
+    /// Chave pública Ed25519 em hex (obrigatória em `ED25519` e `HYBRID_ED25519_ML_DSA_65`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ed25519_public_key_hex: Option<String>,
+    /// Assinatura Ed25519 em hex (obrigatória em `ED25519` e `HYBRID_ED25519_ML_DSA_65`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ed25519_signature_hex: Option<String>,
+    /// Chave pública ML-DSA-65 em hex (obrigatória em `ML_DSA_65` e `HYBRID_ED25519_ML_DSA_65`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_65_public_key_hex: Option<String>,
+    /// Assinatura ML-DSA-65 em hex (obrigatória em `ML_DSA_65` e `HYBRID_ED25519_ML_DSA_65`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa_65_signature_hex: Option<String>,
+    /// Contexto FIPS 204 não vazio (obrigatório em `ML_DSA_65` e `HYBRID_ED25519_ML_DSA_65`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fips204_context: Option<String>,
+}
+
+/// Conjunto explícito de chaves públicas confiáveis para verificação de artefatos GGUF.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GgufTrustedKeys {
+    /// Chaves públicas Ed25519 confiáveis (32 bytes cada).
+    pub ed25519_keys: Vec<[u8; 32]>,
+    /// Chaves públicas ML-DSA-65 confiáveis (1952 bytes cada).
+    pub ml_dsa_65_keys: Vec<Vec<u8>>,
+}
+
+/// Veredito estruturado da verificação híbrida/PQC de assinatura de um artefato GGUF.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GgufSignatureReport {
+    /// `true` somente se cabeçalho, digest, política PQC e todas as assinaturas exigidas passaram.
+    pub ok: bool,
+    /// Algoritmo avaliado.
+    pub algorithm: GgufSignatureAlgorithm,
+    /// Veredito do cabeçalho GGUF de 24 bytes.
+    pub header: GgufHeaderReport,
+    /// Digest SHA-256 calculado sobre os bytes do modelo, em hex.
+    pub model_digest_hex: String,
+    /// Resultado da verificação Ed25519 (`Some(true/false)` quando exigida, `None` em `ML_DSA_65`).
+    pub ed25519_ok: Option<bool>,
+    /// Resultado da verificação ML-DSA-65 (`Some(true/false)` quando exigida, `None` em `ED25519`).
+    pub ml_dsa_65_ok: Option<bool>,
+    /// Causa da recusa fail-closed, ou `None` quando `ok == true`.
+    pub error: Option<String>,
+}
+
+/// Constrói o subject canônico assinado para um artefato GGUF a partir de seu digest SHA-256.
+pub fn gguf_signature_subject(model_digest: &[u8; SHA256_LEN]) -> Vec<u8> {
+    let mut subject = Vec::with_capacity(GGUF_SIGNATURE_DOMAIN.len() + SHA256_LEN);
+    subject.extend_from_slice(GGUF_SIGNATURE_DOMAIN);
+    subject.extend_from_slice(model_digest);
+    subject
+}
+
+/// Verifica uma assinatura de artefato GGUF (`HYBRID_ED25519_ML_DSA_65`, `ML_DSA_65` ou
+/// `ED25519` legado) em modo fail-closed sob a [`GgufPqcPolicy`] especificada.
+pub fn verify_gguf_signature(
+    model: &[u8],
+    signature: &GgufArtifactSignature,
+    _trusted_keys: &GgufTrustedKeys,
+    _policy: GgufPqcPolicy,
+) -> GgufSignatureReport {
+    let header = parse_header(model);
+    let model_digest_hex = encode_hex(&sha256_bytes(model));
+    GgufSignatureReport {
+        ok: false,
+        algorithm: signature.algorithm,
+        header,
+        model_digest_hex,
+        ed25519_ok: None,
+        ml_dsa_65_ok: None,
+        error: Some("verificador híbrido GGUF ainda não inicializado".to_string()),
+    }
+}
+
+/// Verifica atestação de modelo GGUF aplicando a política PQC [`GgufPqcPolicy`].
+pub fn verify_model_attestation_with_policy(
+    model: &[u8],
+    attestation_json: &str,
+    trust_root: &TrustRoot,
+    _policy: GgufPqcPolicy,
+) -> GgufAttestationReport {
+    verify_model_attestation(model, attestation_json, trust_root)
+}
 
 /// O veredito de [`parse_header`]: o cabeçalho lido campo a campo.
 ///

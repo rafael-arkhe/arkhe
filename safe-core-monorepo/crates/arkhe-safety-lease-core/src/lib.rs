@@ -8,11 +8,13 @@
 pub mod authority;
 
 pub use authority::{
-    AuthorityError, AuthorityToken, GraduatedResponse, GraduatedStage, LiveRevocationTable,
+    AuthorityError, AuthorityPqcPolicy, AuthoritySignatureAlgorithm, AuthorityToken,
+    AuthorityTrustedKey, GraduatedResponse, GraduatedStage, LiveRevocationTable,
     ProvisionalPermissionState, ProvisionalPermissionToken, SharedMemoryRevocationBus,
-    StageTransitionReceipt, AUTHORITY_TOKEN_DOMAIN, DEFAULT_REVOCATION_TABLE_MAX_AGE_SECS,
-    DEFAULT_REVOCATION_TABLE_PATH, LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION,
-    PROVISIONAL_PERMISSION_DOMAIN, REVOCATION_TABLE_PATH_ENV,
+    StageTransitionReceipt, AUTHORITY_TOKEN_DOMAIN, AUTHORITY_TOKEN_FIPS204_CONTEXT,
+    DEFAULT_REVOCATION_TABLE_MAX_AGE_SECS, DEFAULT_REVOCATION_TABLE_PATH,
+    LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION, PROVISIONAL_PERMISSION_DOMAIN,
+    REVOCATION_TABLE_PATH_ENV,
 };
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
