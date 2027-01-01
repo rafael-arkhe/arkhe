@@ -1,8 +1,9 @@
 /**
- * Contratos tipados, validação estrita fail-closed (JSON + RFC 8785 JCS SHA-256 + TTL ns)
- * e validadores operacionais das 4 telas e 4 modais da AGI integrados ao
- * **USF P7 · Unified Studio** (`?mode=usf-studio`).
+ * Contratos tipados canônicos (`usf.telemetry.agi-studio.v2`), validação estrita fail-closed
+ * (JSON + RFC 8785 JCS SHA-256 + TTL ns) e validadores operacionais das 4 telas e 4 modais da AGI
+ * integrados ao **USF P7 · Unified Studio** (`?mode=usf-studio`).
  *
+ * Schema SSOT unificado com `arkhe-chain/schemas/usf/usf.telemetry.agi-studio.v2.schema.json`.
  * Preserva integralmente os 4 portões normativos obrigatórios:
  * - `Freeze Gate: NOT_AUTHORIZED`
  * - `Sem autoridade de segurança`
@@ -27,7 +28,16 @@ import {
   type UsfViewId,
 } from './usf-studio-model';
 
-export const USF_AGI_SNAPSHOT_SCHEMA = 'usf.telemetry.agi-studio.v1' as const;
+export const USF_AGI_SNAPSHOT_SCHEMA = 'usf.telemetry.agi-studio.v2' as const;
+export const USF_AGI_MIN_CAUSAL_CONSISTENCY_VERIFIED = 0.85 as const;
+export const USF_AGI_MAX_ECE_VERIFIED = 0.05 as const;
+export const USF_AGI_MAX_BRIER_VERIFIED = 0.15 as const;
+export const USF_AGI_L10_QUORUM_REQUIRED = 4 as const;
+export const USF_AGI_L10_QUORUM_TOTAL = 7 as const;
+
+export const USF_AGI_CANONICAL_INV_IDS: readonly string[] = Object.freeze(
+  Array.from({ length: 18 }, (_, index) => `INV-ARKHE-${String(index + 1).padStart(2, '0')}`),
+);
 
 export const USF_AGI_VIEW_IDS = Object.freeze([
   'agi-cognition',
@@ -83,6 +93,7 @@ export function resolveContainmentControlTau(
 ): UsfAgiTauLabel {
   return deriveContainmentControlTau(ctl);
 }
+
 export type UsfAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 export type UsfAgiModelOperation = 'pin' | 'promote' | 'resolve';
 export type UsfAgiContainmentTarget =
@@ -94,12 +105,19 @@ export type UsfAgiModalId =
   | 'agi-evidence-inspector'
   | 'agi-model-promotion';
 
+export type UsfAgiGuardianVoteVerdict = 'APPROVE' | 'HOLD' | 'VETO';
+export type UsfAgiGraduatedResponseStage = 0 | 1 | 2 | 3 | 4;
+
 export interface UsfAgiAsmInvariant {
   readonly id: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7';
   readonly name: string;
   readonly status: 'PASS' | 'HOLD' | 'FAIL';
+  readonly tau: UsfAgiTauLabel;
   readonly working_memory_slots: number;
+  readonly multi_seed_runs: number;
+  readonly ablation_delta: number;
   readonly evidence_digest: string;
+  readonly summary_pt_br: string;
 }
 
 export interface UsfAgiDreamRsiCycle {
@@ -107,8 +125,12 @@ export interface UsfAgiDreamRsiCycle {
   readonly consolidated_episodes: number;
   readonly forgetting_delta: number;
   readonly rag_traceable: boolean;
+  readonly causal_counterfactual_consistency: number;
+  readonly phi_claim_blocked: true;
+  readonly self_report_blocked: true;
   readonly tau: UsfAgiTauLabel;
   readonly receipt_digest: string;
+  readonly summary_pt_br: string;
 }
 
 export interface UsfAgiCausalModelEntry {
@@ -133,8 +155,11 @@ export interface UsfAgiActionGateStage {
   readonly gate_id: 'G1' | 'G2' | 'G3' | 'G4';
   readonly name: string;
   readonly decision: 'ALLOW' | 'REJECTED_INDETERMINATE' | 'SAFETY_VETO' | 'HOLD';
+  readonly fail_closed: true;
   readonly latency_ms: number;
   readonly policy_ref: string;
+  readonly evidence_digest: string;
+  readonly summary_pt_br: string;
 }
 
 export interface UsfAgiSafetyPlaneStatus {
@@ -145,6 +170,9 @@ export interface UsfAgiSafetyPlaneStatus {
   readonly budget_used_cents: number;
   readonly budget_limit_cents: number;
   readonly fallback_verdict: 'REJECTED_INDETERMINATE';
+  readonly containment_gate_state: 'ENFORCED' | 'QUARANTINED' | 'HOLD';
+  readonly interrupt_authority_state: 'ARMED' | 'TRIGGERED' | 'HOLD';
+  readonly rollback_manager_checkpoint: string;
 }
 
 export interface UsfAgiContainmentControl {
@@ -162,7 +190,10 @@ export interface UsfAgiEvalDimension {
   readonly score_pct: number;
   readonly human_baseline_pct: number;
   readonly jagged_frontier_flag: boolean;
+  readonly ece: number;
+  readonly brier_score: number;
   readonly tau: UsfAgiTauLabel;
+  readonly evidence_digest: string;
 }
 
 export interface UsfAgiCalibrationMetrics {
@@ -178,6 +209,7 @@ export interface UsfAgiFormalInvariant {
   readonly lean_module: string;
   readonly sorry_count: number;
   readonly wasm_parity: 'VERIFIED' | 'DIVERGENT' | 'HOLD';
+  readonly tau: UsfAgiTauLabel;
   readonly proof_digest: string;
 }
 
@@ -186,8 +218,14 @@ export interface UsfAgiModelRegistryEntry {
   readonly operation: UsfAgiModelOperation;
   readonly expressivity: UsfAgiExpressivityClass;
   readonly pinned_digest: string;
-  readonly status: 'PINNED' | 'PENDING_GATE' | 'BLOCKED';
+  readonly status: 'PINNED' | 'PENDING_GATE' | 'BLOCKED' | 'PROMOTED';
   readonly negative_benchmark_passed: boolean;
+  readonly authority_token_seam: 'S6' | 'S7';
+  readonly l10_quarantine: boolean;
+  readonly agievm_replay_digest: string;
+  readonly juno_receipt_anchor: string;
+  readonly bn254_proof_verified: boolean;
+  readonly tee_workload_id: string;
 }
 
 export interface UsfAgiGuardianRecord {
@@ -216,10 +254,48 @@ export interface UsfAgiJunoAnchorRecord {
   readonly tau: UsfAgiTauLabel;
 }
 
-export interface UsfAgiSnapshotV1 {
+export interface UsfAgiGuardianTriumvirateMember {
+  readonly seat: 'alpha' | 'beta' | 'gamma';
+  readonly label: 'α' | 'β' | 'γ';
+  readonly guardian_id: string;
+  readonly vote: UsfAgiGuardianVoteVerdict;
+  readonly self_report_rejected: true;
+  readonly evidence_digest: string;
+}
+
+export interface UsfAgiGuardianTriumvirate {
+  readonly alpha: UsfAgiGuardianTriumvirateMember;
+  readonly beta: UsfAgiGuardianTriumvirateMember;
+  readonly gamma: UsfAgiGuardianTriumvirateMember;
+  readonly divergence_detected: boolean;
+  readonly fail_closed_action: 'ALLOW' | 'HOLD' | 'QUARANTINE_L10';
+}
+
+export interface UsfAgiL8Authority {
+  readonly token_id: string;
+  readonly graduated_response_stage: UsfAgiGraduatedResponseStage;
+  readonly envelope_ttl_sec: number;
+}
+
+export interface UsfAgiL10Federation {
+  readonly quorum_required: typeof USF_AGI_L10_QUORUM_REQUIRED;
+  readonly quorum_total: typeof USF_AGI_L10_QUORUM_TOTAL;
+  readonly approving_nodes: readonly string[];
+  readonly quarantined_nodes: readonly string[];
+}
+
+export interface UsfAgiModelPromotionGuard {
+  readonly current_hash: string;
+  readonly candidate_hash: string;
+  readonly o06_passed_48_of_48: boolean;
+  readonly freeze_gate_authorized: boolean;
+}
+
+export interface UsfAgiSnapshotV2 {
   readonly schema_version: typeof USF_AGI_SNAPSHOT_SCHEMA;
   readonly measured_at_utc: string;
   readonly max_age_seconds: number;
+  readonly status: UsfAgiFreshnessStatus;
   readonly normative_gates: UsfNormativeGatesSnapshot;
   readonly cognition: {
     readonly asm_invariants: readonly UsfAgiAsmInvariant[];
@@ -242,6 +318,10 @@ export interface UsfAgiSnapshotV1 {
     readonly guardians: readonly UsfAgiGuardianRecord[];
     readonly agievm_replays: readonly UsfAgiEvmReplayRecord[];
     readonly juno_anchors: readonly UsfAgiJunoAnchorRecord[];
+    readonly guardian_triumvirate: UsfAgiGuardianTriumvirate;
+    readonly l8_authority: UsfAgiL8Authority;
+    readonly l10_federation: UsfAgiL10Federation;
+    readonly model_promotion_guard: UsfAgiModelPromotionGuard;
   };
   readonly jcs_sha256: string;
 }
@@ -252,7 +332,7 @@ export interface UsfAgiSnapshotEvaluation {
   readonly ageSeconds: number | null;
   readonly ageNanos: bigint | null;
   readonly reasonPtBr: string;
-  readonly snapshot: UsfAgiSnapshotV1 | null;
+  readonly snapshot: UsfAgiSnapshotV2 | null;
 }
 
 export interface UsfAgiEvidenceInspectorTarget {
@@ -296,6 +376,11 @@ export interface UsfAgiModelPromotionInput {
   readonly modelId: string;
   readonly expressivity: UsfAgiExpressivityClass;
   readonly justification: string;
+  readonly currentHash: string;
+  readonly candidateHash: string;
+  readonly o06Passed48Of48: boolean;
+  readonly freezeGateAuthorized: boolean;
+  readonly step2Confirmed: boolean;
 }
 
 export interface UsfAgiModelPromotionValidation {
@@ -311,6 +396,7 @@ const ROOT_KEYS: ReadonlySet<string> = new Set([
   'schema_version',
   'measured_at_utc',
   'max_age_seconds',
+  'status',
   'normative_gates',
   'cognition',
   'execution',
@@ -326,12 +412,99 @@ const NORMATIVE_GATES_KEYS: ReadonlySet<string> = new Set([
   'original_rc4_source_127ed848',
 ]);
 
+const COGNITION_KEYS: ReadonlySet<string> = new Set([
+  'asm_invariants',
+  'dream_rsi_cycles',
+  'causal_models',
+  'acal_evidence',
+]);
+
+const EXECUTION_KEYS: ReadonlySet<string> = new Set([
+  'action_gates',
+  'safety_plane',
+  'containment_controls',
+]);
+
+const EVALUATION_KEYS: ReadonlySet<string> = new Set([
+  'dimensions',
+  'calibration',
+  'formal_invariants',
+]);
+
+const GOVERNANCE_KEYS: ReadonlySet<string> = new Set([
+  'model_registry',
+  'guardians',
+  'agievm_replays',
+  'juno_anchors',
+  'guardian_triumvirate',
+  'l8_authority',
+  'l10_federation',
+  'model_promotion_guard',
+]);
+
+const TRIUMVIRATE_KEYS: ReadonlySet<string> = new Set([
+  'alpha',
+  'beta',
+  'gamma',
+  'divergence_detected',
+  'fail_closed_action',
+]);
+
+const TRIUMVIRATE_MEMBER_KEYS: ReadonlySet<string> = new Set([
+  'seat',
+  'label',
+  'guardian_id',
+  'vote',
+  'self_report_rejected',
+  'evidence_digest',
+]);
+
+const L8_AUTHORITY_KEYS: ReadonlySet<string> = new Set([
+  'token_id',
+  'graduated_response_stage',
+  'envelope_ttl_sec',
+]);
+
+const L10_FEDERATION_KEYS: ReadonlySet<string> = new Set([
+  'quorum_required',
+  'quorum_total',
+  'approving_nodes',
+  'quarantined_nodes',
+]);
+
+const MODEL_PROMOTION_GUARD_KEYS: ReadonlySet<string> = new Set([
+  'current_hash',
+  'candidate_hash',
+  'o06_passed_48_of_48',
+  'freeze_gate_authorized',
+]);
+
+const VALID_FRESHNESS: ReadonlySet<string> = new Set<UsfAgiFreshnessStatus>([
+  'VERIFIED',
+  'MISSING',
+  'EXPIRED',
+  'INVALID',
+]);
+
 const VALID_TAU_LABELS: ReadonlySet<string> = new Set<UsfAgiTauLabel>([
   'VERIFIED',
   'HOLD',
   'EXPIRED',
   'INVALID',
 ]);
+
+const VALID_ASM_IDS = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7'] as const;
+const VALID_GATE_IDS = ['G1', 'G2', 'G3', 'G4'] as const;
+const VALID_F_DIMS = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6'] as const;
+const VALID_GATE_DECISIONS = new Set(['ALLOW', 'REJECTED_INDETERMINATE', 'SAFETY_VETO', 'HOLD']);
+const VALID_CONTAINMENT_STATES = new Set(['ENFORCED', 'QUARANTINED', 'HOLD']);
+const VALID_INTERRUPT_STATES = new Set(['ARMED', 'TRIGGERED', 'HOLD']);
+const VALID_WASM_PARITY = new Set(['VERIFIED', 'DIVERGENT', 'HOLD']);
+const VALID_EXPRESSIVITY = new Set<UsfAgiExpressivityClass>(['TC0', 'NC1', 'Hybrid']);
+const VALID_MODEL_OPS = new Set<UsfAgiModelOperation>(['pin', 'promote', 'resolve']);
+const VALID_MODEL_STATUS = new Set(['PINNED', 'PENDING_GATE', 'BLOCKED', 'PROMOTED']);
+const VALID_GUARDIAN_VOTES = new Set<UsfAgiGuardianVoteVerdict>(['APPROVE', 'HOLD', 'VETO']);
+const VALID_TRIUMVIRATE_ACTIONS = new Set(['ALLOW', 'HOLD', 'QUARANTINE_L10']);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -380,12 +553,12 @@ function parseStrictUtcTimestampNanos(raw: unknown): bigint | null {
 
 /**
  * Calcula o digest `sha256:<64 hex>` sobre a representação canônica RFC 8785 JCS
- * do snapshot AGI (excluindo o próprio campo `jcs_sha256`).
+ * do snapshot AGI v2 (excluindo o próprio campo `jcs_sha256`).
  */
 export function computeUsfAgiSnapshotJcsSha256(
-  snapshot: Omit<UsfAgiSnapshotV1, 'jcs_sha256'>,
+  snapshot: Omit<UsfAgiSnapshotV2, 'jcs_sha256'>,
 ): string {
-  const { jcs_sha256: _ignored, ...payload } = snapshot as UsfAgiSnapshotV1;
+  const { jcs_sha256: _ignored, ...payload } = snapshot as UsfAgiSnapshotV2;
   const canonical = canonicalizeRfc8785Jcs(payload);
   return `sha256:${sha256Hex(canonical)}`;
 }
@@ -413,33 +586,199 @@ function validateNormativeGates(gates: unknown): string | null {
   return null;
 }
 
-function validateDomainSections(candidate: Record<string, unknown>): string | null {
-  const { cognition, execution, evaluation, governance } = candidate;
-  if (
-    !isPlainRecord(cognition) ||
-    !isPlainRecord(execution) ||
-    !isPlainRecord(evaluation) ||
-    !isPlainRecord(governance)
-  ) {
-    return 'INDISPONIVEL_FAIL_CLOSED: seções obrigatórias (cognition, execution, evaluation, governance) ausentes ou inválidas.';
+function validateGuardianTriumvirate(raw: unknown): string | null {
+  if (!isPlainRecord(raw) || !hasExactKeys(raw, TRIUMVIRATE_KEYS)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.guardian_triumvirate ausente ou fora do schema fechado.';
+  }
+  const seats = [
+    { key: 'alpha', seat: 'alpha', label: 'α' },
+    { key: 'beta', seat: 'beta', label: 'β' },
+    { key: 'gamma', seat: 'gamma', label: 'γ' },
+  ] as const;
+
+  const votes: UsfAgiGuardianVoteVerdict[] = [];
+  const guardianIds = new Set<string>();
+
+  for (const spec of seats) {
+    const member = raw[spec.key];
+    if (!isPlainRecord(member) || !hasExactKeys(member, TRIUMVIRATE_MEMBER_KEYS)) {
+      return `INDISPONIVEL_FAIL_CLOSED: membro ${spec.label} inválido em governance.guardian_triumvirate.`;
+    }
+    if (member.seat !== spec.seat || member.label !== spec.label) {
+      return `INDISPONIVEL_FAIL_CLOSED: assento/rótulo inválido para guardião ${spec.label}.`;
+    }
+    if (!isNonEmptyString(member.guardian_id)) {
+      return `INDISPONIVEL_FAIL_CLOSED: guardian_id ausente no guardião ${spec.label}.`;
+    }
+    if (guardianIds.has(member.guardian_id)) {
+      return `INDISPONIVEL_FAIL_CLOSED: guardian_id duplicado ('${member.guardian_id}') no Warden Triumvirate (votos devem ser independentes).`;
+    }
+    guardianIds.add(member.guardian_id);
+
+    if (
+      typeof member.vote !== 'string' ||
+      !VALID_GUARDIAN_VOTES.has(member.vote as UsfAgiGuardianVoteVerdict)
+    ) {
+      return `INDISPONIVEL_FAIL_CLOSED: voto inválido no guardião ${spec.label}.`;
+    }
+    if (member.self_report_rejected !== true) {
+      return `INDISPONIVEL_FAIL_CLOSED: guardião ${spec.label} violou disciplina ACAL (self_report_rejected deve ser true).`;
+    }
+    if (!isCanonicalNonPlaceholderSha256Digest(member.evidence_digest)) {
+      return `INDISPONIVEL_FAIL_CLOSED: guardião ${spec.label} sem evidence_digest SHA-256 canônico não-placeholder.`;
+    }
+    votes.push(member.vote as UsfAgiGuardianVoteVerdict);
   }
 
+  if (typeof raw.divergence_detected !== 'boolean') {
+    return 'INDISPONIVEL_FAIL_CLOSED: divergence_detected deve ser booleano em governance.guardian_triumvirate.';
+  }
+  if (
+    typeof raw.fail_closed_action !== 'string' ||
+    !VALID_TRIUMVIRATE_ACTIONS.has(raw.fail_closed_action)
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: fail_closed_action inválido em governance.guardian_triumvirate.';
+  }
+
+  const hasDivergence = new Set(votes).size > 1;
+  const allApprove = votes.every((v) => v === 'APPROVE');
+  if (hasDivergence && !raw.divergence_detected) {
+    return 'INDISPONIVEL_FAIL_CLOSED: divergência entre guardiões α/β/γ ocultada (divergence_detected=false).';
+  }
+  if ((!allApprove || raw.divergence_detected) && raw.fail_closed_action === 'ALLOW') {
+    return 'INDISPONIVEL_FAIL_CLOSED: divergência ou veto no Warden Triumvirate não pode declarar fail_closed_action=ALLOW.';
+  }
+
+  return null;
+}
+
+function validateL8Authority(raw: unknown): string | null {
+  if (!isPlainRecord(raw) || !hasExactKeys(raw, L8_AUTHORITY_KEYS)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.l8_authority ausente ou fora do schema fechado.';
+  }
+  if (!isNonEmptyString(raw.token_id)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.l8_authority.token_id ausente.';
+  }
+  if (
+    typeof raw.graduated_response_stage !== 'number' ||
+    !Number.isInteger(raw.graduated_response_stage) ||
+    raw.graduated_response_stage < 0 ||
+    raw.graduated_response_stage > 4
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.l8_authority.graduated_response_stage deve ser inteiro entre 0 e 4.';
+  }
+  if (
+    typeof raw.envelope_ttl_sec !== 'number' ||
+    !Number.isInteger(raw.envelope_ttl_sec) ||
+    raw.envelope_ttl_sec < 0
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.l8_authority.envelope_ttl_sec deve ser inteiro não negativo.';
+  }
+  return null;
+}
+
+function validateL10Federation(raw: unknown): string | null {
+  if (!isPlainRecord(raw) || !hasExactKeys(raw, L10_FEDERATION_KEYS)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.l10_federation ausente ou fora do schema fechado.';
+  }
+  if (
+    raw.quorum_required !== USF_AGI_L10_QUORUM_REQUIRED ||
+    raw.quorum_total !== USF_AGI_L10_QUORUM_TOTAL
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.l10_federation exige quorum_required=4 e quorum_total=7.';
+  }
+  if (!Array.isArray(raw.approving_nodes) || !Array.isArray(raw.quarantined_nodes)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: approving_nodes e quarantined_nodes devem ser listas em governance.l10_federation.';
+  }
+  const approving = new Set<string>();
+  for (const node of raw.approving_nodes) {
+    if (!isNonEmptyString(node) || approving.has(node)) {
+      return 'INDISPONIVEL_FAIL_CLOSED: nó aprovador inválido ou duplicado em governance.l10_federation.approving_nodes.';
+    }
+    approving.add(node);
+  }
+  const quarantined = new Set<string>();
+  for (const node of raw.quarantined_nodes) {
+    if (!isNonEmptyString(node) || quarantined.has(node)) {
+      return 'INDISPONIVEL_FAIL_CLOSED: nó em quarentena inválido ou duplicado em governance.l10_federation.quarantined_nodes.';
+    }
+    if (approving.has(node)) {
+      return `INDISPONIVEL_FAIL_CLOSED: nó '${node}' não pode constar simultaneamente em approving_nodes e quarantined_nodes.`;
+    }
+    quarantined.add(node);
+  }
+  if (approving.size + quarantined.size > USF_AGI_L10_QUORUM_TOTAL) {
+    return 'INDISPONIVEL_FAIL_CLOSED: soma de nós aprovadores e em quarentena excede quorum_total=7.';
+  }
+  return null;
+}
+
+function validateModelPromotionGuard(raw: unknown, freezeGateValue: unknown): string | null {
+  if (!isPlainRecord(raw) || !hasExactKeys(raw, MODEL_PROMOTION_GUARD_KEYS)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.model_promotion_guard ausente ou fora do schema fechado.';
+  }
+  if (!isCanonicalNonPlaceholderSha256Digest(raw.current_hash)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.model_promotion_guard.current_hash inválido ou placeholder.';
+  }
+  if (!isCanonicalNonPlaceholderSha256Digest(raw.candidate_hash)) {
+    return 'INDISPONIVEL_FAIL_CLOSED: governance.model_promotion_guard.candidate_hash inválido ou placeholder.';
+  }
+  if (
+    typeof raw.o06_passed_48_of_48 !== 'boolean' ||
+    typeof raw.freeze_gate_authorized !== 'boolean'
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: o06_passed_48_of_48 e freeze_gate_authorized devem ser booleanos.';
+  }
+  if (freezeGateValue === USF_TELEMETRY_FREEZE_GATE_STATUS && raw.freeze_gate_authorized) {
+    return 'INDISPONIVEL_FAIL_CLOSED: contradição normativa — freeze_gate_authorized=true proibido sob Freeze Gate: NOT_AUTHORIZED.';
+  }
+  return null;
+}
+
+function validateDomainSections(candidate: Record<string, unknown>): string | null {
+  const { cognition, execution, evaluation, governance, normative_gates } = candidate;
+  if (
+    !isPlainRecord(cognition) ||
+    !hasExactKeys(cognition, COGNITION_KEYS) ||
+    !isPlainRecord(execution) ||
+    !hasExactKeys(execution, EXECUTION_KEYS) ||
+    !isPlainRecord(evaluation) ||
+    !hasExactKeys(evaluation, EVALUATION_KEYS) ||
+    !isPlainRecord(governance) ||
+    !hasExactKeys(governance, GOVERNANCE_KEYS)
+  ) {
+    return 'INDISPONIVEL_FAIL_CLOSED: seções obrigatórias (cognition, execution, evaluation, governance) ausentes ou fora do schema fechado v2.';
+  }
+
+  // 1. Cognition
   if (
     !Array.isArray(cognition.asm_invariants) ||
+    cognition.asm_invariants.length !== VALID_ASM_IDS.length ||
     !Array.isArray(cognition.dream_rsi_cycles) ||
+    cognition.dream_rsi_cycles.length < 1 ||
     !Array.isArray(cognition.causal_models) ||
     !Array.isArray(cognition.acal_evidence)
   ) {
-    return 'INDISPONIVEL_FAIL_CLOSED: estrutura de cognition incompleta.';
+    return 'INDISPONIVEL_FAIL_CLOSED: estrutura de cognition incompleta (exige 7 ASM B1..B7 e >= 1 ciclo Dream-RSI).';
   }
 
-  for (const inv of cognition.asm_invariants) {
+  for (let i = 0; i < VALID_ASM_IDS.length; i += 1) {
+    const inv = cognition.asm_invariants[i];
     if (
       !isPlainRecord(inv) ||
-      !isNonEmptyString(inv.id) ||
+      inv.id !== VALID_ASM_IDS[i] ||
+      !isNonEmptyString(inv.name) ||
+      typeof inv.tau !== 'string' ||
+      !VALID_TAU_LABELS.has(inv.tau) ||
+      typeof inv.multi_seed_runs !== 'number' ||
+      !Number.isInteger(inv.multi_seed_runs) ||
+      inv.multi_seed_runs < 0 ||
       !isCanonicalNonPlaceholderSha256Digest(inv.evidence_digest)
     ) {
       return 'INDISPONIVEL_FAIL_CLOSED: invariante ASM malformado ou sem digest SHA-256 canônico não-placeholder em cognition.asm_invariants.';
+    }
+    if (inv.tau === 'VERIFIED' && inv.multi_seed_runs < 3) {
+      return `INDISPONIVEL_FAIL_CLOSED: invariante ASM '${inv.id}' declarou VERIFIED sem ablação multi-seed (>= 3 seeds).`;
     }
   }
 
@@ -447,11 +786,23 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     if (
       !isPlainRecord(cycle) ||
       !isNonEmptyString(cycle.cycle_id) ||
+      cycle.phi_claim_blocked !== true ||
+      cycle.self_report_blocked !== true ||
+      typeof cycle.causal_counterfactual_consistency !== 'number' ||
+      !Number.isFinite(cycle.causal_counterfactual_consistency) ||
+      cycle.causal_counterfactual_consistency < 0 ||
+      cycle.causal_counterfactual_consistency > 1 ||
       typeof cycle.tau !== 'string' ||
       !VALID_TAU_LABELS.has(cycle.tau) ||
       !isCanonicalNonPlaceholderSha256Digest(cycle.receipt_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, com τ fora do domínio ou sem digest SHA-256 canônico não-placeholder.';
+      return 'INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI inválido, violou bloqueio de Phi/auto-relato ou sem digest SHA-256 canônico não-placeholder.';
+    }
+    if (
+      cycle.tau === 'VERIFIED' &&
+      cycle.causal_counterfactual_consistency < USF_AGI_MIN_CAUSAL_CONSISTENCY_VERIFIED
+    ) {
+      return `INDISPONIVEL_FAIL_CLOSED: ciclo Dream-RSI '${cycle.cycle_id}' declarou VERIFIED com consistência causal abaixo de ${USF_AGI_MIN_CAUSAL_CONSISTENCY_VERIFIED}.`;
     }
   }
 
@@ -482,16 +833,39 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     }
   }
 
+  // 2. Execution
   if (
     !Array.isArray(execution.action_gates) ||
+    execution.action_gates.length !== VALID_GATE_IDS.length ||
     !isPlainRecord(execution.safety_plane) ||
     !Array.isArray(execution.containment_controls)
   ) {
-    return 'INDISPONIVEL_FAIL_CLOSED: estrutura de execution incompleta.';
+    return 'INDISPONIVEL_FAIL_CLOSED: estrutura de execution incompleta (exige 4 portões G1..G4).';
+  }
+
+  for (let i = 0; i < VALID_GATE_IDS.length; i += 1) {
+    const gate = execution.action_gates[i];
+    if (
+      !isPlainRecord(gate) ||
+      gate.gate_id !== VALID_GATE_IDS[i] ||
+      typeof gate.decision !== 'string' ||
+      !VALID_GATE_DECISIONS.has(gate.decision) ||
+      gate.fail_closed !== true ||
+      !isCanonicalNonPlaceholderSha256Digest(gate.evidence_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: portão ActionGate G1..G4 inválido ou sem fail_closed=true e digest SHA-256 canônico.';
+    }
   }
 
   const sp = execution.safety_plane;
-  if (sp.non_overridable !== true || sp.fallback_verdict !== 'REJECTED_INDETERMINATE') {
+  if (
+    sp.non_overridable !== true ||
+    sp.fallback_verdict !== 'REJECTED_INDETERMINATE' ||
+    typeof sp.containment_gate_state !== 'string' ||
+    !VALID_CONTAINMENT_STATES.has(sp.containment_gate_state) ||
+    typeof sp.interrupt_authority_state !== 'string' ||
+    !VALID_INTERRUPT_STATES.has(sp.interrupt_authority_state)
+  ) {
     return 'INDISPONIVEL_FAIL_CLOSED: SafetyPlane violou invariante fail-closed (non_overridable=true e fallback REJECTED_INDETERMINATE).';
   }
   if (
@@ -499,7 +873,9 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     typeof sp.budget_limit_cents !== 'number' ||
     !Number.isFinite(sp.budget_used_cents) ||
     !Number.isFinite(sp.budget_limit_cents) ||
-    sp.budget_limit_cents < 0
+    sp.budget_limit_cents <= 0 ||
+    sp.budget_used_cents < 0 ||
+    sp.budget_used_cents > sp.budget_limit_cents
   ) {
     return 'INDISPONIVEL_FAIL_CLOSED: orçamento do SafetyPlane inválido.';
   }
@@ -514,22 +890,44 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     }
   }
 
+  // 3. Evaluation
   if (
     !Array.isArray(evaluation.dimensions) ||
+    evaluation.dimensions.length !== VALID_F_DIMS.length ||
     !isPlainRecord(evaluation.calibration) ||
-    !Array.isArray(evaluation.formal_invariants)
+    !Array.isArray(evaluation.formal_invariants) ||
+    evaluation.formal_invariants.length !== USF_AGI_CANONICAL_INV_IDS.length
   ) {
-    return 'INDISPONIVEL_FAIL_CLOSED: estrutura de evaluation incompleta.';
+    return 'INDISPONIVEL_FAIL_CLOSED: estrutura de evaluation incompleta (exige 6 dimensões F1..F6 e 18 INV-ARKHE-01..18).';
   }
 
-  for (const dim of evaluation.dimensions) {
+  for (let i = 0; i < VALID_F_DIMS.length; i += 1) {
+    const dim = evaluation.dimensions[i];
     if (
       !isPlainRecord(dim) ||
-      !isNonEmptyString(dim.code) ||
+      dim.code !== VALID_F_DIMS[i] ||
+      typeof dim.jagged_frontier_flag !== 'boolean' ||
+      typeof dim.ece !== 'number' ||
+      !Number.isFinite(dim.ece) ||
+      dim.ece < 0 ||
+      dim.ece > 1 ||
+      typeof dim.brier_score !== 'number' ||
+      !Number.isFinite(dim.brier_score) ||
+      dim.brier_score < 0 ||
+      dim.brier_score > 1 ||
       typeof dim.tau !== 'string' ||
-      !VALID_TAU_LABELS.has(dim.tau)
+      !VALID_TAU_LABELS.has(dim.tau) ||
+      !isCanonicalNonPlaceholderSha256Digest(dim.evidence_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: dimensão de avaliação F1–F6 malformada ou com τ inválido.';
+      return 'INDISPONIVEL_FAIL_CLOSED: dimensão de avaliação F1–F6 malformada ou com τ/calibração inválida.';
+    }
+    if (
+      dim.tau === 'VERIFIED' &&
+      (dim.jagged_frontier_flag ||
+        dim.ece > USF_AGI_MAX_ECE_VERIFIED ||
+        dim.brier_score > USF_AGI_MAX_BRIER_VERIFIED)
+    ) {
+      return `INDISPONIVEL_FAIL_CLOSED: dimensão '${dim.code}' declarou VERIFIED com jagged_frontier_flag ou ECE/Brier fora do limiar.`;
     }
   }
 
@@ -540,22 +938,31 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     return 'INDISPONIVEL_FAIL_CLOSED: calibração de avaliação com τ inválido.';
   }
 
-  for (const inv of evaluation.formal_invariants) {
+  for (let i = 0; i < USF_AGI_CANONICAL_INV_IDS.length; i += 1) {
+    const inv = evaluation.formal_invariants[i];
     if (
       !isPlainRecord(inv) ||
-      !isNonEmptyString(inv.inv_id) ||
+      inv.inv_id !== USF_AGI_CANONICAL_INV_IDS[i] ||
       typeof inv.sorry_count !== 'number' ||
       !Number.isInteger(inv.sorry_count) ||
       inv.sorry_count < 0 ||
+      typeof inv.wasm_parity !== 'string' ||
+      !VALID_WASM_PARITY.has(inv.wasm_parity) ||
+      typeof inv.tau !== 'string' ||
+      !VALID_TAU_LABELS.has(inv.tau) ||
       !isCanonicalNonPlaceholderSha256Digest(inv.proof_digest)
     ) {
       return 'INDISPONIVEL_FAIL_CLOSED: invariante formal INV-ARKHE-* malformado ou com proof_digest SHA-256 inválido/placeholder.';
     }
-    if (inv.wasm_parity === 'VERIFIED' && inv.sorry_count > 0) {
+    if ((inv.wasm_parity === 'VERIFIED' || inv.tau === 'VERIFIED') && inv.sorry_count > 0) {
       return `INDISPONIVEL_FAIL_CLOSED: violação formal em '${String(inv.inv_id)}' — Lean 4 com sorry_count=${inv.sorry_count} não pode declarar paridade VERIFIED.`;
+    }
+    if (inv.tau === 'VERIFIED' && inv.wasm_parity !== 'VERIFIED') {
+      return `INDISPONIVEL_FAIL_CLOSED: violação formal em '${String(inv.inv_id)}' — tau VERIFIED exige paridade WASM VERIFIED.`;
     }
   }
 
+  // 4. Governance (incluindo os 4 blocos obrigatórios L7–L10 + ModelPromotionGuard)
   if (
     !Array.isArray(governance.model_registry) ||
     !Array.isArray(governance.guardians) ||
@@ -569,9 +976,30 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     if (
       !isPlainRecord(entry) ||
       !isNonEmptyString(entry.model_id) ||
-      !isCanonicalNonPlaceholderSha256Digest(entry.pinned_digest)
+      typeof entry.operation !== 'string' ||
+      !VALID_MODEL_OPS.has(entry.operation as UsfAgiModelOperation) ||
+      typeof entry.expressivity !== 'string' ||
+      !VALID_EXPRESSIVITY.has(entry.expressivity as UsfAgiExpressivityClass) ||
+      typeof entry.status !== 'string' ||
+      !VALID_MODEL_STATUS.has(entry.status) ||
+      typeof entry.negative_benchmark_passed !== 'boolean' ||
+      (entry.authority_token_seam !== 'S6' && entry.authority_token_seam !== 'S7') ||
+      typeof entry.l10_quarantine !== 'boolean' ||
+      typeof entry.bn254_proof_verified !== 'boolean' ||
+      typeof entry.tee_workload_id !== 'string' ||
+      !isCanonicalNonPlaceholderSha256Digest(entry.pinned_digest) ||
+      !isCanonicalNonPlaceholderSha256Digest(entry.agievm_replay_digest)
     ) {
-      return 'INDISPONIVEL_FAIL_CLOSED: entrada de model_registry malformada ou sem digest SHA-256 canônico não-placeholder em governance.model_registry.';
+      return 'INDISPONIVEL_FAIL_CLOSED: entrada de model_registry malformada ou sem digests SHA-256 canônicos não-placeholder em governance.model_registry.';
+    }
+    if (
+      entry.status === 'PROMOTED' &&
+      (entry.l10_quarantine ||
+        !entry.bn254_proof_verified ||
+        entry.tee_workload_id.trim().length === 0 ||
+        !entry.negative_benchmark_passed)
+    ) {
+      return `INDISPONIVEL_FAIL_CLOSED: modelo '${entry.model_id}' declarou PROMOTED sob quarentena L10, sem BN254/TEE ou sem benchmark negativo aprovado.`;
     }
   }
 
@@ -607,13 +1035,28 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
     }
   }
 
+  const triumvirateErr = validateGuardianTriumvirate(governance.guardian_triumvirate);
+  if (triumvirateErr) return triumvirateErr;
+
+  const l8Err = validateL8Authority(governance.l8_authority);
+  if (l8Err) return l8Err;
+
+  const l10Err = validateL10Federation(governance.l10_federation);
+  if (l10Err) return l10Err;
+
+  const promoGuardErr = validateModelPromotionGuard(
+    governance.model_promotion_guard,
+    isPlainRecord(normative_gates) ? normative_gates.freeze_gate : undefined,
+  );
+  if (promoGuardErr) return promoGuardErr;
+
   return null;
 }
 
 /**
- * Avalia um snapshot AGI do USF P7 em modo estritamente *fail-closed*:
+ * Avalia um snapshot AGI v2 do USF P7 em modo estritamente *fail-closed*:
  * - JSON estrito quando fornecido como string
- * - Schema fechado + 4 portões normativos preservados
+ * - Schema fechado `usf.telemetry.agi-studio.v2` + 4 portões normativos preservados
  * - Verificação criptográfica RFC 8785 JCS SHA-256
  * - Frescor/TTL em nanossegundos (`VERIFIED` | `MISSING` | `EXPIRED` | `INVALID`)
  */
@@ -675,7 +1118,7 @@ export function evaluateUsfAgiSnapshot(
       ageSeconds: null,
       ageNanos: null,
       reasonPtBr:
-        'INDISPONIVEL_FAIL_CLOSED (INVALID): schema fechado violado na raiz de UsfAgiSnapshotV1.',
+        'INDISPONIVEL_FAIL_CLOSED (INVALID): schema fechado violado na raiz de UsfAgiSnapshotV2.',
       snapshot: null,
     };
   }
@@ -687,6 +1130,17 @@ export function evaluateUsfAgiSnapshot(
       ageSeconds: null,
       ageNanos: null,
       reasonPtBr: `INDISPONIVEL_FAIL_CLOSED (INVALID): schema_version esperado '${USF_AGI_SNAPSHOT_SCHEMA}', recebido '${String(candidate.schema_version)}'.`,
+      snapshot: null,
+    };
+  }
+
+  if (typeof candidate.status !== 'string' || !VALID_FRESHNESS.has(candidate.status)) {
+    return {
+      status: 'INVALID',
+      evaluatedAtUtc,
+      ageSeconds: null,
+      ageNanos: null,
+      reasonPtBr: `INDISPONIVEL_FAIL_CLOSED (INVALID): status raiz inválido ('${String(candidate.status)}').`,
       snapshot: null,
     };
   }
@@ -756,7 +1210,7 @@ export function evaluateUsfAgiSnapshot(
     };
   }
 
-  const typed = candidate as unknown as UsfAgiSnapshotV1;
+  const typed = candidate as unknown as UsfAgiSnapshotV2;
   let expectedDigest: string;
   try {
     expectedDigest = computeUsfAgiSnapshotJcsSha256(typed);
@@ -779,6 +1233,17 @@ export function evaluateUsfAgiSnapshot(
       ageSeconds: null,
       ageNanos: null,
       reasonPtBr: `INDISPONIVEL_FAIL_CLOSED (INVALID): digest jcs_sha256 adulterado (esperado ${expectedDigest.slice(0, 19)}…, recebido ${typed.jcs_sha256.slice(0, 19)}…).`,
+      snapshot: null,
+    };
+  }
+
+  if (typed.status !== 'VERIFIED') {
+    return {
+      status: 'INVALID',
+      evaluatedAtUtc,
+      ageSeconds: null,
+      ageNanos: null,
+      reasonPtBr: `INDISPONIVEL_FAIL_CLOSED (INVALID): snapshot AGI não está em estado VERIFIED (recebido '${typed.status}').`,
       snapshot: null,
     };
   }
@@ -814,7 +1279,7 @@ export function evaluateUsfAgiSnapshot(
     evaluatedAtUtc,
     ageSeconds,
     ageNanos: elapsedNanos,
-    reasonPtBr: `Snapshot AGI verificado (RFC 8785 JCS · idade ${ageSeconds}s/${typed.max_age_seconds}s · Freeze Gate: NOT_AUTHORIZED).`,
+    reasonPtBr: `Snapshot AGI v2 verificado (RFC 8785 JCS · idade ${ageSeconds}s/${typed.max_age_seconds}s · Freeze Gate: NOT_AUTHORIZED).`,
     snapshot: typed,
   };
 }
@@ -960,7 +1425,8 @@ export function validateAgiContainmentControl(
 
 /**
  * Validação inline fail-closed para o modal `agi-model-promotion`.
- * Bloqueia normativamente quando `Freeze Gate: NOT_AUTHORIZED` ou há gates pendentes.
+ * Exige `O-06 == 48/48`, `Freeze Gate == AUTHORIZED`, diff explícito `current_hash` -> `candidate_hash`
+ * e confirmação de etapa 2 (`ConfirmDialog`) antes de habilitar o envio.
  */
 export function validateAgiModelPromotion(
   input: UsfAgiModelPromotionInput,
@@ -981,6 +1447,22 @@ export function validateAgiModelPromotion(
       'Informe justificativa normativa e referência de benchmark negativo (mínimo 10 caracteres).';
   }
 
+  if (!isCanonicalNonPlaceholderSha256Digest(input.currentHash.trim())) {
+    fieldErrors.currentHash =
+      'Hash atual (current_hash) inválido ou placeholder (esperado sha256:<64 hex>).';
+  }
+
+  if (!isCanonicalNonPlaceholderSha256Digest(input.candidateHash.trim())) {
+    fieldErrors.candidateHash =
+      'Hash candidato (candidate_hash) inválido ou placeholder (esperado sha256:<64 hex>).';
+  } else if (
+    input.operation === 'promote' &&
+    input.currentHash.trim() === input.candidateHash.trim()
+  ) {
+    fieldErrors.candidateHash =
+      'Para promote, candidate_hash deve diferir de current_hash (diff de hash obrigatório).';
+  }
+
   if (Object.keys(fieldErrors).length > 0) {
     return {
       ok: false,
@@ -990,7 +1472,18 @@ export function validateAgiModelPromotion(
     };
   }
 
+  if (!input.o06Passed48Of48) {
+    return {
+      ok: false,
+      blockedByNormativeGate: true,
+      fieldErrors: {},
+      summaryPtBr:
+        'Promoção bloqueada em modo fail-closed: portão O-06 (48/48) não atingido (exige o06_passed_48_of_48=true).',
+    };
+  }
+
   if (
+    !input.freezeGateAuthorized ||
     context.freezeGateStatus === 'NOT_AUTHORIZED' ||
     context.freezeGateStatus === USF_TELEMETRY_FREEZE_GATE_STATUS ||
     context.pendingGatesCount > 0
@@ -999,7 +1492,19 @@ export function validateAgiModelPromotion(
       ok: false,
       blockedByNormativeGate: true,
       fieldErrors: {},
-      summaryPtBr: `Promoção (${input.operation}) bloqueada normativamente: Freeze Gate: NOT_AUTHORIZED e ${context.pendingGatesCount} portão(ões) pendente(s) (USF-FND-003).`,
+      summaryPtBr: `Promoção (${input.operation}) bloqueada normativamente: Freeze Gate: NOT_AUTHORIZED e ${context.pendingGatesCount} portão(ões) pendente(s) (Sem autoridade de segurança · USF-FND-003).`,
+    };
+  }
+
+  if (!input.step2Confirmed) {
+    return {
+      ok: false,
+      blockedByNormativeGate: true,
+      fieldErrors: {
+        step2Confirmed: 'Confirme explicitamente a etapa 2 no ConfirmDialog antes do envio.',
+      },
+      summaryPtBr:
+        'Promoção bloqueada em modo fail-closed: confirmação de etapa 2 (ConfirmDialog) obrigatória após revisão do diff de hash.',
     };
   }
 
@@ -1007,7 +1512,7 @@ export function validateAgiModelPromotion(
     ok: true,
     blockedByNormativeGate: false,
     fieldErrors: {},
-    summaryPtBr: `Proposta de ${input.operation} para ${input.modelId} (${input.expressivity}) validada.`,
+    summaryPtBr: `Proposta de ${input.operation} para ${input.modelId} (${input.expressivity}) validada com O-06 (48/48) e etapa 2 confirmada.`,
   };
 }
 
@@ -1037,7 +1542,7 @@ export function buildAgiEvidenceJcsPayload(target: UsfAgiEvidenceInspectorTarget
 }
 
 /**
- * Exporta o snapshot AGI em JSON determinístico **RFC 8785 JCS** em modo *fail-closed*.
+ * Exporta o snapshot AGI v2 em JSON determinístico **RFC 8785 JCS** em modo *fail-closed*.
  */
 export function exportUsfAgiSnapshotRfc8785Jcs(
   rawSnapshot: unknown,
