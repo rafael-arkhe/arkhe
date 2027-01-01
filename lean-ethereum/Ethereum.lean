@@ -378,17 +378,6 @@ def example_block : BeaconBlock :=
 def example_recursive_proof : RecursiveStarkProof :=
   .base #[0x01, 0x02, 0x03] (0x12345678, 0x9abcdef0, 0x12345678, 0x9abcdef0)
 
--- Verificações de compilação.
-#check example_validator
-#check example_block
-#check LeanValidatorState
-#check SingleSlotFinalityBlock
-#check RecursiveStarkProof
-#check MultidimensionalGas
-#check LeanExecution
-#check StateArchitecture2030
-#check ZKUnlinkableStaking
-
 -- Avaliações de sanidade (executam durante a compilação).
 example : example_validator.effective_balance.val = 42 := by decide
 example : example_block.slot = 1024 := by decide
