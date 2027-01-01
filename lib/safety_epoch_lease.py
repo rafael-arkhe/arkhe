@@ -9,8 +9,10 @@ verification directly to the compiled Rust PyO3 extension `_arkhe_safety_lease_c
 
 from __future__ import annotations
 
+import binascii
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +42,8 @@ SAFETY_EPOCH_LEASE_VERSION = (
 DEFAULT_MAX_CLOCK_SKEW_SECS = 5
 DEFAULT_SAFETY_LEASE_BUS_PATH = "/dev/shm/arkhe-safety-epoch-lease.json"
 SAFETY_LEASE_BUS_PATH_ENV = "ARKHE_SAFETY_LEASE_PATH"
+
+_STRICT_LOWER_HEX_RE = re.compile(r"\A[0-9a-f]+\Z")
 
 
 def _require_native_lease_core():
@@ -82,6 +86,24 @@ class SafetyLeaseError(RuntimeError):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+
+
+def _require_strict_int(value: Any, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SafetyLeaseError("CORRUPTED", f"{field_name} must be an integer")
+    return value
+
+
+def _decode_strict_hex(raw: str, expected_bytes: int, allow_0x: bool = False) -> bytes:
+    if not isinstance(raw, str):
+        raise ValueError("hex value must be a string")
+    hex_str = raw[2:] if allow_0x and raw.startswith("0x") else raw
+    if not _STRICT_LOWER_HEX_RE.match(hex_str):
+        raise ValueError("hex value must be strict lowercase ASCII [0-9a-f]")
+    expected_len = expected_bytes * 2
+    if len(hex_str) != expected_len:
+        raise ValueError(f"expected {expected_bytes} bytes ({expected_len} hex chars)")
+    return binascii.unhexlify(hex_str)
 
 
 @dataclass(frozen=True)
@@ -213,7 +235,7 @@ class SafetyEpochLease:
         if not isinstance(data, dict):
             raise SafetyLeaseError("CORRUPTED", "lease JSON root must be an object")
         try:
-            raw_json = json.dumps(data)
+            raw_json = json.dumps(data, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise SafetyLeaseError("CORRUPTED", f"invalid lease field: {exc}") from exc
         return cls.from_json(raw_json)
@@ -231,9 +253,10 @@ class SharedMemoryLeaseBus:
         return cls(raw) if raw else None
 
     def write_lease(self, lease: SafetyEpochLease) -> None:
+        encoded = json.dumps(lease.to_dict(), allow_nan=False)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
-        tmp.write_text(json.dumps(lease.to_dict()), encoding="utf-8")
+        tmp.write_text(encoded, encoding="utf-8")
         os.replace(tmp, self.path)
 
     def read_raw_json(self) -> str:
@@ -261,14 +284,16 @@ class SafetyEpochLeaseVerifier:
             if isinstance(raw_key, Ed25519PublicKey):
                 vk = raw_key
             elif isinstance(raw_key, str):
-                vk = Ed25519PublicKey.from_public_bytes(bytes.fromhex(raw_key.strip()))
+                vk = Ed25519PublicKey.from_public_bytes(
+                    _decode_strict_hex(raw_key, 32, allow_0x=False)
+                )
             elif isinstance(raw_key, (bytes, bytearray)):
                 vk = Ed25519PublicKey.from_public_bytes(bytes(raw_key))
             else:
                 raise TypeError(f"unsupported key type for {key_id}")
             self.trusted_keys[key_id] = vk
             self._trusted_keys_hex[key_id] = vk.public_bytes_raw().hex()
-        self.min_threshold = max(1, int(min_threshold))
+        self.min_threshold = max(1, _require_strict_int(min_threshold, "min_threshold"))
         self.bus = bus
         self._max_seen_height: int = 0
         self._max_seen_epoch: int = 0
@@ -341,7 +366,7 @@ class SafetyEpochLeaseVerifier:
         now_monotonic: float,
     ) -> None:
         try:
-            raw_json = json.dumps(lease.to_dict())
+            raw_json = json.dumps(lease.to_dict(), allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise SafetyLeaseError("CORRUPTED", f"invalid lease field: {exc}") from exc
         verified = self._parse_and_verify_native(raw_json, now_unix_secs)

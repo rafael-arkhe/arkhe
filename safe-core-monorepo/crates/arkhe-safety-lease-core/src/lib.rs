@@ -260,6 +260,28 @@ pub fn parse_and_verify_lease_json(
     Ok(lease)
 }
 
+fn decode_strict_lower_hex(
+    raw: &str,
+    expected_bytes: usize,
+    allow_0x: bool,
+) -> Result<Vec<u8>, &'static str> {
+    let hex_str = if allow_0x {
+        raw.strip_prefix("0x").unwrap_or(raw)
+    } else {
+        raw
+    };
+    if !hex_str
+        .bytes()
+        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err("hex value must be strict lowercase ASCII [0-9a-f]");
+    }
+    if hex_str.len() != expected_bytes * 2 {
+        return Err("invalid hex length");
+    }
+    hex::decode(hex_str).map_err(|_| "invalid hex encoding")
+}
+
 /// Hex-key adapter over [`parse_and_verify_lease_json`] for FFI/PyO3 callers.
 pub fn parse_and_verify_lease_json_with_hex_keys(
     raw: &[u8],
@@ -269,7 +291,7 @@ pub fn parse_and_verify_lease_json_with_hex_keys(
 ) -> Result<SafetyEpochLease, SafetyLeaseError> {
     let mut trusted_keys = HashMap::with_capacity(trusted_keys_hex.len());
     for (key_id, vk_hex) in trusted_keys_hex {
-        let vk_bytes = hex::decode(vk_hex.trim()).map_err(|_| {
+        let vk_bytes = decode_strict_lower_hex(vk_hex, 32, false).map_err(|_| {
             SafetyLeaseError::Corrupted(format!("invalid trusted verifying key hex for {key_id}"))
         })?;
         let vk_arr: [u8; 32] = vk_bytes.try_into().map_err(|_| {
@@ -666,6 +688,7 @@ fn verify_lease_stateless(
             "juno_block_hash must be non-empty".into(),
         ));
     }
+    let proof_bytes = validate_evm_proof_hash_format(&lease.evm_proof_hash)?;
     if lease.ttl_secs == 0 {
         return Err(SafetyLeaseError::InvalidTtl(
             "ttl_secs must be greater than zero".into(),
@@ -694,12 +717,13 @@ fn verify_lease_stateless(
                 reason: "verifying_key_mismatch".into(),
             });
         }
-        let sig_bytes = hex::decode(sig_entry.signature_hex.trim()).map_err(|_| {
-            SafetyLeaseError::InvalidSignature {
-                key_id: sig_entry.key_id.clone(),
-                reason: "invalid_signature_hex".into(),
-            }
-        })?;
+        let sig_bytes =
+            decode_strict_lower_hex(&sig_entry.signature_hex, 64, false).map_err(|reason| {
+                SafetyLeaseError::InvalidSignature {
+                    key_id: sig_entry.key_id.clone(),
+                    reason: format!("invalid_signature_hex: {reason}"),
+                }
+            })?;
         let sig_arr: [u8; 64] =
             sig_bytes
                 .try_into()
@@ -724,8 +748,8 @@ fn verify_lease_stateless(
         });
     }
 
-    validate_evm_proof_hash(
-        &lease.evm_proof_hash,
+    validate_evm_proof_hash_derivation(
+        &proof_bytes,
         lease.juno_block_height,
         lease.juno_block_time_secs,
         &lease.juno_block_hash,
@@ -760,27 +784,28 @@ fn verify_lease_stateless(
     Ok(max_valid_unix)
 }
 
-fn validate_evm_proof_hash(
-    raw: &str,
-    juno_block_height: u64,
-    juno_block_time_secs: u64,
-    juno_block_hash: &str,
-) -> Result<(), SafetyLeaseError> {
-    let trimmed = raw.trim().strip_prefix("0x").unwrap_or(raw.trim());
-    let bytes = hex::decode(trimmed)
-        .map_err(|_| SafetyLeaseError::InvalidAnchor("evm_proof_hash is not valid hex".into()))?;
-    if bytes.len() != 32 {
-        return Err(SafetyLeaseError::InvalidAnchor(
-            "evm_proof_hash must be 32 bytes".into(),
-        ));
-    }
-    if bytes.iter().all(|&b| b == 0) {
+fn validate_evm_proof_hash_format(raw: &str) -> Result<[u8; 32], SafetyLeaseError> {
+    let bytes = decode_strict_lower_hex(raw, 32, true)
+        .map_err(|reason| SafetyLeaseError::InvalidAnchor(format!("evm_proof_hash: {reason}")))?;
+    let arr: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| SafetyLeaseError::InvalidAnchor("evm_proof_hash must be 32 bytes".into()))?;
+    if arr.iter().all(|&b| b == 0) {
         return Err(SafetyLeaseError::InvalidAnchor(
             "evm_proof_hash must be non-zero".into(),
         ));
     }
+    Ok(arr)
+}
+
+fn validate_evm_proof_hash_derivation(
+    proof_bytes: &[u8; 32],
+    juno_block_height: u64,
+    juno_block_time_secs: u64,
+    juno_block_hash: &str,
+) -> Result<(), SafetyLeaseError> {
     let expected = derive_evm_proof_hash(juno_block_height, juno_block_time_secs, juno_block_hash);
-    if bytes.as_slice() != expected.as_slice() {
+    if proof_bytes.as_slice() != expected.as_slice() {
         return Err(SafetyLeaseError::InvalidAnchor(
             "evm_proof_hash does not match expected derivation".into(),
         ));
@@ -1153,5 +1178,90 @@ mod tests {
             parse_and_verify_lease_json(tampered.as_bytes(), &trusted_keys, 1, now),
             Err(SafetyLeaseError::InvalidSignature { .. })
         ));
+    }
+
+    #[test]
+    fn strict_lowercase_hex_rejects_uppercase_and_whitespace() {
+        let sk = SigningKey::from_bytes(&[0x47u8; 32]);
+        let now = 1_700_000_005;
+        let mono = Instant::now();
+        let verifier = SafetyEpochLeaseVerifier::with_single_key("dist-v1", sk.verifying_key());
+
+        // Uppercase / whitespace / 0X in evm_proof_hash fail closed with InvalidAnchor
+        let derived = derive_evm_proof_hash_hex(1000, 1_700_000_000, "juno_hash_v2");
+        for bad_proof in [
+            derived.to_uppercase(),
+            format!("0X{derived}"),
+            format!(" {derived}"),
+            format!("{derived} "),
+            format!("{derived}\n"),
+            format!("0x {derived}"),
+        ] {
+            let mut lease = sample_lease(&sk, false, None);
+            lease.evm_proof_hash = bad_proof;
+            assert!(matches!(
+                verifier.verify_lease_at(&lease, now, mono),
+                Err(SafetyLeaseError::InvalidAnchor(_))
+            ));
+        }
+
+        // Uppercase / whitespace / 0x in signature_hex fail closed with InvalidSignature
+        let base = sample_lease(&sk, false, None);
+        let valid_sig = base.signatures[0].signature_hex.clone();
+        for bad_sig in [
+            valid_sig.to_uppercase(),
+            format!(" {valid_sig}"),
+            format!("{valid_sig} "),
+            format!("{valid_sig}\n"),
+            format!("0x{valid_sig}"),
+        ] {
+            let mut lease = base.clone();
+            lease.signatures[0].signature_hex = bad_sig;
+            assert!(matches!(
+                verifier.verify_lease_at(&lease, now, mono),
+                Err(SafetyLeaseError::InvalidSignature { .. })
+            ));
+        }
+
+        // Uppercase / whitespace / 0x in trusted_keys_hex fail closed with Corrupted
+        let valid_json = serde_json::to_string(&base).expect("serialize base lease");
+        let vk_hex = hex::encode(sk.verifying_key().as_bytes());
+        for bad_vk in [
+            vk_hex.to_uppercase(),
+            format!(" {vk_hex}"),
+            format!("{vk_hex} "),
+            format!("0x{vk_hex}"),
+        ] {
+            let mut bad_keys = HashMap::new();
+            bad_keys.insert("dist-v1".to_string(), bad_vk);
+            assert!(matches!(
+                parse_and_verify_lease_json_with_hex_keys(valid_json.as_bytes(), &bad_keys, 1, now),
+                Err(SafetyLeaseError::Corrupted(_))
+            ));
+        }
+
+        // Lowercase 0x-prefixed derived evm_proof_hash remains accepted
+        let mut prefixed = SafetyEpochLease {
+            version: SAFETY_EPOCH_LEASE_VERSION,
+            epoch_id: 8,
+            juno_block_height: 1001,
+            juno_block_time_secs: 1_700_000_000,
+            juno_block_hash: "juno_hash_v2_0x".into(),
+            evm_proof_hash: format!(
+                "0x{}",
+                derive_evm_proof_hash_hex(1001, 1_700_000_000, "juno_hash_v2_0x")
+            ),
+            global_estop: false,
+            safety_veto_active: false,
+            local_estop_revoked: false,
+            revocation_reason: None,
+            issued_at_unix_secs: 1_700_000_000,
+            ttl_secs: 30,
+            max_clock_skew_secs: DEFAULT_MAX_CLOCK_SKEW_SECS,
+            threshold: 1,
+            signatures: Vec::new(),
+        };
+        prefixed.sign_with("dist-v1", &sk);
+        assert!(verifier.verify_lease_at(&prefixed, now, mono).is_ok());
     }
 }
