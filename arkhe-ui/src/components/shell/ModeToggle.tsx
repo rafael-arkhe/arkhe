@@ -16,16 +16,33 @@ import { TEXT } from './text';
  */
 export type Mode = 'basic' | 'expert';
 
+export interface ModeToggleOption<T extends string = Mode> {
+  readonly id: T;
+  readonly label: string;
+  readonly testId?: string;
+}
+
 export type ModeToggleProps = Omit<React.ComponentPropsWithRef<'div'>, 'onChange'> & {
   /** Modo ativo. */
   mode?: Mode;
   /** Chamado com o modo escolhido. Sem ele o alternador é só apresentação. */
   onModeChange?: (mode: Mode) => void;
+  /** Rótulo acessível opcional para o grupo de alternância. */
+  groupAriaLabel?: string;
+  /** Opções opcionais para reutilização semântica do alternador. */
+  options?: ReadonlyArray<ModeToggleOption<Mode>>;
 };
 
-export function ModeToggle({ className, mode = 'basic', onModeChange, ...props }: ModeToggleProps) {
+export function ModeToggle({
+  className,
+  mode = 'basic',
+  onModeChange,
+  groupAriaLabel,
+  options: customOptions,
+  ...props
+}: ModeToggleProps) {
   const { catalog } = useLocale();
-  const options: ReadonlyArray<{ id: Mode; label: string }> = [
+  const options: ReadonlyArray<ModeToggleOption<Mode>> = customOptions ?? [
     { id: 'basic', label: catalog.shell.modeToggle.basic },
     { id: 'expert', label: catalog.shell.modeToggle.advanced },
   ];
@@ -36,17 +53,17 @@ export function ModeToggle({ className, mode = 'basic', onModeChange, ...props }
       data-slot="mode-toggle"
       data-mode={mode}
       role="group"
-      aria-label={catalog.shell.modeToggle.groupAriaLabel}
+      aria-label={groupAriaLabel ?? catalog.shell.modeToggle.groupAriaLabel}
       className={cn('flex items-center gap-1 lg:gap-2', className)}
       {...props}
     >
-      {options.map(({ id, label }) => {
+      {options.map(({ id, label, testId }) => {
         const ativo = id === mode;
         return (
           <button
             key={id}
             type="button"
-            data-testid={`mode-${id}`}
+            data-testid={testId ?? `mode-${id}`}
             data-state={ativo ? 'active' : 'inactive'}
             data-motion-policy="calibrated"
             aria-pressed={ativo}

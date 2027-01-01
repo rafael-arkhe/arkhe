@@ -38,9 +38,12 @@ import {
   useLiveAnnouncer,
 } from '../src/components/primitives';
 import {
+  ARKHE_AGI_ELEMENT_TAGS,
   ARKHE_AGI_READONLY_ELEMENT_TAGS,
   type ArkheAgiEvidenceCopyDetail,
   ArkheAgiEvidenceInspectorElement,
+  type ArkheAgiFailClosedModalElement,
+  type ArkheAgiSubmitDetail,
   ArkheAgiTopBarElement,
   registerArkheElements,
 } from '../src/elements';
@@ -852,7 +855,7 @@ describe('AlertBanner', () => {
 });
 
 describe('Custom Elements AGI somente leitura (arkhe-agi-top-bar e arkhe-agi-evidence-inspector)', () => {
-  it('registra apenas os 2 Custom Elements somente leitura sem expor modais mutáveis', () => {
+  it('registra os 2 Custom Elements somente leitura sem expor tags individuais de modais mutáveis', () => {
     registerArkheElements();
 
     expect(ARKHE_AGI_READONLY_ELEMENT_TAGS).toEqual([
@@ -1015,6 +1018,232 @@ describe('Custom Elements AGI somente leitura (arkhe-agi-top-bar e arkhe-agi-evi
       if (originalDescriptor) {
         Object.defineProperty(ShadowRoot.prototype, 'innerHTML', originalDescriptor);
       }
+    }
+  });
+});
+
+describe('Custom Elements AGI fail-closed (@arkhe/ui/elements)', () => {
+  const VALID_SHA256 = 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+  const PLACEHOLDER_SHA256 = `sha256:${'0'.repeat(64)}`;
+
+  it('registra arkhe-agi-top-bar, arkhe-agi-evidence-inspector e arkhe-agi-fail-closed-modal via registerArkheElements()', () => {
+    registerArkheElements();
+    for (const tag of ARKHE_AGI_ELEMENT_TAGS) {
+      expect(customElements.get(tag)).toBeDefined();
+    }
+  });
+
+  it('arkhe-agi-top-bar expõe tau, freeze-gate, bitllm-health, bloqueio fail-closed e tabular-nums', async () => {
+    registerArkheElements();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const topBar = document.createElement('arkhe-agi-top-bar') as ArkheAgiTopBarElement;
+      topBar.setAttribute('tau', 'HOLD');
+      topBar.setAttribute('freeze-gate', 'NOT_AUTHORIZED');
+      topBar.setAttribute('bitllm-health', 'ONLINE');
+      host.appendChild(topBar);
+
+      expect(topBar.tauState).toBe('HOLD');
+      expect(topBar.freezeGateStatus).toBe('NOT_AUTHORIZED');
+      expect(topBar.bitllmHealth).toBe('ONLINE');
+      expect(topBar.isAuthorityLocked).toBe(true);
+
+      const shadow = must(topBar.shadowRoot);
+      expect(shadow.querySelector('[data-testid="agi-top-bar-tau"]')?.textContent).toBe(
+        'tau: HOLD',
+      );
+      expect(shadow.querySelector('[data-testid="agi-top-bar-freeze-gate"]')?.textContent).toBe(
+        'Freeze Gate: NOT_AUTHORIZED',
+      );
+      expect(shadow.querySelector('[data-testid="agi-top-bar-bitllm"]')?.textContent).toBe(
+        'BitLLM: ONLINE',
+      );
+      expect(shadow.querySelector('style')?.textContent).toContain('tabular-nums');
+      expect(shadow.querySelector('style')?.textContent).toContain('prefers-reduced-motion');
+
+      topBar.setAttribute('tau', 'VERIFIED');
+      topBar.setAttribute('freeze-gate', 'AUTHORIZED');
+      expect(topBar.isAuthorityLocked).toBe(false);
+
+      const results = await axe.run(host);
+      expect(results.violations).toEqual([]);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('arkhe-agi-evidence-inspector valida jcs-sha256, rejeita placeholder e emite arkhe-copy', async () => {
+    registerArkheElements();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const inspector = document.createElement(
+        'arkhe-agi-evidence-inspector',
+      ) as ArkheAgiEvidenceInspectorElement;
+      inspector.setAttribute('payload-json', JSON.stringify({ schema: 'usf.v1', ok: true }));
+      inspector.setAttribute('jcs-sha256', PLACEHOLDER_SHA256);
+      inspector.setAttribute('pqc-status', 'HOLD');
+      host.appendChild(inspector);
+
+      expect(inspector.hasValidDigest).toBe(false);
+      expect(
+        must(inspector.shadowRoot).querySelector('[data-testid="agi-evidence-alert"]'),
+      ).not.toBeNull();
+
+      inspector.setAttribute('jcs-sha256', VALID_SHA256);
+      inspector.setAttribute('pqc-status', 'VERIFIED');
+      expect(inspector.hasValidDigest).toBe(true);
+      expect(
+        must(inspector.shadowRoot).querySelector('[data-testid="agi-evidence-alert"]'),
+      ).toBeNull();
+
+      const onCopy = vi.fn();
+      inspector.addEventListener('arkhe-copy', (event) => {
+        onCopy((event as CustomEvent).detail);
+      });
+      const copyBtn = must(
+        must(inspector.shadowRoot).querySelector<HTMLButtonElement>(
+          '[data-testid="agi-evidence-copy-btn"]',
+        ),
+      );
+      copyBtn.click();
+      expect(onCopy).toHaveBeenCalledTimes(1);
+      expect(onCopy).toHaveBeenCalledWith(expect.objectContaining({ jcsSha256: VALID_SHA256 }));
+      expect(
+        must(inspector.shadowRoot).querySelector('[data-testid="agi-evidence-live"]')?.textContent,
+      ).toContain('Recibo JCS');
+
+      const results = await axe.run(host);
+      expect(results.violations).toEqual([]);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('arkhe-agi-fail-closed-modal bloqueia arkhe-submit quando pré-condições falham e emite apenas quando todas passam', async () => {
+    registerArkheElements();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      // 1. agi-dispatch-action
+      const dispatchModal = document.createElement(
+        'arkhe-agi-fail-closed-modal',
+      ) as ArkheAgiFailClosedModalElement;
+      dispatchModal.setAttribute('modal-kind', 'agi-dispatch-action');
+      dispatchModal.setAttribute('open', 'true');
+      dispatchModal.setAttribute('tau', 'HOLD');
+      dispatchModal.setAttribute('freeze-gate', 'NOT_AUTHORIZED');
+      host.appendChild(dispatchModal);
+
+      const onSubmit = vi.fn();
+      const onClose = vi.fn();
+      dispatchModal.addEventListener('arkhe-submit', (event) => {
+        onSubmit((event as CustomEvent<ArkheAgiSubmitDetail>).detail);
+      });
+      dispatchModal.addEventListener('arkhe-close', (event) => {
+        onClose((event as CustomEvent).detail);
+      });
+
+      const submitBtnBlocked = must(
+        must(dispatchModal.shadowRoot).querySelector<HTMLButtonElement>(
+          '[data-testid="agi-modal-submit-btn"]',
+        ),
+      );
+      submitBtnBlocked.click();
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(
+        must(dispatchModal.shadowRoot)
+          .querySelector('[data-testid="agi-modal-alert"]')
+          ?.getAttribute('role'),
+      ).toBe('alert');
+
+      // Satisfaz todas as pré-condições fail-closed
+      dispatchModal.setAttribute('tau', 'VERIFIED');
+      dispatchModal.setAttribute('freeze-gate', 'AUTHORIZED');
+      dispatchModal.setAttribute('action-scope', 'usf://agi/dispatch/safe-op');
+      dispatchModal.setAttribute('consent-scope', 'lgpd:auditoria-local');
+      dispatchModal.setAttribute('budget-cost', '10');
+      dispatchModal.setAttribute('budget-remaining', '50');
+      dispatchModal.setAttribute('pii-detected', 'false');
+      dispatchModal.setAttribute('safety-veto', 'false');
+      dispatchModal.setAttribute('gates-passed', 'G1,G2,G3,G4');
+
+      const submitBtnAllowed = must(
+        must(dispatchModal.shadowRoot).querySelector<HTMLButtonElement>(
+          '[data-testid="agi-modal-submit-btn"]',
+        ),
+      );
+      submitBtnAllowed.click();
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modalKind: 'agi-dispatch-action',
+          verdict: 'ALLOWED',
+        }),
+      );
+
+      // 2. agi-containment-control
+      const containmentModal = document.createElement(
+        'arkhe-agi-fail-closed-modal',
+      ) as ArkheAgiFailClosedModalElement;
+      containmentModal.setAttribute('modal-kind', 'agi-containment-control');
+      containmentModal.setAttribute('open', 'true');
+      containmentModal.setAttribute('target-id', 'node-alpha-01');
+      containmentModal.setAttribute('reason', 'curto');
+      containmentModal.setAttribute('explicit-confirmation', 'false');
+      host.appendChild(containmentModal);
+
+      const onContainmentSubmit = vi.fn();
+      containmentModal.addEventListener('arkhe-submit', (event) => {
+        onContainmentSubmit((event as CustomEvent<ArkheAgiSubmitDetail>).detail);
+      });
+      expect(containmentModal.attemptSubmit().allowed).toBe(false);
+      expect(onContainmentSubmit).not.toHaveBeenCalled();
+
+      containmentModal.setAttribute('reason', 'Quarentena imediata por divergência de prova PQC');
+      containmentModal.setAttribute('explicit-confirmation', 'true');
+      expect(containmentModal.attemptSubmit().allowed).toBe(true);
+      expect(onContainmentSubmit).toHaveBeenCalledTimes(1);
+
+      // 3. agi-model-promotion
+      const promoModal = document.createElement(
+        'arkhe-agi-fail-closed-modal',
+      ) as ArkheAgiFailClosedModalElement;
+      promoModal.setAttribute('modal-kind', 'agi-model-promotion');
+      promoModal.setAttribute('open', 'true');
+      promoModal.setAttribute('tau', 'VERIFIED');
+      promoModal.setAttribute('freeze-gate', 'AUTHORIZED');
+      promoModal.setAttribute('model-id', 'arkhe-bitllm-7b-v1');
+      promoModal.setAttribute('registry-op', 'promote');
+      promoModal.setAttribute('expressivity', 'Hybrid');
+      promoModal.setAttribute('evidence-digest', PLACEHOLDER_SHA256);
+      promoModal.setAttribute('pending-gates', '0');
+      host.appendChild(promoModal);
+
+      const onPromoSubmit = vi.fn();
+      promoModal.addEventListener('arkhe-submit', (event) => {
+        onPromoSubmit((event as CustomEvent<ArkheAgiSubmitDetail>).detail);
+      });
+      expect(promoModal.attemptSubmit().allowed).toBe(false);
+      expect(onPromoSubmit).not.toHaveBeenCalled();
+
+      promoModal.setAttribute('evidence-digest', VALID_SHA256);
+      expect(promoModal.attemptSubmit().allowed).toBe(true);
+      expect(onPromoSubmit).toHaveBeenCalledTimes(1);
+
+      const results = await axe.run(host);
+      expect(results.violations).toEqual([]);
+
+      // Escape fecha o modal e emite arkhe-close
+      const dialogEl = must(must(dispatchModal.shadowRoot).querySelector('[role="dialog"]'));
+      dialogEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(onClose).toHaveBeenCalledWith({
+        modalKind: 'agi-dispatch-action',
+        reason: 'escape',
+      });
+    } finally {
+      host.remove();
     }
   });
 });

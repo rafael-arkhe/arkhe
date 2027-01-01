@@ -73,6 +73,8 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   onMenuClick?: () => void;
   /** Chamado quando a pesquisa é submetida. */
   onSearch?: (query: string) => void;
+  /** Callback opcional acionado pelo atalho global `Cmd/Ctrl + K` para abrir a Command Palette. */
+  onCommandPaletteOpen?: () => void;
 };
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
@@ -104,6 +106,7 @@ export function TopNav({
   menuTriggerRef,
   onMenuClick,
   onSearch,
+  onCommandPaletteOpen,
   ...props
 }: TopNavProps) {
   const { catalog } = useLocale();
@@ -187,12 +190,17 @@ export function TopNav({
   }, [mobileSearchOpen]);
 
   React.useEffect(() => {
-    if (!showSearch) return;
+    if (!showSearch && !onCommandPaletteOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') {
         return;
       }
       event.preventDefault();
+
+      if (onCommandPaletteOpen) {
+        onCommandPaletteOpen();
+        return;
+      }
 
       const isDesktop =
         typeof window !== 'undefined' &&
@@ -213,7 +221,7 @@ export function TopNav({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileSearchOpen, showSearch]);
+  }, [mobileSearchOpen, onCommandPaletteOpen, showSearch]);
 
   const showDivider = Boolean(navigation) || showModeToggle;
 
