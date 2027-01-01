@@ -18,7 +18,12 @@ export {
   headingTones,
 } from './Chamber';
 export { LocaleSelector, type LocaleSelectorProps } from './LocaleSelector';
-export { type Mode, ModeToggle, type ModeToggleProps } from './ModeToggle';
+export {
+  type Mode,
+  ModeToggle,
+  type ModeToggleOption,
+  type ModeToggleProps,
+} from './ModeToggle';
 export {
   type ResolvedTheme,
   THEME_STORAGE_KEY,

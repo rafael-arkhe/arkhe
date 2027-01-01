@@ -265,6 +265,11 @@ export interface MessageCatalog {
         readonly copiedFeedback: string;
         readonly copyFailedFeedback: string;
       };
+      readonly cognitiveComposer: {
+        readonly navLabel: string;
+        readonly title: string;
+        readonly lede: string;
+      };
     };
     readonly desktop: {
       readonly brandTitle: string;

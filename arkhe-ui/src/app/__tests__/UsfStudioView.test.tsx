@@ -11,6 +11,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
+import { CognitiveComposerView } from '../CognitiveComposerView';
+import {
+  assertLocalLoopbackUrl,
+  canDispatchCognitivePrompt,
+  createInitialRuntimeHealthMap,
+  isLocalLoopbackUrl,
+  parseCognitiveStreamEvent,
+} from '../cognitive-stream';
 import { sha256Hex } from '../ovb-export';
 import { parseStrictJsonF01 } from '../strict-json';
 import { AgiModal, UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
@@ -4152,4 +4160,141 @@ describe('AuditProofBundleV1 — Pipeline O-06/AGITB/Xu-TGR/O-05 e Evidence Insp
     expect(missingPqcEval.accepted).toBe(false);
     expect(missingPqcEval.status).toBe('REJECTED_MISSING_PQC');
   });
+});
+
+describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DPG S1 REJECTED_UNGROUNDED, citações JCS e WormGraph (NEG)', () => {
+  afterEach(() => {
+    cleanupAll();
+    document.documentElement.removeAttribute('data-theme');
+    vi.restoreAllMocks();
+  });
+
+  it('impõe loopback local estrito e default fail-closed antes do health check', () => {
+    expect(isLocalLoopbackUrl('http://127.0.0.1:7778/v1/cognitive/stream')).toBe(true);
+    expect(isLocalLoopbackUrl('http://127.0.0.1:11434/api/chat')).toBe(true);
+    expect(isLocalLoopbackUrl('https://api.openai.com/v1/chat')).toBe(false);
+    expect(isLocalLoopbackUrl('http://0.0.0.0:7778/health')).toBe(false);
+    expect(() => assertLocalLoopbackUrl('https://remote.example/stream')).toThrow(/fail-closed/i);
+
+    const initialHealth = createInitialRuntimeHealthMap();
+    expect(canDispatchCognitivePrompt(null, initialHealth)).toBe(false);
+    expect(canDispatchCognitivePrompt('bitllm-local-7778', initialHealth)).toBe(false);
+    expect(
+      parseCognitiveStreamEvent({ runtime: 'remote-cloud', type: 'output_delta', delta: 'x' }).ok,
+    ).toBe(false);
+  });
+
+  it('consome ReadableStream SSE em loopback local, renderiza reasoning_delta (<details>), citações JCS -> agi-evidence-inspector, DPG S1 REJECTED_UNGROUNDED, WormGraph (NEG) e cumpre WCAG 2.2 AA', async () => {
+    const sampleDigest = `sha256:${sha256Hex('desktop-citation-jcs-01')}`;
+    const parentDigest = `sha256:${sha256Hex('desktop-wormgraph-parent-01')}`;
+    const capturedUrls: string[] = [];
+
+    const mockFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      capturedUrls.push(url);
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const encoder = new TextEncoder();
+      const chunks = [
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'reasoning_delta', delta: 'Verificando lastro criptográfico local.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'output_delta', delta: 'Resposta em streaming local.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'tool_call', call_id: 'tc-desktop-1', tool_name: 'verify_jcs', arguments_jcs: '{}', status: 'executed' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'citation', jcs_sha256: sampleDigest, source_uri: 'arkhe://desktop/receipt-01', signature_status: 'VERIFIED', label: 'Recibo Desktop 01' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'dpg_reject', code: 'REJECTED_UNGROUNDED', reason_pt_br: 'Saída sem evidência suficiente na política DPG S1.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'wormgraph_edge', node_id: 'wg-neg-desktop-01', parent_jcs_sha256: parentDigest, polarity: 'NEG', label_pt_br: 'Bloqueio DPG S1 no WormGraph' })}\n\n`,
+        'data: [DONE]\n\n',
+      ];
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      });
+    }) as typeof fetch;
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <CognitiveComposerView fetchImpl={mockFetch} />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    // 1. Default fail-closed: botão enviar desabilitado
+    const submitBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-submit-btn"]',
+    );
+    expect(submitBtn?.disabled).toBe(true);
+
+    // 2. Seleciona BitLLM 127.0.0.1:7778 e aguarda health check saudável
+    const bitllmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="runtime-option-bitllm-local-7778"]',
+    );
+    await act(async () => {
+      bitllmBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(capturedUrls[0]).toBe('http://127.0.0.1:7778/health');
+    expect(
+      container.querySelector('[data-testid="runtime-health-bitllm-local-7778"]')?.textContent,
+    ).toContain('Saudável');
+
+    // 3. Digita prompt e envia para stream local 127.0.0.1:7778
+    const textarea = container.querySelector<HTMLTextAreaElement>('#desktop-composer-prompt');
+    expect(textarea).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    await act(async () => {
+      nativeSetter?.call(textarea, 'Auditar evidência JCS e DPG S1.');
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const form = container.querySelector('form');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(capturedUrls).toContain('http://127.0.0.1:7778/v1/cognitive/stream');
+    expect(container.querySelector('[data-testid="dpg-s1-reject-banner"]')?.textContent).toContain(
+      'DPG · S1 REJECTED_UNGROUNDED',
+    );
+    expect(
+      container.querySelector('[data-testid="composer-reasoning-details"]')?.textContent,
+    ).toContain('Verificando lastro criptográfico local.');
+    expect(container.querySelector('[data-testid="wormgraph-edge-NEG"]')?.textContent).toContain(
+      'wg-neg-desktop-01',
+    );
+
+    // 4. Clique no selo de citação abre agi-evidence-inspector
+    const citationBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-citation-badge"]',
+    );
+    expect(citationBtn).not.toBeNull();
+    await act(async () => {
+      citationBtn?.click();
+    });
+    const inspector = container.querySelector('#agi-evidence-inspector');
+    expect(inspector).not.toBeNull();
+    expect(inspector?.textContent).toContain(sampleDigest);
+
+    // 5. WCAG 2.2 AA (axe-core zero violações)
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  }, 15_000);
 });
