@@ -77,6 +77,76 @@ pub enum SafetyLeaseError {
     },
 }
 
+impl SafetyLeaseError {
+    /// Returns the canonical machine-readable error code shared across Rust and Python.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unavailable(_) => "UNAVAILABLE",
+            Self::Corrupted(_) => "CORRUPTED",
+            Self::UnsupportedVersion(_) => "UNSUPPORTED_VERSION",
+            Self::LocalEStopRevoked(_) => "LOCAL_ESTOP_REVOKED",
+            Self::GlobalEStopActive => "GLOBAL_ESTOP_ACTIVE",
+            Self::OnChainVetoActive => "ON_CHAIN_VETO_ACTIVE",
+            Self::InvalidAnchor(_) => "INVALID_ANCHOR",
+            Self::InvalidTtl(_) => "INVALID_TTL",
+            Self::UnknownKey(_) => "UNKNOWN_KEY",
+            Self::InvalidSignature { .. } => "INVALID_SIGNATURE",
+            Self::InsufficientThreshold { .. } => "INSUFFICIENT_THRESHOLD",
+            Self::ExpiredWallClock => "EXPIRED_WALL_CLOCK",
+            Self::ExpiredMonotonic => "EXPIRED_MONOTONIC",
+            Self::FutureIssued => "FUTURE_ISSUED",
+            Self::BlockHeightReplay { .. } => "BLOCK_HEIGHT_REPLAY",
+            Self::EpochReplay { .. } => "EPOCH_REPLAY",
+        }
+    }
+}
+
+/// Parses a `SafetyEpochLease` JSON payload under strict F0.1 semantics
+/// (rejecting duplicate keys, unknown fields, excessive nesting, and trailing tokens).
+pub fn parse_lease_json_strict(_raw: &[u8]) -> Result<SafetyEpochLease, SafetyLeaseError> {
+    Err(SafetyLeaseError::Corrupted(
+        "parse_lease_json_strict not yet implemented".into(),
+    ))
+}
+
+/// Parses a `SafetyEpochLease` JSON payload under strict F0.1 semantics and verifies
+/// its cryptographic signatures, anchor derivation, safety flags, and wall-clock TTL.
+pub fn parse_and_verify_lease_json(
+    _raw: &[u8],
+    _trusted_keys: &HashMap<String, VerifyingKey>,
+    _min_threshold: u32,
+    _now_unix_secs: u64,
+) -> Result<SafetyEpochLease, SafetyLeaseError> {
+    Err(SafetyLeaseError::Corrupted(
+        "parse_and_verify_lease_json not yet implemented".into(),
+    ))
+}
+
+/// Hex-key adapter over [`parse_and_verify_lease_json`] for FFI/PyO3 callers.
+pub fn parse_and_verify_lease_json_with_hex_keys(
+    _raw: &[u8],
+    _trusted_keys_hex: &HashMap<String, String>,
+    _min_threshold: u32,
+    _now_unix_secs: u64,
+) -> Result<SafetyEpochLease, SafetyLeaseError> {
+    Err(SafetyLeaseError::Corrupted(
+        "parse_and_verify_lease_json_with_hex_keys not yet implemented".into(),
+    ))
+}
+
+/// Returns the lowercase hex-encoded deterministic 32-byte `evm_proof_hash`.
+pub fn derive_evm_proof_hash_hex(
+    juno_block_height: u64,
+    juno_block_time_secs: u64,
+    juno_block_hash: &str,
+) -> String {
+    hex::encode(derive_evm_proof_hash(
+        juno_block_height,
+        juno_block_time_secs,
+        juno_block_hash,
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseSignature {
     pub key_id: String,
