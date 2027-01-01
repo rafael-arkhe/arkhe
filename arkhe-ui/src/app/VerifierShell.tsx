@@ -6,6 +6,22 @@ import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import { TechnicalDetails, TroubleshootingLink, type WasmState } from './verification/shared-ui';
 
+/**
+ * Canonical `data-testid` contract for top-level `VerifierShell` navigation tabs.
+ */
+export const VERIFIER_SHELL_TAB_TEST_IDS = {
+  ovb: 'nav-tab-ovb',
+  'legacy-json': 'nav-tab-legacy-json',
+  gguf: 'nav-tab-gguf',
+  'trust-roots': 'nav-tab-trust-roots',
+  updates: 'nav-tab-updates',
+  'usf-studio': 'nav-tab-usf-studio',
+} as const;
+
+export function verifierShellTabTestId(tabId: string): string {
+  return `nav-tab-${tabId}`;
+}
+
 export interface VerifierShellTab<T extends string = string> {
   id: T;
   label: string;
@@ -80,7 +96,7 @@ export function VerifierShell<T extends string = string>({
                   key={tab.id}
                   value={tab.id}
                   disabled={tab.disabled}
-                  data-testid={tab.testId ?? `nav-tab-${tab.id}`}
+                  data-testid={tab.testId ?? verifierShellTabTestId(tab.id)}
                   className={
                     activeTab === tab.id ? `${styles.tab} ${styles.tabActive}` : styles.tab
                   }
