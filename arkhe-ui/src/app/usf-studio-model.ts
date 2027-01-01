@@ -4226,3 +4226,111 @@ export function validateUsfReconcileForm(
     values: { proofDigest },
   };
 }
+
+/**
+ * Contratos de submissão USF alinhados ao backend `/api/usf` sob a regra fail-closed `FC-10`
+ * (vetor adversarial `ADV-SA-02`: bypass via UI / forjamento client-side de `τ`).
+ *
+ * Invariante normativo: a UI nunca é fonte de verdade de `τ`. Qualquer tentativa de
+ * forjamento local de `tau = VERIFIED` ou resposta sem verificação criptográfica válida
+ * do backend resulta em rejeição fail-closed (`tau: 'INVALID'`, `TARGET_AUTH_REJECTED`)
+ * com zero despacho.
+ */
+export const USF_API_SUBMISSION_ENDPOINT = '/api/usf' as const;
+export const USF_FC10_RULE_ID = 'FC-10' as const;
+export const USF_ADV_SA02_VECTOR_ID = 'ADV-SA-02' as const;
+export const USF_SUBMISSION_REJECT_CODE = 'TARGET_AUTH_REJECTED' as const;
+export const USF_SUBMISSION_SCHEMA_VERSION = 'usf.submission.v1' as const;
+
+export type UsfSubmissionTauStatus = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'MISSING' | 'INVALID';
+export type UsfSubmissionRejectionCode = typeof USF_SUBMISSION_REJECT_CODE;
+export type UsfClientTauClaim = UsfSubmissionTauStatus;
+export type UsfBackendSignatureStatus = 'VERIFIED' | 'INVALID' | 'MISSING' | 'REVOKED';
+
+/** Atestação criptográfica emitida exclusivamente pelo backend `/api/usf` (`Ed25519+ML-DSA-65`). */
+export interface UsfBackendAttestation {
+  readonly scheme: 'Ed25519+ML-DSA-65';
+  readonly ed25519_status: UsfBackendSignatureStatus;
+  readonly ml_dsa_65_status: UsfBackendSignatureStatus;
+  readonly signature_verified: boolean;
+  readonly jcs_sha256: string;
+  readonly receipt_id: string;
+  readonly issuer_service: string;
+  readonly verified_at_utc: string;
+}
+
+/** Solicitação de submissão USF originada na UI (nunca autoritativa quanto a `τ`). */
+export interface UsfSubmissionRequest {
+  readonly schema_version: typeof USF_SUBMISSION_SCHEMA_VERSION;
+  readonly endpoint?: string;
+  readonly lab_id: string;
+  readonly isolation_profile: string;
+  readonly policy_authority_ref: typeof USF_TELEMETRY_POLICY_AUTHORITY_REF;
+  /** Rótulo `τ` declarado localmente pelo cliente; nunca aceito como `VERIFIED` sob `FC-10`. */
+  readonly client_claimed_tau?: UsfClientTauClaim;
+  readonly client_source?: 'ui-local' | 'backend-verified';
+}
+
+/** Payload sanitizado enviado ao `/api/usf`, sem qualquer afirmação client-side de `tau = VERIFIED`. */
+export interface UsfSanitizedBackendPayload {
+  readonly schema_version: typeof USF_SUBMISSION_SCHEMA_VERSION;
+  readonly lab_id: string;
+  readonly isolation_profile: string;
+  readonly policy_authority_ref: typeof USF_TELEMETRY_POLICY_AUTHORITY_REF;
+  readonly client_tau_authority: 'NONE';
+  readonly rule_id: typeof USF_FC10_RULE_ID;
+}
+
+/** Contrato de resposta de verificação do backend `/api/usf`. */
+export interface UsfBackendVerificationResponse {
+  readonly accepted: boolean;
+  readonly dispatched: boolean;
+  readonly tau: UsfSubmissionTauStatus;
+  readonly code?: UsfSubmissionRejectionCode | string;
+  readonly target_auth_verified?: boolean;
+  readonly backend_attestation?: UsfBackendAttestation | null;
+  readonly reason_pt_br?: string;
+}
+
+/** Recibo criptograficamente verificado pelo backend que autoriza despacho legítimo. */
+export interface UsfVerifiedBackendReceipt {
+  readonly receipt_id: string;
+  readonly issuer_service: string;
+  readonly jcs_sha256: string;
+  readonly verified_at_utc: string;
+  readonly lab_id: string;
+  readonly isolation_profile: string;
+}
+
+export interface UsfSubmissionAccepted {
+  readonly accepted: true;
+  readonly dispatched: true;
+  readonly tau: 'VERIFIED';
+  readonly code: null;
+  readonly ruleId: typeof USF_FC10_RULE_ID;
+  readonly receipt: UsfVerifiedBackendReceipt;
+  readonly reasonPtBr: string;
+}
+
+export interface UsfSubmissionRejected {
+  readonly accepted: false;
+  readonly dispatched: false;
+  readonly tau: 'INVALID';
+  readonly code: UsfSubmissionRejectionCode;
+  readonly ruleId: typeof USF_FC10_RULE_ID;
+  readonly adversarialVectorId: typeof USF_ADV_SA02_VECTOR_ID;
+  readonly reasonPtBr: string;
+}
+
+export type UsfSubmissionOutcome = UsfSubmissionAccepted | UsfSubmissionRejected;
+
+export interface UsfSubmissionTransportResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly body: unknown;
+}
+
+export type UsfSubmissionTransport = (
+  endpoint: string,
+  payload: UsfSanitizedBackendPayload,
+) => Promise<UsfSubmissionTransportResponse>;
