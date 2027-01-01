@@ -96,6 +96,8 @@
     "check:reachability": "knip && knip --production --include files",
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "npm run build:wasm && vitest run",
+    "test:usf-studio": "vitest run src/app/__tests__/UsfStudioView.test.tsx",
+    "ci:usf-studio": "npm run test:usf-studio && npm run slop:gate -- --strict",
     "test:watch": "npm run build:wasm && vitest",
     "test:coverage": "npm run build:wasm && vitest run --coverage",
     "test:e2e": "playwright test",

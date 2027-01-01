@@ -28,7 +28,7 @@ YAML_PYTHON := $(shell if $(PYTHON) -c "import yaml" >/dev/null 2>&1; then echo 
 
 .PHONY: validate compile test package verify install pipeline-local \
 	test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap dora-report \
-	guardrail-scripts-tests validate-usf-p7 \
+	guardrail-scripts-tests validate-usf-p7 test-arkhe-ui-usf-studio \
 	safety-check-headers test-safety test-safety-tsan test-safety-asan \
 	test-safety-fuzz test-safety-hardening clean-safety
 
@@ -68,6 +68,10 @@ bootstrap:
 validate-usf-p7:
 	$(PYTHON) scripts/verify_spec_lock.py --usf-p7-contract governance/usf-p7-contract.v1.json
 	$(PYTHON) -m pytest tests/test_usf_p7_contract.py -v --tb=short
+
+# Instalação limpa (npm ci) e execução determinística obrigatória de UsfStudioView.test.tsx + slop:gate (P4-R4).
+test-arkhe-ui-usf-studio:
+	cd arkhe-ui && npm ci && npm run ci:usf-studio
 
 # Execução local-first do coletor DORA (lê GITHUB_TOKEN com fallback para GH_TOKEN).
 dora-report:
