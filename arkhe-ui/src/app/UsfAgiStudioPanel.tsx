@@ -14,11 +14,15 @@ import { downloadTextFile } from './browser-io';
 import {
   buildAgiEvidenceJcsPayload,
   deriveContainmentControlTau,
+  deriveEvidencePqcHybridStatus,
+  deriveEvidenceProvenanceStatus,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
+  USF_AGI_CHECKLIST_O06_TOTAL_ITEMS,
   type UsfAgiContainmentTarget,
+  type UsfAgiCryptoStatus,
   type UsfAgiEvidenceInspectorTarget,
   type UsfAgiExpressivityClass,
   type UsfAgiModalId,
@@ -135,6 +139,19 @@ function getTauBadgeClass(tau: UsfAgiTauLabel): string {
   if (tau === 'VERIFIED') return 'usf-badge usf-badge--ok';
   if (tau === 'HOLD') return 'usf-badge usf-badge--warn';
   return 'usf-badge usf-badge--err';
+}
+
+function getCryptoStatusBadgeClass(status: UsfAgiCryptoStatus): string {
+  if (status === 'VERIFIED') return 'usf-badge usf-badge--ok';
+  if (status === 'MISSING') return 'usf-badge usf-badge--warn';
+  return 'usf-badge usf-badge--err';
+}
+
+function formatCryptoStatusPtBr(status: UsfAgiCryptoStatus): string {
+  if (status === 'VERIFIED') return 'VERIFICADO';
+  if (status === 'MISSING') return 'AUSENTE (FAIL-CLOSED)';
+  if (status === 'REVOKED') return 'REVOGADO';
+  return 'INVÁLIDO';
 }
 
 function useUsfConnectivityState(
@@ -849,6 +866,7 @@ export function UsfAgiStudioPanel({
                                   forgetting_delta: cycle.forgetting_delta,
                                   rag_traceable: cycle.rag_traceable,
                                 },
+                                attestation: cycle.attestation,
                               })
                             }
                           >
@@ -929,6 +947,7 @@ export function UsfAgiStudioPanel({
                                   p_value: ev.p_value,
                                   effect_size: ev.effect_size,
                                 },
+                                attestation: ev.attestation,
                               })
                             }
                           >
@@ -1115,6 +1134,7 @@ export function UsfAgiStudioPanel({
                                 epoch: ctl.epoch,
                                 kill_switch_ready: ctl.kill_switch_ready,
                               },
+                              attestation: ctl.attestation,
                             })
                           }
                         >
@@ -1173,6 +1193,86 @@ export function UsfAgiStudioPanel({
               </strong>
             </div>
           </div>
+
+          {(() => {
+            const o06 = snapshot.evaluation.checklist_o06;
+            const o06Complete =
+              o06 !== undefined &&
+              o06.verified_items === o06.total_items &&
+              o06.all_domains_present &&
+              o06.open_gap_items === 0 &&
+              o06.missing_items === 0 &&
+              o06.blocked_items === 0;
+            const o06Authorized = o06Complete && o06.freeze_gate === 'AUTHORIZED';
+            return (
+              <div className="usf-inspector" data-testid="agi-checklist-o06-card">
+                <div className="usf-panel__header">
+                  <div>
+                    <h3 className="usf-inspector__subtitle">
+                      Checklist AGI O-06 (48/48 · agi_checklist_o06.py)
+                    </h3>
+                    <p className="ovb-text-muted" data-testid="agi-checklist-o06-summary">
+                      {o06
+                        ? `8 domínios: ${o06.all_domains_present ? 'COMPLETOS' : 'INCOMPLETOS'} · Lacunas abertas: ${o06.open_gap_items} · Ausentes: ${o06.missing_items} · Bloqueados: ${o06.blocked_items}`
+                        : 'Sem relatório usf.agi-checklist-48-o06.v1 verificado no snapshot (trava O-06 mantida em FREEZE_NOT_AUTHORIZED).'}
+                    </p>
+                  </div>
+                  <div className="usf-actions">
+                    <strong
+                      className="usf-kpi-card__value usf-mono"
+                      data-testid="agi-checklist-o06-score"
+                    >
+                      {o06
+                        ? `${o06.verified_items}/${o06.total_items}`
+                        : `0/${USF_AGI_CHECKLIST_O06_TOTAL_ITEMS} · INDISPONÍVEL`}
+                    </strong>
+                    <span
+                      className={
+                        o06Authorized
+                          ? 'usf-badge usf-badge--ok'
+                          : o06Complete
+                            ? 'usf-badge usf-badge--warn'
+                            : 'usf-badge usf-badge--err'
+                      }
+                      data-testid="agi-checklist-o06-freeze-gate"
+                    >
+                      {o06 ? o06.freeze_gate : 'FREEZE_NOT_AUTHORIZED'}
+                    </span>
+                    {o06 && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="btn-inspect-evidence-O06-48"
+                        onClick={() =>
+                          handleOpenEvidenceInspector({
+                            kind: 'O06_CHECKLIST',
+                            id: 'O-06-CHECKLIST-48',
+                            title: `Checklist AGI Verificável O-06 (${o06.verified_items}/${o06.total_items})`,
+                            digest: o06.report_jcs_digest,
+                            tau: o06Complete ? 'VERIFIED' : 'HOLD',
+                            payload: {
+                              schema_version: o06.schema_version,
+                              total_items: o06.total_items,
+                              verified_items: o06.verified_items,
+                              open_gap_items: o06.open_gap_items,
+                              missing_items: o06.missing_items,
+                              blocked_items: o06.blocked_items,
+                              freeze_gate: o06.freeze_gate,
+                              all_domains_present: o06.all_domains_present,
+                              open_gaps: o06.open_gaps,
+                            },
+                          })
+                        }
+                      >
+                        <Eye size={13} aria-hidden="true" /> Inspecionar
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           <h3 className="usf-inspector__subtitle">
             Dimensões AGI-DEF-01 (F1–F6) vs Baseline Humano Competente
@@ -1282,6 +1382,7 @@ export function UsfAgiStudioPanel({
                                 sorry_count: inv.sorry_count,
                                 wasm_parity: inv.wasm_parity,
                               },
+                              attestation: inv.attestation,
                             })
                           }
                         >
@@ -1491,6 +1592,7 @@ export function UsfAgiStudioPanel({
                                 wormgraph_root: rpl.wormgraph_root,
                                 chain_id: rpl.chain_id,
                               },
+                              attestation: rpl.attestation,
                             })
                           }
                         >
@@ -1790,49 +1892,104 @@ export function UsfAgiStudioPanel({
           if (!isEvidenceCopyBusy) setActiveModal(null);
         }}
       >
-        {evidenceTarget && evidenceJcs && (
-          <div className="usf-stack">
-            <p className="ovb-text-muted">{evidenceTarget.title}</p>
-            <dl className="usf-dl">
-              <div className="usf-dl__row">
-                <dt>Tipo de Evidência</dt>
-                <dd className="usf-mono">{evidenceTarget.kind}</dd>
-              </div>
-              <div className="usf-dl__row">
-                <dt>Digest Original</dt>
-                <dd className="usf-mono">{evidenceTarget.digest}</dd>
-              </div>
-              <div className="usf-dl__row">
-                <dt>SHA-256 RFC 8785 JCS</dt>
-                <dd className="usf-mono" data-testid="agi-evidence-jcs-sha256">
-                  sha256:{evidenceJcs.sha256Hex}
-                </dd>
-              </div>
-            </dl>
+        {evidenceTarget &&
+          evidenceJcs &&
+          (() => {
+            const pqcStatus = deriveEvidencePqcHybridStatus(evidenceTarget.attestation);
+            const pqc = evidenceTarget.attestation?.pqc_hybrid;
+            const provStatus = deriveEvidenceProvenanceStatus(evidenceTarget.attestation);
+            const prov = evidenceTarget.attestation?.provenance;
+            return (
+              <div className="usf-stack">
+                <p className="ovb-text-muted">{evidenceTarget.title}</p>
+                <dl className="usf-dl">
+                  <div className="usf-dl__row">
+                    <dt>Tipo de Evidência</dt>
+                    <dd className="usf-mono">{evidenceTarget.kind}</dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Digest Original</dt>
+                    <dd className="usf-mono">{evidenceTarget.digest}</dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>SHA-256 RFC 8785 JCS</dt>
+                    <dd className="usf-mono" data-testid="agi-evidence-jcs-sha256">
+                      sha256:{evidenceJcs.sha256Hex}
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Assinatura Híbrida PQC (Ed25519 + ML-DSA-65)</dt>
+                    <dd className="usf-mono" data-testid="agi-evidence-pqc-hybrid">
+                      <span
+                        className={getCryptoStatusBadgeClass(pqcStatus)}
+                        data-crypto-status={pqcStatus}
+                      >
+                        {formatCryptoStatusPtBr(pqcStatus)}
+                      </span>{' '}
+                      <span>
+                        Ed25519: {formatCryptoStatusPtBr(pqc?.ed25519_status ?? 'MISSING')}
+                        {pqc?.ed25519_key_id ? ` (${pqc.ed25519_key_id})` : ''} · ML-DSA-65:{' '}
+                        {formatCryptoStatusPtBr(pqc?.ml_dsa_65_status ?? 'MISSING')}
+                        {pqc?.ml_dsa_65_key_id ? ` (${pqc.ml_dsa_65_key_id})` : ''}
+                      </span>
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Proveniência C2PA</dt>
+                    <dd className="usf-mono" data-testid="agi-evidence-c2pa">
+                      <span
+                        className={getCryptoStatusBadgeClass(provStatus.c2pa)}
+                        data-crypto-status={provStatus.c2pa}
+                      >
+                        {formatCryptoStatusPtBr(provStatus.c2pa)}
+                      </span>
+                      {prov?.c2pa_manifest_id ? ` · ${prov.c2pa_manifest_id}` : ''}
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Âncora Rekor</dt>
+                    <dd className="usf-mono" data-testid="agi-evidence-rekor">
+                      <span
+                        className={getCryptoStatusBadgeClass(provStatus.rekor)}
+                        data-crypto-status={provStatus.rekor}
+                      >
+                        {formatCryptoStatusPtBr(provStatus.rekor)}
+                      </span>
+                      {prov?.rekor_log_index !== undefined
+                        ? ` · logIndex #${prov.rekor_log_index}`
+                        : ''}
+                      {prov?.rekor_log_id ? ` · ${prov.rekor_log_id}` : ''}
+                    </dd>
+                  </div>
+                </dl>
 
-            <div className="usf-actions">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={isEvidenceCopyBusy}
-                data-testid="btn-copy-agi-evidence-jcs"
-                onClick={() => {
-                  void handleCopyEvidenceJcs();
-                }}
-              >
-                <Copy size={14} aria-hidden="true" />
-                {isEvidenceCopyBusy ? 'Copiando…' : 'Copiar Recibo RFC 8785 JCS'}
-              </Button>
-            </div>
+                <div className="usf-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={isEvidenceCopyBusy}
+                    data-testid="btn-copy-agi-evidence-jcs"
+                    onClick={() => {
+                      void handleCopyEvidenceJcs();
+                    }}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    {isEvidenceCopyBusy ? 'Copiando…' : 'Copiar Recibo RFC 8785 JCS'}
+                  </Button>
+                </div>
 
-            <UsfActionBanner feedback={evidenceCopyFeedback} testId="agi-evidence-copy-feedback" />
+                <UsfActionBanner
+                  feedback={evidenceCopyFeedback}
+                  testId="agi-evidence-copy-feedback"
+                />
 
-            <pre className="usf-pre" data-testid="agi-evidence-jcs-pre">
-              {evidenceJcs.canonicalJson}
-            </pre>
-          </div>
-        )}
+                <pre className="usf-pre" data-testid="agi-evidence-jcs-pre">
+                  {evidenceJcs.canonicalJson}
+                </pre>
+              </div>
+            );
+          })()}
       </AgiModal>
 
       {/* ================================================================
