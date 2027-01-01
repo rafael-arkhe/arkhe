@@ -905,6 +905,30 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         )
         adr033_path.unlink()
 
+        # 1d. Arquivos .kts (Kotlin Script) fora de allowlist ADR formal falham fechado
+        # (inclusive sob python3 -O e mesmo em rafael-arkhe/arkhe-chain, preservando ADR-033)
+        kts_file = root / "pkg" / "build.gradle.kts"
+        kts_file.parent.mkdir(parents=True, exist_ok=True)
+        kts_file.write_text('plugins { id("com.android.application") }\n', encoding="utf-8")
+        for repo_name in ("rafael-arkhe/arkhe", "rafael-arkhe/arkhe-chain"):
+            findings_kts = GUARD.audit_lang_inventory_and_lockfiles(root, repo_name)
+            if not any(
+                f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE
+                and "Kotlin" in f.message
+                and ".kts" in f.message
+                for f in findings_kts
+            ):
+                raise AssertionError(
+                    f"Esperado {GUARD.RULE_LANG_EXCLUDED_LANGUAGE} para .kts em {repo_name}, "
+                    f"obtido: {findings_kts}"
+                )
+            rc_kts = GUARD.main(["--repo-root", str(root), "--repository-name", repo_name])
+            if rc_kts != 1:
+                raise AssertionError(
+                    f"Esperado exit code 1 para .kts em {repo_name}, obtido: {rc_kts}"
+                )
+        kts_file.unlink()
+
         # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
         go_dir = root / "svc"
         go_dir.mkdir(parents=True)
