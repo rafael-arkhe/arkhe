@@ -114,7 +114,9 @@ jobs:
         with:
           node-version: ${{ steps.manifest.outputs.node_version }}
           cache: 'npm'
-          cache-dependency-path: projects/arkhe-computer/package-lock.json
+          cache-dependency-path: |
+            projects/arkhe-computer/package-lock.json
+            arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz
 
       - name: Instalar dependências
         run: npm ci
@@ -184,7 +186,9 @@ jobs:
         with:
           node-version: ${{ steps.manifest.outputs.node_version }}
           cache: 'npm'
-          cache-dependency-path: projects/arkhe-computer/package-lock.json
+          cache-dependency-path: |
+            projects/arkhe-computer/package-lock.json
+            arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz
 
       - name: Instalar dependências
         run: npm ci
@@ -259,7 +263,9 @@ jobs:
         with:
           node-version: ${{ steps.manifest.outputs.node_version }}
           cache: 'npm'
-          cache-dependency-path: projects/arkhe-computer/package-lock.json
+          cache-dependency-path: |
+            projects/arkhe-computer/package-lock.json
+            arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz
 
       - name: Instalar dependências
         run: npm ci
