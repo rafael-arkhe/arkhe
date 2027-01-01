@@ -12,12 +12,17 @@ import {
 } from 'react';
 import { downloadTextFile } from './browser-io';
 import {
+  type AuditChecklistVerdict,
+  type AuditEvidenceSignaturesV1,
+  type AuditSignatureStatus,
   buildAgiEvidenceJcsPayload,
   deriveContainmentControlTau,
+  evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
+  USF_AGI_AUDIT_EPISTEMIC_BANNER,
   type UsfAgiContainmentTarget,
   type UsfAgiEvidenceInspectorTarget,
   type UsfAgiExpressivityClass,
@@ -137,6 +142,24 @@ function getTauBadgeClass(tau: UsfAgiTauLabel): string {
   return 'usf-badge usf-badge--err';
 }
 
+function getSignatureBadgeClass(status: AuditSignatureStatus): string {
+  if (status === 'VERIFIED') return 'usf-badge usf-badge--ok';
+  return 'usf-badge usf-badge--err';
+}
+
+function getAuditVerdictBadgeClass(verdict: AuditChecklistVerdict): string {
+  if (verdict === 'PASS') return 'usf-badge usf-badge--ok';
+  if (verdict === 'HOLD') return 'usf-badge usf-badge--warn';
+  return 'usf-badge usf-badge--err';
+}
+
+const AUDIT_STATUS_FILTERS: ReadonlyArray<readonly [AuditChecklistVerdict | 'ALL', string]> = [
+  ['ALL', 'Todos'],
+  ['PASS', 'PASS'],
+  ['HOLD', 'HOLD'],
+  ['FAIL', 'FAIL'],
+];
+
 function useUsfConnectivityState(
   evaluatedStatus: UsfConnectivityEvaluatedStatus,
   isOnlineOverride?: boolean,
@@ -209,6 +232,7 @@ export function UsfAgiStudioPanel({
   // Modal 3: agi-evidence-inspector
   const [evidenceTarget, setEvidenceTarget] = useState<UsfAgiEvidenceInspectorTarget | null>(null);
   const [evidenceCopyBusy, setEvidenceCopyBusy] = useState(false);
+  const [auditStatusFilter, setAuditStatusFilter] = useState<AuditChecklistVerdict | 'ALL'>('ALL');
 
   // Modal 4: agi-model-promotion
   const [promoOp, setPromoOp] = useState<UsfAgiModelOperation>('promote');
@@ -251,6 +275,48 @@ export function UsfAgiStudioPanel({
   const evidenceJcs = useMemo(
     () => (evidenceTarget ? buildAgiEvidenceJcsPayload(evidenceTarget) : null),
     [evidenceTarget],
+  );
+
+  const auditBundle = snapshot?.audit_proof_bundle ?? null;
+
+  const auditPqcEval = useMemo(
+    () =>
+      auditBundle ? evaluateEvidenceSignaturesFailClosed(auditBundle.evidence_signatures) : null,
+    [auditBundle],
+  );
+
+  const filteredAgitbSignals = useMemo(() => {
+    if (!auditBundle) return [];
+    const byStatus =
+      auditStatusFilter === 'ALL'
+        ? auditBundle.agitb_signals
+        : auditBundle.agitb_signals.filter((sig) => sig.status === auditStatusFilter);
+    return filterAgiCollection(byStatus, searchQuery, (sig) => [
+      sig.signal_id,
+      sig.name,
+      sig.status,
+      sig.tau,
+      mapUsfAgiTauToCanonical(sig.tau),
+    ]);
+  }, [auditBundle, auditStatusFilter, searchQuery]);
+
+  const activeEvidenceSignatures: AuditEvidenceSignaturesV1 | null = useMemo(() => {
+    if (!evidenceTarget) return null;
+    if (evidenceTarget.signatures) return evidenceTarget.signatures;
+    if (auditBundle) return auditBundle.evidence_signatures;
+    return {
+      jcs_sha256: evidenceTarget.digest,
+      ed25519_status: 'MISSING',
+      ml_dsa_65_status: 'MISSING',
+    };
+  }, [evidenceTarget, auditBundle]);
+
+  const evidencePqcEval = useMemo(
+    () =>
+      activeEvidenceSignatures
+        ? evaluateEvidenceSignaturesFailClosed(activeEvidenceSignatures)
+        : null,
+    [activeEvidenceSignatures],
   );
 
   const evidenceCopyCopiedMessage = evidenceJcs
@@ -1294,6 +1360,198 @@ export function UsfAgiStudioPanel({
               </table>
             </div>
           )}
+
+          {/* ==============================================================
+              AUDITORIA O-06 (48/48) · 12 SINAIS AGITB · XU-TGR · O-05
+             ============================================================== */}
+          <div className="usf-panel" data-testid="usf-audit-o06-panel">
+            <div className="usf-panel__header">
+              <div>
+                <h3 className="usf-inspector__subtitle">
+                  O-06 (48/48) · 12 Sinais AGITB · Xu-TGR · O-05
+                </h3>
+                <p className="ovb-text-muted">
+                  Pipeline de auditoria verificável com reprodução independente externa (O-05),
+                  sinais AGITB, generalidade normativa Xu-TGR e assinaturas híbridas Ed25519 +
+                  ML-DSA-65.
+                </p>
+              </div>
+              {auditBundle && (
+                <div className="usf-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="btn-inspect-audit-proof-bundle"
+                    onClick={() =>
+                      handleOpenEvidenceInspector({
+                        kind: 'AUDIT_BUNDLE',
+                        id: 'audit-proof-bundle-v1',
+                        title: 'AuditProofBundleV1 · O-06 / AGITB / Xu-TGR / O-05',
+                        digest: auditBundle.evidence_signatures.jcs_sha256,
+                        tau: auditPqcEval?.accepted ? 'VERIFIED' : 'INVALID',
+                        payload: {
+                          o06_checklist: auditBundle.o06_checklist,
+                          o05_reproduction: auditBundle.o05_reproduction,
+                          xu_tgr: auditBundle.xu_tgr,
+                          agitb_signals_count: auditBundle.agitb_signals.length,
+                        },
+                        signatures: auditBundle.evidence_signatures,
+                      })
+                    }
+                  >
+                    <Eye size={13} aria-hidden="true" /> Inspecionar PQC / C2PA / Rekor
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div
+              className="usf-banner usf-banner--warn"
+              role="note"
+              data-testid="usf-audit-epistemic-banner"
+            >
+              <strong>{USF_AGI_AUDIT_EPISTEMIC_BANNER}</strong> — Evidência auditável de engenharia
+              e reprodutibilidade não confere autoridade operacional nem prova de AGI geral.
+            </div>
+
+            {!auditBundle ? (
+              <div className="usf-inspector" data-testid="usf-audit-bundle-missing">
+                <p className="ovb-text-muted">
+                  AuditProofBundleV1 ausente no snapshot (fail-closed: O-06/AGITB/Xu-TGR/O-05 não
+                  verificados).
+                </p>
+              </div>
+            ) : (
+              <>
+                {auditPqcEval && !auditPqcEval.accepted && (
+                  <div
+                    className="usf-banner usf-banner--err"
+                    role="alert"
+                    data-testid="usf-pqc-signature-rejection"
+                  >
+                    <strong>Rejeição Criptográfica PQC (Fail-Closed):</strong>{' '}
+                    {auditPqcEval.reasonPtBr}
+                  </div>
+                )}
+
+                <div className="usf-kpi-grid">
+                  <div className="usf-kpi-card" data-testid="usf-audit-kpi-o06">
+                    <span className="usf-kpi-card__label">Checklist O-06</span>
+                    <strong className="usf-kpi-card__value usf-mono ovb-tabular-nums">
+                      {auditBundle.o06_checklist.passed}/{auditBundle.o06_checklist.total}
+                    </strong>
+                    <span
+                      className={getAuditVerdictBadgeClass(auditBundle.o06_checklist.verdict)}
+                      data-testid="usf-audit-o06-verdict"
+                    >
+                      {auditBundle.o06_checklist.verdict}
+                    </span>
+                  </div>
+                  <div className="usf-kpi-card" data-testid="usf-audit-kpi-agitb">
+                    <span className="usf-kpi-card__label">12 Sinais AGITB</span>
+                    <strong className="usf-kpi-card__value usf-mono ovb-tabular-nums">
+                      {auditBundle.agitb_signals.filter((s) => s.status === 'PASS').length}/
+                      {auditBundle.agitb_signals.length}
+                    </strong>
+                    <span className="ovb-text-muted">PASS no benchmark de sinal</span>
+                  </div>
+                  <div className="usf-kpi-card" data-testid="usf-audit-kpi-xutgr">
+                    <span className="usf-kpi-card__label">Xu-TGR (Generalidade Normativa)</span>
+                    <strong className="usf-kpi-card__value usf-mono ovb-tabular-nums">
+                      {auditBundle.xu_tgr.normative_generality_score.toFixed(3)}
+                    </strong>
+                    <span
+                      className={getTauBadgeClass(auditBundle.xu_tgr.tau)}
+                      data-tau-raw={auditBundle.xu_tgr.tau}
+                    >
+                      {mapUsfAgiTauToCanonical(auditBundle.xu_tgr.tau)}
+                    </span>
+                  </div>
+                  <div className="usf-kpi-card" data-testid="usf-audit-kpi-o05">
+                    <span className="usf-kpi-card__label">O-05 Reprodução Externa</span>
+                    <strong className="usf-kpi-card__value usf-mono ovb-tabular-nums">
+                      {auditBundle.o05_reproduction.independent_runs} execução(ões)
+                    </strong>
+                    <span
+                      className={
+                        auditBundle.o05_reproduction.verified
+                          ? 'usf-badge usf-badge--ok'
+                          : 'usf-badge usf-badge--err'
+                      }
+                    >
+                      {auditBundle.o05_reproduction.verified ? 'VERIFICADO' : 'NÃO VERIFICADO'}
+                    </span>
+                  </div>
+                </div>
+
+                <fieldset
+                  className="usf-actions"
+                  aria-label="Filtrar 12 sinais AGITB por status"
+                  data-testid="usf-audit-status-filters"
+                  style={{ border: 0, padding: 0, margin: 0 }}
+                >
+                  {AUDIT_STATUS_FILTERS.map(([statusCode, label]) => (
+                    <Button
+                      key={statusCode}
+                      type="button"
+                      variant={auditStatusFilter === statusCode ? 'primary' : 'secondary'}
+                      size="sm"
+                      aria-pressed={auditStatusFilter === statusCode}
+                      data-testid={`btn-filter-agitb-${statusCode.toLowerCase()}`}
+                      onClick={() => setAuditStatusFilter(statusCode)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                  <span className="usf-mono ovb-tabular-nums" data-testid="usf-agitb-filter-count">
+                    {filteredAgitbSignals.length}/{auditBundle.agitb_signals.length} sinais
+                  </span>
+                </fieldset>
+
+                {filteredAgitbSignals.length === 0 ? (
+                  <div className="usf-inspector">
+                    <p className="ovb-text-muted">
+                      Nenhum sinal AGITB corresponde ao filtro de status selecionado.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="usf-table-wrap">
+                    <table className="usf-table" data-testid="usf-agi-agitb-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Sinal</th>
+                          <th scope="col">Descrição</th>
+                          <th scope="col">Score</th>
+                          <th scope="col">Status</th>
+                          <th scope="col">τ</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAgitbSignals.map((sig) => (
+                          <tr key={sig.signal_id}>
+                            <td className="usf-mono">{sig.signal_id}</td>
+                            <td>{sig.name}</td>
+                            <td className="usf-mono ovb-tabular-nums">{sig.score.toFixed(3)}</td>
+                            <td>
+                              <span className={getAuditVerdictBadgeClass(sig.status)}>
+                                {sig.status}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={getTauBadgeClass(sig.tau)} data-tau-raw={sig.tau}>
+                                {mapUsfAgiTauToCanonical(sig.tau)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </section>
       )}
 
@@ -1793,6 +2051,15 @@ export function UsfAgiStudioPanel({
         {evidenceTarget && evidenceJcs && (
           <div className="usf-stack">
             <p className="ovb-text-muted">{evidenceTarget.title}</p>
+            {evidencePqcEval && !evidencePqcEval.accepted && (
+              <div
+                className="usf-banner usf-banner--err"
+                role="alert"
+                data-testid="agi-evidence-pqc-rejection"
+              >
+                <strong>Rejeição PQC (Fail-Closed):</strong> {evidencePqcEval.reasonPtBr}
+              </div>
+            )}
             <dl className="usf-dl">
               <div className="usf-dl__row">
                 <dt>Tipo de Evidência</dt>
@@ -1808,6 +2075,51 @@ export function UsfAgiStudioPanel({
                   sha256:{evidenceJcs.sha256Hex}
                 </dd>
               </div>
+              {activeEvidenceSignatures && (
+                <>
+                  <div className="usf-dl__row">
+                    <dt>Assinatura Ed25519</dt>
+                    <dd>
+                      <span
+                        className={getSignatureBadgeClass(activeEvidenceSignatures.ed25519_status)}
+                        data-testid="agi-evidence-ed25519-status"
+                      >
+                        {activeEvidenceSignatures.ed25519_status}
+                      </span>
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Assinatura PQC ML-DSA-65</dt>
+                    <dd>
+                      <span
+                        className={getSignatureBadgeClass(
+                          activeEvidenceSignatures.ml_dsa_65_status,
+                        )}
+                        data-testid="agi-evidence-mldsa65-status"
+                      >
+                        {activeEvidenceSignatures.ml_dsa_65_status}
+                      </span>
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Cadeia C2PA (Manifesto)</dt>
+                    <dd className="usf-mono" data-testid="agi-evidence-c2pa-manifest">
+                      {activeEvidenceSignatures.c2pa_manifest_id ?? 'AUSENTE (fail-closed)'}
+                    </dd>
+                  </div>
+                  <div className="usf-dl__row">
+                    <dt>Log de Transparência Rekor</dt>
+                    <dd
+                      className="usf-mono ovb-tabular-nums"
+                      data-testid="agi-evidence-rekor-index"
+                    >
+                      {activeEvidenceSignatures.rekor_log_index !== undefined
+                        ? `#${activeEvidenceSignatures.rekor_log_index}`
+                        : 'AUSENTE (fail-closed)'}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
 
             <div className="usf-actions">
@@ -1826,7 +2138,12 @@ export function UsfAgiStudioPanel({
               </Button>
             </div>
 
-            <UsfActionBanner feedback={evidenceCopyFeedback} testId="agi-evidence-copy-feedback" />
+            <div aria-live="polite" data-testid="agi-evidence-copy-live">
+              <UsfActionBanner
+                feedback={evidenceCopyFeedback}
+                testId="agi-evidence-copy-feedback"
+              />
+            </div>
 
             <pre className="usf-pre" data-testid="agi-evidence-jcs-pre">
               {evidenceJcs.canonicalJson}
