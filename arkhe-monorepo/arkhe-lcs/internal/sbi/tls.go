@@ -9,8 +9,104 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 )
+
+// PqcTransitionDeadlineUTC define o prazo-limite UTC da janela de transição híbrida pós-2027.
+const PqcTransitionDeadlineUTC = "2028-01-01T00:00:00Z"
+
+// PqcTLSMode define o modo de negociação KEM pós-quântica em TLS 1.3 / mTLS.
+type PqcTLSMode string
+
+const (
+	// PqcHybridTransition prioriza X25519MLKEM768 em TLS 1.3 mantendo fallback clássico
+	// controlado para interoperabilidade até 2028-01-01T00:00:00Z.
+	PqcHybridTransition PqcTLSMode = "pqc_hybrid_transition"
+	// PqcStrict exige exclusivamente TLS 1.3 + X25519MLKEM768 e falha fechado se o grupo
+	// híbrido for desabilitado ou ausente no peer.
+	PqcStrict PqcTLSMode = "pqc_strict"
+)
+
+// PqcTLSProfile representa o contrato de perfil TLS/mTLS PQC híbrido para clientes e servidores SBI.
+type PqcTLSProfile struct {
+	Mode                  PqcTLSMode
+	HybridKEMEnabled      bool
+	TransitionDeadlineUTC string
+}
+
+// DefaultPqcTLSProfile retorna o perfil padrão de transição controlada até 2028-01-01T00:00:00Z.
+func DefaultPqcTLSProfile() PqcTLSProfile {
+	return PqcTLSProfile{
+		Mode:                  PqcHybridTransition,
+		HybridKEMEnabled:      true,
+		TransitionDeadlineUTC: PqcTransitionDeadlineUTC,
+	}
+}
+
+// StrictPqcTLSProfile retorna o perfil estrito (pqc_strict) exigindo exclusivamente X25519MLKEM768.
+func StrictPqcTLSProfile() PqcTLSProfile {
+	return PqcTLSProfile{
+		Mode:                  PqcStrict,
+		HybridKEMEnabled:      true,
+		TransitionDeadlineUTC: PqcTransitionDeadlineUTC,
+	}
+}
+
+// ParsePqcTLSMode valida e converte uma string canônica de modo PQC TLS.
+func ParsePqcTLSMode(raw string) (PqcTLSMode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", string(PqcHybridTransition), "hybrid_transition", "transition":
+		return PqcHybridTransition, nil
+	case string(PqcStrict), "strict":
+		return PqcStrict, nil
+	default:
+		return "", fmt.Errorf("sbi: modo PQC TLS inválido %q (esperado %q ou %q)", raw, PqcHybridTransition, PqcStrict)
+	}
+}
+
+// Validate valida as invariantes fail-closed do perfil PQC TLS/mTLS.
+func (p PqcTLSProfile) Validate() error {
+	switch p.Mode {
+	case PqcHybridTransition:
+		return nil
+	case PqcStrict:
+		if !p.HybridKEMEnabled {
+			return errors.New("sbi: FAIL_CLOSED: grupo KEM híbrido X25519MLKEM768 não pode ser desabilitado em modo pqc_strict")
+		}
+		return nil
+	default:
+		return fmt.Errorf("sbi: modo PQC TLS desconhecido %q", p.Mode)
+	}
+}
+
+// CurvePreferences retorna a lista ordenada de grupos de troca de chave TLS 1.3 para o perfil.
+func (p PqcTLSProfile) CurvePreferences() ([]tls.CurveID, error) {
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	if p.Mode == PqcStrict {
+		return []tls.CurveID{tls.X25519MLKEM768}, nil
+	}
+	if p.HybridKEMEnabled {
+		return []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}, nil
+	}
+	return []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}, nil
+}
+
+// Apply aplica TLS 1.3 mínimo e a preferência de grupos KEM híbridos ao *tls.Config.
+func (p PqcTLSProfile) Apply(cfg *tls.Config) error {
+	if cfg == nil {
+		return errors.New("sbi: tls.Config nulo ao aplicar perfil PQC")
+	}
+	curves, err := p.CurvePreferences()
+	if err != nil {
+		return err
+	}
+	cfg.MinVersion = tls.VersionTLS13
+	cfg.CurvePreferences = curves
+	return nil
+}
 
 var (
 	tlsOnce sync.Once

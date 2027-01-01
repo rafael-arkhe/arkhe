@@ -1,0 +1,82 @@
+{
+  "schema_version": "arkhe-allowed-signers-pqc-transition/v1",
+  "policy_id": "ARKHE-PQC-LOTE-3B-ALLOWED-SIGNERS-2027",
+  "description": "Política canônica pós-2027 de transição de `arkhe-t0..t4/allowed_signers` (`ssh-ed25519` para co-assinatura `ML-DSA-65` via `arkhe-pqc-core`/`arkhe-pqc-identity`) e perfil mTLS/SPIFFE híbrido PQC (`TLS 1.3` + `X25519MLKEM768`).",
+  "transition_window": {
+    "starts_at_utc": "2027-01-01T00:00:00Z",
+    "cutoff_at_utc": "2028-01-01T00:00:00Z",
+    "cutoff_unix_secs": 1830297600
+  },
+  "signature_policy": {
+    "legacy_ssh_algorithm": "ssh-ed25519",
+    "pqc_cosign_algorithm": "ML-DSA-65",
+    "pqc_standard": "NIST FIPS 204",
+    "pqc_crates": [
+      "arkhe-pqc-core",
+      "arkhe-pqc-identity"
+    ],
+    "fips204_domain_context": "arkhe-t0-t4-allowed-signers-v1",
+    "allow_legacy_only_during_transition": false,
+    "allow_legacy_only_in_pqc_strict": false,
+    "allow_legacy_only_after_cutoff": false,
+    "require_dual_signature_during_transition": true,
+    "require_pqc_in_strict_mode": true
+  },
+  "mtls_pqc_profile": {
+    "min_tls_version": "TLSv1.3",
+    "hybrid_kem_group": "X25519MLKEM768",
+    "default_mode": "pqc_hybrid_transition",
+    "strict_mode": "pqc_strict",
+    "fail_closed_when_hybrid_disabled_in_strict": true,
+    "transition_deadline_utc": "2028-01-01T00:00:00Z",
+    "rust_provider": "rustls::crypto::aws_lc_rs",
+    "go_crypto_tls_min_version": "go1.24"
+  },
+  "repositories": [
+    {
+      "repository": "arkhe-t0",
+      "allowed_signers_path": "arkhe-t0/allowed_signers",
+      "legacy_key_types": ["ssh-ed25519"],
+      "pqc_cosign_algorithm": "ML-DSA-65",
+      "default_verification_mode": "dual_signature_transition",
+      "strict_verification_mode": "pqc_strict",
+      "cutoff_at_utc": "2028-01-01T00:00:00Z"
+    },
+    {
+      "repository": "arkhe-t1",
+      "allowed_signers_path": "arkhe-t1/allowed_signers",
+      "legacy_key_types": ["ssh-ed25519"],
+      "pqc_cosign_algorithm": "ML-DSA-65",
+      "default_verification_mode": "dual_signature_transition",
+      "strict_verification_mode": "pqc_strict",
+      "cutoff_at_utc": "2028-01-01T00:00:00Z"
+    },
+    {
+      "repository": "arkhe-t2",
+      "allowed_signers_path": "arkhe-t2/allowed_signers",
+      "legacy_key_types": ["ssh-ed25519"],
+      "pqc_cosign_algorithm": "ML-DSA-65",
+      "default_verification_mode": "dual_signature_transition",
+      "strict_verification_mode": "pqc_strict",
+      "cutoff_at_utc": "2028-01-01T00:00:00Z"
+    },
+    {
+      "repository": "arkhe-t3",
+      "allowed_signers_path": "arkhe-t3/allowed_signers",
+      "legacy_key_types": ["ssh-ed25519"],
+      "pqc_cosign_algorithm": "ML-DSA-65",
+      "default_verification_mode": "dual_signature_transition",
+      "strict_verification_mode": "pqc_strict",
+      "cutoff_at_utc": "2028-01-01T00:00:00Z"
+    },
+    {
+      "repository": "arkhe-t4",
+      "allowed_signers_path": "arkhe-t4/allowed_signers",
+      "legacy_key_types": ["ssh-ed25519"],
+      "pqc_cosign_algorithm": "ML-DSA-65",
+      "default_verification_mode": "dual_signature_transition",
+      "strict_verification_mode": "pqc_strict",
+      "cutoff_at_utc": "2028-01-01T00:00:00Z"
+    }
+  ]
+}

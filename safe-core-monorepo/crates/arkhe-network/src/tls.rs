@@ -17,6 +17,76 @@
 use std::sync::Arc;
 
 use rustls::{ClientConfig, RootCertStore};
+use thiserror::Error;
+
+/// Prazo-limite UTC da janela controlada de transição híbrida pós-2027 (`2028-01-01T00:00:00Z`).
+pub const PQC_TRANSITION_DEADLINE_UTC: &str = "2028-01-01T00:00:00Z";
+
+/// Modo de negociação KEM pós-quântica em `arkhe-safe-network`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TlsPqcMode {
+    /// Prioriza `X25519MLKEM768` em TLS 1.3 com fallback clássico controlado até `2028-01-01`.
+    #[default]
+    PqcHybridTransition,
+    /// Exige exclusivamente `X25519MLKEM768` em TLS 1.3; falha fechado em downgrade.
+    PqcStrict,
+}
+
+/// Perfil de configuração TLS 1.3 PQC híbrido para clientes `rustls`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TlsPqcProfile {
+    /// Modo de negociação (`pqc_hybrid_transition` ou `pqc_strict`).
+    pub mode: TlsPqcMode,
+    /// Habilitação do grupo KEM híbrido `X25519MLKEM768`.
+    pub hybrid_kem_enabled: bool,
+    /// Prazo-limite UTC da janela de transição.
+    pub transition_deadline_utc: &'static str,
+}
+
+impl Default for TlsPqcProfile {
+    fn default() -> Self {
+        Self::hybrid_transition()
+    }
+}
+
+impl TlsPqcProfile {
+    /// Perfil padrão de transição controlada até `2028-01-01T00:00:00Z`.
+    pub const fn hybrid_transition() -> Self {
+        Self {
+            mode: TlsPqcMode::PqcHybridTransition,
+            hybrid_kem_enabled: true,
+            transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+        }
+    }
+
+    /// Perfil estrito (`pqc_strict`) exigindo exclusivamente `X25519MLKEM768`.
+    pub const fn pqc_strict() -> Self {
+        Self {
+            mode: TlsPqcMode::PqcStrict,
+            hybrid_kem_enabled: true,
+            transition_deadline_utc: PQC_TRANSITION_DEADLINE_UTC,
+        }
+    }
+
+    /// Valida o perfil em modo fail-closed.
+    pub fn validate(&self) -> Result<(), TlsProfileError> {
+        if self.mode == TlsPqcMode::PqcStrict && !self.hybrid_kem_enabled {
+            return Err(TlsProfileError::HybridKemDisabledInStrictMode);
+        }
+        Ok(())
+    }
+}
+
+/// Erros fail-closed de construção de perfil TLS 1.3 PQC híbrido.
+#[derive(Debug, Error)]
+pub enum TlsProfileError {
+    /// Tentativa de desabilitar `X25519MLKEM768` em modo `pqc_strict`.
+    #[error("FAIL_CLOSED: grupo KEM híbrido X25519MLKEM768 não pode ser desabilitado em modo pqc_strict")]
+    HybridKemDisabledInStrictMode,
+    /// Erro interno do `rustls`.
+    #[error("erro de configuração rustls: {0}")]
+    Rustls(#[from] rustls::Error),
+}
 
 /// Builds a `ClientConfig` that will only ever negotiate TLS 1.3 — the
 /// handshake fails outright against a TLS 1.2-or-earlier server rather than
