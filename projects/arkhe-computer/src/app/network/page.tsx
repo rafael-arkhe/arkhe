@@ -394,7 +394,7 @@ export function NetworkPage() {
           </table>
         </div>
 
-        <p className="status-note">
+        <p className="status-note" data-testid="portable-csp-connect-src">
           Diretiva CSP canônica (<code>{cspPolicy.distributionTargets.join(" · ")}</code>):{" "}
           <code>{cspPolicy.connectSrcDirective}</code>
         </p>

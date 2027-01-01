@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import fs from "node:fs";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -14,15 +14,21 @@ import {
   type BrowserNodeHandshakeSigner,
 } from "../src/lib/browser-p2p-client.ts";
 import {
+  ALLOWED_P2_CONNECT_SRC_ORIGINS,
   ALLOWED_P2_RELAYS,
   BROWSER_NODE_LIMITATIONS,
   P2P_BROWSER_HANDSHAKE_PATH,
+  PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
+  SyntheticMetricForbiddenError,
   WEBRTC_OOB_SDP_QR_PREFIX,
+  assertHonestConnectivitySnapshot,
   assertValidEd25519PeerId,
   buildChallengeTranscript,
   buildDecentralizedCspPolicy,
   buildHandshakeTranscript,
+  buildPortableConnectSrcDirective,
   buildReceiptTranscript,
+  createDisconnectedSnapshot,
   encodeEd25519DidKey,
   encodeEd25519PeerId,
   parseConfiguredP2Relays,
@@ -411,6 +417,7 @@ test("neg_fail_closed_when_no_signed_relay_configured", async () => {
 
 test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
   const policy = buildDecentralizedCspPolicy();
+  assert.equal(policy.connectSrcDirective, PORTABLE_P2P_CONNECT_SRC_DIRECTIVE);
   assert.ok(policy.connectSrcDirective.startsWith("connect-src 'self' "));
   assert.ok(!policy.connectSrcDirective.includes("*"), "connect-src não pode conter wildcards '*'");
   assert.ok(!policy.connectSrcDirective.includes("ws://"), "connect-src não pode permitir ws://");
@@ -420,6 +427,12 @@ test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
     /cloudflare|vercel|workers\.dev|pages\.dev|cf-ipfs/i,
     "connect-src não pode depender de domínios Cloudflare ou Vercel",
   );
+  for (const origin of ALLOWED_P2_CONNECT_SRC_ORIGINS) {
+    assert.ok(
+      policy.connectSrcDirective.includes(origin),
+      `Diretiva CSP descentralizada deve autorizar explicitamente ${origin}`,
+    );
+  }
 
   // Rejeita fail-closed wildcards, plaintext e relays em domínios Cloudflare/Vercel
   for (const forbiddenOrigin of [
@@ -437,11 +450,16 @@ test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
       /FAIL_CLOSED/,
       `buildDecentralizedCspPolicy deve rejeitar origem proibida: ${forbiddenOrigin}`,
     );
+    assert.throws(
+      () => buildPortableConnectSrcDirective({ relayOrigins: [forbiddenOrigin] }),
+      /FAIL_CLOSED/,
+      `buildPortableConnectSrcDirective deve rejeitar origem proibida: ${forbiddenOrigin}`,
+    );
   }
 
   // Paridade entre buildDecentralizedCspPolicy(), vercel.json e o manifesto estático IPFS/Arweave
   const vercelConfig = JSON.parse(
-    fs.readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
+    readFileSync(path.join(PROJECT_ROOT, "vercel.json"), "utf8"),
   ) as { headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }> };
   const globalRule = vercelConfig.headers.find((rule) => rule.source === "/(.*)");
   const vercelCsp =
@@ -453,7 +471,7 @@ test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
   );
 
   const staticManifest = JSON.parse(
-    fs.readFileSync(path.join(PROJECT_ROOT, "public", "decentralized-csp-manifest.json"), "utf8"),
+    readFileSync(path.join(PROJECT_ROOT, "public", "decentralized-csp-manifest.json"), "utf8"),
   ) as {
     schema: string;
     connectSrcDirective: string;
@@ -471,7 +489,7 @@ test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
   );
 
   // UI /network não pode mais acoplar copy a vercel.json ou Cloudflare/Vercel
-  const networkPageSource = fs.readFileSync(
+  const networkPageSource = readFileSync(
     path.join(PROJECT_ROOT, "src", "app", "network", "page.tsx"),
     "utf8",
   );
@@ -578,8 +596,31 @@ test("pos_browser_limitations_include_symmetric_nat_and_oob_sdp_roundtrip", asyn
     symmetricNatLimit,
     "BROWSER_NODE_LIMITATIONS deve declarar SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
   );
-  assert.match(symmetricNatLimit.title, /DCUtR|NAT simétrico/i);
+  assert.match(symmetricNatLimit.title, /DCUtR/i);
+  assert.match(symmetricNatLimit.title, /NAT simétrico/i);
+  assert.match(symmetricNatLimit.description, /hole punching/i);
   assert.match(symmetricNatLimit.description, /Circuit Relay v2/i);
+
+  const disconnectedSnapshot = createDisconnectedSnapshot("Sem relays configurados.");
+  assert.ok(
+    disconnectedSnapshot.limitations.some(
+      (item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+    ),
+    "ConnectivitySnapshot desconectado deve carregar SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+  );
+
+  const withoutSymmetricNat = BROWSER_NODE_LIMITATIONS.filter(
+    (item) => item.code !== "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+  );
+  assert.throws(
+    () =>
+      assertHonestConnectivitySnapshot({
+        ...disconnectedSnapshot,
+        limitations: withoutSymmetricNat,
+      }),
+    SyntheticMetricForbiddenError,
+    "Omitir SYMMETRIC_NAT_HOLE_PUNCH_LIMIT no snapshot deve lançar SyntheticMetricForbiddenError",
+  );
 
   // 2. Round-trip completo de oferta -> verificação + resposta SDP assinada via QR payload
   const initiatorSigner = await createTestSigner();
