@@ -151,20 +151,31 @@ def _validate_strict_json_utf8_str(value: str) -> str:
     return value
 
 
-def _validate_strict_json_tree(value: Any) -> Any:
-    """Percorre iterativamente a árvore JSON garantindo ausência de surrogates UTF-16."""
-    stack: list[Any] = [value]
+def _validate_strict_json_tree(value: Any, *, max_depth: int = 32) -> Any:
+    """Percorre iterativamente a árvore JSON garantindo ausência de surrogates UTF-16 e profundidade <= max_depth."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
     while stack:
-        current = stack.pop()
+        current, depth = stack.pop()
         if isinstance(current, str):
             _validate_strict_json_utf8_str(current)
         elif isinstance(current, dict):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise IntegrityError(
+                    f"FAIL_CLOSED: profundidade JSON excede o limite máximo ({max_depth})."
+                )
             for key, item in current.items():
                 if isinstance(key, str):
                     _validate_strict_json_utf8_str(key)
-                stack.append(item)
+                stack.append((item, next_depth))
         elif isinstance(current, list):
-            stack.extend(current)
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise IntegrityError(
+                    f"FAIL_CLOSED: profundidade JSON excede o limite máximo ({max_depth})."
+                )
+            for item in current:
+                stack.append((item, next_depth))
     return value
 
 
@@ -172,6 +183,7 @@ def strict_json_loads_v0616(
     raw: str | bytes | bytearray,
     *,
     context: str = "INVALID_JSON",
+    max_depth: int = 32,
 ) -> Any:
     """Desserializa JSON em modo estritamente fail-closed (`F0.1`).
 
@@ -226,7 +238,7 @@ def strict_json_loads_v0616(
             parse_constant=_reject_non_finite_constant,
             parse_float=_parse_finite_json_float,
         )
-        return _validate_strict_json_tree(parsed)
+        return _validate_strict_json_tree(parsed, max_depth=max_depth)
     except IntegrityError as exc:
         if str(exc).startswith(f"{context}:"):
             raise

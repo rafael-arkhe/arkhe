@@ -70,7 +70,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 from unittest import mock
 
 _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -103,6 +103,8 @@ from tools.ledger_v0616.crypto_and_locks_v0616 import (
     validate_identifier,
     validate_sig_hex,
 )
+
+strict_json_loads_v0617 = strict_json_loads
 
 
 # ===========================================================================
