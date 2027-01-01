@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 
 HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
 HEX128_RE = re.compile(r"\A[0-9a-f]{128}\Z", re.ASCII)
-SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+SAFE_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z", re.ASCII)
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
 ANCHOR_DEPLOYMENT_SCOPE = "LOCAL_SIGNED_ANCHOR_FILE_NOT_REMOTE_IMMUTABLE_SERVICE"
 _O_BIN = getattr(os, "O_BINARY", 0)
@@ -92,7 +92,7 @@ def is_hex64(v) -> bool:
 
 
 def validate_identifier(val: str, field_name: str = "id") -> str:
-    if not isinstance(val, str) or not SAFE_ID_RE.match(val):
+    if not isinstance(val, str) or SAFE_ID_RE.fullmatch(val) is None:
         raise IntegrityError(f"INVALID_IDENTIFIER ({field_name}={val!r})")
     return val
 
@@ -126,20 +126,31 @@ def _validate_strict_json_utf8_str(value: str) -> str:
     return value
 
 
-def _validate_strict_json_tree(value: Any) -> Any:
-    """Percorre iterativamente a árvore JSON garantindo ausência de surrogates UTF-16."""
-    stack: list[Any] = [value]
+def _validate_strict_json_tree(value: Any, *, max_depth: int = 32) -> Any:
+    """Percorre iterativamente a árvore JSON garantindo ausência de surrogates UTF-16 e profundidade <= max_depth."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
     while stack:
-        current = stack.pop()
+        current, depth = stack.pop()
         if isinstance(current, str):
             _validate_strict_json_utf8_str(current)
         elif isinstance(current, dict):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise IntegrityError(
+                    f"FAIL_CLOSED: profundidade JSON excede o limite máximo ({max_depth})."
+                )
             for key, item in current.items():
                 if isinstance(key, str):
                     _validate_strict_json_utf8_str(key)
-                stack.append(item)
+                stack.append((item, next_depth))
         elif isinstance(current, list):
-            stack.extend(current)
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise IntegrityError(
+                    f"FAIL_CLOSED: profundidade JSON excede o limite máximo ({max_depth})."
+                )
+            for item in current:
+                stack.append((item, next_depth))
     return value
 
 
@@ -147,6 +158,7 @@ def strict_json_loads_v0616(
     raw: str | bytes | bytearray,
     *,
     context: str = "INVALID_JSON",
+    max_depth: int = 32,
 ) -> Any:
     """Desserializa JSON em modo estritamente fail-closed (`F0.1`).
 
@@ -201,7 +213,7 @@ def strict_json_loads_v0616(
             parse_constant=_reject_non_finite_constant,
             parse_float=_parse_finite_json_float,
         )
-        return _validate_strict_json_tree(parsed)
+        return _validate_strict_json_tree(parsed, max_depth=max_depth)
     except IntegrityError as exc:
         if str(exc).startswith(f"{context}:"):
             raise
