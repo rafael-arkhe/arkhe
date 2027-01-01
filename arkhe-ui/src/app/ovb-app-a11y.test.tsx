@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render as renderBase } from '../../test/render';
 import { LocaleProvider } from '../i18n';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
+import { VERIFIER_A11Y_TEST_IDS, VERIFIER_SHELL_TAB_TEST_IDS } from './verification/shared-ui';
 import type { VerifyApi } from './verify-adapter';
 
 function render(ui: React.ReactElement) {
@@ -128,13 +129,14 @@ describe('App OVB accessibility remediation', () => {
     expect(container.querySelector('.ovb-topbar__icon')).toBeNull();
 
     const triggerBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
+      `[data-testid="${VERIFIER_A11Y_TEST_IDS.trustRootTrigger}"]`,
     );
     expect(triggerBtn).not.toBeNull();
     expect(triggerBtn?.tagName).toBe('BUTTON');
     expect(triggerBtn?.getAttribute('aria-haspopup')).toBe('dialog');
     expect(triggerBtn?.getAttribute('aria-expanded')).toBe('false');
     expect(triggerBtn?.getAttribute('aria-label')).toBeTruthy();
+    expect(triggerBtn?.getAttribute('title')).toBeTruthy();
 
     act(() => {
       triggerBtn?.focus();
@@ -222,7 +224,9 @@ describe('App OVB accessibility remediation', () => {
     expect(results.violations).toEqual([]);
 
     // Also verify switching to legacy mode still works
-    const toggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    const toggle = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
     expect(toggle).not.toBeNull();
     click(toggle as HTMLElement);
     let legacyForm: Element | null = null;

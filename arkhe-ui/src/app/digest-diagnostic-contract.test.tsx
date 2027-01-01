@@ -22,6 +22,7 @@ import { TrustRootProvider } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
+import { VERIFIER_A11Y_TEST_IDS } from './verification/shared-ui';
 import type { VerifyApi } from './verify-adapter';
 import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
@@ -689,9 +690,11 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       );
 
       // OvbAuditConsole unmapped English check detail
-      const checkDetail = container.querySelector('.ovb-check-row__detail');
+      const checkDetail = container.querySelector(
+        `[data-testid$="${VERIFIER_A11Y_TEST_IDS.ovbCheckDetailSuffix}"]`,
+      );
       expect(checkDetail).not.toBeNull();
-      expect(checkDetail?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+      expect(checkDetail?.querySelector('span[lang="en"]')?.textContent ?? null).toBe(
         expectLangEn ? 'Raw canonical English check detail' : null,
       );
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { VERIFIER_SHELL_TAB_TEST_IDS } from '../src/app/verification/shared-ui';
 import type { VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
 
@@ -14,7 +15,6 @@ vi.mock('../src/app/verify-adapter', () => ({
 }));
 
 import { App } from '../src/app/App';
-import { VERIFIER_SHELL_TAB_TEST_IDS } from '../src/app/VerifierShell';
 import { EN, LocaleProvider, PT_BR } from '../src/i18n';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
