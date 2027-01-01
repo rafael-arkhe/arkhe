@@ -156,13 +156,4 @@ theorem I530_decay_bounded (c k : Nat)
    `arkhe-lean-bridge` (FFI ao kernel): nomes esperados no stdout do kernel.
    ========================================================================== -/
 
-#check I530A_decayed_nonneg
-#check I530B_product_within_unit
-#check I530C_decayed_within_unit
-#check I530D_decayed_within_ceiling
-#check I530E_decayed_monotone_c
-#check I530F_decayed_monotone_k
-#check I530G_worst_case_strictly_below_ceiling
-#check I530_decay_bounded
-
 end ArkheCoherenceDecay

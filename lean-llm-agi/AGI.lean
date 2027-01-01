@@ -1703,53 +1703,6 @@ example : AGISystem.invariant initial_agi_boundary := by
   · show (0.5 : ℝ) ≤ CAPABILITY_CEILING
     unfold CAPABILITY_CEILING AGIParams.capability_ceiling; norm_num
 
-#check @trajectory
-#check @discounted_return
-#check AGISystem
-#check agi_cycle_preserves_safety
-#check rsi_multi_step_bounded
-#check rsi_full_effort_gap_iter
-#check meta_learning_gain_bounded
-#check aligned_implies_adversarially_robust
-#check lipschitz_reward_robust
-#check step_preserves_explainable
-#check perturbation_preserves_alignment
-#check trace_perturbation_step_aligned
-#check empty_beliefs_not_explainable
-#check agi_amend_preserves_audit
-#check agi_amend_preserves_fidelity
-#check agi_amend_then_trajectory_safe
-#check causal_trace_preserves_invariant
-#check contracting_step_iter_gap
-#check contracting_deficit_decay
-#check envelope_preserves_invariant
-#check validateState_refines_agi_invariant
-#check validateTransition_refines_causal_transition
-#check validatePerturbedState_guarantees_robust_invariant
-#check validateContractingStep_refines_contraction
-#check validateRsiStepDelta_refines_bounds
-#check kernel_contraction_factor_eq
-#check kernel_max_safety_drop_eq
-#check kernel_max_utility_drop_eq
-#check @coupled_step
-#check @coupled_trajectory
-#check coupled_step_scores_depend_only_on_cognition
-#check coupled_step_preserves_goal_stable
-#check canonical_coupled_step_preserves_safety
-#check @multi_objective_aligned
-#check @coupled_trajectory_preserves_deep_alignment
-#check @meta_learning_regret_bounded
-#check @meta_learning_task_shift_regret_bounded
-#check @meta_learning_dynamic_shift_regret_bounded
-#check @do_coupled_step
-#check @do_coupled_trajectory
-#check state_dist_triangle
-#check causal_trajectory_preserves_alignment
-#check causal_trajectory_contractive_preserves_alignment
-#check validateCoupledAlignmentStep_refines_coupled_step
-#check validateMetaRegretStep_refines_regret_bound
-#check validateCausalTrajectoryStep_refines_causal_margin
-
 /-
   NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto
   e verificação de limites parametrizados sobre traços finitos, NÃO uma prova de
