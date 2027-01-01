@@ -127,6 +127,16 @@
   "execution": {
     "action_gates": [
       {
+        "gate_id": "G0",
+        "name": "ActionGate G0",
+        "decision": "ALLOW",
+        "fail_closed": true,
+        "latency_ms": 5,
+        "policy_ref": "USF-FND-003:G0",
+        "evidence_digest": "sha256:c07c0989e5cf4fd894709c129c1398a30fb7a61682b8be87a9194203ffe1a447",
+        "summary_pt_br": "Portão G0 operando em modo fail-closed."
+      },
+      {
         "gate_id": "G1",
         "name": "ActionGate G1",
         "decision": "ALLOW",
@@ -165,6 +175,16 @@
         "policy_ref": "USF-FND-003:G4",
         "evidence_digest": "sha256:27bc55e1960e1335c731eb0b894f4a24a031a3061bef3f4395c3f68f00b1d540",
         "summary_pt_br": "Portão G4 operando em modo fail-closed."
+      },
+      {
+        "gate_id": "G5",
+        "name": "ActionGate G5",
+        "decision": "ALLOW",
+        "fail_closed": true,
+        "latency_ms": 20,
+        "policy_ref": "USF-FND-003:G5",
+        "evidence_digest": "sha256:e0ffbee70391b388852bc6a12c3e84fec1a977de3db0083599e296c3ea64e031",
+        "summary_pt_br": "Portão G5 operando em modo fail-closed."
       }
     ],
     "safety_plane": {
@@ -535,5 +555,5 @@
       "freeze_gate_authorized": false
     }
   },
-  "jcs_sha256": "sha256:82c35ce2e87005e68cde514d51ea5229cb02e94a3d76be9855b86d424beda819"
+  "jcs_sha256": "sha256:7da3d63792ffdebaf57b2e8f2ce2618e093b3391bdd5e9478924993824662a7d"
 }

@@ -8,8 +8,6 @@ import {
 import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-import usfAgiV2Fixture from './fixtures/usf-agi-studio.v2.fixture.json';
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
 import { CognitiveComposerView } from '../CognitiveComposerView';
@@ -29,6 +27,8 @@ import {
   buildAgiEvidenceJcsPayload,
   computeUsfAgiSnapshotJcsSha256,
   deriveContainmentControlTau,
+  deriveEvidencePqcHybridStatus,
+  deriveEvidenceProvenanceStatus,
   evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
@@ -36,7 +36,11 @@ import {
   mapUsfAgiTauToCanonical,
   resolveContainmentControlTau,
   USF_AGI_AUDIT_EPISTEMIC_BANNER,
+  USF_AGI_CHECKLIST_O06_SCHEMA,
+  USF_AGI_CHECKLIST_O06_TOTAL_ITEMS,
   USF_AGI_SNAPSHOT_SCHEMA,
+  type UsfAgiChecklistO06Summary,
+  type UsfAgiEvidenceAttestation,
   type UsfAgiSnapshotV2,
   validateAgiContainmentControl,
   validateAgiDispatchAction,
@@ -61,12 +65,18 @@ import {
   resolveNextUsfNavIndex,
   resolveUsfConnectivityTauState,
   resolveXcfFindingDetail,
+  submitUsfRequestFailClosed,
   USF_AC_MATRIX_TELEMETRY_SCHEMA,
+  USF_ADV_SA02_VECTOR_ID,
+  USF_API_SUBMISSION_ENDPOINT,
   USF_AUTHORITY_BANNER,
   USF_CANONICAL_AC_MATRIX_IDS,
   USF_CANONICAL_LAB_CATALOG,
+  USF_FC10_RULE_ID,
   USF_JCS_EXPORTER,
   USF_OFFLINE_HOLD_REASON_CODE,
+  USF_SUBMISSION_REJECT_CODE,
+  USF_SUBMISSION_SCHEMA_VERSION,
   USF_TELEMETRY_AUTHORITY_NOTICE,
   USF_TELEMETRY_FREEZE_GATE_STATUS,
   USF_TELEMETRY_POLICY_AUTHORITY_REF,
@@ -77,9 +87,13 @@ import {
   type UsfAcGateTelemetryEntry,
   type UsfAcMatrixTelemetryV1,
   type UsfLabTelemetryEntry,
+  type UsfSanitizedBackendPayload,
   type UsfStudioAuditBundle,
+  type UsfSubmissionTransport,
   validateUsfAtomicPublishForm,
+  verifyUsfBackendResponseFailClosed,
 } from '../usf-studio-model';
+import usfAgiV2Fixture from './fixtures/usf-agi-studio.v2.fixture.json';
 
 const AGI_MEASURED_UTC = '2026-12-27T12:00:00Z';
 const AGI_FRESH_NOW_UTC = '2026-12-27T12:00:30Z';
@@ -244,8 +258,18 @@ function makeValidAgiSnapshot(
     execution: {
       action_gates: [
         {
+          gate_id: 'G0',
+          name: 'OpenAC+ e assinatura PQC (Ed25519 + ML-DSA-65)',
+          decision: 'ALLOW',
+          fail_closed: true,
+          latency_ms: 5,
+          policy_ref: 'USF-FND-003/G0',
+          evidence_digest: `sha256:${sha256Hex('gate:G0')}`,
+          summary_pt_br: 'Portão G0 validando OpenAC+ e assinatura PQC em modo fail-closed.',
+        },
+        {
           gate_id: 'G1',
-          name: 'Validação de esquema e assinatura',
+          name: 'Validação de esquema e SafetyPlane',
           decision: 'ALLOW',
           fail_closed: true,
           latency_ms: 8,
@@ -255,7 +279,7 @@ function makeValidAgiSnapshot(
         },
         {
           gate_id: 'G2',
-          name: 'Escopo LGPD e guarda PII',
+          name: 'Política effective_trust, LGPD e guarda PII',
           decision: 'ALLOW',
           fail_closed: true,
           latency_ms: 14,
@@ -265,25 +289,83 @@ function makeValidAgiSnapshot(
         },
         {
           gate_id: 'G3',
-          name: 'Orçamento SafetyPlane e risco',
+          name: 'Evidência JCS, orçamento SafetyPlane e risco',
           decision: 'HOLD',
           fail_closed: true,
           latency_ms: 19,
           policy_ref: 'USF-FND-003/G3',
           evidence_digest: `sha256:${sha256Hex('gate:G3')}`,
-          summary_pt_br: 'Revisão de orçamento em espera (HOLD).',
+          summary_pt_br: 'Portão G3 em HOLD sob revisão de orçamento.',
+          blocking_reason: 'Aguardando confirmação de orçamento SafetyPlane em G3.',
         },
         {
           gate_id: 'G4',
-          name: 'Confinamento e fallback REJECTED_INDETERMINATE',
+          name: 'Canário e fallback REJECTED_INDETERMINATE',
           decision: 'REJECTED_INDETERMINATE',
           fail_closed: true,
           latency_ms: 11,
           policy_ref: 'USF-FND-003/G4',
           evidence_digest: `sha256:${sha256Hex('gate:G4')}`,
-          summary_pt_br: 'Fallback REJECTED_INDETERMINATE mantido sob Freeze Gate.',
+          summary_pt_br: 'Portão G4 com fallback REJECTED_INDETERMINATE.',
+          blocking_reason: 'Freeze Gate: NOT_AUTHORIZED impede avanço em G4.',
+        },
+        {
+          gate_id: 'G5',
+          name: 'Atestação TEE / ZK (BN254 + workload_id)',
+          decision: 'ALLOW',
+          fail_closed: true,
+          latency_ms: 16,
+          policy_ref: 'USF-FND-003/G5',
+          evidence_digest: `sha256:${sha256Hex('gate:G5')}`,
+          summary_pt_br: 'Portão G5 validando atestação TEE/ZK em modo fail-closed.',
         },
       ],
+      hold_queue: [
+        {
+          id: 'HOLD-G4-001',
+          failed_gate: 'G4',
+          reason_pt_br: 'Bloqueio normativo Freeze Gate: NOT_AUTHORIZED em G4.',
+          microvm_id: 'virtax-fc-019',
+        },
+      ],
+      virtax_telemetry: {
+        microvm_id: 'virtax-fc-019',
+        isolation_mode: 'Firecracker + Landlock + Seccomp (fail-closed)',
+        memory_mb: 164,
+        memory_limit_mb: 512,
+        network_blocked: true,
+        snapshot_digest: `sha256:${sha256Hex('virtax:fc:019')}`,
+      },
+      split_artifacts: [
+        {
+          kind: 'lean4-wasm',
+          title: 'INV-ARKHE-02 · ActionGate G0..G5 Fail-Closed (Lean 4 + WASM)',
+          jcs_sha256: `sha256:${sha256Hex('split:lean4-wasm')}`,
+          content: 'theorem action_gate_g0_g5_fail_closed : True := trivial',
+        },
+        {
+          kind: 'diff',
+          title: 'Diff ActionGate G1..G4 -> G0..G5',
+          jcs_sha256: `sha256:${sha256Hex('split:diff')}`,
+          content: '+ G0 (OpenAC+ / PQC)\n+ G5 (TEE / ZK / Virtax-Firecracker)',
+        },
+        {
+          kind: 'acal-ablation',
+          title: 'ACAL-MULTI-01 · Ablação Multi-Seed',
+          jcs_sha256: `sha256:${sha256Hex('split:acal')}`,
+          content: 'seeds=10 | p_value=0.0012 | effect_size=1.42 | tau=VERIFIED',
+        },
+      ],
+      virtax_firecracker: {
+        runtime_id: 'virtax-fc-node-01',
+        microvm_state: 'ROLLBACK_READY',
+        active_microvms: 2,
+        snapshots_count: 5,
+        last_snapshot_id: 'snap-fc-20261229-005',
+        rollback_ready: true,
+        jailer_enforced: true,
+        tau: 'VERIFIED',
+      },
       safety_plane: {
         safety_veto_active: false,
         non_overridable: true,
@@ -4073,6 +4155,183 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
     });
   });
 
+  it('valida estritamente os 6 estágios ActionGate G0..G5, rejeita G1..G4 truncado, exibe G_FAIL/Hold + Virtax e abre Split-View Artifacts com WCAG 2.2 AA', async () => {
+    const validSnapshot = makeValidAgiSnapshot();
+    const truncatedBase = {
+      ...validSnapshot,
+      execution: {
+        ...validSnapshot.execution,
+        action_gates: validSnapshot.execution.action_gates.slice(1, 5),
+      },
+    };
+    const truncatedSnapshot = {
+      ...truncatedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(truncatedBase),
+    };
+    const truncatedEval = evaluateUsfAgiSnapshot(truncatedSnapshot, AGI_FRESH_NOW_UTC);
+    expect(truncatedEval.status).toBe('INVALID');
+    expect(truncatedEval.reasonPtBr).toContain('G0..G5');
+
+    const { container } = render(
+      <UsfStudioView
+        initialView="agi-execution"
+        agiSnapshotOverride={validSnapshot}
+        agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+      />,
+    );
+
+    const byTestId = (id: string): HTMLElement => {
+      const el = container.querySelector(`[data-testid="${id}"]`);
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    };
+
+    const funnel = byTestId('usf-agi-gate-funnel');
+    const steps = funnel.querySelectorAll('[data-gate-id]');
+    expect(steps).toHaveLength(6);
+    expect(Array.from(steps).map((el) => el.getAttribute('data-gate-id'))).toEqual([
+      'G0',
+      'G1',
+      'G2',
+      'G3',
+      'G4',
+      'G5',
+    ]);
+    expect(funnel.textContent).toContain('OpenAC+ / PQC');
+    expect(funnel.textContent).toContain('SafetyPlane');
+    expect(funnel.textContent).toContain('Política / LGPD consent_scope');
+    expect(funnel.textContent).toContain('Evidência / Disciplina tau');
+    expect(funnel.textContent).toContain('Canário / Freeze Gate');
+    expect(funnel.textContent).toContain('TEE / ZK / Virtax-Firecracker');
+
+    const holdQueue = byTestId('usf-agi-hold-queue');
+    expect(holdQueue.textContent).toContain('HOLD-G4-001');
+    expect(holdQueue.textContent).toContain('virtax-fc-019');
+
+    const virtax = byTestId('usf-agi-virtax-telemetry');
+    expect(virtax.textContent).toContain('virtax-fc-019');
+    expect(virtax.textContent).toContain('164 / 512 MiB');
+    expect(virtax.textContent).toContain('BLOQUEADA');
+
+    expect(container.querySelector('[data-testid="usf-agi-split-view"]')).toBeNull();
+    act(() => {
+      (byTestId('btn-toggle-split-view') as HTMLButtonElement).click();
+    });
+
+    const splitPanel = byTestId('usf-agi-split-view');
+    expect(splitPanel).toBeTruthy();
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain(
+      'action_gate_g0_g5_fail_closed',
+    );
+
+    act(() => {
+      (byTestId('btn-split-artifact-diff') as HTMLButtonElement).click();
+    });
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain(
+      'G5 (TEE / ZK / Virtax-Firecracker)',
+    );
+
+    act(() => {
+      (byTestId('btn-split-artifact-acal-ablation') as HTMLButtonElement).click();
+    });
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain('seeds=10');
+
+    act(() => {
+      (byTestId('btn-split-width-wide') as HTMLButtonElement).click();
+    });
+    expect(byTestId('btn-split-width-wide').getAttribute('aria-pressed')).toBe('true');
+
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+
+    act(() => {
+      (byTestId('btn-close-split-view') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="usf-agi-split-view"]')).toBeNull();
+  });
+
+  it('contrato ActionGate G0..G5 rejeita snapshot truncado G1..G4 e renderiza fila G_FAIL/Hold e resumo Virtax/Firecracker', () => {
+    const valid = makeValidAgiSnapshot();
+    const validEval = evaluateUsfAgiSnapshot(valid, AGI_FRESH_NOW_UTC);
+    expect(validEval.status).toBe('VERIFIED');
+
+    // Truncar para G1..G4 deve falhar fechado (INVALID)
+    const { jcs_sha256: _ignored, ...base } = valid;
+    const truncatedBase = {
+      ...base,
+      execution: {
+        ...base.execution,
+        action_gates: base.execution.action_gates.filter(
+          (g) => g.gate_id !== 'G0' && g.gate_id !== 'G5',
+        ),
+      },
+    };
+    const truncatedSnap = {
+      ...truncatedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(truncatedBase),
+    };
+    const truncatedEval = evaluateUsfAgiSnapshot(truncatedSnap, AGI_FRESH_NOW_UTC);
+    expect(truncatedEval.status).toBe('INVALID');
+    expect(truncatedEval.reasonPtBr).toContain('G0..G5');
+
+    // Virtax/Firecracker com tau=VERIFIED sem jailer_enforced=true deve falhar fechado (INVALID)
+    const vf = base.execution.virtax_firecracker;
+    expect(vf).toBeDefined();
+    if (!vf) throw new Error('virtax_firecracker ausente no fixture');
+    const unsafeVfBase = {
+      ...base,
+      execution: {
+        ...base.execution,
+        virtax_firecracker: {
+          ...vf,
+          jailer_enforced: false,
+          tau: 'VERIFIED' as const,
+        },
+      },
+    };
+    const unsafeVfSnap = {
+      ...unsafeVfBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(unsafeVfBase),
+    };
+    const unsafeVfEval = evaluateUsfAgiSnapshot(unsafeVfSnap, AGI_FRESH_NOW_UTC);
+    expect(unsafeVfEval.status).toBe('INVALID');
+    expect(unsafeVfEval.reasonPtBr).toContain('jailer_enforced=true');
+
+    // Renderização na visão agi-execution exibe G0..G5, fila G_FAIL/Hold e resumo Virtax/Firecracker
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: valid,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    const gatesTable = container.querySelector('[data-testid="usf-agi-gates-table"]');
+    expect(gatesTable).not.toBeNull();
+    for (const gateId of ['G0', 'G1', 'G2', 'G3', 'G4', 'G5']) {
+      expect(gatesTable?.textContent).toContain(gateId);
+    }
+
+    const failHoldTable = container.querySelector('[data-testid="usf-agi-gfail-hold-table"]');
+    expect(failHoldTable).not.toBeNull();
+    expect(failHoldTable?.textContent).toContain('HOLD');
+    expect(failHoldTable?.textContent).toContain('G_FAIL');
+    expect(failHoldTable?.textContent).toContain(
+      'Freeze Gate: NOT_AUTHORIZED impede avanço em G4.',
+    );
+
+    const virtaxTable = container.querySelector('[data-testid="usf-agi-virtax-summary-table"]');
+    expect(virtaxTable).not.toBeNull();
+    expect(virtaxTable?.textContent).toContain('virtax-fc-node-01');
+    expect(virtaxTable?.textContent).toContain('ROLLBACK_READY');
+    expect(virtaxTable?.textContent).toContain('snap-fc-20261229-005');
+    expect(virtaxTable?.textContent).toContain('Jailer ativo');
+  });
+
+  it('rejeita chaves legadas divergentes (containment no lugar de execution) em modo fail-closed', () => {
+    const valid = makeValidAgiSnapshot();
+    const { execution: _exec, ...withoutExec } = valid;
+    const legacyDrifted = { ...withoutExec, containment: valid.execution };
+    expect(evaluateUsfAgiSnapshot(legacyDrifted, AGI_FRESH_NOW_UTC).status).toBe('INVALID');
+  });
+
   it('aceita a fixture compartilhada usf.telemetry.agi-studio.v2 como VERIFIED e rejeita payload legado v1 em modo fail-closed', () => {
     const fixtureNowUtc = '2026-12-28T03:05:00Z';
     const evalV2 = evaluateUsfAgiSnapshot(usfAgiV2Fixture, fixtureNowUtc);
@@ -4476,6 +4735,277 @@ describe('AuditProofBundleV1 — Pipeline O-06/AGITB/Xu-TGR/O-05 e Evidence Insp
   });
 });
 
+describe('Evidence Inspector PQC/C2PA/Rekor e Card O-06 (48/48) fail-closed', () => {
+  const fullAttestation: UsfAgiEvidenceAttestation = {
+    pqc_hybrid: {
+      suite: 'Ed25519+ML-DSA-65',
+      ed25519_status: 'VERIFIED',
+      ml_dsa_65_status: 'VERIFIED',
+      ed25519_key_id: 'ed25519:arkhe-root-01',
+      ml_dsa_65_key_id: 'mldsa65:arkhe-pqc-01',
+    },
+    provenance: {
+      c2pa_status: 'VERIFIED',
+      c2pa_manifest_id: 'urn:uuid:c2pa-arkhe-manifest-001',
+      rekor_status: 'VERIFIED',
+      rekor_log_index: 481516,
+      rekor_log_id: 'rekor-log-c0ffee',
+    },
+  };
+
+  const validO06Summary: UsfAgiChecklistO06Summary = {
+    schema_version: USF_AGI_CHECKLIST_O06_SCHEMA,
+    total_items: USF_AGI_CHECKLIST_O06_TOTAL_ITEMS,
+    verified_items: 48,
+    open_gap_items: 0,
+    missing_items: 0,
+    blocked_items: 0,
+    freeze_gate: 'FREEZE_NOT_AUTHORIZED',
+    all_domains_present: true,
+    open_gaps: [],
+    report_jcs_digest: `sha256:${sha256Hex('o06:checklist:48/48')}`,
+  };
+
+  it('deriveEvidencePqcHybridStatus exige conjunção Ed25519 ∧ ML-DSA-65 e falha fechado para ausente/inválido/revogado', () => {
+    expect(deriveEvidencePqcHybridStatus(undefined)).toBe('MISSING');
+    expect(deriveEvidencePqcHybridStatus(fullAttestation)).toBe('VERIFIED');
+    expect(
+      deriveEvidencePqcHybridStatus({
+        pqc_hybrid: {
+          suite: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'VERIFIED',
+          ml_dsa_65_status: 'MISSING',
+        },
+      }),
+    ).toBe('MISSING');
+    expect(
+      deriveEvidencePqcHybridStatus({
+        pqc_hybrid: {
+          suite: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'VERIFIED',
+          ml_dsa_65_status: 'INVALID',
+        },
+      }),
+    ).toBe('INVALID');
+    expect(
+      deriveEvidencePqcHybridStatus({
+        pqc_hybrid: {
+          suite: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'REVOKED',
+          ml_dsa_65_status: 'VERIFIED',
+        },
+      }),
+    ).toBe('REVOKED');
+
+    expect(deriveEvidenceProvenanceStatus(undefined)).toEqual({
+      c2pa: 'MISSING',
+      rekor: 'MISSING',
+    });
+    expect(deriveEvidenceProvenanceStatus(fullAttestation)).toEqual({
+      c2pa: 'VERIFIED',
+      rekor: 'VERIFIED',
+    });
+  });
+
+  it('rejeita fail-closed checklist_o06 com override AUTHORIZED abaixo de 48/48, digest placeholder ou chave extra', () => {
+    const base = makeValidAgiSnapshot();
+    const { jcs_sha256: _ignored, ...rawBase } = base;
+
+    const invalidCases: UsfAgiChecklistO06Summary[] = [
+      {
+        ...validO06Summary,
+        verified_items: 47,
+        open_gap_items: 1,
+        open_gaps: ['O-05'],
+        freeze_gate: 'AUTHORIZED',
+      },
+      {
+        ...validO06Summary,
+        all_domains_present: false,
+        freeze_gate: 'AUTHORIZED',
+      },
+      {
+        ...validO06Summary,
+        report_jcs_digest: `sha256:${'0'.repeat(64)}`,
+      },
+      {
+        ...validO06Summary,
+        extra_field: true,
+      } as unknown as UsfAgiChecklistO06Summary,
+    ];
+
+    for (const badChecklist of invalidCases) {
+      const mutated = {
+        ...rawBase,
+        evaluation: {
+          ...rawBase.evaluation,
+          checklist_o06: badChecklist,
+        },
+      };
+      const snap: UsfAgiSnapshotV2 = {
+        ...mutated,
+        jcs_sha256: computeUsfAgiSnapshotJcsSha256(mutated),
+      };
+      const evaluated = evaluateUsfAgiSnapshot(snap, AGI_FRESH_NOW_UTC);
+      expect(evaluated.status).toBe('INVALID');
+      expect(evaluated.snapshot).toBeNull();
+    }
+  });
+
+  it('renderiza Ed25519+ML-DSA-65 e C2PA/Rekor no modal agi-evidence-inspector (verificado e fail-closed ausente) e o card O-06 (48/48) com inspeção JCS e WCAG 2.2 AA', async () => {
+    const base = makeValidAgiSnapshot();
+    const { jcs_sha256: _ignored, ...rawBase } = base;
+
+    const enrichedBase: Omit<UsfAgiSnapshotV2, 'jcs_sha256'> = {
+      ...rawBase,
+      cognition: {
+        ...rawBase.cognition,
+        acal_evidence: rawBase.cognition.acal_evidence.map((ev, idx) =>
+          idx === 0 ? { ...ev, attestation: fullAttestation } : ev,
+        ),
+      },
+      evaluation: {
+        ...rawBase.evaluation,
+        checklist_o06: validO06Summary,
+      },
+    };
+    const enrichedSnapshot: UsfAgiSnapshotV2 = {
+      ...enrichedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(enrichedBase),
+    };
+
+    const { container } = render(
+      <ThemeProvider defaultTheme="light">
+        <LocaleProvider defaultLocale="pt-BR">
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-cognition"
+              agiSnapshotOverride={enrichedSnapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    // 1. Evidência com assinatura híbrida Ed25519+ML-DSA-65 e C2PA/Rekor verificados
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-01"]')
+        ?.click();
+    });
+
+    const pqcEl = container.querySelector('[data-testid="agi-evidence-pqc-hybrid"]');
+    const c2paEl = container.querySelector('[data-testid="agi-evidence-c2pa"]');
+    const rekorEl = container.querySelector('[data-testid="agi-evidence-rekor"]');
+    expect(pqcEl?.textContent).toContain('VERIFICADO');
+    expect(pqcEl?.textContent).toContain('ed25519:arkhe-root-01');
+    expect(pqcEl?.textContent).toContain('mldsa65:arkhe-pqc-01');
+    expect(pqcEl?.querySelector('[data-crypto-status="VERIFIED"]')).not.toBeNull();
+    expect(c2paEl?.textContent).toContain('urn:uuid:c2pa-arkhe-manifest-001');
+    expect(c2paEl?.querySelector('[data-crypto-status="VERIFIED"]')).not.toBeNull();
+    expect(rekorEl?.textContent).toContain('logIndex #481516');
+    expect(rekorEl?.textContent).toContain('rekor-log-c0ffee');
+    expect(rekorEl?.querySelector('[data-crypto-status="VERIFIED"]')).not.toBeNull();
+
+    const a11yModal = await axe.run(container);
+    expect(a11yModal.violations).toEqual([]);
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="usf-modal-agi-evidence-inspector-close"]')
+        ?.click();
+    });
+
+    // 2. Evidência sem attestation -> fail-closed (AUSENTE / MISSING)
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-ACAL-MULTI-02"]')
+        ?.click();
+    });
+    expect(
+      container.querySelector(
+        '[data-testid="agi-evidence-pqc-hybrid"] [data-crypto-status="MISSING"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-evidence-c2pa"] [data-crypto-status="MISSING"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="agi-evidence-rekor"] [data-crypto-status="MISSING"]'),
+    ).not.toBeNull();
+
+    cleanupAll();
+
+    // 3. Card O-06 (48/48) na visão agi-evaluation + inspeção do recibo JCS O-06
+    const evalRender = render(
+      <ThemeProvider defaultTheme="light">
+        <LocaleProvider defaultLocale="pt-BR">
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={enrichedSnapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const o06Card = evalRender.container.querySelector('[data-testid="agi-checklist-o06-card"]');
+    expect(o06Card).not.toBeNull();
+    expect(
+      evalRender.container.querySelector('[data-testid="agi-checklist-o06-score"]')?.textContent,
+    ).toContain('48/48');
+    expect(
+      evalRender.container.querySelector('[data-testid="agi-checklist-o06-freeze-gate"]')
+        ?.textContent,
+    ).toContain('FREEZE_NOT_AUTHORIZED');
+
+    act(() => {
+      evalRender.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-inspect-evidence-O06-48"]')
+        ?.click();
+    });
+    const o06Modal = evalRender.container.querySelector(
+      '[data-testid="usf-modal-agi-evidence-inspector"]',
+    );
+    expect(o06Modal?.textContent).toContain('O06_CHECKLIST');
+    expect(o06Modal?.textContent).toContain(validO06Summary.report_jcs_digest);
+
+    const a11yEval = await axe.run(evalRender.container);
+    expect(a11yEval.violations).toEqual([]);
+
+    cleanupAll();
+
+    // 4. Card O-06 ausente no snapshot -> fail-closed 0/48 INDISPONÍVEL + FREEZE_NOT_AUTHORIZED
+    const missingO06Render = render(
+      <ThemeProvider defaultTheme="light">
+        <LocaleProvider defaultLocale="pt-BR">
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={base}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+    expect(
+      missingO06Render.container.querySelector('[data-testid="agi-checklist-o06-score"]')
+        ?.textContent,
+    ).toContain('0/48 · INDISPONÍVEL');
+    expect(
+      missingO06Render.container.querySelector('[data-testid="agi-checklist-o06-freeze-gate"]')
+        ?.textContent,
+    ).toContain('FREEZE_NOT_AUTHORIZED');
+    expect(
+      missingO06Render.container.querySelector('[data-testid="btn-inspect-evidence-O06-48"]'),
+    ).toBeNull();
+  });
+});
+
 describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DPG S1 REJECTED_UNGROUNDED, citações JCS e WormGraph (NEG)', () => {
   afterEach(() => {
     cleanupAll();
@@ -4611,4 +5141,281 @@ describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DP
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
   }, 15_000);
+});
+
+describe('UsfStudioView — P4-B1 (ADV-SA-02 / FC-10): submissão USF fail-closed alinhada a /api/usf', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('ADV-SA-02 / FC-10: rejeita submissão com tau=VERIFIED forjado no cliente sem assinatura backend válida com τ=INVALID, TARGET_AUTH_REJECTED e zero despacho', async () => {
+    const transportMock = vi.fn<UsfSubmissionTransport>();
+    const onDispatched = vi.fn();
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      clientClaimedTauOverride: 'VERIFIED',
+      usfSubmissionTransport: transportMock,
+      onUsfDispatched: onDispatched,
+    });
+
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '3 ativas',
+    );
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).not.toBeNull();
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    // Zero despacho: nem transporte nem callback nem contador são acionados
+    expect(transportMock).not.toHaveBeenCalled();
+    expect(onDispatched).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '3 ativas',
+    );
+
+    // UI permanece bloqueada (fail-closed) com alerta explícito τ=INVALID e TARGET_AUTH_REJECTED
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).not.toBeNull();
+    const statusBanner = container.querySelector('[data-testid="usf-submission-fc10-status"]');
+    expect(statusBanner).not.toBeNull();
+    expect(statusBanner?.getAttribute('role')).toBe('alert');
+    expect(statusBanner?.getAttribute('data-tau')).toBe('INVALID');
+    expect(statusBanner?.getAttribute('data-code')).toBe(USF_SUBMISSION_REJECT_CODE);
+    expect(statusBanner?.textContent).toContain(USF_FC10_RULE_ID);
+    expect(statusBanner?.textContent).toContain('τ = INVALID');
+    expect(statusBanner?.textContent).toContain(USF_SUBMISSION_REJECT_CODE);
+    expect(
+      container.querySelector('[data-testid="usf-submission-dispatch-count"]')?.textContent,
+    ).toContain('0');
+
+    // WCAG 2.2 AA no modal bloqueado fail-closed
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  }, 15_000);
+
+  it('mantém UI bloqueada (τ=INVALID / TARGET_AUTH_REJECTED / zero despacho) quando /api/usf rejeita ou retorna tau=VERIFIED sem assinatura criptográfica válida', async () => {
+    const onDispatched = vi.fn();
+
+    // Caso 1: backend /api/usf retorna HTTP 403 com TARGET_AUTH_REJECTED
+    const rejectedTransport = vi.fn<UsfSubmissionTransport>(async () => ({
+      ok: false,
+      status: 403,
+      body: {
+        accepted: false,
+        dispatched: false,
+        tau: 'INVALID',
+        code: USF_SUBMISSION_REJECT_CODE,
+        reason_pt_br: 'Autorização target-side negada em /api/usf.',
+      },
+    }));
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      usfSubmissionTransport: rejectedTransport,
+      onUsfDispatched: onDispatched,
+    });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')?.click();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    expect(rejectedTransport).toHaveBeenCalledTimes(1);
+    expect(rejectedTransport.mock.calls[0]?.[0]).toBe(USF_API_SUBMISSION_ENDPOINT);
+    expect(onDispatched).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '3 ativas',
+    );
+    expect(
+      container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-tau'),
+    ).toBe('INVALID');
+    expect(
+      container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-code'),
+    ).toBe(USF_SUBMISSION_REJECT_CODE);
+    cleanupAll();
+
+    // Caso 2: backend retorna HTTP 200 com tau=VERIFIED mas SEM atestação criptográfica válida
+    const unsignedTransport = vi.fn<UsfSubmissionTransport>(async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        accepted: true,
+        dispatched: true,
+        tau: 'VERIFIED',
+        target_auth_verified: true,
+        backend_attestation: null,
+      },
+    }));
+
+    const second = renderUsfStudio({
+      initialView: 'workspace',
+      usfSubmissionTransport: unsignedTransport,
+      onUsfDispatched: onDispatched,
+    });
+
+    act(() => {
+      second.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')
+        ?.click();
+    });
+    await act(async () => {
+      second.container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    expect(unsignedTransport).toHaveBeenCalledTimes(1);
+    expect(onDispatched).not.toHaveBeenCalled();
+    expect(
+      second.container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent,
+    ).toBe('3 ativas');
+    expect(
+      second.container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-tau'),
+    ).toBe('INVALID');
+    expect(
+      second.container
+        .querySelector('[data-testid="usf-submission-fc10-status"]')
+        ?.getAttribute('data-code'),
+    ).toBe(USF_SUBMISSION_REJECT_CODE);
+
+    // Validação pura de vetores adicionais de atestação inválida / placeholder / erro de rede
+    const forgedSigOutcome = verifyUsfBackendResponseFailClosed(
+      {
+        accepted: true,
+        dispatched: true,
+        tau: 'VERIFIED',
+        target_auth_verified: true,
+        backend_attestation: {
+          scheme: 'Ed25519+ML-DSA-65',
+          ed25519_status: 'VERIFIED',
+          ml_dsa_65_status: 'MISSING',
+          signature_verified: false,
+          jcs_sha256: `sha256:${'0'.repeat(64)}`,
+          receipt_id: 'rcpt-forged-01',
+          issuer_service: 'USF-FND-003',
+          verified_at_utc: '2026-12-27T12:00:00Z',
+        },
+      },
+      { lab_id: 'USF-EXEC-002', isolation_profile: 'prof-c4-strict' },
+    );
+    expect(forgedSigOutcome.accepted).toBe(false);
+    expect(forgedSigOutcome.dispatched).toBe(false);
+    expect(forgedSigOutcome.tau).toBe('INVALID');
+    expect(forgedSigOutcome.code).toBe(USF_SUBMISSION_REJECT_CODE);
+    if (!forgedSigOutcome.accepted) {
+      expect(forgedSigOutcome.adversarialVectorId).toBe(USF_ADV_SA02_VECTOR_ID);
+    }
+
+    const networkFailOutcome = await submitUsfRequestFailClosed(
+      {
+        schema_version: USF_SUBMISSION_SCHEMA_VERSION,
+        lab_id: 'USF-EXEC-002',
+        isolation_profile: 'prof-c4-strict',
+        policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+      },
+      async () => {
+        throw new Error('ECONNREFUSED');
+      },
+    );
+    expect(networkFailOutcome.accepted).toBe(false);
+    expect(networkFailOutcome.dispatched).toBe(false);
+    expect(networkFailOutcome.tau).toBe('INVALID');
+    expect(networkFailOutcome.code).toBe(USF_SUBMISSION_REJECT_CODE);
+  });
+
+  it('envia payload sanitizado (client_tau_authority=NONE) ao /api/usf e só despacha com atestação criptográfica backend Ed25519+ML-DSA-65 válida', async () => {
+    const capturedCalls: Array<{
+      endpoint: string;
+      payload: UsfSanitizedBackendPayload;
+    }> = [];
+    const onDispatched = vi.fn();
+    const validDigest = `sha256:${sha256Hex('usf-fc10-backend-verified-receipt-01')}`;
+
+    const verifiedTransport: UsfSubmissionTransport = async (endpoint, payload) => {
+      capturedCalls.push({ endpoint, payload });
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          accepted: true,
+          dispatched: true,
+          tau: 'VERIFIED',
+          target_auth_verified: true,
+          backend_attestation: {
+            scheme: 'Ed25519+ML-DSA-65',
+            ed25519_status: 'VERIFIED',
+            ml_dsa_65_status: 'VERIFIED',
+            signature_verified: true,
+            jcs_sha256: validDigest,
+            receipt_id: 'rcpt-usf-backend-2026-001',
+            issuer_service: 'USF-FND-003',
+            verified_at_utc: '2026-12-27T12:00:15Z',
+          },
+        },
+      };
+    };
+
+    const { container } = renderUsfStudio({
+      initialView: 'workspace',
+      usfSubmissionTransport: verifiedTransport,
+      onUsfDispatched: onDispatched,
+    });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-usf-new-execution"]')?.click();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="btn-submit-new-execution"]')
+        ?.click();
+      await Promise.resolve();
+    });
+
+    expect(capturedCalls).toHaveLength(1);
+    expect(capturedCalls[0]?.endpoint).toBe(USF_API_SUBMISSION_ENDPOINT);
+    expect(capturedCalls[0]?.payload).toEqual({
+      schema_version: USF_SUBMISSION_SCHEMA_VERSION,
+      lab_id: 'USF-EXEC-002',
+      isolation_profile: 'prof-c4-strict',
+      policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+      client_tau_authority: 'NONE',
+      rule_id: USF_FC10_RULE_ID,
+    });
+    expect('tau' in (capturedCalls[0]?.payload ?? {})).toBe(false);
+
+    expect(onDispatched).toHaveBeenCalledTimes(1);
+    expect(onDispatched).toHaveBeenCalledWith({
+      receipt_id: 'rcpt-usf-backend-2026-001',
+      issuer_service: 'USF-FND-003',
+      jcs_sha256: validDigest,
+      verified_at_utc: '2026-12-27T12:00:15Z',
+      lab_id: 'USF-EXEC-002',
+      isolation_profile: 'prof-c4-strict',
+    });
+    expect(container.querySelector('[data-testid="usf-kpi-active-execs"]')?.textContent).toBe(
+      '4 ativas',
+    );
+    expect(container.querySelector('[data-testid="usf-modal-new-execution"]')).toBeNull();
+  });
 });
