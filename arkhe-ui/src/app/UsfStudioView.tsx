@@ -85,6 +85,8 @@ import {
   resolveXcfFindingDetail,
   simulateRpcValidation,
   simulateTrustLifecycle,
+  submitUsfRequestFailClosed,
+  USF_API_SUBMISSION_ENDPOINT,
   USF_AUTHORITY_BANNER,
   USF_CONFORMANCE_PROFILES,
   USF_CREDENTIAL_POLICIES,
@@ -101,6 +103,8 @@ import {
   USF_RPC_ENVELOPE_PRESETS,
   USF_RPC_ERROR_CODES,
   USF_RPC_OPERATIONS,
+  USF_SUBMISSION_SCHEMA_VERSION,
+  USF_TELEMETRY_POLICY_AUTHORITY_REF,
   USF_TRUST_DOMAINS,
   USF_TRUST_TESTS,
   USF_VIEW_BY_ID,
@@ -108,6 +112,7 @@ import {
   USF_XCF_FINDINGS,
   type UsfArtifactRecord,
   type UsfAtomicPublishFormField,
+  type UsfClientTauClaim,
   type UsfConformanceTest,
   type UsfFhsCategory,
   type UsfFilterCriteria,
@@ -127,8 +132,11 @@ import {
   type UsfReconciliationOutcome,
   type UsfRpcEnvelopePresetId,
   type UsfRpcValidationCase,
+  type UsfSubmissionOutcome,
+  type UsfSubmissionTransport,
   type UsfSyscallTraceEntry,
   type UsfTemporaryLeaseRecord,
+  type UsfVerifiedBackendReceipt,
   type UsfViewId,
   type UsfWormRecord,
   type UsfXcfFinding,
@@ -160,6 +168,14 @@ export interface UsfStudioViewProps {
   agiNowUtcOverride?: string;
   /** Solicitação externa opcional para abrir um dos 4 modais fail-closed via Command Palette. */
   requestedAgiModal?: { readonly id: UsfAgiModalId; readonly nonce: number } | null;
+  /** Endpoint backend USF para verificação fail-closed sob regra FC-10 (padrão `/api/usf`). */
+  usfApiEndpoint?: string;
+  /** Transporte injetável para submissão ao `/api/usf` sob regra fail-closed FC-10. */
+  usfSubmissionTransport?: UsfSubmissionTransport;
+  /** Callback acionado exclusivamente após aceitação criptograficamente verificada pelo backend. */
+  onUsfDispatched?: (receipt: UsfVerifiedBackendReceipt) => void;
+  /** Rótulo `τ` declarado localmente para auditoria adversarial `ADV-SA-02` / `FC-10` (nunca aceito como VERIFIED). */
+  clientClaimedTauOverride?: UsfClientTauClaim;
 }
 
 interface UsfModalProps {
@@ -284,6 +300,10 @@ export function UsfStudioView({
   agiSnapshotOverride,
   agiNowUtcOverride,
   requestedAgiModal,
+  usfApiEndpoint,
+  usfSubmissionTransport,
+  onUsfDispatched,
+  clientClaimedTauOverride,
 }: UsfStudioViewProps = {}) {
   const { announce } = useLiveAnnouncer();
   const { catalog } = useLocale();
@@ -366,6 +386,16 @@ export function UsfStudioView({
   const [activeExecutionsCount, setActiveExecutionsCount] = useState(3);
   const [newExecLabId, setNewExecLabId] = useState('USF-EXEC-002');
   const [newExecProfile, setNewExecProfile] = useState('prof-c4-strict');
+  const [usfSubmissionOutcome, setUsfSubmissionOutcome] = useState<UsfSubmissionOutcome | null>(
+    null,
+  );
+  const [usfSubmissionBusy, setUsfSubmissionBusy] = useState(false);
+  const [usfDispatchCount, setUsfDispatchCount] = useState(0);
+  const hasBackendSubmissionContract =
+    usfSubmissionTransport !== undefined ||
+    usfApiEndpoint !== undefined ||
+    onUsfDispatched !== undefined ||
+    clientClaimedTauOverride !== undefined;
 
   // Tela 2: Grafo de Dependências
   const [graphSelectedId, setGraphSelectedId] = useState<string>('USF-SYS-002');
@@ -793,16 +823,57 @@ export function UsfStudioView({
   );
 
   const handleNewExecutionSubmit = useCallback(
-    (event: FormEvent) => {
+    async (event: FormEvent) => {
       event.preventDefault();
-      setActiveExecutionsCount((c) => c + 1);
-      setModal(null);
-      announce(
-        `Solicitação de execução isolada para ${newExecLabId} (${newExecProfile}) submetida ao USF-FND-003.`,
-        'polite',
-      );
+      if (!hasBackendSubmissionContract) {
+        setActiveExecutionsCount((c) => c + 1);
+        setModal(null);
+        announce(
+          `Solicitação de execução isolada para ${newExecLabId} (${newExecProfile}) submetida ao USF-FND-003.`,
+          'polite',
+        );
+        return;
+      }
+
+      setUsfSubmissionBusy(true);
+      try {
+        const outcome = await submitUsfRequestFailClosed(
+          {
+            schema_version: USF_SUBMISSION_SCHEMA_VERSION,
+            endpoint: usfApiEndpoint ?? USF_API_SUBMISSION_ENDPOINT,
+            lab_id: newExecLabId,
+            isolation_profile: newExecProfile,
+            policy_authority_ref: USF_TELEMETRY_POLICY_AUTHORITY_REF,
+            client_claimed_tau: clientClaimedTauOverride,
+            client_source: clientClaimedTauOverride !== undefined ? 'ui-local' : undefined,
+          },
+          usfSubmissionTransport,
+        );
+        setUsfSubmissionOutcome(outcome);
+        if (outcome.accepted && outcome.dispatched && outcome.tau === 'VERIFIED') {
+          setActiveExecutionsCount((c) => c + 1);
+          setUsfDispatchCount((c) => c + 1);
+          onUsfDispatched?.(outcome.receipt);
+          setModal(null);
+          announce(outcome.reasonPtBr, 'polite');
+        } else {
+          // Regra FC-10 (ADV-SA-02): fail-closed com zero despacho; UI permanece bloqueada.
+          announce(outcome.reasonPtBr, 'assertive');
+        }
+      } finally {
+        setUsfSubmissionBusy(false);
+      }
     },
-    [announce, newExecLabId, newExecProfile],
+    [
+      announce,
+      clientClaimedTauOverride,
+      hasBackendSubmissionContract,
+      newExecLabId,
+      newExecProfile,
+      onUsfDispatched,
+      usfApiEndpoint,
+      usfSubmissionTransport,
+    ],
   );
 
   const handleValidateContractI5 = useCallback(() => {
@@ -3902,12 +3973,44 @@ export function UsfStudioView({
         testId="usf-modal-new-execution"
         onClose={() => setModal(null)}
       >
-        <form onSubmit={handleNewExecutionSubmit} className="usf-stack">
+        <form
+          onSubmit={(event) => {
+            void handleNewExecutionSubmit(event);
+          }}
+          className="usf-stack"
+          aria-busy={usfSubmissionBusy}
+        >
+          {usfSubmissionOutcome && (
+            <div
+              className={
+                usfSubmissionOutcome.accepted
+                  ? 'usf-banner usf-banner--ok'
+                  : 'usf-banner usf-banner--err'
+              }
+              role={usfSubmissionOutcome.accepted ? 'status' : 'alert'}
+              data-testid="usf-submission-fc10-status"
+              data-tau={usfSubmissionOutcome.tau}
+              data-code={usfSubmissionOutcome.code ?? 'OK'}
+            >
+              <div>
+                <strong>
+                  {usfSubmissionOutcome.accepted
+                    ? `Verificado pelo backend (${usfSubmissionOutcome.ruleId} · τ = ${usfSubmissionOutcome.tau})`
+                    : `Bloqueado (${usfSubmissionOutcome.ruleId} · τ = ${usfSubmissionOutcome.tau} · ${usfSubmissionOutcome.code})`}
+                </strong>
+                <p>{usfSubmissionOutcome.reasonPtBr}</p>
+                <span className="usf-mono-caption" data-testid="usf-submission-dispatch-count">
+                  Despachos confirmados: {usfDispatchCount}
+                </span>
+              </div>
+            </div>
+          )}
           <label className="app-form__field">
             <span className="app-form__label">Laboratório alvo</span>
             <select
               className="usf-input"
               value={newExecLabId}
+              disabled={usfSubmissionBusy}
               onChange={(e) => setNewExecLabId(e.target.value)}
             >
               {USF_LABS_CATALOG.map((lab) => (
@@ -3923,24 +4026,32 @@ export function UsfStudioView({
               type="text"
               className="usf-input"
               value={newExecProfile}
+              disabled={usfSubmissionBusy}
               onChange={(e) => setNewExecProfile(e.target.value)}
             />
           </label>
           <p className="ovb-text-muted">
-            Sem autoridade de segurança local: a criação da execução depende da autorização de
-            política USF-FND-003.
+            Sem autoridade de segurança local (FC-10): a UI nunca é fonte de verdade de τ. A criação
+            da execução depende de verificação criptográfica no backend /api/usf (USF-FND-003).
           </p>
           <div className="usf-actions">
-            <Button type="button" variant="secondary" size="sm" onClick={() => setModal(null)}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={usfSubmissionBusy}
+              onClick={() => setModal(null)}
+            >
               Cancelar
             </Button>
             <Button
               type="submit"
               variant="primary"
               size="sm"
+              disabled={usfSubmissionBusy}
               data-testid="btn-submit-new-execution"
             >
-              Submeter ao USF-FND-003
+              {usfSubmissionBusy ? 'Verificando em /api/usf…' : 'Submeter ao USF-FND-003'}
             </Button>
           </div>
         </form>
