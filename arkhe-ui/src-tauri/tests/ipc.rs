@@ -707,3 +707,79 @@ fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
 
     std::fs::remove_dir_all(&raiz).expect("remover diretório de teste");
 }
+
+#[test]
+fn despacho_probe_bitllm_local_restrito_a_loopback_127_0_0_1_7778() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let resposta = invocar(&webview, "probe_bitllm_local", serde_json::json!({}))
+        .expect("probe_bitllm_local deve sempre devolver relatório estruturado fail-closed");
+
+    assert_eq!(
+        resposta["endpoint"].as_str(),
+        Some(arkhe_ui_app_lib::BITLLM_LOCAL_HEALTH_URL)
+    );
+    assert!(
+        matches!(
+            resposta["status"].as_str(),
+            Some("ONLINE" | "OFFLINE" | "DEGRADED")
+        ),
+        "status inesperado: {resposta}"
+    );
+}
+
+#[test]
+fn probe_bitllm_loopback_addr_rejeita_host_externo_e_classifica_http_local() {
+    use std::io::Write;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+    use std::time::Duration;
+
+    // 1. Fail-closed para qualquer endereço não-loopback (zero exfiltração)
+    let external = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 7778);
+    let external_probe =
+        arkhe_ui_app_lib::probe_bitllm_loopback_addr(external, Duration::from_millis(200));
+    assert_eq!(
+        external_probe.status,
+        arkhe_ui_app_lib::BitllmHealthStatus::Offline
+    );
+    assert_eq!(
+        external_probe.endpoint,
+        arkhe_ui_app_lib::BITLLM_LOCAL_HEALTH_URL
+    );
+
+    // 2. Loopback respondendo HTTP 200 -> ONLINE
+    let listener_ok = TcpListener::bind("127.0.0.1:0").expect("bind loopback 200");
+    let addr_ok = listener_ok.local_addr().expect("addr ok");
+    let handle_ok = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener_ok.accept() {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        }
+    });
+    let probe_ok =
+        arkhe_ui_app_lib::probe_bitllm_loopback_addr(addr_ok, Duration::from_millis(500));
+    let _ = handle_ok.join();
+    assert_eq!(
+        probe_ok.status,
+        arkhe_ui_app_lib::BitllmHealthStatus::Online
+    );
+    assert_eq!(probe_ok.http_status, Some(200));
+
+    // 3. Loopback respondendo HTTP 503 -> DEGRADED
+    let listener_deg = TcpListener::bind("127.0.0.1:0").expect("bind loopback 503");
+    let addr_deg = listener_deg.local_addr().expect("addr deg");
+    let handle_deg = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener_deg.accept() {
+            let _ =
+                stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+    let probe_deg =
+        arkhe_ui_app_lib::probe_bitllm_loopback_addr(addr_deg, Duration::from_millis(500));
+    let _ = handle_deg.join();
+    assert_eq!(
+        probe_deg.status,
+        arkhe_ui_app_lib::BitllmHealthStatus::Degraded
+    );
+    assert_eq!(probe_deg.http_status, Some(503));
+}

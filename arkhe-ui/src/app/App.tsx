@@ -2,10 +2,18 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import {
+  buildDefaultCommandPaletteActions,
+  type CommandPaletteAction,
+  DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+  DEFAULT_WORKSPACE_ID,
+  type EpistemicTopBarState,
+} from './epistemic-top-bar';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import { useGgufSessionState } from './useGgufSessionState';
+import type { UsfAgiModalId } from './usf-agi-model';
 import type { UsfViewId } from './usf-studio-model';
 import {
   useOptionalVerificationSession,
@@ -72,6 +80,11 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string>(DEFAULT_WORKSPACE_ID);
+  const [requestedAgiModal, setRequestedAgiModal] = useState<{
+    readonly id: UsfAgiModalId;
+    readonly nonce: number;
+  } | null>(null);
   const ggufSession = useGgufSessionState();
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -127,6 +140,49 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
       );
     }
   }, []);
+
+  const commandActions = useMemo(() => buildDefaultCommandPaletteActions(), []);
+
+  const epistemicState = useMemo<EpistemicTopBarState>(
+    () => ({
+      ...DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+      workspaceId,
+    }),
+    [workspaceId],
+  );
+
+  const handleSelectWorkspace = useCallback(
+    (nextWorkspaceId: string) => {
+      setWorkspaceId(nextWorkspaceId);
+      announce(`Workspace isolado alterado para ${nextWorkspaceId}.`, 'polite');
+    },
+    [announce],
+  );
+
+  const handleExecuteCommand = useCallback(
+    (action: CommandPaletteAction) => {
+      const target = action.target;
+      if (!target) return;
+      if (target.kind === 'workspace') {
+        handleSelectWorkspace(target.workspaceId);
+        return;
+      }
+      if (target.kind === 'usf-view') {
+        handleModeChange('usf-studio');
+        handleUsfViewChange(target.viewId);
+        return;
+      }
+      if (target.kind === 'agi-modal') {
+        handleModeChange('usf-studio');
+        handleUsfViewChange(target.viewId);
+        setRequestedAgiModal((prev) => ({
+          id: target.modalId,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    [handleModeChange, handleSelectWorkspace, handleUsfViewChange],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -285,6 +341,10 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         trustRootDrawerOpen={drawerOpen}
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
+        epistemicState={epistemicState}
+        commandActions={commandActions}
+        onExecuteCommand={handleExecuteCommand}
+        onSelectWorkspace={handleSelectWorkspace}
       >
         <TabPanel value="ovb" mountOnFirstVisit>
           <OvbVerifierPanel
@@ -349,6 +409,7 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
               initialView={usfView}
               onViewChange={handleUsfViewChange}
               onNavigateMode={handleModeChange}
+              requestedAgiModal={requestedAgiModal}
             />
           </Suspense>
         </TabPanel>

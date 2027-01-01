@@ -2,12 +2,22 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import {
+  type BitllmHealthStatus,
+  buildDefaultCommandPaletteActions,
+  type CommandPaletteAction,
+  DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+  DEFAULT_WORKSPACE_ID,
+  type EpistemicTopBarState,
+  probeBitllmLocalSafe,
+} from './epistemic-top-bar';
 import { PreregSummaryCard, type PreregSummaryCardProps } from './PreregSummaryCard';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import { UpdatesSessionProvider, useOptionalUpdatesSession } from './UpdatesSessionProvider';
 import { useGgufSessionState } from './useGgufSessionState';
+import type { UsfAgiModalId } from './usf-agi-model';
 import type { UsfViewId } from './usf-studio-model';
 import {
   useOptionalVerificationSession,
@@ -103,8 +113,28 @@ function DesktopAppShell({
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string>(DEFAULT_WORKSPACE_ID);
+  const [bitllmHealth, setBitllmHealth] = useState<BitllmHealthStatus>(
+    DEFAULT_EPISTEMIC_TOP_BAR_STATE.bitllmHealth,
+  );
+  const [requestedAgiModal, setRequestedAgiModal] = useState<{
+    readonly id: UsfAgiModalId;
+    readonly nonce: number;
+  } | null>(null);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const ggufSession = useGgufSessionState();
+
+  useEffect(() => {
+    let active = true;
+    void probeBitllmLocalSafe().then((probe) => {
+      if (active) {
+        setBitllmHealth(probe.status);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openTrustRoots = useCallback(() => {
     setDrawerMounted(true);
@@ -161,6 +191,50 @@ function DesktopAppShell({
       );
     }
   }, []);
+
+  const commandActions = useMemo(() => buildDefaultCommandPaletteActions(), []);
+
+  const epistemicState = useMemo<EpistemicTopBarState>(
+    () => ({
+      ...DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+      bitllmHealth,
+      workspaceId,
+    }),
+    [bitllmHealth, workspaceId],
+  );
+
+  const handleSelectWorkspace = useCallback(
+    (nextWorkspaceId: string) => {
+      setWorkspaceId(nextWorkspaceId);
+      announce(`Workspace isolado alterado para ${nextWorkspaceId}.`, 'polite');
+    },
+    [announce],
+  );
+
+  const handleExecuteCommand = useCallback(
+    (action: CommandPaletteAction) => {
+      const target = action.target;
+      if (!target) return;
+      if (target.kind === 'workspace') {
+        handleSelectWorkspace(target.workspaceId);
+        return;
+      }
+      if (target.kind === 'usf-view') {
+        handleTabChange('usf-studio');
+        handleUsfViewChange(target.viewId);
+        return;
+      }
+      if (target.kind === 'agi-modal') {
+        handleTabChange('usf-studio');
+        handleUsfViewChange(target.viewId);
+        setRequestedAgiModal((prev) => ({
+          id: target.modalId,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    [handleSelectWorkspace, handleTabChange, handleUsfViewChange],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -303,6 +377,10 @@ function DesktopAppShell({
         trustRootDrawerOpen={drawerOpen}
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
+        epistemicState={epistemicState}
+        commandActions={commandActions}
+        onExecuteCommand={handleExecuteCommand}
+        onSelectWorkspace={handleSelectWorkspace}
         dataTestId="desktop-app"
       >
         <TabPanel value="ovb" mountOnFirstVisit>
@@ -386,6 +464,7 @@ function DesktopAppShell({
               initialView={usfView}
               onViewChange={handleUsfViewChange}
               onNavigateMode={handleTabChange}
+              requestedAgiModal={requestedAgiModal}
             />
           </Suspense>
         </TabPanel>

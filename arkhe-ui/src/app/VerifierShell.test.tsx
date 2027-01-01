@@ -91,4 +91,84 @@ describe('VerifierShell', () => {
 
     cleanupAll();
   });
+
+  it('renderiza Top Bar Epistêmica persistente fail-closed e abre Command Palette via Ctrl+K', () => {
+    const onExecuteCommand = vi.fn();
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <VerifierShell
+            tabs={SAMPLE_TABS}
+            activeTab="ovb"
+            onTabChange={vi.fn()}
+            onExecuteCommand={onExecuteCommand}
+            navAriaLabel="Navegação principal"
+          >
+            <h1>Verificador Web</h1>
+          </VerifierShell>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    // Top Bar Epistêmica fail-closed por padrão
+    const topBar = container.querySelector('[data-testid="epistemic-top-bar"]');
+    expect(topBar).not.toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="epistemic-tau-badge"]')
+        ?.getAttribute('data-epistemic-tau'),
+    ).toBe('MISSING');
+    expect(
+      container
+        .querySelector('[data-testid="epistemic-freeze-gate"]')
+        ?.getAttribute('data-freeze-gate'),
+    ).toBe('NOT_AUTHORIZED');
+    expect(
+      container
+        .querySelector('[data-testid="epistemic-bitllm-health"]')
+        ?.getAttribute('data-bitllm-health'),
+    ).toBe('OFFLINE');
+    expect(
+      container
+        .querySelector('[data-testid="epistemic-workspace-id"]')
+        ?.getAttribute('data-workspace-id'),
+    ).toBe('ws-local-default');
+
+    // Abre Command Palette via Ctrl+K
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+
+    const dialog = container.querySelector('[data-testid="command-palette-dialog"]');
+    expect(dialog).not.toBeNull();
+    const combobox = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-combobox"]',
+    );
+    expect(combobox).not.toBeNull();
+    expect(combobox?.getAttribute('role')).toBe('combobox');
+    expect(combobox?.getAttribute('aria-expanded')).toBe('true');
+
+    // Todas as ações têm requiresAuthority=false (nunca executam autoridade direta)
+    const options = container.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThanOrEqual(17);
+    for (const option of options) {
+      expect(option.getAttribute('data-requires-authority')).toBe('false');
+    }
+
+    // Navega por setas e fecha com Escape
+    act(() => {
+      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+
+    cleanupAll();
+  });
 });

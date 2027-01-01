@@ -2177,4 +2177,80 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
       consoleErrorSpy.mockRestore();
     }
   });
+
+  it('switches isolated workspace and navigates 9+4 views via Cmd/Ctrl+K Command Palette with zero axe violations', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="epistemic-top-bar"]') !== null,
+    );
+
+    expect(
+      container
+        .querySelector('[data-testid="epistemic-workspace-id"]')
+        ?.getAttribute('data-workspace-id'),
+    ).toBe('ws-local-default');
+
+    // Open Command Palette with Ctrl+K and switch to isolated workspace ws-audit-sandbox
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const workspaceOption = container.querySelector<HTMLElement>(
+      '[data-testid="command-palette-option-workspace:ws-audit-sandbox"]',
+    );
+    expect(workspaceOption).not.toBeNull();
+    act(() => {
+      workspaceOption?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(
+      container
+        .querySelector('[data-testid="epistemic-workspace-id"]')
+        ?.getAttribute('data-workspace-id'),
+    ).toBe('ws-audit-sandbox');
+
+    // Open Command Palette and jump to AGI L10 Governance view (9+4 navigation)
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const agiGovOption = container.querySelector<HTMLElement>(
+      '[data-testid="command-palette-option-view:agi-governance"]',
+    );
+    expect(agiGovOption).not.toBeNull();
+    expect(agiGovOption?.getAttribute('data-layer')).toBe('L10');
+    act(() => {
+      agiGovOption?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="usf-nav-agi-governance"]') !== null,
+    );
+    expect(
+      container
+        .querySelector('[data-testid="usf-nav-agi-governance"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+    expect(container.querySelector('[data-testid="epistemic-top-bar"]')).not.toBeNull();
+
+    // Open Command Palette and check axe-core accessibility
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).not.toBeNull();
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  });
 });

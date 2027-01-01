@@ -50,7 +50,7 @@ import { cn } from '../lib/cn';
 import { copyToClipboardSafe, downloadTextFile } from './browser-io';
 import { DOCS_URLS } from './docs-links';
 import { UsfAgiStudioPanel } from './UsfAgiStudioPanel';
-import { isUsfAgiViewId } from './usf-agi-model';
+import { isUsfAgiViewId, type UsfAgiModalId } from './usf-agi-model';
 import {
   EmptyTableRow,
   UsfActionBanner,
@@ -158,6 +158,8 @@ export interface UsfStudioViewProps {
   agiSnapshotOverride?: unknown;
   /** Timestamp UTC opcional (`nowUtc`) para avaliação determinística de TTL do snapshot AGI. */
   agiNowUtcOverride?: string;
+  /** Solicitação externa opcional para abrir um dos 4 modais fail-closed via Command Palette. */
+  requestedAgiModal?: { readonly id: UsfAgiModalId; readonly nonce: number } | null;
 }
 
 interface UsfModalProps {
@@ -281,6 +283,7 @@ export function UsfStudioView({
   telemetryNowUtcOverride,
   agiSnapshotOverride,
   agiNowUtcOverride,
+  requestedAgiModal,
 }: UsfStudioViewProps = {}) {
   const { announce } = useLiveAnnouncer();
   const { catalog } = useLocale();
@@ -1481,6 +1484,7 @@ export function UsfStudioView({
               agiSnapshotOverride={agiSnapshotOverride}
               agiNowUtcOverride={agiNowUtcOverride}
               isOnline={isOnline}
+              requestedModal={requestedAgiModal}
             />
           )}
           {/* ================================================================

@@ -47,3 +47,269 @@
 .tab:hover:not(:disabled) {
   color: var(--text-primary);
 }
+
+.tabularNums {
+  font-variant-numeric: tabular-nums;
+}
+
+.epistemicBar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.epistemicBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1875rem 0.5rem;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+  border: 1px solid var(--border-default);
+  background: var(--panel);
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.epistemicBadgeVerified {
+  background: var(--status-verified-bg);
+  color: var(--status-verified-fg);
+  border-color: var(--brand);
+}
+
+.epistemicBadgeWarn {
+  background: var(--status-pending-bg);
+  color: var(--status-pending-fg);
+  border-color: var(--border-strong);
+}
+
+.epistemicBadgeFailClosed {
+  background: var(--status-error-bg);
+  color: var(--status-error-fg);
+  border-color: var(--danger);
+}
+
+.commandTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+  border: 1px solid var(--border-control);
+  background: var(--panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.commandTrigger:hover {
+  border-color: var(--brand);
+}
+
+.commandTrigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.paletteBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 4rem 1rem 1rem;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+.paletteBackdropDismiss {
+  position: fixed;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.paletteDialog {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 40rem;
+  border-radius: var(--arkhe-radius-lg, 0.75rem);
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.paletteHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem 0.625rem;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.paletteTitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.paletteSubtitle {
+  margin: 0.1875rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.paletteCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+  border: 1px solid var(--border-control);
+  background: var(--control);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.paletteCloseBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.paletteInputWrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface);
+}
+
+.paletteSearchIcon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.paletteInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.paletteInput:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+}
+
+.paletteList {
+  list-style: none;
+  margin: 0;
+  padding: 0.375rem;
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+.paletteOption {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+  border: 1px solid transparent;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.paletteOptionActive {
+  background: var(--control);
+  border-color: var(--brand);
+}
+
+.paletteLayer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+  border: 1px solid var(--border-default);
+  background: var(--surface);
+  color: var(--brand);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.paletteOptionLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.paletteKbd {
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--arkhe-radius-sm, 0.375rem);
+  border: 1px solid var(--border-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+}
+
+.paletteEmpty {
+  padding: 1rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.paletteFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border-default);
+  background: var(--surface);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.paletteGuardNote {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.paletteHints {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab,
+  .commandTrigger,
+  .paletteOption {
+    transition: none;
+  }
+}

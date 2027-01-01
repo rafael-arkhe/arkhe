@@ -1,8 +1,14 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
-import { KeyRound } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import { Command, KeyRound } from 'lucide-react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useState } from 'react';
+import { CommandPalette } from './CommandPalette';
 import { DOCS_URLS } from './docs-links';
-import type { CommandPaletteAction, EpistemicTopBarState } from './epistemic-top-bar';
+import {
+  buildDefaultCommandPaletteActions,
+  type CommandPaletteAction,
+  DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+  type EpistemicTopBarState,
+} from './epistemic-top-bar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {
@@ -59,7 +65,8 @@ export interface VerifierShellProps<T extends string = string> {
  * Shared top-level application shell used by both Web (`App.tsx`) and Desktop (`DesktopApp.tsx`).
  *
  * Guarantees a single `#ovb-main` skip link via `TopNav`, deterministic WAI-ARIA `Tabs`
- * navigation in the top bar, consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
+ * navigation in the top bar, persistent Epistemic Top Bar in `statusSlot`, global
+ * `Cmd/Ctrl + K` Command Palette, consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
  */
 export function VerifierShell<T extends string = string>({
   tabs,
@@ -74,6 +81,10 @@ export function VerifierShell<T extends string = string>({
   trustRootDrawerOpen = false,
   onOpenTrustRoots,
   trustRootTriggerRef,
+  epistemicState,
+  commandActions,
+  onExecuteCommand,
+  onSelectWorkspace,
   children,
   className,
   dataTestId,
@@ -81,6 +92,123 @@ export function VerifierShell<T extends string = string>({
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const activeProfileName = trustRootContext?.activeProfile.name ?? null;
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteInitialQuery, setPaletteInitialQuery] = useState('');
+  const [uncontrolledWorkspaceId, setUncontrolledWorkspaceId] = useState(
+    DEFAULT_EPISTEMIC_TOP_BAR_STATE.workspaceId,
+  );
+
+  const resolvedEpistemicState: EpistemicTopBarState = epistemicState ?? {
+    ...DEFAULT_EPISTEMIC_TOP_BAR_STATE,
+    workspaceId: uncontrolledWorkspaceId,
+  };
+
+  const resolvedActions = useMemo(
+    () => commandActions ?? buildDefaultCommandPaletteActions(),
+    [commandActions],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setPaletteInitialQuery('');
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  const handleSelectAction = useCallback(
+    (action: CommandPaletteAction) => {
+      if (action.target?.kind === 'workspace') {
+        setUncontrolledWorkspaceId(action.target.workspaceId);
+        onSelectWorkspace?.(action.target.workspaceId);
+      }
+      onExecuteCommand?.(action);
+    },
+    [onExecuteCommand, onSelectWorkspace],
+  );
+
+  const handleTopNavSearch = useCallback((query: string) => {
+    setPaletteInitialQuery(query);
+    setPaletteOpen(true);
+  }, []);
+
+  const tauBadgeClass =
+    resolvedEpistemicState.tau === 'VERIFIED'
+      ? `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`
+      : resolvedEpistemicState.tau === 'HOLD'
+        ? `${styles.epistemicBadge} ${styles.epistemicBadgeWarn}`
+        : `${styles.epistemicBadge} ${styles.epistemicBadgeFailClosed}`;
+
+  const freezeBadgeClass =
+    resolvedEpistemicState.freezeGate === 'AUTHORIZED'
+      ? `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`
+      : `${styles.epistemicBadge} ${styles.epistemicBadgeFailClosed}`;
+
+  const bitllmBadgeClass =
+    resolvedEpistemicState.bitllmHealth === 'ONLINE'
+      ? `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`
+      : resolvedEpistemicState.bitllmHealth === 'DEGRADED'
+        ? `${styles.epistemicBadge} ${styles.epistemicBadgeWarn}`
+        : `${styles.epistemicBadge} ${styles.epistemicBadgeFailClosed}`;
+
+  const epistemicStatusSlot = (
+    <fieldset
+      className={styles.epistemicBar}
+      aria-label="Top Bar Epistêmica"
+      data-testid="epistemic-top-bar"
+      style={{ border: 0, margin: 0, padding: 0 }}
+    >
+      <span
+        className={tauBadgeClass}
+        data-testid="epistemic-tau-badge"
+        data-epistemic-tau={resolvedEpistemicState.tau}
+      >
+        τ: {resolvedEpistemicState.tau}
+      </span>
+      <span
+        className={freezeBadgeClass}
+        data-testid="epistemic-freeze-gate"
+        data-freeze-gate={resolvedEpistemicState.freezeGate}
+      >
+        Freeze Gate: {resolvedEpistemicState.freezeGate}
+      </span>
+      <span
+        className={bitllmBadgeClass}
+        data-testid="epistemic-bitllm-health"
+        data-bitllm-health={resolvedEpistemicState.bitllmHealth}
+      >
+        BitLLM: {resolvedEpistemicState.bitllmHealth}
+      </span>
+      <span
+        className={styles.epistemicBadge}
+        data-testid="epistemic-workspace-id"
+        data-workspace-id={resolvedEpistemicState.workspaceId}
+      >
+        WS: {resolvedEpistemicState.workspaceId}
+      </span>
+      <button
+        type="button"
+        className={styles.commandTrigger}
+        data-testid="epistemic-command-palette-trigger"
+        aria-label="Abrir Command Palette (Ctrl+K)"
+        aria-haspopup="dialog"
+        aria-expanded={paletteOpen}
+        onClick={() => {
+          setPaletteInitialQuery('');
+          setPaletteOpen(true);
+        }}
+      >
+        <Command size={13} aria-hidden="true" />
+        <kbd className={styles.tabularNums}>Ctrl K</kbd>
+      </button>
+    </fieldset>
+  );
 
   return (
     <div className={className ? `ovb-app ${className}` : 'ovb-app'} data-testid={dataTestId}>
@@ -91,6 +219,8 @@ export function VerifierShell<T extends string = string>({
           docsHref={DOCS_URLS.index}
           docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
+          onSearch={handleTopNavSearch}
+          statusSlot={epistemicStatusSlot}
           showLocaleSelector
           navigation={
             <TabList className={styles.tabList} aria-label={navAriaLabel}>
@@ -165,6 +295,15 @@ export function VerifierShell<T extends string = string>({
           {children}
         </main>
       </Tabs>
+
+      <CommandPalette
+        open={paletteOpen}
+        actions={resolvedActions}
+        workspaceId={resolvedEpistemicState.workspaceId}
+        initialQuery={paletteInitialQuery}
+        onClose={() => setPaletteOpen(false)}
+        onSelectAction={handleSelectAction}
+      />
     </div>
   );
 }
