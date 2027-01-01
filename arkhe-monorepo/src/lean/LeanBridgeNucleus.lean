@@ -183,15 +183,4 @@ theorem I529B_outside_after_ceiling_transitive (x y : Nat) (hx : x ≤ ceiling_g
    nomes no stdout do kernel após `#check`.
    ========================================================================== -/
 
-#check I524A_gclamp_ge_lo
-#check I524B_gclamp_le_hi
-#check I524C_gclamp_monotone
-#check I525_gclamp_fixed_point
-#check I526_strict_walk_advances
-#check I527A_target_inside_gap1
-#check I527B_quiet_inside_gap1
-#check I528_collapse_preserves_band
-#check I529A_ceiling_exclusive
-#check I529B_outside_after_ceiling_transitive
-
 end ArkheLeanBridge
