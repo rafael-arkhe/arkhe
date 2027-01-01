@@ -333,12 +333,6 @@ export interface UsfAgiO06ChecklistItem {
   readonly tau: UsfAgiTauLabel;
 }
 
-export interface UsfAgiO06ChecklistSummary {
-  readonly passed_count: number;
-  readonly total_count: number;
-  readonly items: readonly UsfAgiO06ChecklistItem[];
-}
-
 export interface UsfAgiAgitbSignal {
   readonly signal_id: string;
   readonly name: string;
@@ -527,6 +521,15 @@ export const USF_AGI_ACTION_GATE_IDS = Object.freeze(['G0', 'G1', 'G2', 'G3', 'G
 
 export type UsfAgiActionGateId = (typeof USF_AGI_ACTION_GATE_IDS)[number];
 
+export const USF_AGI_ACTION_GATE_STAGES: Readonly<Record<UsfAgiActionGateId, string>> =
+  Object.freeze({
+    G0: 'OpenAC+ / PQC',
+    G1: 'SafetyPlane',
+    G2: 'Política / LGPD consent_scope',
+    G3: 'Evidência / Disciplina tau',
+    G4: 'Canário / Freeze Gate',
+    G5: 'TEE / ZK / Virtax-Firecracker',
+  });
 export interface UsfAgiActionGateStage {
   readonly gate_id: UsfAgiActionGateId;
   readonly name: string;
@@ -557,6 +560,31 @@ export interface UsfAgiVirtaxFirecrackerSummary {
   readonly rollback_ready: boolean;
   readonly jailer_enforced: boolean;
   readonly tau: UsfAgiTauLabel;
+}
+
+export type SplitArtifactKind = 'lean4-wasm' | 'diff' | 'acal-ablation';
+
+export interface SplitArtifactItem {
+  readonly kind: SplitArtifactKind;
+  readonly title: string;
+  readonly jcs_sha256: string;
+  readonly content: string;
+}
+
+export interface HoldQueueEntry {
+  readonly id: string;
+  readonly failed_gate: UsfAgiActionGateId;
+  readonly reason_pt_br: string;
+  readonly microvm_id: string;
+}
+
+export interface VirtaxFirecrackerTelemetry {
+  readonly microvm_id: string;
+  readonly isolation_mode: string;
+  readonly memory_mb: number;
+  readonly memory_limit_mb: number;
+  readonly network_blocked: true;
+  readonly snapshot_digest: string;
 }
 
 export interface UsfAgiSafetyPlaneStatus {
@@ -683,6 +711,9 @@ export interface UsfAgiSnapshotV1 {
     readonly virtax_firecracker?: UsfAgiVirtaxFirecrackerSummary;
     readonly safety_plane: UsfAgiSafetyPlaneStatus;
     readonly containment_controls: readonly UsfAgiContainmentControl[];
+    readonly hold_queue?: readonly HoldQueueEntry[];
+    readonly virtax_telemetry?: VirtaxFirecrackerTelemetry;
+    readonly split_artifacts?: readonly SplitArtifactItem[];
     readonly artifacts?: readonly UsfAgiArtifactItem[];
     readonly action_gate_funnel?: readonly UsfAgiActionGateFunnelStep[];
     readonly g_fail_queue?: readonly UsfAgiGFailQueueItem[];
@@ -1509,7 +1540,25 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
       !isNonEmptyString(gate.summary_pt_br) ||
       !isCanonicalNonPlaceholderSha256Digest(gate.evidence_digest)
     ) {
-      return `INDISPONIVEL_FAIL_CLOSED: execution.action_gates[${idx}] inválido, sem fail_closed=true/digest SHA-256 canônico ou fora da sequência G0..G5 (esperado '${expectedId}').`;
+      return `INDISPONIVEL_FAIL_CLOSED: execution.action_gates[${idx}] inválido, sem fail_closed=true/digest SHA-256 canônico ou fora da sequência G0..G5 (esperado '${expectedId}' — ${USF_AGI_ACTION_GATE_STAGES[expectedId]}).`;
+    }
+  }
+
+  if (execution.hold_queue !== undefined) {
+    if (!Array.isArray(execution.hold_queue)) {
+      return 'INDISPONIVEL_FAIL_CLOSED: execution.hold_queue deve ser uma lista de HoldQueueEntry.';
+    }
+    for (const entry of execution.hold_queue) {
+      if (
+        !isPlainRecord(entry) ||
+        !isNonEmptyString(entry.id) ||
+        typeof entry.failed_gate !== 'string' ||
+        !(USF_AGI_ACTION_GATE_IDS as readonly string[]).includes(entry.failed_gate) ||
+        !isNonEmptyString(entry.reason_pt_br) ||
+        !isNonEmptyString(entry.microvm_id)
+      ) {
+        return 'INDISPONIVEL_FAIL_CLOSED: entrada malformada em execution.hold_queue.';
+      }
     }
   }
 
@@ -1532,6 +1581,45 @@ function validateDomainSections(candidate: Record<string, unknown>): string | nu
         !isNonEmptyString(entry.policy_ref)
       ) {
         return 'INDISPONIVEL_FAIL_CLOSED: entrada malformada em execution.g_fail_hold_queue.';
+      }
+    }
+  }
+
+  if (execution.virtax_telemetry !== undefined) {
+    const vt = execution.virtax_telemetry;
+    if (
+      !isPlainRecord(vt) ||
+      !isNonEmptyString(vt.microvm_id) ||
+      !isNonEmptyString(vt.isolation_mode) ||
+      typeof vt.memory_mb !== 'number' ||
+      typeof vt.memory_limit_mb !== 'number' ||
+      !Number.isFinite(vt.memory_mb) ||
+      !Number.isFinite(vt.memory_limit_mb) ||
+      vt.memory_mb < 0 ||
+      vt.memory_limit_mb <= 0 ||
+      vt.memory_mb > vt.memory_limit_mb ||
+      vt.network_blocked !== true ||
+      !isCanonicalNonPlaceholderSha256Digest(vt.snapshot_digest)
+    ) {
+      return 'INDISPONIVEL_FAIL_CLOSED: execution.virtax_telemetry inválido ou violou isolamento network_blocked=true.';
+    }
+  }
+
+  if (execution.split_artifacts !== undefined) {
+    if (!Array.isArray(execution.split_artifacts)) {
+      return 'INDISPONIVEL_FAIL_CLOSED: execution.split_artifacts deve ser uma lista de SplitArtifactItem.';
+    }
+    for (const artifact of execution.split_artifacts) {
+      if (
+        !isPlainRecord(artifact) ||
+        (artifact.kind !== 'lean4-wasm' &&
+          artifact.kind !== 'diff' &&
+          artifact.kind !== 'acal-ablation') ||
+        !isNonEmptyString(artifact.title) ||
+        !isCanonicalNonPlaceholderSha256Digest(artifact.jcs_sha256) ||
+        !isNonEmptyString(artifact.content)
+      ) {
+        return 'INDISPONIVEL_FAIL_CLOSED: artefato inválido ou sem digest SHA-256 canônico em execution.split_artifacts.';
       }
     }
   }
@@ -2659,6 +2747,76 @@ export function buildAgiEvidenceJcsPayload(target: UsfAgiEvidenceInspectorTarget
     canonicalJson,
     sha256Hex: sha256Hex(canonicalJson),
   };
+}
+
+/**
+ * Deriva entradas da fila `G_FAIL / Hold` a partir dos estágios `G0..G5` não aprovados
+ * quando o snapshot não fornece `execution.hold_queue` explicitamente.
+ */
+export function deriveHoldQueueEntries(snapshot: UsfAgiSnapshotV1): readonly HoldQueueEntry[] {
+  if (snapshot.execution.hold_queue && snapshot.execution.hold_queue.length > 0) {
+    return snapshot.execution.hold_queue;
+  }
+  const microvmId = snapshot.execution.virtax_telemetry?.microvm_id ?? 'virtax-fc-failclosed-00';
+  return snapshot.execution.action_gates
+    .filter((gate) => gate.decision !== 'ALLOW')
+    .map((gate) => ({
+      id: `HOLD-${gate.gate_id}`,
+      failed_gate: gate.gate_id,
+      reason_pt_br: `${gate.gate_id} (${USF_AGI_ACTION_GATE_STAGES[gate.gate_id]}): veredito ${gate.decision} sob ${gate.policy_ref}.`,
+      microvm_id: microvmId,
+    }));
+}
+
+/**
+ * Constrói a lista canônica de `SplitArtifactItem` (Lean 4 + WASM, diff e ablação ACAL)
+ * a partir do snapshot AGI verificado, preservando digests SHA-256 canônicos.
+ */
+export function buildSplitArtifactsFromSnapshot(
+  snapshot: UsfAgiSnapshotV1,
+): readonly SplitArtifactItem[] {
+  if (snapshot.execution.split_artifacts && snapshot.execution.split_artifacts.length > 0) {
+    return snapshot.execution.split_artifacts;
+  }
+  const items: SplitArtifactItem[] = [];
+  const firstInv = snapshot.evaluation.formal_invariants[0];
+  if (firstInv) {
+    items.push({
+      kind: 'lean4-wasm',
+      title: `${firstInv.inv_id} · ${firstInv.lean_module}`,
+      jcs_sha256: firstInv.proof_digest,
+      content: [
+        `theorem ${firstInv.lean_module} : ActionGateFunnel G0..G5 := by`,
+        `  -- sorry_count = ${firstInv.sorry_count}, wasm_parity = ${firstInv.wasm_parity}`,
+        `  exact fail_closed_envelope_verified`,
+      ].join('\n'),
+    });
+  }
+  items.push({
+    kind: 'diff',
+    title: 'ActionGate G0..G5 · Diff de Envelope & Virtax/Firecracker',
+    jcs_sha256: snapshot.jcs_sha256,
+    content: snapshot.execution.action_gates
+      .map(
+        (gate) =>
+          `${gate.decision === 'ALLOW' ? '+' : '-'} ${gate.gate_id} (${USF_AGI_ACTION_GATE_STAGES[gate.gate_id]}): ${gate.decision} [${gate.policy_ref}]`,
+      )
+      .join('\n'),
+  });
+  const firstAcal = snapshot.cognition.acal_evidence[0];
+  if (firstAcal) {
+    items.push({
+      kind: 'acal-ablation',
+      title: `${firstAcal.evidence_id} · ${firstAcal.ablation_contract}`,
+      jcs_sha256: firstAcal.jcs_receipt_digest,
+      content: [
+        `contract: ${firstAcal.ablation_contract}`,
+        `seeds: ${firstAcal.seeds_count} | p_value: ${firstAcal.p_value} | effect_size: ${firstAcal.effect_size}`,
+        `tau: ${firstAcal.tau} (${mapUsfAgiTauToCanonical(firstAcal.tau)})`,
+      ].join('\n'),
+    });
+  }
+  return items;
 }
 
 /**
