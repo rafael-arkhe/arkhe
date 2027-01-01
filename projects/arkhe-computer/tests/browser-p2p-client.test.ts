@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { Duplex } from "node:stream";
 import test from "node:test";
@@ -9,12 +10,19 @@ import {
   type BrowserNodeHandshakeSigner,
 } from "../src/lib/browser-p2p-client.ts";
 import {
+  ALLOWED_P2_CONNECT_SRC_ORIGINS,
   ALLOWED_P2_RELAYS,
+  BROWSER_NODE_LIMITATIONS,
   P2P_BROWSER_HANDSHAKE_PATH,
+  PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
+  SyntheticMetricForbiddenError,
+  assertHonestConnectivitySnapshot,
   assertValidEd25519PeerId,
   buildChallengeTranscript,
   buildHandshakeTranscript,
+  buildPortableConnectSrcDirective,
   buildReceiptTranscript,
+  createDisconnectedSnapshot,
   encodeEd25519DidKey,
   encodeEd25519PeerId,
   parseConfiguredP2Relays,
@@ -397,4 +405,95 @@ test("neg_fail_closed_when_no_signed_relay_configured", async () => {
   assert.equal(afterConnect.verifiedPeers, 0);
   assert.deepEqual(afterConnect.verifiedPeerIds, []);
   assert.ok(afterConnect.fallbackReason && afterConnect.fallbackReason.length > 0);
+});
+
+test("neg_csp_policy_forbids_cloudflare_and_vercel_relay_coupling", () => {
+  assert.ok(
+    PORTABLE_P2P_CONNECT_SRC_DIRECTIVE.startsWith("connect-src 'self' "),
+    "Diretiva CSP portável deve iniciar com connect-src 'self'",
+  );
+  assert.ok(
+    !PORTABLE_P2P_CONNECT_SRC_DIRECTIVE.includes("*"),
+    "Diretiva CSP portável não pode conter wildcard '*'",
+  );
+  assert.ok(
+    !/(ws|http):\/\//i.test(PORTABLE_P2P_CONNECT_SRC_DIRECTIVE),
+    "Diretiva CSP portável não pode autorizar ws:// ou http:// em plaintext",
+  );
+  assert.doesNotMatch(
+    PORTABLE_P2P_CONNECT_SRC_DIRECTIVE,
+    /vercel|cloudflare|workers\.dev|pages\.dev/i,
+    "Diretiva CSP portável não pode acoplar relays a Vercel ou Cloudflare",
+  );
+  for (const origin of ALLOWED_P2_CONNECT_SRC_ORIGINS) {
+    assert.ok(
+      PORTABLE_P2P_CONNECT_SRC_DIRECTIVE.includes(origin),
+      `Diretiva CSP portável deve autorizar explicitamente ${origin}`,
+    );
+  }
+
+  const forbiddenOrigins = [
+    "wss://relay.workers.dev",
+    "https://arkhe.pages.dev",
+    "wss://relay.cloudflare.com",
+    "https://arkhe-computer.vercel.app",
+    "wss://relay.vercel.com",
+    "wss://*.arkhe.computer",
+    "ws://relay-1.arkhe.computer",
+  ];
+  for (const forbidden of forbiddenOrigins) {
+    assert.throws(
+      () => buildPortableConnectSrcDirective({ relayOrigins: [forbidden] }),
+      /FAIL_CLOSED/,
+      `CSP portável deve rejeitar fail-closed a origem proibida: ${forbidden}`,
+    );
+  }
+
+  const networkPageSource = readFileSync(
+    new URL("../src/app/network/page.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    networkPageSource,
+    /vercel\.json/i,
+    "src/app/network/page.tsx não pode acoplar a política de conectividade a vercel.json",
+  );
+  assert.match(
+    networkPageSource,
+    /PORTABLE_P2P_CONNECT_SRC_DIRECTIVE/,
+    "src/app/network/page.tsx deve consumir PORTABLE_P2P_CONNECT_SRC_DIRECTIVE do contrato P2P",
+  );
+});
+
+test("pos_browser_limitations_include_symmetric_nat", () => {
+  const symmetricNatLimitation = BROWSER_NODE_LIMITATIONS.find(
+    (item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+  );
+  assert.ok(
+    symmetricNatLimitation,
+    "BROWSER_NODE_LIMITATIONS deve incluir SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+  );
+  assert.match(symmetricNatLimitation.title, /DCUtR/i);
+  assert.match(symmetricNatLimitation.title, /NAT simétrico/i);
+  assert.match(symmetricNatLimitation.description, /hole punching/i);
+  assert.match(symmetricNatLimitation.description, /Circuit Relay v2/i);
+
+  const snapshot = createDisconnectedSnapshot("Sem relays configurados.");
+  assert.ok(
+    snapshot.limitations.some((item) => item.code === "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT"),
+    "ConnectivitySnapshot desconectado deve carregar SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+  );
+
+  const withoutSymmetricNat = BROWSER_NODE_LIMITATIONS.filter(
+    (item) => item.code !== "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT",
+  );
+  assert.throws(
+    () =>
+      assertHonestConnectivitySnapshot({
+        ...snapshot,
+        limitations: withoutSymmetricNat,
+      }),
+    SyntheticMetricForbiddenError,
+    "Omitir SYMMETRIC_NAT_HOLE_PUNCH_LIMIT no snapshot deve lançar SyntheticMetricForbiddenError",
+  );
 });
