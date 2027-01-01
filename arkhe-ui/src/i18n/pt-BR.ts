@@ -273,6 +273,11 @@ export const PT_BR: MessageCatalog = {
         copiedFeedback: 'Conteúdo copiado para a área de transferência.',
         copyFailedFeedback: 'Não foi possível copiar para a área de transferência neste navegador.',
       },
+      cognitiveComposer: {
+        navLabel: 'Composer Cognitivo',
+        title: 'Composer Cognitivo Local',
+        lede: 'Streaming tipado CognitiveStreamEventV1 em loopback local (BitLLM 127.0.0.1:7778 ou Ollama local), citações RFC 8785 JCS, DPG S1 e WormGraph (NEG).',
+      },
     },
     desktop: {
       brandTitle: 'Arkhe Desktop',

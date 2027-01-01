@@ -12,24 +12,36 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import usfAgiV2Fixture from './fixtures/usf-agi-studio.v2.fixture.json';
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
+import { CognitiveComposerView } from '../CognitiveComposerView';
+import {
+  assertLocalLoopbackUrl,
+  canDispatchCognitivePrompt,
+  createInitialRuntimeHealthMap,
+  isLocalLoopbackUrl,
+  parseCognitiveStreamEvent,
+} from '../cognitive-stream';
 import { sha256Hex } from '../ovb-export';
 import { parseStrictJsonF01 } from '../strict-json';
 import { AgiModal, UsfAgiStudioPanel } from '../UsfAgiStudioPanel';
 import { UsfStudioView } from '../UsfStudioView';
 import {
+  type AuditProofBundleV1,
   buildAgiEvidenceJcsPayload,
   computeUsfAgiSnapshotJcsSha256,
   deriveContainmentControlTau,
+  evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
   resolveContainmentControlTau,
+  USF_AGI_AUDIT_EPISTEMIC_BANNER,
   USF_AGI_SNAPSHOT_SCHEMA,
   type UsfAgiSnapshotV2,
   validateAgiContainmentControl,
   validateAgiDispatchAction,
   validateAgiModelPromotion,
+  validateAuditProofBundleV1,
 } from '../usf-agi-model';
 import { UsfActionBanner, UsfBusyFieldset } from '../usf-studio-feedback';
 import {
@@ -4247,4 +4259,356 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
     );
     expect(reasonInput?.getAttribute('aria-invalid')).toBe('true');
   });
+});
+
+function makeValidAuditProofBundle(
+  overrides: {
+    o06?: Partial<AuditProofBundleV1['o06_checklist']>;
+    o05?: Partial<AuditProofBundleV1['o05_reproduction']>;
+    signatures?: Partial<AuditProofBundleV1['evidence_signatures']>;
+  } = {},
+): AuditProofBundleV1 {
+  const agitbSignals = Array.from({ length: 12 }, (_, idx) => ({
+    signal_id: `S${String(idx + 1).padStart(2, '0')}`,
+    name: `Sinal AGITB ${idx + 1}`,
+    status: (idx === 10 ? 'HOLD' : idx === 11 ? 'FAIL' : 'PASS') as 'PASS' | 'HOLD' | 'FAIL',
+    score: idx === 11 ? 0.42 : idx === 10 ? 0.78 : 0.94,
+    tau: (idx === 10 ? 'HOLD' : idx === 11 ? 'INVALID' : 'VERIFIED') as
+      | 'VERIFIED'
+      | 'HOLD'
+      | 'INVALID',
+  }));
+  return {
+    o06_checklist: {
+      passed: 48,
+      total: 48,
+      verdict: 'PASS',
+      failing_ids: [],
+      ...overrides.o06,
+    },
+    o05_reproduction: {
+      independent_runs: 3,
+      verified: true,
+      artifact_digest: `sha256:${sha256Hex('o05:reproduction:artifact')}`,
+      ...overrides.o05,
+    },
+    agitb_signals: agitbSignals,
+    xu_tgr: {
+      normative_generality_score: 0.912,
+      tau: 'VERIFIED',
+    },
+    evidence_signatures: {
+      jcs_sha256: `sha256:${sha256Hex('audit-bundle:jcs')}`,
+      ed25519_status: 'VERIFIED',
+      ml_dsa_65_status: 'VERIFIED',
+      c2pa_manifest_id: 'urn:c2pa:arkhe:manifest-2026-001',
+      rekor_log_index: 987654,
+      ...overrides.signatures,
+    },
+  };
+}
+
+function makeAgiSnapshotWithAuditBundle(bundle: AuditProofBundleV1): UsfAgiSnapshotV2 {
+  const base = makeValidAgiSnapshot();
+  const { jcs_sha256: _old, ...rest } = base;
+  const withBundle = {
+    ...rest,
+    audit_proof_bundle: bundle,
+  };
+  return {
+    ...withBundle,
+    jcs_sha256: computeUsfAgiSnapshotJcsSha256(withBundle),
+  };
+}
+
+describe('AuditProofBundleV1 — Pipeline O-06/AGITB/Xu-TGR/O-05 e Evidence Inspector PQC/C2PA/Rekor', () => {
+  afterEach(() => {
+    cleanupAll();
+  });
+
+  it('renderiza painel O-06 (48/48), 12 sinais AGITB com filtros por status, Xu-TGR, O-05, tabular-nums e banner epistêmico', () => {
+    const bundle = makeValidAuditProofBundle();
+    const snapshot = makeAgiSnapshotWithAuditBundle(bundle);
+    const { container } = render(
+      <ThemeProvider>
+        <LocaleProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={snapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const panel = container.querySelector('[data-testid="usf-audit-o06-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain('O-06 (48/48) · 12 Sinais AGITB · Xu-TGR · O-05');
+
+    const banner = container.querySelector('[data-testid="usf-audit-epistemic-banner"]');
+    expect(banner?.textContent).toContain(USF_AGI_AUDIT_EPISTEMIC_BANNER);
+
+    const o06Kpi = container.querySelector('[data-testid="usf-audit-kpi-o06"]');
+    expect(o06Kpi?.textContent).toContain('48/48');
+    expect(o06Kpi?.querySelector('.ovb-tabular-nums')).not.toBeNull();
+    expect(container.querySelector('[data-testid="usf-audit-o06-verdict"]')?.textContent).toBe(
+      'PASS',
+    );
+    expect(container.querySelector('[data-testid="usf-pqc-signature-rejection"]')).toBeNull();
+
+    // 12 sinais AGITB iniciais e filtro por status HOLD
+    expect(container.querySelector('[data-testid="usf-agitb-filter-count"]')?.textContent).toBe(
+      '12/12 sinais',
+    );
+    const holdFilterBtn = container.querySelector(
+      '[data-testid="btn-filter-agitb-hold"]',
+    ) as HTMLButtonElement | null;
+    expect(holdFilterBtn).not.toBeNull();
+    act(() => {
+      holdFilterBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="usf-agitb-filter-count"]')?.textContent).toBe(
+      '1/12 sinais',
+    );
+
+    // Abre modal agi-evidence-inspector com metadados PQC/C2PA/Rekor e aria-live="polite"
+    const inspectBtn = container.querySelector(
+      '[data-testid="btn-inspect-audit-proof-bundle"]',
+    ) as HTMLButtonElement | null;
+    expect(inspectBtn).not.toBeNull();
+    act(() => {
+      inspectBtn?.click();
+    });
+
+    const modal = container.querySelector('[data-testid="usf-modal-agi-evidence-inspector"]');
+    expect(modal).not.toBeNull();
+    expect(modal?.querySelector('[data-testid="agi-evidence-ed25519-status"]')?.textContent).toBe(
+      'VERIFIED',
+    );
+    expect(modal?.querySelector('[data-testid="agi-evidence-mldsa65-status"]')?.textContent).toBe(
+      'VERIFIED',
+    );
+    expect(modal?.querySelector('[data-testid="agi-evidence-c2pa-manifest"]')?.textContent).toBe(
+      'urn:c2pa:arkhe:manifest-2026-001',
+    );
+    expect(modal?.querySelector('[data-testid="agi-evidence-rekor-index"]')?.textContent).toBe(
+      '#987654',
+    );
+    expect(modal?.querySelector('[aria-live="polite"]')).not.toBeNull();
+    expect(modal?.querySelector('[data-testid="agi-evidence-pqc-rejection"]')).toBeNull();
+  });
+
+  it('rejeita visualmente em modo fail-closed quando ml_dsa_65_status === MISSING no painel e no modal agi-evidence-inspector', () => {
+    const bundleMissingPqc = makeValidAuditProofBundle({
+      signatures: {
+        ed25519_status: 'VERIFIED',
+        ml_dsa_65_status: 'MISSING',
+      },
+    });
+    const snapshot = makeAgiSnapshotWithAuditBundle(bundleMissingPqc);
+    const { container } = render(
+      <ThemeProvider>
+        <LocaleProvider>
+          <LiveAnnouncerProvider>
+            <UsfAgiStudioPanel
+              activeView="agi-evaluation"
+              agiSnapshotOverride={snapshot}
+              agiNowUtcOverride={AGI_FRESH_NOW_UTC}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>
+      </ThemeProvider>,
+    );
+
+    const panelRejection = container.querySelector('[data-testid="usf-pqc-signature-rejection"]');
+    expect(panelRejection).not.toBeNull();
+    expect(panelRejection?.getAttribute('role')).toBe('alert');
+    expect(panelRejection?.textContent).toContain('ML-DSA-65');
+    expect(panelRejection?.textContent).toContain('MISSING');
+
+    // Abre o modal agi-evidence-inspector e verifica rejeição explícita fail-closed
+    const inspectBtn = container.querySelector(
+      '[data-testid="btn-inspect-audit-proof-bundle"]',
+    ) as HTMLButtonElement | null;
+    act(() => {
+      inspectBtn?.click();
+    });
+
+    const modalRejection = container.querySelector('[data-testid="agi-evidence-pqc-rejection"]');
+    expect(modalRejection).not.toBeNull();
+    expect(modalRejection?.getAttribute('role')).toBe('alert');
+    expect(modalRejection?.textContent).toContain('ML-DSA-65');
+    expect(
+      container.querySelector('[data-testid="agi-evidence-mldsa65-status"]')?.textContent,
+    ).toBe('MISSING');
+    expect(
+      container.querySelector('[data-testid="agi-evidence-mldsa65-status"]')?.className,
+    ).toContain('usf-badge--err');
+  });
+
+  it('validateAuditProofBundleV1 e evaluateEvidenceSignaturesFailClosed rejeitam violações O-06, contagem AGITB e PQC ausente', () => {
+    const valid = makeValidAuditProofBundle();
+    expect(validateAuditProofBundleV1(valid)).toBeNull();
+
+    // Trava O-06: passed < 48 com verdict PASS é rejeitado
+    const badO06 = {
+      ...valid,
+      o06_checklist: { ...valid.o06_checklist, passed: 47, verdict: 'PASS' as const },
+    };
+    expect(validateAuditProofBundleV1(badO06)).toContain('trava O-06');
+
+    // Menos de 12 sinais AGITB é rejeitado
+    const badAgitb = {
+      ...valid,
+      agitb_signals: valid.agitb_signals.slice(0, 11),
+    };
+    expect(validateAuditProofBundleV1(badAgitb)).toContain('12 sinais');
+
+    // Avaliação PQC híbrida fail-closed
+    const missingPqcEval = evaluateEvidenceSignaturesFailClosed({
+      ...valid.evidence_signatures,
+      ml_dsa_65_status: 'MISSING',
+    });
+    expect(missingPqcEval.accepted).toBe(false);
+    expect(missingPqcEval.status).toBe('REJECTED_MISSING_PQC');
+  });
+});
+
+describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DPG S1 REJECTED_UNGROUNDED, citações JCS e WormGraph (NEG)', () => {
+  afterEach(() => {
+    cleanupAll();
+    document.documentElement.removeAttribute('data-theme');
+    vi.restoreAllMocks();
+  });
+
+  it('impõe loopback local estrito e default fail-closed antes do health check', () => {
+    expect(isLocalLoopbackUrl('http://127.0.0.1:7778/v1/cognitive/stream')).toBe(true);
+    expect(isLocalLoopbackUrl('http://127.0.0.1:11434/api/chat')).toBe(true);
+    expect(isLocalLoopbackUrl('https://api.openai.com/v1/chat')).toBe(false);
+    expect(isLocalLoopbackUrl('http://0.0.0.0:7778/health')).toBe(false);
+    expect(() => assertLocalLoopbackUrl('https://remote.example/stream')).toThrow(/fail-closed/i);
+
+    const initialHealth = createInitialRuntimeHealthMap();
+    expect(canDispatchCognitivePrompt(null, initialHealth)).toBe(false);
+    expect(canDispatchCognitivePrompt('bitllm-local-7778', initialHealth)).toBe(false);
+    expect(
+      parseCognitiveStreamEvent({ runtime: 'remote-cloud', type: 'output_delta', delta: 'x' }).ok,
+    ).toBe(false);
+  });
+
+  it('consome ReadableStream SSE em loopback local, renderiza reasoning_delta (<details>), citações JCS -> agi-evidence-inspector, DPG S1 REJECTED_UNGROUNDED, WormGraph (NEG) e cumpre WCAG 2.2 AA', async () => {
+    const sampleDigest = `sha256:${sha256Hex('desktop-citation-jcs-01')}`;
+    const parentDigest = `sha256:${sha256Hex('desktop-wormgraph-parent-01')}`;
+    const capturedUrls: string[] = [];
+
+    const mockFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      capturedUrls.push(url);
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const encoder = new TextEncoder();
+      const chunks = [
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'reasoning_delta', delta: 'Verificando lastro criptográfico local.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'output_delta', delta: 'Resposta em streaming local.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'tool_call', call_id: 'tc-desktop-1', tool_name: 'verify_jcs', arguments_jcs: '{}', status: 'executed' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'citation', jcs_sha256: sampleDigest, source_uri: 'arkhe://desktop/receipt-01', signature_status: 'VERIFIED', label: 'Recibo Desktop 01' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'dpg_reject', code: 'REJECTED_UNGROUNDED', reason_pt_br: 'Saída sem evidência suficiente na política DPG S1.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'wormgraph_edge', node_id: 'wg-neg-desktop-01', parent_jcs_sha256: parentDigest, polarity: 'NEG', label_pt_br: 'Bloqueio DPG S1 no WormGraph' })}\n\n`,
+        'data: [DONE]\n\n',
+      ];
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      });
+    }) as typeof fetch;
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <CognitiveComposerView fetchImpl={mockFetch} />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    // 1. Default fail-closed: botão enviar desabilitado
+    const submitBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-submit-btn"]',
+    );
+    expect(submitBtn?.disabled).toBe(true);
+
+    // 2. Seleciona BitLLM 127.0.0.1:7778 e aguarda health check saudável
+    const bitllmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="runtime-option-bitllm-local-7778"]',
+    );
+    await act(async () => {
+      bitllmBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(capturedUrls[0]).toBe('http://127.0.0.1:7778/health');
+    expect(
+      container.querySelector('[data-testid="runtime-health-bitllm-local-7778"]')?.textContent,
+    ).toContain('Saudável');
+
+    // 3. Digita prompt e envia para stream local 127.0.0.1:7778
+    const textarea = container.querySelector<HTMLTextAreaElement>('#desktop-composer-prompt');
+    expect(textarea).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    await act(async () => {
+      nativeSetter?.call(textarea, 'Auditar evidência JCS e DPG S1.');
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const form = container.querySelector('form');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(capturedUrls).toContain('http://127.0.0.1:7778/v1/cognitive/stream');
+    expect(container.querySelector('[data-testid="dpg-s1-reject-banner"]')?.textContent).toContain(
+      'DPG · S1 REJECTED_UNGROUNDED',
+    );
+    expect(
+      container.querySelector('[data-testid="composer-reasoning-details"]')?.textContent,
+    ).toContain('Verificando lastro criptográfico local.');
+    expect(container.querySelector('[data-testid="wormgraph-edge-NEG"]')?.textContent).toContain(
+      'wg-neg-desktop-01',
+    );
+
+    // 4. Clique no selo de citação abre agi-evidence-inspector
+    const citationBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-citation-badge"]',
+    );
+    expect(citationBtn).not.toBeNull();
+    await act(async () => {
+      citationBtn?.click();
+    });
+    const inspector = container.querySelector('#agi-evidence-inspector');
+    expect(inspector).not.toBeNull();
+    expect(inspector?.textContent).toContain(sampleDigest);
+
+    // 5. WCAG 2.2 AA (axe-core zero violações)
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  }, 15_000);
 });
