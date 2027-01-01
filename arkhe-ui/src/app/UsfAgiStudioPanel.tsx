@@ -17,6 +17,7 @@ import {
   type AuditSignatureStatus,
   buildAgiEvidenceJcsPayload,
   buildContainmentLedgerEntry,
+  computeUsfAgiModelHashDiff,
   deriveContainmentControlTau,
   estimateComposerTokens,
   evaluateEvidenceSignaturesFailClosed,
@@ -266,11 +267,13 @@ export function UsfAgiStudioPanel({
   const [evidenceCopyBusy, setEvidenceCopyBusy] = useState(false);
   const [auditStatusFilter, setAuditStatusFilter] = useState<AuditChecklistVerdict | 'ALL'>('ALL');
 
-  // Modal 4: agi-model-promotion
+  // Modal 4: agi-model-promotion (ConfirmDialog 2 etapas + O-06 48/48 + diff de hash)
   const [promoOp, setPromoOp] = useState<UsfAgiModelOperation>('promote');
   const [promoModelId, setPromoModelId] = useState('');
   const [promoExpressivity, setPromoExpressivity] = useState<UsfAgiExpressivityClass>('Hybrid');
+  const [promoCandidateDigest, setPromoCandidateDigest] = useState('');
   const [promoJustification, setPromoJustification] = useState('');
+  const [promoConfirmOpen, setPromoConfirmOpen] = useState(false);
   const [promoTwoStepConfirmed, setPromoTwoStepConfirmed] = useState(false);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoResult, setPromoResult] = useState<{
@@ -287,6 +290,7 @@ export function UsfAgiStudioPanel({
   const containReasonErrId = useId();
   const containConfirmErrId = useId();
   const promoModelErrId = useId();
+  const promoDigestErrId = useId();
   const promoJustErrId = useId();
 
   const evaluation = useMemo(
@@ -787,6 +791,24 @@ export function UsfAgiStudioPanel({
     ],
   );
 
+  const matchedPromoModel = useMemo(
+    () =>
+      snapshot?.governance.model_registry.find((m) => m.model_id === promoModelId.trim()) ?? null,
+    [promoModelId, snapshot],
+  );
+
+  const promoO06Passed = snapshot?.evaluation.o06_checklist.passed_count ?? 0;
+  const promoO06Total =
+    snapshot?.evaluation.o06_checklist.total_count ?? USF_AGI_O06_REQUIRED_COUNT;
+  const promoO06Satisfied =
+    promoO06Total === USF_AGI_O06_REQUIRED_COUNT && promoO06Passed === USF_AGI_O06_REQUIRED_COUNT;
+
+  const promoHashDiff = useMemo(
+    () =>
+      computeUsfAgiModelHashDiff(matchedPromoModel?.pinned_digest ?? null, promoCandidateDigest),
+    [matchedPromoModel?.pinned_digest, promoCandidateDigest],
+  );
+
   const handleModelPromotionSubmit = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
@@ -795,29 +817,39 @@ export function UsfAgiStudioPanel({
         const pendingGatesCount = snapshot
           ? snapshot.governance.model_registry.filter((m) => m.status !== 'PINNED').length
           : 1;
-        const o06 = snapshot?.evaluation.o06_checklist;
         const validation = validateAgiModelPromotion(
           {
             operation: promoOp,
             modelId: promoModelId,
             expressivity: promoExpressivity,
+            candidateDigest: promoCandidateDigest,
             justification: promoJustification,
-            twoStepConfirmed: promoTwoStepConfirmed,
           },
           {
             freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
             pendingGatesCount,
+            o06PassedCount: promoO06Passed,
+            o06TotalCount: promoO06Total,
+            currentPinnedDigest: matchedPromoModel?.pinned_digest ?? null,
             snapshotTau: effectiveSnapshotTau,
-            o06PassedCount: o06?.passed_count,
-            o06TotalCount: o06?.total_count,
           },
         );
-        setPromoResult({
-          ok: validation.ok,
-          summary: validation.summaryPtBr,
-          fieldErrors: validation.fieldErrors,
-        });
-        announce(validation.summaryPtBr, validation.ok ? 'polite' : 'assertive');
+        if (effectiveSnapshotTau !== 'VERIFIED' || Object.keys(validation.fieldErrors).length > 0) {
+          setPromoConfirmOpen(false);
+          setPromoResult({
+            ok: false,
+            summary: validation.summaryPtBr,
+            fieldErrors: validation.fieldErrors,
+          });
+          announce(validation.summaryPtBr, 'assertive');
+          return;
+        }
+        setPromoResult(null);
+        setPromoConfirmOpen(true);
+        announce(
+          `Etapa 2/2 aberta: confirme ${promoOp} para ${promoModelId.trim()} (O-06 ${promoO06Passed}/${promoO06Total}).`,
+          'polite',
+        );
       } finally {
         setPromoBusy(false);
       }
@@ -825,14 +857,65 @@ export function UsfAgiStudioPanel({
     [
       announce,
       effectiveSnapshotTau,
+      matchedPromoModel?.pinned_digest,
+      promoCandidateDigest,
       promoExpressivity,
       promoJustification,
       promoModelId,
+      promoO06Passed,
+      promoO06Total,
       promoOp,
-      promoTwoStepConfirmed,
       snapshot,
     ],
   );
+
+  const handleConfirmModelPromotion = useCallback(() => {
+    setPromoBusy(true);
+    try {
+      const pendingGatesCount = snapshot
+        ? snapshot.governance.model_registry.filter((m) => m.status !== 'PINNED').length
+        : 1;
+      const validation = validateAgiModelPromotion(
+        {
+          operation: promoOp,
+          modelId: promoModelId,
+          expressivity: promoExpressivity,
+          candidateDigest: promoCandidateDigest,
+          justification: promoJustification,
+          twoStepConfirmed: true,
+        },
+        {
+          freezeGateStatus: USF_AUTHORITY_BANNER.freezeGateStatus,
+          pendingGatesCount,
+          o06PassedCount: promoO06Passed,
+          o06TotalCount: promoO06Total,
+          currentPinnedDigest: matchedPromoModel?.pinned_digest ?? null,
+          snapshotTau: effectiveSnapshotTau,
+        },
+      );
+      setPromoConfirmOpen(false);
+      setPromoResult({
+        ok: validation.ok,
+        summary: validation.summaryPtBr,
+        fieldErrors: validation.fieldErrors,
+      });
+      announce(validation.summaryPtBr, validation.ok ? 'polite' : 'assertive');
+    } finally {
+      setPromoBusy(false);
+    }
+  }, [
+    announce,
+    effectiveSnapshotTau,
+    matchedPromoModel?.pinned_digest,
+    promoCandidateDigest,
+    promoExpressivity,
+    promoJustification,
+    promoModelId,
+    promoO06Passed,
+    promoO06Total,
+    promoOp,
+    snapshot,
+  ]);
 
   const handleClearSearch = useCallback(() => {
     setSearchQuery('');
@@ -1976,7 +2059,7 @@ export function UsfAgiStudioPanel({
                     </tr>
                   </thead>
                   <tbody>
-                    {snapshot.evaluation.o06_checklist.items.map((item) => (
+                    {(snapshot.evaluation.o06_checklist.items ?? []).map((item) => (
                       <tr key={item.item_id}>
                         <td className="usf-mono">{item.item_id}</td>
                         <td>{item.category}</td>
@@ -3255,7 +3338,7 @@ export function UsfAgiStudioPanel({
       </AgiModal>
 
       {/* ================================================================
-          MODAL 4: agi-model-promotion (ModelRegistry pin/promote/resolve fail-closed)
+          MODAL 4: agi-model-promotion (ConfirmDialog 2 etapas + O-06 48/48 + diff de hash)
          ================================================================ */}
       <AgiModal
         open={activeModal === 'agi-model-promotion'}
@@ -3264,15 +3347,19 @@ export function UsfAgiStudioPanel({
         testId="usf-modal-agi-model-promotion"
         busy={isPromoBusy}
         onClose={() => {
-          if (!isPromoBusy) setActiveModal(null);
+          if (!isPromoBusy) {
+            setPromoConfirmOpen(false);
+            setActiveModal(null);
+          }
         }}
       >
         <form onSubmit={handleModelPromotionSubmit} className="usf-stack" aria-busy={isPromoBusy}>
           <UsfBusyFieldset busy={isPromoBusy} testId="fieldset-agi-model-promotion">
             <p className="ovb-text-muted">
-              Promoções e rollbacks no ModelRegistry exigem O-06 48/48, benchmark negativo aprovado
-              e liberação normativa em USF-FND-003. Enquanto tau != VERIFIED ou Freeze Gate:
-              NOT_AUTHORIZED, o fluxo bloqueia em modo fail-closed.
+              Promoções e rollbacks no ModelRegistry exigem checklist O-06 (48/48), diff de hash
+              SHA-256 verificável, confirmação em 2 etapas e liberação normativa em USF-FND-003.
+              Enquanto tau != VERIFIED ou Freeze Gate: NOT_AUTHORIZED, o fluxo bloqueia em modo
+              fail-closed.
             </p>
 
             {!isTauVerified && (
@@ -3284,6 +3371,29 @@ export function UsfAgiStudioPanel({
                 <strong>Promoção travada: tau={effectiveSnapshotTau} (exigido tau=VERIFIED)</strong>
               </div>
             )}
+
+            <div
+              className="usf-panel"
+              data-testid="agi-model-promotion-o06-status"
+              data-o06-satisfied={promoO06Satisfied ? 'true' : 'false'}
+            >
+              <div className="usf-panel__head">
+                <strong className="usf-mono">
+                  Portão O-06 ({promoO06Passed}/{promoO06Total})
+                </strong>
+                <span
+                  className={
+                    promoO06Satisfied ? 'usf-badge usf-badge--ok' : 'usf-badge usf-badge--err'
+                  }
+                >
+                  {promoO06Satisfied ? '48/48 APROVADO' : 'BLOQUEADO (O-06 < 48/48)'}
+                </span>
+              </div>
+              <p className="usf-mono-caption">
+                Exigido {USF_AGI_O06_REQUIRED_COUNT}/{USF_AGI_O06_REQUIRED_COUNT} itens O-06
+                verificados para liberar promoção no ModelRegistry.
+              </p>
+            </div>
 
             <div className="usf-inspector" data-testid="agi-model-hash-delta-diff">
               <span className="usf-mono-caption">
@@ -3346,6 +3456,55 @@ export function UsfAgiStudioPanel({
             </label>
 
             <label className="app-form__field">
+              <span className="app-form__label">Digest SHA-256 do candidato (sha256:64hex)</span>
+              <input
+                type="text"
+                className="usf-input usf-mono"
+                value={promoCandidateDigest}
+                placeholder="sha256:..."
+                aria-invalid={promoResult?.fieldErrors.candidateDigest ? 'true' : undefined}
+                aria-describedby={
+                  promoResult?.fieldErrors.candidateDigest ? promoDigestErrId : undefined
+                }
+                data-testid="input-agi-model-candidate-digest"
+                onChange={(e) => setPromoCandidateDigest(e.target.value)}
+              />
+              {promoResult?.fieldErrors.candidateDigest && (
+                <span id={promoDigestErrId} className="usf-mono-caption" role="alert">
+                  {promoResult.fieldErrors.candidateDigest}
+                </span>
+              )}
+            </label>
+
+            <div
+              className="usf-panel"
+              data-testid="agi-model-promotion-hash-diff"
+              data-hash-diff-status={promoHashDiff.status}
+            >
+              <strong className="usf-mono">Diff de Hash (ModelRegistry)</strong>
+              <dl className="usf-kv">
+                <div>
+                  <dt>Digest atual (pinned)</dt>
+                  <dd className="usf-mono" data-testid="agi-model-hash-current">
+                    {promoHashDiff.currentPinnedDigest ?? 'NENHUM_DIGEST_FIXADO'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Digest candidato</dt>
+                  <dd className="usf-mono" data-testid="agi-model-hash-candidate">
+                    {promoHashDiff.candidateDigest || 'AGUARDANDO_SHA256'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Delta</dt>
+                  <dd className="usf-mono-caption" data-testid="agi-model-hash-delta-label">
+                    {promoHashDiff.labelPtBr}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <label className="app-form__field">
               <span className="app-form__label">
                 Justificativa normativa e referência de benchmark negativo
               </span>
@@ -3397,7 +3556,10 @@ export function UsfAgiStudioPanel({
                 variant="secondary"
                 size="sm"
                 data-testid="btn-cancel-agi-model-promotion"
-                onClick={() => setActiveModal(null)}
+                onClick={() => {
+                  setPromoConfirmOpen(false);
+                  setActiveModal(null);
+                }}
               >
                 Fechar
               </Button>
@@ -3408,11 +3570,85 @@ export function UsfAgiStudioPanel({
                 disabled={isPromoBusy}
                 data-testid="btn-submit-agi-model-promotion"
               >
-                {isPromoBusy ? 'Validando…' : 'Validar Proposta (Fail-Closed)'}
+                {isPromoBusy ? 'Validando…' : 'Revisar e Confirmar (Etapa 1/2)'}
               </Button>
             </div>
           </UsfBusyFieldset>
         </form>
+      </AgiModal>
+
+      {/* ConfirmDialog (Etapa 2/2) de agi-model-promotion */}
+      <AgiModal
+        open={activeModal === 'agi-model-promotion' && promoConfirmOpen}
+        title="Confirmar proposta no ModelRegistry (Etapa 2/2)"
+        tag={`O-06: ${promoO06Passed}/${promoO06Total}`}
+        testId="usf-confirm-agi-model-promotion"
+        busy={isPromoBusy}
+        onClose={() => {
+          if (!isPromoBusy) setPromoConfirmOpen(false);
+        }}
+      >
+        <div className="usf-stack">
+          <p className="ovb-text-muted">
+            Revise o diff de hash e o status do portão O-06 antes de confirmar a validação
+            fail-closed em USF-FND-003.
+          </p>
+          <dl className="usf-kv">
+            <div>
+              <dt>Operação / Modelo</dt>
+              <dd className="usf-mono">
+                {promoOp} · {promoModelId.trim()} ({promoExpressivity})
+              </dd>
+            </div>
+            <div>
+              <dt>Portão O-06</dt>
+              <dd className="usf-mono">
+                {promoO06Passed}/{promoO06Total}{' '}
+                {promoO06Satisfied ? '(APROVADO)' : '(BLOQUEADO FAIL-CLOSED)'}
+              </dd>
+            </div>
+            <div>
+              <dt>Digest atual (pinned)</dt>
+              <dd className="usf-mono">
+                {promoHashDiff.currentPinnedDigest ?? 'NENHUM_DIGEST_FIXADO'}
+              </dd>
+            </div>
+            <div>
+              <dt>Digest candidato</dt>
+              <dd className="usf-mono">{promoHashDiff.candidateDigest}</dd>
+            </div>
+            <div>
+              <dt>Delta de hash</dt>
+              <dd className="usf-mono-caption">{promoHashDiff.labelPtBr}</dd>
+            </div>
+          </dl>
+          <p className="usf-mono-caption" role="alert">
+            Freeze Gate: NOT_AUTHORIZED · Sem autoridade de segurança na UI · mediação obrigatória
+            em USF-FND-003.
+          </p>
+          <div className="usf-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isPromoBusy}
+              data-testid="btn-cancel-confirm-agi-model-promotion"
+              onClick={() => setPromoConfirmOpen(false)}
+            >
+              Voltar
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={isPromoBusy}
+              data-testid="btn-confirm-agi-model-promotion"
+              onClick={handleConfirmModelPromotion}
+            >
+              {isPromoBusy ? 'Validando…' : 'Confirmar Validação (Etapa 2/2)'}
+            </Button>
+          </div>
+        </div>
       </AgiModal>
     </div>
   );
