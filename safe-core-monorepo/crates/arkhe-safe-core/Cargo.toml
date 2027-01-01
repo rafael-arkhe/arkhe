@@ -16,10 +16,12 @@ egress = ["dep:reqwest", "dep:url", "tokio/net"]
 
 [dependencies]
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["std", "verify-only", "ml-dsa-65"] }
+arkhe-strict-json = { workspace = true }
 reqwest = { version = "0.13.4", default-features = false, optional = true }
 url = { version = "2.5", optional = true }
 serde = { workspace = true }
 serde_jcs = { workspace = true }
+serde_json = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }
@@ -50,9 +52,6 @@ async-trait = { workspace = true }
 # perda destas features não pode partir nada que hoje compile. `time` fica
 # (é aceite em wasm) e a versão (1.0) confere com a do workspace.
 tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
-
-[dev-dependencies]
-serde_json = { workspace = true }
 
 [lints]
 workspace = true

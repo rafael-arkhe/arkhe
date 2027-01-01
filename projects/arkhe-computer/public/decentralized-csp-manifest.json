@@ -1,0 +1,23 @@
+{
+  "schema": "arkhe.decentralized-csp.v1",
+  "distributionTargets": [
+    "ipfs-dnslink",
+    "arweave-ens-arns",
+    "self-hosted-gateway"
+  ],
+  "connectSrcDirective": "connect-src 'self' https://api.devnet.solana.com https://api.github.com wss://relay-1.arkhe.computer https://relay-1.arkhe.computer wss://relay-2.arkhe.computer https://relay-2.arkhe.computer",
+  "relayOrigins": [
+    "wss://relay-1.arkhe.computer",
+    "https://relay-1.arkhe.computer",
+    "wss://relay-2.arkhe.computer",
+    "https://relay-2.arkhe.computer"
+  ],
+  "headers": {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.devnet.solana.com https://api.github.com wss://relay-1.arkhe.computer https://relay-1.arkhe.computer wss://relay-2.arkhe.computer https://relay-2.arkhe.computer; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'; upgrade-insecure-requests",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  },
+  "metaContent": "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.devnet.solana.com https://api.github.com wss://relay-1.arkhe.computer https://relay-1.arkhe.computer wss://relay-2.arkhe.computer https://relay-2.arkhe.computer; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+}

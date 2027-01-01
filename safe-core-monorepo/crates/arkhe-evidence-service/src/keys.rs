@@ -7,9 +7,11 @@
 
 use std::path::Path;
 
+use arkhe_core::strict_json::{from_slice_strict, DEFAULT_MAX_JSON_DEPTH};
 use arkhe_evidence_client::EvidenceClientError;
 use arkhe_pqc_core::{keygen_ml_dsa_65_from_seed, MlDsa65PrivateKey, ML_DSA_65_SK_LEN};
 use ed25519_dalek::SigningKey;
+use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
 /// Tamanho máximo (em bytes) aceito ao carregar um arquivo de segredo/chave em [`load_secret_bytes_strict`].
@@ -20,6 +22,17 @@ pub const MAX_PEM_CERT_BUNDLE_BYTES: usize = 256 * 1024;
 
 /// Tamanho máximo (em bytes) aceito ao carregar arquivos JSON de configuração e atestação em disco.
 pub const MAX_CONFIG_JSON_BYTES: usize = 1024 * 1024;
+
+/// Desserializa `bytes` em `T` aplicando parse JSON estrito AACA-F0.1
+/// ([`arkhe_core::strict_json::from_slice_strict`]) com profundidade máxima padrão
+/// ([`arkhe_core::strict_json::DEFAULT_MAX_JSON_DEPTH`]).
+///
+/// Rejeita chaves duplicadas (incluindo escapes Unicode equivalentes e colisões NFC),
+/// profundidade de aninhamento excessiva e tokens remanescentes após o valor raiz.
+pub fn decode_strict_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, EvidenceClientError> {
+    from_slice_strict(bytes, DEFAULT_MAX_JSON_DEPTH)
+        .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
+}
 
 /// Lê até `max_bytes` de `path` via `File::open` + `.take(max_bytes + 1)`,
 /// falhando fechado (`Rejected`) se o arquivo exceder o limite configurado.

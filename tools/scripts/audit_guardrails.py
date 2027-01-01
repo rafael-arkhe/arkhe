@@ -18,6 +18,9 @@ Validates:
    documented in `AGENTS.md`.
 7. `.github/PULL_REQUEST_TEMPLATE.md` presence and parity with the canonical
    decision block (reversibility and anti-bias structural dimensions).
+8. Coherence between `Cargo.toml` `rafael-arkhe/arkhe-chain` `rev` pins and
+   `.github/workflows/architecture-registry-guard.yml` `uses:`/`registry_ref:`
+   (`architecture-guard-pin-drift`, fail-closed without explicit justification).
 
 Uses only the Python 3.10+ standard library so it can run in any CI runner
 without installing third-party packages.
@@ -46,6 +49,16 @@ except ImportError:  # pragma: no cover - Python 3.10 fallback
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 WORKFLOW_USES_RE = re.compile(
     r"^\s*(?:-\s*)?uses:\s*['\"]?(rafael-arkhe/arkhe/\.github/workflows/[^@'\"\s#]+)@([^'\"\s#]+)['\"]?"
+)
+ARCH_GUARD_WORKFLOW_NAME = "architecture-registry-guard.yml"
+ARCH_GUARD_CANONICAL_REPO = "rafael-arkhe/arkhe-chain"
+ARCH_GUARD_USES_RE = re.compile(
+    r"^\s*(?:-\s*)?uses:\s*['\"]?rafael-arkhe/arkhe-chain/\.github/workflows/reusable-architecture-guard\.yml@([^'\"\s#]+)['\"]?"
+)
+ARCH_GUARD_REGISTRY_REF_RE = re.compile(r"^\s*registry_ref\s*:\s*['\"]?([^'\"\s#]+)['\"]?")
+ARCH_GUARD_ALLOW_RE = re.compile(
+    r"#\s*architecture-guard-pin-drift-allow\s*:\s*(.+)$",
+    re.IGNORECASE,
 )
 WORKFLOW_PATH_RE = re.compile(r"`(\.github/workflows/[A-Za-z0-9._-]+\.ya?ml)`")
 JOB_REF_RE = re.compile(
@@ -1803,6 +1816,207 @@ def validate_pr_template(
     return findings
 
 
+def _normalize_git_repo_slug(git_url: str) -> str:
+    norm = git_url.strip().lower().rstrip("/")
+    if norm.endswith(".git"):
+        norm = norm[:-4]
+    for prefix in (
+        "https://github.com/",
+        "http://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ):
+        if norm.startswith(prefix):
+            return norm[len(prefix) :]
+    return norm
+
+
+def _has_explicit_pin_drift_justification(lines: list[str], line_no: int) -> bool:
+    if line_no < 1 or line_no > len(lines):
+        return False
+    candidates = [lines[line_no - 1]]
+    if line_no >= 2 and lines[line_no - 2].lstrip().startswith("#"):
+        candidates.append(lines[line_no - 2])
+    for candidate in candidates:
+        match = ARCH_GUARD_ALLOW_RE.search(candidate)
+        if match and len(match.group(1).strip()) >= 5:
+            return True
+    return False
+
+
+def _find_cargo_dep_line(lines: list[str], dep_name: str, rev: str) -> int:
+    for idx, line in enumerate(lines, start=1):
+        if dep_name in line and (rev in line if rev else "arkhe-chain" in line):
+            return idx
+    if rev:
+        for idx, line in enumerate(lines, start=1):
+            if rev in line:
+                return idx
+    for idx, line in enumerate(lines, start=1):
+        if dep_name in line:
+            return idx
+    return 1
+
+
+def _iter_arkhe_chain_cargo_pins(
+    repo_root: Path,
+) -> list[tuple[str, int, str, str, list[str]]]:
+    """Return `(cargo_rel, line_no, dep_name, rev, lines)` for every arkhe-chain git dep."""
+    if tomllib is None:
+        return []
+
+    pins: list[tuple[str, int, str, str, list[str]]] = []
+
+    def _collect_table(
+        rel: str,
+        lines: list[str],
+        table: object,
+    ) -> None:
+        if not isinstance(table, dict):
+            return
+        for dep_name, dep_spec in table.items():
+            if not isinstance(dep_spec, dict):
+                continue
+            git_url = dep_spec.get("git")
+            if not isinstance(git_url, str) or not git_url.strip():
+                continue
+            if _normalize_git_repo_slug(git_url) != ARCH_GUARD_CANONICAL_REPO:
+                continue
+            raw_rev = dep_spec.get("rev")
+            rev = raw_rev.strip() if isinstance(raw_rev, str) else ""
+            line_no = _find_cargo_dep_line(lines, str(dep_name), rev)
+            pins.append((rel, line_no, str(dep_name), rev, lines))
+
+    for rel in _discover_cargo_toml_files(repo_root):
+        full = repo_root / rel
+        if not full.is_file():
+            continue
+        try:
+            text = full.read_text(encoding="utf-8")
+            data = tomllib.loads(text)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+
+        lines = text.splitlines()
+        _collect_table(rel, lines, data.get("dependencies"))
+        _collect_table(rel, lines, data.get("dev-dependencies"))
+        _collect_table(rel, lines, data.get("build-dependencies"))
+
+        workspace = data.get("workspace")
+        if isinstance(workspace, dict):
+            _collect_table(rel, lines, workspace.get("dependencies"))
+
+        targets = data.get("target")
+        if isinstance(targets, dict):
+            for target_table in targets.values():
+                if isinstance(target_table, dict):
+                    _collect_table(rel, lines, target_table.get("dependencies"))
+                    _collect_table(rel, lines, target_table.get("dev-dependencies"))
+                    _collect_table(rel, lines, target_table.get("build-dependencies"))
+
+        patch_section = data.get("patch")
+        if isinstance(patch_section, dict):
+            for patch_table in patch_section.values():
+                _collect_table(rel, lines, patch_table)
+
+    return pins
+
+
+def validate_architecture_guard_pin_drift(
+    repo_root: Path,
+    workflows_rel: str,
+) -> list[Finding]:
+    """Fail closed if Cargo.toml arkhe-chain `rev` pins diverge from architecture-registry-guard.yml."""
+    findings: list[Finding] = []
+    wf_path = repo_root / workflows_rel / ARCH_GUARD_WORKFLOW_NAME
+    if not wf_path.is_file():
+        return findings
+
+    wf_rel = wf_path.relative_to(repo_root).as_posix()
+    wf_lines = wf_path.read_text(encoding="utf-8").splitlines()
+    uses_refs: list[tuple[int, str]] = []
+    registry_refs: list[tuple[int, str]] = []
+
+    for idx, line in enumerate(wf_lines, start=1):
+        uses_match = ARCH_GUARD_USES_RE.match(line)
+        if uses_match:
+            uses_refs.append((idx, uses_match.group(1).strip()))
+            continue
+        reg_match = ARCH_GUARD_REGISTRY_REF_RE.match(line)
+        if reg_match:
+            registry_refs.append((idx, reg_match.group(1).strip()))
+
+    if not uses_refs and not registry_refs:
+        return findings
+
+    uses_shas = {ref for _, ref in uses_refs}
+    if uses_refs and not registry_refs:
+        uses_line, uses_sha = uses_refs[0]
+        if not _has_explicit_pin_drift_justification(wf_lines, uses_line):
+            findings.append(
+                Finding(
+                    category="architecture-guard-pin-drift",
+                    file=wf_rel,
+                    line=uses_line,
+                    message=(
+                        f"Workflow '{wf_rel}' fixa reusable-architecture-guard.yml@{uses_sha}, "
+                        "mas omite `inputs.registry_ref` explícito."
+                    ),
+                )
+            )
+    else:
+        for reg_line, reg_ref in registry_refs:
+            if (
+                uses_shas
+                and reg_ref not in uses_shas
+                and not _has_explicit_pin_drift_justification(wf_lines, reg_line)
+            ):
+                expected_uses = uses_refs[0][1]
+                findings.append(
+                    Finding(
+                        category="architecture-guard-pin-drift",
+                        file=wf_rel,
+                        line=reg_line,
+                        message=(
+                            f"Workflow '{wf_rel}' declara `registry_ref: {reg_ref}` divergente "
+                            f"de `uses: ...@{expected_uses}`. Sincronize ambos os SHAs ou "
+                            "documente `# architecture-guard-pin-drift-allow: <motivo>`."
+                        ),
+                    )
+                )
+
+    reference_pins = registry_refs if registry_refs else uses_refs[:1]
+    cargo_pins = _iter_arkhe_chain_cargo_pins(repo_root)
+    if not cargo_pins:
+        return findings
+
+    for reg_line, reg_ref in reference_pins:
+        if _has_explicit_pin_drift_justification(wf_lines, reg_line):
+            continue
+        for cargo_rel, cargo_line, dep_name, cargo_rev, cargo_lines in cargo_pins:
+            if cargo_rev == reg_ref:
+                continue
+            if _has_explicit_pin_drift_justification(cargo_lines, cargo_line):
+                continue
+            rev_label = cargo_rev or "<ausente>"
+            findings.append(
+                Finding(
+                    category="architecture-guard-pin-drift",
+                    file=cargo_rel,
+                    line=cargo_line,
+                    message=(
+                        f"Dependência '{dep_name}' de {ARCH_GUARD_CANONICAL_REPO} fixa "
+                        f"rev='{rev_label}', divergente de `registry_ref: {reg_ref}` em "
+                        f"'{wf_rel}' (linha {reg_line}). Sincronize `uses:` e `registry_ref:` "
+                        f"em '{wf_rel}' ou documente justificativa explícita com "
+                        "`# architecture-guard-pin-drift-allow: <motivo>`."
+                    ),
+                )
+            )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -1825,6 +2039,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate-ci-parity", default="true")
     parser.add_argument("--validate-lint-coverage", default="true")
     parser.add_argument("--validate-workflow-yaml", default="true")
+    parser.add_argument("--validate-architecture-guard-pins", default="true")
     parser.add_argument("--hub-repo-root", default="")
     parser.add_argument("--hub-ref", default="main")
     parser.add_argument("--report-out", default="")
@@ -1842,6 +2057,7 @@ def main(argv: list[str] | None = None) -> int:
     do_ci_parity = _parse_bool(args.validate_ci_parity)
     do_lint_coverage = _parse_bool(args.validate_lint_coverage)
     do_workflow_yaml = _parse_bool(args.validate_workflow_yaml)
+    do_architecture_guard_pins = _parse_bool(args.validate_architecture_guard_pins)
 
     findings: list[Finding] = []
     if do_toml:
@@ -1878,6 +2094,8 @@ def main(argv: list[str] | None = None) -> int:
         findings.extend(
             validate_lint_coverage(repo_root, args.workflows_dir, args.precommit_config)
         )
+    if do_architecture_guard_pins:
+        findings.extend(validate_architecture_guard_pin_drift(repo_root, args.workflows_dir))
 
     report = {
         "repository": args.repository_name or repo_root.name,
@@ -1891,6 +2109,7 @@ def main(argv: list[str] | None = None) -> int:
             "validate_pr_template": do_pr_template,
             "validate_ci_parity": do_ci_parity,
             "validate_lint_coverage": do_lint_coverage,
+            "validate_architecture_guard_pins": do_architecture_guard_pins,
         },
         "status": "pass" if not findings else "fail",
         "finding_count": len(findings),

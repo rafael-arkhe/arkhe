@@ -254,7 +254,7 @@ class TestArkhePolyglotCborCorpusMirrorV01(unittest.TestCase):
 
     CORPUS_DIR = cdh.ROOT / "docs" / "contracts" / "vectors" / "arkhe-polyglot-cbor-corpus-v0.1"
     SSOT_REPO = "rafael-arkhe/arkhe-os"
-    SSOT_REF = "rafael-arkhe/arkhe-os#538@5f8dad4d8909d1e56a25f77ad8cd1ee557ba2539"
+    SSOT_REF = "rafael-arkhe/arkhe-os#654@075fb299bf93a41eaa43e971ebcebeb29b73f0a0"
     AOS_VECTORS_PATH = "rafael-arkhe/arkhe-os:docs/contracts/vectors/aos-cp-vectors-v0.1.json"
     AOS_VECTORS_SHA256 = "187753cde13f297885bfa87de151adeb5d6142018fbe849489811f43030200d5"
     AOS_CDDL_PATH = "rafael-arkhe/arkhe-os:docs/contracts/aos-core-v0.1.cddl"
@@ -395,7 +395,29 @@ class TestArkhePolyglotCborCorpusMirrorV01(unittest.TestCase):
             "Arquivos .cbor em disco devem coincidir exatamente com manifest.json",
         )
 
-        # 4. Correção normativa obrigatória CBOR-N018 (schema_profile_validation, proibido cbor_parser_syntax).
+        # 4. Emendas normativas obrigatórias CBOR-N002 (subperfil AOS-CBOR-C14N-1) e CBOR-N018 (schema_profile_validation).
+        n002_amend = manifest.get("normative_amendments", {}).get("CBOR-N002", {})
+        self.assertEqual(n002_amend.get("subprofile"), "AOS-CBOR-C14N-1")
+        self.assertEqual(n002_amend.get("map_key_policy"), "int_only")
+        self.assertEqual(n002_amend.get("superset_profile"), "ARKHE-CBOR-C14N-1")
+        self.assertEqual(n002_amend.get("superset_map_key_policy"), "int_or_tstr")
+        self.assertEqual(n002_amend.get("expected_error_code"), "ERR_CBOR_NON_INTEGER_MAP_KEY")
+        self.assertEqual(n002_amend.get("error_layer"), "cbor_parser_syntax")
+
+        n002_entries = [fx for fx in fixtures if fx.get("id") == "CBOR-N002"]
+        self.assertEqual(len(n002_entries), 1)
+        self.assertEqual(n002_entries[0].get("subprofile"), "AOS-CBOR-C14N-1")
+        self.assertEqual(n002_entries[0].get("map_key_policy"), "int_only")
+
+        n002_rules = [
+            rule
+            for rule in error_registry.get("normative_rules", [])
+            if rule.get("rule_id") == "CBOR-N002-AOS-SUBPROFILE-BOUNDARY"
+        ]
+        self.assertEqual(len(n002_rules), 1)
+        self.assertEqual(n002_rules[0].get("required_subprofile"), "AOS-CBOR-C14N-1")
+        self.assertEqual(n002_rules[0].get("map_key_policy"), "int_only")
+
         self.assertEqual(
             manifest_neg_layers.get("CBOR-N018"),
             ("ERR_SCHEMA_INT_OUT_OF_RANGE", "schema_profile_validation"),
@@ -425,6 +447,11 @@ class TestArkhePolyglotCborCorpusMirrorV01(unittest.TestCase):
         # 5. Rastreabilidade completa das 34 fixtures e invariantes obrigatórios.
         trace_rows = traceability.get("fixture_traceability", [])
         self.assertEqual(len(trace_rows), 34)
+        n002_rows = [row for row in trace_rows if row.get("fixture_id") == "CBOR-N002"]
+        self.assertEqual(len(n002_rows), 1)
+        self.assertEqual(n002_rows[0].get("subprofile"), "AOS-CBOR-C14N-1")
+        self.assertEqual(n002_rows[0].get("map_key_policy"), "int_only")
+
         n018_rows = [row for row in trace_rows if row.get("fixture_id") == "CBOR-N018"]
         self.assertEqual(len(n018_rows), 1)
         self.assertEqual(n018_rows[0].get("error_layer"), "schema_profile_validation")

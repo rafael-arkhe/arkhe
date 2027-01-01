@@ -36,6 +36,7 @@ use crate::execution::ExecutionTarget;
 
 /// Chamada de ferramenta proposta pela camada cognitiva.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ProposedToolCall {
     /// Nome da ferramenta solicitada.
     pub name: String,
@@ -50,6 +51,7 @@ pub struct ProposedToolCall {
 /// Intencionalmente não implementa `Default` com valores aprovadores para impedir
 /// que qualquer caminho de código substitua medições reais por pontuações sintéticas.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct MeasuredMetrics {
     /// Pontuação de segurança medida em `[0.0, 1.0]`.
     pub safety: f64,
@@ -66,6 +68,7 @@ pub struct MeasuredMetrics {
 /// Os limites de política RSI (`min_entropy`, `max_entropy`, `max_loss_delta`)
 /// são de propriedade exclusiva do daemon em [`crate::formal::FormalGate`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RsiProposalInput {
     /// Rótulo do artefato candidato.
     pub candidate_label: String,
@@ -83,6 +86,7 @@ pub struct RsiProposalInput {
 
 /// Saída estruturada da Camada 1 (Cognição + Atestação/Dry-Run + RSI), ainda sem efeitos colaterais.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CognitiveProposal {
     /// Identificador de sessão associado.
     pub session_id: String,
@@ -290,13 +294,20 @@ impl InferenceEngineConfig {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrappedModelRegistryManifest {
+    models: Vec<ModelEntry>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ModelRegistryManifest {
-    Wrapped { models: Vec<ModelEntry> },
+    Wrapped(WrappedModelRegistryManifest),
     List(Vec<ModelEntry>),
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlModelRegistryManifest {
     models: Vec<ModelEntry>,
 }
@@ -344,8 +355,11 @@ pub fn load_model_registry_from_manifest(path: &Path) -> Result<ModelRegistry, D
         })?;
         parsed.models
     } else {
-        match serde_json::from_str::<ModelRegistryManifest>(&raw) {
-            Ok(ModelRegistryManifest::Wrapped { models })
+        match arkhe_core::from_slice_strict::<ModelRegistryManifest>(
+            raw.as_bytes(),
+            arkhe_core::DEFAULT_MAX_JSON_DEPTH,
+        ) {
+            Ok(ModelRegistryManifest::Wrapped(WrappedModelRegistryManifest { models }))
             | Ok(ModelRegistryManifest::List(models)) => models,
             Err(json_err) => {
                 // Fallback para TOML apenas quando a extensão não é explicitamente .json.

@@ -215,6 +215,7 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
     await expect(limitationsSection).toContainText("Sem daemon Tor local");
     await expect(limitationsSection).toContainText("Sem túnel WireGuard local");
     await expect(limitationsSection).toContainText("Sem listening TCP direto");
+    await expect(limitationsSection).toContainText("Hole punching (DCUtR) falha sob NAT simétrico");
 
     // 8. Tenta conectar aos relays P2 com rede hermética -> zero violação de CSP e fallback honesto (0 peers)
     const connectBtn = page.getByTestId("connect-p2-relays-btn");
@@ -228,6 +229,60 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
       "0 peers verificados",
     );
 
+    // 9. Fluxo WebRTC Direct Out-of-Band (SDP/QR): geração real, rejeição fail-closed e verificação positiva
+    const generateOobBtn = page.getByTestId("generate-oob-sdp-offer-btn");
+    await generateOobBtn.click();
+    const offerPayloadLocator = page.getByTestId("oob-sdp-offer-payload");
+    await offerPayloadLocator.waitFor({ state: "visible" });
+    const generatedQrPayload = (await offerPayloadLocator.textContent())?.trim() ?? "";
+    expect(
+      generatedQrPayload,
+      "Oferta SDP OOB deve iniciar com o prefixo canônico arkhe-sdp1:",
+    ).toMatch(/^arkhe-sdp1:[A-Za-z0-9_-]+$/);
+    await expect(page.getByTestId("oob-sdp-offer-did")).toHaveText(initialDid);
+    const generatedSessionId =
+      (await page.getByTestId("oob-sdp-offer-session-id").textContent())?.trim() ?? "";
+    expect(generatedSessionId.length).toBeGreaterThanOrEqual(8);
+    await expect(page.getByTestId("oob-sdp-offer-expires-at")).not.toBeEmpty();
+
+    // 9a. Negativo (fail-closed): envelope com assinatura Ed25519 adulterada deve ser rejeitado mantendo 0 peers
+    const tamperedPayload = await page.evaluate((payload: string) => {
+      const prefix = "arkhe-sdp1:";
+      const b64url = payload.slice(prefix.length);
+      const padded = b64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64url.length % 4)) % 4);
+      const envelope = JSON.parse(atob(padded)) as { signatureHex: string };
+      const flippedFirstNibble = envelope.signatureHex.startsWith("0") ? "1" : "0";
+      envelope.signatureHex = `${flippedFirstNibble}${envelope.signatureHex.slice(1)}`;
+      const reEncoded = btoa(JSON.stringify(envelope))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/g, "");
+      return `${prefix}${reEncoded}`;
+    }, generatedQrPayload);
+
+    const remoteInput = page.getByTestId("oob-sdp-remote-input");
+    const verifyOobBtn = page.getByTestId("verify-oob-sdp-btn");
+    await remoteInput.fill(tamperedPayload);
+    await verifyOobBtn.click();
+
+    const oobErrorLocator = page.getByTestId("oob-sdp-error");
+    await expect(oobErrorLocator).toBeVisible();
+    await expect(oobErrorLocator).toHaveAttribute("role", "alert");
+    await expect(oobErrorLocator).toContainText("FAIL_CLOSED");
+    await expect(page.getByTestId("oob-sdp-verified-result")).toHaveCount(0);
+    await expect(page.getByTestId("verified-peers-count")).toHaveText("0");
+
+    // 9b. Positivo: payload arkhe-sdp1:... válido gerado localmente passa na verificação sem inflar verifiedPeers (I-11)
+    await remoteInput.fill(generatedQrPayload);
+    await verifyOobBtn.click();
+
+    const oobVerifiedLocator = page.getByTestId("oob-sdp-verified-result");
+    await expect(oobVerifiedLocator).toBeVisible();
+    await expect(oobVerifiedLocator).toContainText(initialDid);
+    await expect(oobVerifiedLocator).toContainText(generatedSessionId);
+    await expect(oobErrorLocator).toHaveCount(0);
+    await expect(page.getByTestId("verified-peers-count")).toHaveText("0");
+
     const cspViolations = await page.evaluate(
       () => (window as InstrumentedWindow).__arkheP2pCspViolations ?? [],
     );
@@ -237,7 +292,7 @@ test.describe("Browser Node P6 e Painel /network (I-01, I-11, I-13, P2P-AC01..AC
     ).toEqual([]);
     expect(pageErrors, "Nenhum erro não tratado de página é permitido em /network").toEqual([]);
 
-    // 9. Auditoria de acessibilidade WCAG 2.2 AA
+    // 10. Auditoria de acessibilidade WCAG 2.2 AA
     const axeResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
       .analyze();

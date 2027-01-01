@@ -75,7 +75,12 @@ import {
   MAX_TRAVERSAL_FILES,
   supportsDirectorySelection,
 } from './ovb-directory-intake';
-import { TroubleshootingLink, useModalFocusTrap, type WasmState } from './shared-ui';
+import {
+  TroubleshootingLink,
+  useModalFocusTrap,
+  VERIFIER_A11Y_TEST_IDS,
+  type WasmState,
+} from './shared-ui';
 import { TrustSignerDialog } from './TrustSignerDialog';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -1802,7 +1807,11 @@ function OvbVerifierPanelView({
         )}
 
         {ovbError !== null && (
-          <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
+          <div
+            className="ovb-error-banner"
+            data-testid={VERIFIER_A11Y_TEST_IDS.ovbErrorBanner}
+            role="alert"
+          >
             <AlertCircle
               size={16}
               strokeWidth={1.75}
@@ -2129,7 +2138,7 @@ function OvbVerifierPanelView({
             }
             tamperedReceiptIndex={selectedEntry?.tamperedReceiptIndex ?? null}
             catalog={catalog}
-            suppressVerdictLiveRegion={hasLiveAnnouncer}
+            suppressVerdictLiveRegion={hasLiveAnnouncer || Boolean(onAnnounceResult)}
             onSimulateTamper={onSimulateTamper}
             onRestoreOriginal={onRestoreSelected}
           />

@@ -9,6 +9,7 @@ import {
   resolveOvbDiagnostic,
 } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { VERIFIER_A11Y_TEST_IDS } from './verification/shared-ui';
 import type { OvbPhaseReport, OvbReceiptSummary } from './verify-protocol';
 
 export interface OvbPhaseAccordionProps {
@@ -224,7 +225,7 @@ export function OvbPhaseAccordion({
                                   {resolvedDetail && (
                                     <p
                                       className="ovb-check-row__detail"
-                                      data-testid={`ovb-check-${check.id}-detail`}
+                                      data-testid={`ovb-check-${check.id}${VERIFIER_A11Y_TEST_IDS.ovbCheckDetailSuffix}`}
                                     >
                                       {resolvedDetail.isFallback ? (
                                         <DiagnosticText

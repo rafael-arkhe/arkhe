@@ -19,12 +19,12 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeeAttestationEvidence};
 use arkhe_evidence_service::{
-    load_secret_bytes_strict, read_file_bounded, spawn_mtls_service_with_config, sync_parent_dir,
-    GrpcTransportConfig, KmsEnclaveSigner, KmsSessionConfig, KmsSignerConfig, MtlsServerConfig,
-    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService,
-    WitnessQuorumAnchor, DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
-    DEFAULT_WITNESS_CONNECT_TIMEOUT, DEFAULT_WITNESS_RPC_TIMEOUT, MAX_CONFIG_JSON_BYTES,
-    MAX_PEM_CERT_BUNDLE_BYTES,
+    decode_strict_json, load_secret_bytes_strict, read_file_bounded,
+    spawn_mtls_service_with_config, sync_parent_dir, GrpcTransportConfig, KmsEnclaveSigner,
+    KmsSessionConfig, KmsSignerConfig, MtlsServerConfig, RemoteMtlsWitness,
+    RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService, WitnessQuorumAnchor,
+    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT, DEFAULT_WITNESS_CONNECT_TIMEOUT,
+    DEFAULT_WITNESS_RPC_TIMEOUT, MAX_CONFIG_JSON_BYTES, MAX_PEM_CERT_BUNDLE_BYTES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -222,7 +222,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pacote de atestação KMS",
     )
     .map_err(|e| format!("falha ao ler pacote de atestação KMS '{kms_attestation_path}': {e}"))?;
-    let attestation: TeeAttestationEvidence = serde_json::from_slice(&att_bytes)
+    let attestation: TeeAttestationEvidence = decode_strict_json(&att_bytes)
         .map_err(|e| format!("JSON de atestação KMS inválido: {e}"))?;
 
     // Configuração obrigatória do quórum remoto de testemunhas mTLS (validada antes da atestação KMS).
@@ -233,7 +233,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "lista de testemunhas",
     )
     .map_err(|e| format!("falha ao ler lista de testemunhas '{witnesses_path}': {e}"))?;
-    let witness_entries: Vec<RemoteWitnessEntry> = serde_json::from_slice(&witnesses_raw)
+    let witness_entries: Vec<RemoteWitnessEntry> = decode_strict_json(&witnesses_raw)
         .map_err(|e| format!("JSON de testemunhas inválido: {e}"))?;
 
     let signer = Arc::new(

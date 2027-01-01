@@ -3573,6 +3573,19 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
     "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
     "package.json deve consumir o tarball canônico @arkhe/tokens",
   );
+  const vendorTarballPath = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const expectedIntegrity = `sha512-${crypto
+    .createHash("sha512")
+    .update(fs.readFileSync(vendorTarballPath))
+    .digest("base64")}`;
+  const packageLock = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "package-lock.json"), "utf8"),
+  );
+  assert.equal(
+    packageLock.packages?.["node_modules/@arkhe/tokens"]?.integrity,
+    expectedIntegrity,
+    "projects/arkhe-computer/package-lock.json deve sincronizar packages['node_modules/@arkhe/tokens'].integrity com arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+  );
   assert.match(
     String(pkg.scripts?.["slop:gate"] ?? ""),
     /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
@@ -3610,6 +3623,73 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
     ".github/workflows/arkhe-computer-ci.yml deve executar npm run slop:gate após npm test",
   );
 
+  // Integridade fail-closed: SHA-512 do tarball canônico @arkhe/tokens deve bater com package-lock.json
+  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const lockfile = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "package-lock.json"), "utf8"),
+  );
+  const tarballBytes = fs.readFileSync(vendorTarball);
+
+  const assertTokensLockfileIntegrity = (lockfileDoc, tgzBuffer) => {
+    const entry = lockfileDoc?.packages?.["node_modules/@arkhe/tokens"];
+    assert.ok(
+      entry && typeof entry === "object",
+      'package-lock.json deve declarar packages["node_modules/@arkhe/tokens"]',
+    );
+    assert.equal(
+      entry.resolved,
+      "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+      'packages["node_modules/@arkhe/tokens"].resolved deve apontar para o tarball canônico',
+    );
+    const expectedIntegrity = `sha512-${crypto.createHash("sha512").update(tgzBuffer).digest("base64")}`;
+    assert.equal(
+      entry.integrity,
+      expectedIntegrity,
+      `Digest integrity de @arkhe/tokens em package-lock.json divergiu do tarball canônico ${vendorTarball}`,
+    );
+  };
+
+  assertTokensLockfileIntegrity(lockfile, tarballBytes);
+
+  // Simulação negativa: alterar 1 byte do digest integrity deve falhar fechado
+  const validDigestBytes = Buffer.from(
+    lockfile.packages["node_modules/@arkhe/tokens"].integrity.replace(/^sha512-/, ""),
+    "base64",
+  );
+  validDigestBytes[0] ^= 0x01;
+  const tamperedLockfile = structuredClone(lockfile);
+  tamperedLockfile.packages["node_modules/@arkhe/tokens"].integrity = `sha512-${validDigestBytes.toString("base64")}`;
+  assert.throws(
+    () => assertTokensLockfileIntegrity(tamperedLockfile, tarballBytes),
+    /Digest integrity de @arkhe\/tokens/,
+    "Alterar 1 byte do campo integrity deve falhar fechado",
+  );
+
+  // Blindagem de cache no CI: todos os jobs (verify, deploy-preview, deploy-production) devem incluir o tarball local em cache-dependency-path
+  const cacheDepBlocks = [
+    ...workflow.matchAll(
+      /^(\s*)cache-dependency-path:[ \t]*(.*)\r?\n((?:\1[ \t]+.+\r?\n)*)/gm,
+    ),
+  ];
+  assert.equal(
+    cacheDepBlocks.length,
+    3,
+    ".github/workflows/arkhe-computer-ci.yml deve declarar cache-dependency-path nos 3 jobs (verify, deploy-preview, deploy-production)",
+  );
+  for (const [, , inlineValue, multilineBlock] of cacheDepBlocks) {
+    const combinedPaths = `${inlineValue}\n${multilineBlock}`;
+    assert.match(
+      combinedPaths,
+      /projects\/arkhe-computer\/package-lock\.json/,
+      "cache-dependency-path deve incluir projects/arkhe-computer/package-lock.json",
+    );
+    assert.match(
+      combinedPaths,
+      /arkhe-ui\/vendor\/arkhe-tokens-0\.1\.0\.tgz/,
+      "cache-dependency-path deve incluir arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz contra drift de cache local",
+    );
+  }
+
   const gateScript = path.join(REPO_ROOT, "arkhe-ui", "scripts", "check-css-tokens.mjs");
   const passRun = spawnSync(
     process.execPath,
@@ -3629,7 +3709,6 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
   assert.match(passRun.stdout, /"em_dashes":0/);
 
   // Regressões sintéticas devem falhar fechado (exit code != 0)
-  const vendorTarball = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
   const baseStyles = fs.readFileSync(path.join(PROJECT_ROOT, "src", "styles.css"), "utf8");
 
   const runSyntheticCase = (stylesCss, tsxContent) => {
@@ -5647,9 +5726,9 @@ test("consumer-failing: GET /api/lab retorna catálogo ancorado em arquivos reai
 
 test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foundry_lineage em modo fail-closed com RFC 8785 JCS e guardas HTTP 400/403/405/413", async () => {
   const { default: handler } = await import("../api/lab.js");
-  const { canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
+  const { auditLabArtifact, canonicalizeRfc8785Jcs } = await import("../lib/ecosystem.js");
 
-  const validHash64 = "a".repeat(64);
+  const validHash64 = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
   const validAblation = {
     experimentId: "exp-acal-2026-01",
     hypothesis: "A ablação do barramento global degrada calibração multi-seed acima de 15%.",
@@ -5789,6 +5868,51 @@ test("consumer-failing: POST /api/lab audita ablation_protocol, asm_trace e foun
   );
   assert.equal(driftHoldRes._dump().json.valid, true);
   assert.equal(driftHoldRes._dump().json.verdict, "HOLD");
+
+  // 4b. asm_trace negativo: workingMemoryHash placeholder trivial (0000..., aaaa..., ffff..., AAAA...) -> REJECT com code PLACEHOLDER_DIGEST
+  for (const placeholderHash of ["0".repeat(64), "a".repeat(64), "f".repeat(64), "A".repeat(64)]) {
+    const directAudit = auditLabArtifact({
+      kind: "asm_trace",
+      payload: { ...validAsm, workingMemoryHash: placeholderHash },
+    });
+    assert.equal(directAudit.ok, true);
+    assert.equal(directAudit.data.valid, false);
+    assert.equal(directAudit.data.verdict, "REJECT");
+    assert.ok(
+      directAudit.data.errors.some(
+        (e) =>
+          e.field === "workingMemoryHash" &&
+          e.code === "PLACEHOLDER_DIGEST" &&
+          e.severity === "REJECT",
+      ),
+      `auditLabArtifact deve rejeitar workingMemoryHash placeholder (${placeholderHash.slice(0, 8)}...)`,
+    );
+    const placeholderRes = createMockRes();
+    await handler(
+      createMockReq({
+        method: "POST",
+        url: "/api/lab",
+        body: {
+          kind: "asm_trace",
+          payload: { ...validAsm, workingMemoryHash: placeholderHash },
+        },
+      }),
+      placeholderRes,
+    );
+    const placeholderOut = placeholderRes._dump();
+    assert.equal(placeholderOut.statusCode, 200);
+    assert.equal(placeholderOut.json.valid, false);
+    assert.equal(placeholderOut.json.verdict, "REJECT");
+    assert.ok(
+      placeholderOut.json.errors.some(
+        (e) =>
+          e.field === "workingMemoryHash" &&
+          e.code === "PLACEHOLDER_DIGEST" &&
+          e.severity === "REJECT",
+      ),
+      `workingMemoryHash=${placeholderHash.slice(0, 8)}... deve retornar erro estruturado PLACEHOLDER_DIGEST`,
+    );
+  }
 
   // 5. foundry_lineage negativo: syntheticRatio > 0.5 sem quarentena ativa -> REJECT
   const synthFailRes = createMockRes();
@@ -7549,14 +7673,24 @@ test("consumer-failing: CreatorPanel rejeita digests SHA-256 placeholder triviai
   );
 });
 
-test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenciam AC01..AC20, contagem real de testes Rust (177/177) e fronteiras UNAVAILABLE", () => {
+test("consumer-failing: relatórios finais Fase 5/6 e contrato de refatoração existem em docs/ e sincronizam AC01..AC20, contagem dinâmica de testes Rust (RUST-TEST-INVENTORY.json), FEAT-CREATOR-08 AVAILABLE e fronteiras UNAVAILABLE", () => {
+  const rustInventoryPath = path.join(PROJECT_ROOT, "docs", "RUST-TEST-INVENTORY.json");
   const refactorReportPath = path.join(PROJECT_ROOT, "docs", "ARKHE-WEBAPP-REFACTOR-REPORT.md");
   const verificationReportPath = path.join(
     PROJECT_ROOT,
     "docs",
     "ARKHE-WEBAPP-VERIFICATION-REPORT.md",
   );
+  const refactorContractPath = path.join(
+    PROJECT_ROOT,
+    "docs",
+    "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md",
+  );
 
+  assert.ok(
+    fs.existsSync(rustInventoryPath),
+    "docs/RUST-TEST-INVENTORY.json deve existir",
+  );
   assert.ok(
     fs.existsSync(refactorReportPath),
     "docs/ARKHE-WEBAPP-REFACTOR-REPORT.md deve existir",
@@ -7565,9 +7699,38 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
     fs.existsSync(verificationReportPath),
     "docs/ARKHE-WEBAPP-VERIFICATION-REPORT.md deve existir",
   );
+  assert.ok(
+    fs.existsSync(refactorContractPath),
+    "docs/ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve existir",
+  );
 
+  const rustInventory = JSON.parse(fs.readFileSync(rustInventoryPath, "utf8"));
+  const totalRustTests = rustInventory?.metrics?.totalRustTests;
+  const arkheVerifyWasmCount = rustInventory?.metrics?.arkheVerifyWasmCount;
+  const arkheUiTauriCount = rustInventory?.metrics?.arkheUiTauriCount;
+
+  assert.ok(
+    Number.isInteger(totalRustTests) && totalRustTests > 0,
+    "docs/RUST-TEST-INVENTORY.json deve declarar metrics.totalRustTests > 0",
+  );
+  assert.ok(
+    Number.isInteger(arkheVerifyWasmCount) && arkheVerifyWasmCount > 0,
+    "docs/RUST-TEST-INVENTORY.json deve declarar metrics.arkheVerifyWasmCount > 0",
+  );
+  assert.ok(
+    Number.isInteger(arkheUiTauriCount) && arkheUiTauriCount > 0,
+    "docs/RUST-TEST-INVENTORY.json deve declarar metrics.arkheUiTauriCount > 0",
+  );
+  assert.equal(
+    arkheVerifyWasmCount + arkheUiTauriCount,
+    totalRustTests,
+    "metrics.arkheVerifyWasmCount + metrics.arkheUiTauriCount deve igualar metrics.totalRustTests",
+  );
+
+  const expectedRatio = `${totalRustTests}/${totalRustTests}`;
   const refactorReport = fs.readFileSync(refactorReportPath, "utf8");
   const verificationReport = fs.readFileSync(verificationReportPath, "utf8");
+  const refactorContract = fs.readFileSync(refactorContractPath, "utf8");
 
   for (let i = 1; i <= 20; i += 1) {
     const acId = `AC${String(i).padStart(2, "0")}`;
@@ -7581,11 +7744,24 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
   for (const [label, content] of [
     ["ARKHE-WEBAPP-REFACTOR-REPORT.md", refactorReport],
     ["ARKHE-WEBAPP-VERIFICATION-REPORT.md", verificationReport],
+    ["ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md", refactorContract],
   ]) {
-    assert.match(
-      content,
-      /177\/177/,
-      `${label} deve registrar a contagem real de testes Rust (177/177)`,
+    assert.ok(
+      content.includes(expectedRatio),
+      `${label} deve registrar a contagem real de testes Rust (${expectedRatio}) derivada de docs/RUST-TEST-INVENTORY.json`,
+    );
+    assert.ok(
+      content.includes(String(arkheVerifyWasmCount)) &&
+        content.includes(String(arkheUiTauriCount)),
+      `${label} deve registrar o detalhamento de testes Rust (${arkheVerifyWasmCount} em arkhe-verify-wasm + ${arkheUiTauriCount} em arkhe-ui/src-tauri)`,
+    );
+    const staleRustRatios = [...content.matchAll(/\b(\d{3,})\/\1\b/g)]
+      .map((m) => m[0])
+      .filter((ratio) => ratio !== expectedRatio);
+    assert.deepEqual(
+      staleRustRatios,
+      [],
+      `${label} não deve manter razões obsoletas de testes Rust (esperado ${expectedRatio}, encontrado: ${staleRustRatios.join(", ")})`,
     );
     assert.match(
       content,
@@ -7608,6 +7784,78 @@ test("consumer-failing: relatórios finais Fase 5/6 existem em docs/ e referenci
       `${label} deve mencionar bloqueio explícito de Mainnet`,
     );
   }
+
+  const creatorFeatureLine = refactorContract
+    .split(/\r?\n/)
+    .find((line) => line.includes("`FEAT-CREATOR-08`"));
+  assert.ok(
+    creatorFeatureLine,
+    "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve conter a linha de inventário para FEAT-CREATOR-08",
+  );
+  assert.match(
+    creatorFeatureLine,
+    /`AVAILABLE`/,
+    "FEAT-CREATOR-08 (/creator) em ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve declarar estado AVAILABLE (alinhado a lib/ecosystem.js)",
+  );
+  assert.match(
+    creatorFeatureLine,
+    /`UNAVAILABLE`/,
+    "FEAT-CREATOR-08 (/creator) em ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve declarar degradação fail-closed para UNAVAILABLE quando Devnet RPC estiver offline",
+  );
+  assert.doesNotMatch(
+    creatorFeatureLine,
+    /\bPROPOSED\b/,
+    "FEAT-CREATOR-08 (/creator) em ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md não deve contradizer o estado AVAILABLE listando PROPOSED",
+  );
+
+  const proposedBulletLine = refactorContract
+    .split(/\r?\n/)
+    .find((line) => /^\s*-\s+\*\*`PROPOSED`\*\*:/.test(line));
+  assert.ok(
+    proposedBulletLine,
+    "ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md deve manter a definição da seção 4.1 para PROPOSED",
+  );
+  assert.doesNotMatch(
+    proposedBulletLine,
+    /\/creator|creator_solana_devnet/i,
+    "Seção 4.1 (PROPOSED) de ARKHE-WEBAPP-REFACTOR-CONTRACT-v1.0.md não deve classificar /creator como PROPOSED",
+  );
+
+  const creatorReportLine = refactorReport
+    .split(/\r?\n/)
+    .find((line) => line.includes("| `/creator` |"));
+  assert.ok(
+    creatorReportLine,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md deve conter a linha da matriz funcional para /creator",
+  );
+  assert.match(
+    creatorReportLine,
+    /`AVAILABLE`/,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md deve declarar /creator como AVAILABLE",
+  );
+  assert.doesNotMatch(
+    creatorReportLine,
+    /\bPROPOSED\b/,
+    "ARKHE-WEBAPP-REFACTOR-REPORT.md não deve contradizer o estado AVAILABLE de /creator com PROPOSED",
+  );
+
+  const creatorVerificationLine = verificationReport
+    .split(/\r?\n/)
+    .find((line) => line.includes("**AC11**"));
+  assert.ok(
+    creatorVerificationLine,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md deve conter a linha AC11 para /creator",
+  );
+  assert.match(
+    creatorVerificationLine,
+    /`AVAILABLE`/,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md (AC11) deve declarar /creator como AVAILABLE",
+  );
+  assert.doesNotMatch(
+    creatorVerificationLine,
+    /\bPROPOSED\b/,
+    "ARKHE-WEBAPP-VERIFICATION-REPORT.md (AC11) não deve contradizer o estado AVAILABLE de /creator com PROPOSED",
+  );
 
   for (const cmd of [
     "npm test",
@@ -7802,11 +8050,43 @@ test("consumer-failing: CreatorPanel, GovernanceWorkbench e contracts.d.ts conso
     "GovernanceWorkbench.tsx não deve duplicar CANONICAL_TAU_LABELS_PT_BR localmente",
   );
 
-  // 3. contracts.d.ts declara epistemicTauLabelPtBr em ArkheCreatorReceipt
+  // 3. contracts.d.ts declara epistemicTauLabelPtBr em ArkheCreatorReceipt e PLACEHOLDER_DIGEST no contrato de /api/lab
   assert.match(
     contractsSource,
     /export\s+interface\s+ArkheCreatorReceipt\s*\{[\s\S]*?epistemicTauLabelPtBr:\s*EpistemicTauLabelPtBr;/,
     "lib/contracts.d.ts deve declarar epistemicTauLabelPtBr: EpistemicTauLabelPtBr em ArkheCreatorReceipt",
+  );
+  assert.match(
+    contractsSource,
+    /export\s+type\s+LabAuditErrorCode\s*=[\s\S]*?["']PLACEHOLDER_DIGEST["']/,
+    "lib/contracts.d.ts deve declarar PLACEHOLDER_DIGEST em LabAuditErrorCode",
+  );
+  assert.match(
+    contractsSource,
+    /export\s+interface\s+LabAuditError\s*\{[\s\S]*?code:\s*LabAuditErrorCode;/,
+    "lib/contracts.d.ts deve tipar LabAuditError.code como LabAuditErrorCode",
+  );
+
+  // 4. ExperimentLabWorkbench consome isPlaceholderSha256Hex de src/lib/epistemic-tau.ts para bloqueio pré-envio
+  const labWorkbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ExperimentLabWorkbench.tsx"),
+    "utf8",
+  );
+  assert.match(
+    labWorkbenchSource,
+    /from\s+["']\.\.\/lib\/epistemic-tau(?:\.ts)?["']/,
+    "ExperimentLabWorkbench.tsx deve importar isPlaceholderSha256Hex de src/lib/epistemic-tau.ts",
+  );
+  assert.match(
+    labWorkbenchSource,
+    /\bisPlaceholderSha256Hex\s*\(/,
+    "ExperimentLabWorkbench.tsx deve chamar isPlaceholderSha256Hex() para bloquear submissão pré-envio de digest placeholder",
+  );
+  const placeholderGuardIdx = labWorkbenchSource.search(/\bisPlaceholderSha256Hex\s*\(/);
+  const postLabFetchIdx = labWorkbenchSource.indexOf('fetch("/api/lab", {\n        method: "POST"');
+  assert.ok(
+    placeholderGuardIdx > -1 && postLabFetchIdx > -1 && placeholderGuardIdx < postLabFetchIdx,
+    "ExperimentLabWorkbench.tsx deve executar isPlaceholderSha256Hex() antes de fetch('/api/lab', { method: 'POST' })",
   );
 });
 

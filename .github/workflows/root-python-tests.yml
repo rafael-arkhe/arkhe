@@ -129,9 +129,20 @@ jobs:
           version: "0.13.10"
 
       - name: Execute LedgerV0616 contract and homologation suite
+        env:
+          PYTHONPATH: .
         run: >-
           uv run --no-project --with cryptography --with pytest
           python -m pytest --noconftest tests/test_ledger_v0616.py -v
+
+      - name: Execute LedgerV0617 orchestrator F0.1 SSOT suite
+        env:
+          PYTHONPATH: .
+        run: >-
+          uv run --no-project --with cryptography
+          python -c "import sys, tempfile, orch_m1_m4_recovery_v0617 as o;
+          rep = o.run_comprehensive_suite_v0617(tempfile.mkdtemp(prefix='v0617-ci-'));
+          sys.exit(0 if rep['all_passed'] else 1)"
 
   analytics-reproducibility-tests:
     name: Run analytics reproducibility and anti-leakage tests
@@ -154,3 +165,26 @@ jobs:
         run: >-
           uv run --no-project --with numpy --with pandas --with scipy --with pytest
           pytest --noconftest tests/test_arkhe_core_reproducibility.py tests/test_arkhe_trader_reproducibility.py -v
+
+  dora-metrics-contract-tests:
+    name: Run DORA metrics and PRESTO SDLC contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+
+      - name: Execute DORA metrics and PRESTO SDLC contract suite
+        run: >-
+          uv run --no-project --with pytest
+          pytest --noconftest tests/test_dora_metrics_contract.py -v

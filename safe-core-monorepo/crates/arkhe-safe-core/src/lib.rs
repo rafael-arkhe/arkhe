@@ -15,6 +15,8 @@ pub mod error;
 pub mod hash;
 pub mod memory_traits;
 pub mod safety;
+/// Reexportação do parser JSON estrito canônico AACA-F0.1 (`arkhe-strict-json`).
+pub use arkhe_strict_json as strict_json;
 pub mod typed_value;
 pub mod unicode_norm;
 
@@ -44,6 +46,9 @@ pub use safety::{
     ExperienceLessonValidator, ExperienceRejectionCode, FailClosedExperienceValidator,
     PairedEvidenceRef, RewardIntegrityClaim, SafetyVerdict, SafetyVerifier, SandbaggingClaim,
     SpecificationClaim,
+};
+pub use strict_json::{
+    from_slice_strict, parse_json_value_no_duplicate_keys, StrictJsonError, DEFAULT_MAX_JSON_DEPTH,
 };
 pub use typed_value::TypedValue;
 pub use unicode_norm::{

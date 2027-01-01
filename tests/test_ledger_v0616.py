@@ -32,6 +32,7 @@ from unittest import mock
 
 import pytest
 
+import orch_m1_m4_recovery_v0617 as orch_v0617
 from tools.ledger_v0616 import (
     ANCHOR_DEPLOYMENT_SCOPE,
     AUTHORITY_SCOPE,
@@ -47,6 +48,7 @@ from tools.ledger_v0616 import crypto_and_locks_v0616 as cl_mod
 from tools.ledger_v0616.crypto_and_locks_v0616 import (
     HEX64_RE,
     HEX128_RE,
+    SAFE_ID_RE,
     AdjudicationError,
     AuthorityTrustStore,
     FaultInjectedError,
@@ -62,6 +64,7 @@ from tools.ledger_v0616.crypto_and_locks_v0616 import (
     sha256_json,
     strict_json_load_v0616,
     strict_json_loads_v0616,
+    validate_identifier,
     write_append_fsync,
     write_atomic_replace,
 )
@@ -2086,6 +2089,258 @@ def test_f01_verify_action_signature_rejects_uppercase_or_whitespace_hex() -> No
             domain_tag="AACA-LEDGER-EVENT-v0.6.16",
             signed_payload=sample_payload,
             signature_hex=valid_sig + "\n",
+        )
+
+    # Newline no último caractere (128 chars) e hex misto também devem ser rejeitados
+    newline_128 = valid_sig[:-1] + "\n"
+    assert len(newline_128) == 128
+    with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=orch.principal_id,
+            claimed_role=orch.role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+            signed_payload=sample_payload,
+            signature_hex=newline_128,
+        )
+
+    mixed_case_sig = valid_sig[:64].upper() + valid_sig[64:]
+    with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=orch.principal_id,
+            claimed_role=orch.role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.16",
+            signed_payload=sample_payload,
+            signature_hex=mixed_case_sig,
+        )
+
+
+def test_f01_validate_identifier_rejects_trailing_newline() -> None:
+    """Guardrail 1 (F0.1): SAFE_ID_RE (\\Z) e validate_identifier rejeitam '\\n' final."""
+    assert SAFE_ID_RE.match("core-orchestrator-01") is not None
+    assert SAFE_ID_RE.fullmatch("core-orchestrator-01") is not None
+    assert validate_identifier("core-orchestrator-01", "principal_id") == "core-orchestrator-01"
+
+    for bad_id in ("core-orchestrator-01\n", "a\n", "id_1\r\n", "\ncore-orchestrator-01"):
+        assert SAFE_ID_RE.match(bad_id) is None
+        assert SAFE_ID_RE.fullmatch(bad_id) is None
+        with pytest.raises(IntegrityError, match="INVALID_IDENTIFIER"):
+            validate_identifier(bad_id, "principal_id")
+
+    # Controle de profundidade máxima (32) em strict_json_loads_v0616
+    depth_32 = '{"a":' * 32 + "1" + "}" * 32
+    assert isinstance(strict_json_loads_v0616(depth_32), dict)
+    depth_33 = '{"a":' * 33 + "1" + "}" * 33
+    with pytest.raises(IntegrityError, match="profundidade JSON"):
+        strict_json_loads_v0616(depth_33)
+
+
+def test_orch_m1_m4_recovery_rejects_trailing_newline_uppercase_sig_and_duplicate_json_keys(
+    tmp_path: Path,
+) -> None:
+    """Guardrail 1 (F0.1): orch_m1_m4_recovery_v0617 rejeita '\\n' final, sig maiúscula e JSON permissivo."""
+    orch_signer = orch_v0617.PrincipalSigner.generate("core-orchestrator-01", "orchestrator")
+    wit_signer = orch_v0617.PrincipalSigner.generate("witness-monotonic-01", "epoch_witness")
+    ts = orch_v0617.AuthorityTrustStore()
+    ts.register_principal(
+        orch_signer.principal_id, orch_signer.public_key_hex(), [orch_signer.role]
+    )
+    ts.register_principal(wit_signer.principal_id, wit_signer.public_key_hex(), [wit_signer.role])
+
+    valid_pub = orch_signer.public_key_hex()
+
+    # 1. HEX64_RE e SAFE_ID_RE usam \Z e rejeitam \n final em match/fullmatch
+    assert orch_v0617.HEX64_RE.match(valid_pub) is not None
+    assert orch_v0617.HEX64_RE.match(valid_pub + "\n") is None
+    assert orch_v0617.HEX64_RE.fullmatch(valid_pub + "\n") is None
+    assert orch_v0617.is_hex64(valid_pub) is True
+    assert orch_v0617.is_hex64(valid_pub + "\n") is False
+    assert orch_v0617.is_hex64(valid_pub.upper()) is False
+
+    assert orch_v0617.SAFE_ID_RE.match("led-01") is not None
+    assert orch_v0617.SAFE_ID_RE.match("led-01\n") is None
+    assert orch_v0617.SAFE_ID_RE.fullmatch("led-01\n") is None
+    assert orch_v0617.validate_identifier("led-01", "ledger_id") == "led-01"
+    with pytest.raises(orch_v0617.IntegrityError, match="INVALID_IDENTIFIER"):
+        orch_v0617.validate_identifier("led-01\n", "ledger_id")
+    with pytest.raises(orch_v0617.IntegrityError, match="INVALID_ED25519_PUBKEY_HEX"):
+        ts.register_principal("bad-pub-01", valid_pub + "\n", ["orchestrator"])
+
+    # 2. verify_action_signature exige hex canônico minúsculo de 128 chars
+    payload = {"action": "f01-v0617-check", "ok": True}
+    valid_sig = orch_signer.sign_obj("AACA-LEDGER-EVENT-v0.6.17", payload)
+    ts.verify_action_signature(
+        operation="TRANSITION_HYPOTHESIS",
+        principal_id=orch_signer.principal_id,
+        claimed_role=orch_signer.role,
+        domain_tag="AACA-LEDGER-EVENT-v0.6.17",
+        signed_payload=payload,
+        signature_hex=valid_sig,
+    )
+    for bad_sig in (
+        valid_sig.upper(),
+        " " + valid_sig[1:-1] + " ",
+        valid_sig[:-1] + "\n",
+    ):
+        with pytest.raises(orch_v0617.AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+            ts.verify_action_signature(
+                operation="TRANSITION_HYPOTHESIS",
+                principal_id=orch_signer.principal_id,
+                claimed_role=orch_signer.role,
+                domain_tag="AACA-LEDGER-EVENT-v0.6.17",
+                signed_payload=payload,
+                signature_hex=bad_sig,
+            )
+    with pytest.raises(orch_v0617.AdjudicationError, match="MALFORMED_ED25519_SIGNATURE_HEX"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=orch_signer.principal_id,
+            claimed_role=orch_signer.role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.17",
+            signed_payload=payload,
+            signature_hex=valid_sig + "\n",
+        )
+
+    # 3. replay_bytes_v0617, MonotonicEpochWitness e _extract_semantic_prefix rejeitam JSON F0.1 inválido
+    bad_json_payloads = [
+        b'{"event_id":"e1","event_id":"e2"}\n',
+        '{"caf\u00e9":1,"cafe\u0301":2}\n'.encode(),
+        b'{"score":NaN}\n',
+        b'{"score":Infinity}\n',
+        ('{"a":' * 33 + "1" + "}" * 33 + "\n").encode(),
+    ]
+    for raw_line in bad_json_payloads:
+        with pytest.raises(orch_v0617.IntegrityError):
+            orch_v0617.replay_bytes_v0617(raw_line, ts)
+
+        rec_bytes, _head, valid_count, stop_reason, corrupt_len = (
+            orch_v0617._extract_semantic_prefix(raw_line, ts)
+        )
+        assert rec_bytes == b""
+        assert valid_count == 0
+        assert stop_reason is not None and "IntegrityError" in stop_reason
+        assert corrupt_len == len(raw_line)
+
+    witness_dir = tmp_path / "witness"
+    witness_dir.mkdir(parents=True, exist_ok=True)
+    witness = orch_v0617.MonotonicEpochWitness(str(witness_dir), ts, wit_signer)
+    for raw_line in bad_json_payloads:
+        Path(witness.chain_path).write_bytes(raw_line)
+        with pytest.raises(orch_v0617.IntegrityError):
+            witness._replay_chain_unlocked()
+
+    # Verifica que strict_json_loads_v0617 delega diretamente ao SSOT v0.6.16 (sem fallback duplicado)
+    assert orch_v0617.strict_json_loads_v0617 is strict_json_loads_v0616
+    assert orch_v0617.strict_json_loads_v0617('{"ok":true}') == {"ok": True}
+    for raw_line in bad_json_payloads:
+        with pytest.raises(orch_v0617.IntegrityError):
+            orch_v0617.strict_json_loads_v0617(raw_line)
+
+
+def test_f01_ssot_public_api_and_orch_v0617_deduplication(tmp_path: Path) -> None:
+    """Guardrail SSOT F0.1: SAFE_ID_RE (\\Z), validate_hex64, validate_sig_hex, strict_json_loads
+    e delegação direta de orch_m1_m4_recovery_v0617 sem definições duplicadas ou json.loads permissivo.
+    """
+    import orch_m1_m4_recovery_v0617 as orch_v0617
+    from tools.ledger_v0616 import (
+        SAFE_ID_RE,
+        strict_json_load,
+        strict_json_loads,
+        validate_hex64,
+        validate_identifier,
+        validate_sig_hex,
+    )
+
+    # 1. SAFE_ID_RE deve usar \Z e rejeitar newline final, espaços e caracteres não-ASCII
+    assert SAFE_ID_RE.fullmatch("valid-id_01:ok.2") is not None
+    assert SAFE_ID_RE.match("valid-id\n") is None
+    assert SAFE_ID_RE.fullmatch("valid-id\n") is None
+    for bad_id in ("valid-id\n", " valid-id", "valid-id ", "", "id-ç", 123, None):
+        with pytest.raises(IntegrityError, match="INVALID_IDENTIFIER"):
+            validate_identifier(bad_id, "test_id")
+
+    # 2. validate_hex64 e validate_sig_hex aplicam contrato estrito F0.1
+    good_hex64 = "a" * 64
+    good_sig128 = "b" * 128
+    assert validate_hex64(good_hex64) == good_hex64
+    assert validate_sig_hex(good_sig128) == good_sig128
+    for bad_hex64 in (good_hex64 + "\n", good_hex64.upper(), " " + good_hex64, "zz" * 32, None):
+        with pytest.raises(IntegrityError, match="INVALID_HEX64"):
+            validate_hex64(bad_hex64, "digest")
+    with pytest.raises(AdjudicationError, match="MALFORMED_ED25519_SIGNATURE_HEX"):
+        validate_sig_hex(good_sig128 + "\n")
+    with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+        validate_sig_hex(good_sig128.upper())
+    assert strict_json_loads is strict_json_loads_v0616
+    assert strict_json_load is strict_json_load_v0616
+
+    # 3. orch_m1_m4_recovery_v0617 deve importar diretamente o SSOT crypto_and_locks_v0616 (identidade)
+    assert orch_v0617.HEX64_RE is cl_mod.HEX64_RE
+    assert orch_v0617.HEX128_RE is cl_mod.HEX128_RE
+    assert orch_v0617.SAFE_ID_RE is cl_mod.SAFE_ID_RE
+    assert orch_v0617.AuthorityTrustStore is cl_mod.AuthorityTrustStore
+    assert orch_v0617.PrincipalSigner is cl_mod.PrincipalSigner
+    assert orch_v0617.validate_identifier is cl_mod.validate_identifier
+    assert orch_v0617.validate_hex64 is cl_mod.validate_hex64
+    assert orch_v0617.validate_sig_hex is cl_mod.validate_sig_hex
+    assert orch_v0617.strict_json_loads is cl_mod.strict_json_loads
+    assert orch_v0617.strict_json_load is cl_mod.strict_json_load
+
+    # 4. Verificação AST: nenhuma definição local duplicada nem chamada a json.loads/json.load no orquestrador
+    orch_path = Path(orch_v0617.__file__)
+    tree = ast.parse(orch_path.read_text(encoding="utf-8"))
+    local_classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+    assert "AuthorityTrustStore" not in local_classes
+    assert "PrincipalSigner" not in local_classes
+
+    local_assigns: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    local_assigns.add(target.id)
+    assert "HEX64_RE" not in local_assigns
+    assert "SAFE_ID_RE" not in local_assigns
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "json"
+            and node.func.attr in {"loads", "load"}
+        ):
+            pytest.fail(
+                f"Chamada permissiva json.{node.func.attr}() encontrada em "
+                f"orch_m1_m4_recovery_v0617.py linha {node.lineno}"
+            )
+
+    # 5. Comportamento F0.1 ao vivo em orch_m1_m4_recovery_v0617 (replay, sidecar e assinatura)
+    signers, ts = orch_v0617.make_standard_pki()
+    for poisoned_line in (
+        b'{"event_id":"SHADOW","event_id":"ev-1"}\n',
+        b'{"score":NaN}\n',
+        b'{"score":1e309}\n',
+        b'{"e\xcc\x81":1,"\xc3\xa9":2}\n',
+    ):
+        with pytest.raises(IntegrityError, match="INVALID_JSON_ON_REPLAY"):
+            orch_v0617.replay_bytes_v0617(poisoned_line, ts)
+
+    poisoned_sidecar = tmp_path / "poisoned_sidecar.json"
+    poisoned_sidecar.write_text('{"k":1,"k":2}', encoding="utf-8")
+    with pytest.raises(IntegrityError, match="CORRUPT_JSON_SIDECAR"):
+        orch_v0617.load_json_fail_closed(str(poisoned_sidecar))
+
+    orch_sig = signers["orchestrator"].sign_obj("AACA-LEDGER-EVENT-v0.6.17", {"ok": True})
+    with pytest.raises(AdjudicationError, match="NON_HEX_ED25519_SIGNATURE"):
+        ts.verify_action_signature(
+            operation="TRANSITION_HYPOTHESIS",
+            principal_id=signers["orchestrator"].principal_id,
+            claimed_role=signers["orchestrator"].role,
+            domain_tag="AACA-LEDGER-EVENT-v0.6.17",
+            signed_payload={"ok": True},
+            signature_hex=orch_sig.upper(),
         )
 
 

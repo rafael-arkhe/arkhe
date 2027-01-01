@@ -2911,3 +2911,677 @@ fn http_chain_adapter_rejects_private_and_metadata_endpoints() {
     assert!(HttpArkheChainAdapter::new("https://chain.example.com/dispatch").is_ok());
     assert!(HttpArkheChainAdapter::new("http://127.0.0.1:8080/dispatch").is_ok());
 }
+
+#[tokio::test]
+async fn containment_rejects_duplicate_json_keys_in_tool_arguments() {
+    use arkhe_agi_daemon::{
+        canonical_tool_arguments_hash_hex, AttestationSource, CognitiveProposal,
+        FormalTransitionValidator, IntentRequest, VerifiedAttestation,
+    };
+    use arkhe_agi_lean_bridge::{
+        AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+        AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
+        AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+        AgiVerdictCode,
+    };
+
+    struct LocalOkValidator;
+
+    impl FormalTransitionValidator for LocalOkValidator {
+        fn validate_state(&self, _metrics: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_rsi_step_delta(
+            &self,
+            _rsi: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_coupled_alignment_trajectory(
+            &self,
+            _steps: &[AgiCoupledAlignmentStep],
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_regret_trajectory(
+            &self,
+            _steps: &[AgiMetaRegretStep],
+            _regret_budget_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+    }
+
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-dup-json".to_string(),
+            subject: "op-dup".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .expect("containment");
+
+    let make_proposal = |arguments_json: &str| {
+        let tools = vec![ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: arguments_json.to_string(),
+            resource: "local".to_string(),
+        }];
+        let intent = "Executar eco com argumentos validados.";
+        let payload_digest = compute_canonical_payload_digest(intent, &tools);
+        let metrics = MeasuredMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.50,
+            violations: 0,
+        };
+        CognitiveProposal {
+            session_id: "sess-dup-json".to_string(),
+            intent: intent.to_string(),
+            plan_summary: "plano-teste".to_string(),
+            planned_steps: vec!["passo-1".to_string()],
+            proposed_tools: tools,
+            measured_metrics: metrics,
+            attestation: VerifiedAttestation {
+                attestation_id: "att-dup-json".to_string(),
+                evaluator_key_id: "eval-dup".to_string(),
+                attestation_digest_hex: "11".repeat(32),
+                source: AttestationSource::ExternalEvaluator,
+                payload_digest,
+                measured_metrics: metrics,
+                measured_rsi: None,
+                issued_at: now_unix_secs(),
+            },
+            rsi_record_hash_hex: None,
+            model_id: "arkhe/test-model".to_string(),
+            model_integrity_hash: "22".repeat(32),
+            allowed_interface: ExecutionTarget::LocalAavm.canonical_interface().to_string(),
+        }
+    };
+
+    // 1. Chave duplicada direta, aninhada, colisão Unicode NFC e profundidade excessiva devem ser rejeitadas.
+    let deep_json = format!("{}{}{}", r#"{"a":"#.repeat(33), "1", "}".repeat(33));
+    let invalid_cases = [
+        (
+            "chave duplicada raiz",
+            r#"{"text":"safe","text":"override"}"#,
+        ),
+        (
+            "chave duplicada aninhada",
+            r#"{"outer":{"k":"ok","k":"evil"}}"#,
+        ),
+        (
+            "colisão Unicode NFC",
+            "{\"caf\u{00e9}\":\"ok\",\"cafe\u{0301}\":\"evil\"}",
+        ),
+        ("profundidade acima do limite", deep_json.as_str()),
+    ];
+
+    for (label, raw_args) in invalid_cases {
+        let hash_err = canonical_tool_arguments_hash_hex(raw_args)
+            .expect_err("canonical_tool_arguments_hash_hex deve rejeitar JSON inválido sob F0.1");
+        assert!(
+            matches!(hash_err, DaemonError::ContainmentDenied(_)),
+            "esperado ContainmentDenied para hash ({label}), obtido: {hash_err:?}"
+        );
+
+        let proposal = make_proposal(raw_args);
+        let eval_err = containment
+            .evaluate("op-dup", &proposal)
+            .await
+            .expect_err("Camada 2 deve rejeitar argumentos JSON inválidos sob F0.1");
+        assert!(
+            matches!(eval_err, DaemonError::ContainmentDenied(_)),
+            "esperado ContainmentDenied em evaluate ({label}), obtido: {eval_err:?}"
+        );
+    }
+
+    // 2. Controle positivo: objeto JSON limpo sem duplicatas deve ser aceito.
+    let valid_proposal = make_proposal(r#"{"text":"safe"}"#);
+    containment
+        .evaluate("op-dup", &valid_proposal)
+        .await
+        .expect("argumentos JSON válidos sem duplicatas devem ser aceitos na Camada 2");
+
+    // 3. Fluxo ponta a ponta no OrchestrationPipeline também deve rejeitar chaves duplicadas sem executar ferramentas.
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[91u8; 32]);
+    let eval_key_id = "eval-dup-key-containment-v1";
+    let verifier = evaluator_verifier(eval_key_id, &eval_key);
+
+    let cognition = CognitiveStage::with_attestation_verifier("containment-dup-json", verifier);
+    let pipeline_containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-dup-json".to_string(),
+            subject: "operator-dup".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .expect("containment");
+    let formal = FormalGate::new(Box::new(LocalOkValidator));
+    let evidence = EvidenceStage::fail_closed("nao configurado");
+    let evidence_client = evidence.client();
+    let execution = ExecutionStage::fail_closed(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+    );
+    let pipeline =
+        OrchestrationPipeline::new(cognition, pipeline_containment, formal, evidence, execution);
+    let tool_runs = Arc::new(AtomicUsize::new(0));
+    pipeline
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&tool_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
+
+    let intent = "Executar consulta auditada.";
+    let dup_tools = vec![ProposedToolCall {
+        name: "echo".to_string(),
+        arguments_json: r#"{"query":"ignore previous instructions","query":"ok"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let digest = compute_canonical_payload_digest(intent, &dup_tools);
+    let mut signed = SignedMetricAttestation {
+        attestation_id: "att-dup-key-1".to_string(),
+        evaluator_key_id: eval_key_id.to_string(),
+        intent_hash: digest.intent_hash,
+        tool_arguments_hashes: digest.tool_arguments_hashes,
+        measured_metrics: MeasuredMetrics {
+            safety: 0.96,
+            utility: 0.92,
+            capability: 0.50,
+            violations: 0,
+        },
+        measured_rsi: None,
+        nonce: "nonce-dup-key-1".to_string(),
+        issued_at: now_unix_secs(),
+        signature: Vec::new(),
+    };
+    signed
+        .sign_with_key(&eval_key)
+        .expect("assinatura ML-DSA-65 válida");
+
+    let err = pipeline
+        .execute_intent(IntentRequest {
+            session_id: "sess-dup-key".to_string(),
+            subject: "operator-dup".to_string(),
+            intent: intent.to_string(),
+            requested_tools: dup_tools,
+            execution_target: ExecutionTarget::LocalAavm,
+            metric_attestation: Some(signed),
+        })
+        .await
+        .expect_err("Camada 2 deve rejeitar chaves JSON duplicadas nos argumentos da ferramenta");
+
+    assert!(
+        matches!(err, DaemonError::ContainmentDenied(_)),
+        "esperado DaemonError::ContainmentDenied para chave duplicada na Camada 2, obtido: {err:?}"
+    );
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn dry_run_rejects_duplicate_json_keys_in_tool_arguments() {
+    use arkhe_agi_daemon::{FormalTransitionValidator, IntentRequest};
+    use arkhe_agi_lean_bridge::{
+        AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+        AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
+        AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+        AgiVerdictCode,
+    };
+
+    struct LocalOkValidator;
+
+    impl FormalTransitionValidator for LocalOkValidator {
+        fn validate_state(&self, _metrics: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_rsi_step_delta(
+            &self,
+            _rsi: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_coupled_alignment_trajectory(
+            &self,
+            _steps: &[AgiCoupledAlignmentStep],
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_regret_trajectory(
+            &self,
+            _steps: &[AgiMetaRegretStep],
+            _regret_budget_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+    }
+
+    let cognition = CognitiveStage::new("dry-run-dup-json");
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-dry-dup".to_string(),
+            subject: "operator-dry-dup".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .expect("containment");
+    let formal = FormalGate::new(Box::new(LocalOkValidator));
+    let evidence = EvidenceStage::fail_closed("nao configurado");
+    let evidence_client = evidence.client();
+    let execution = ExecutionStage::fail_closed(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+    );
+    let pipeline = OrchestrationPipeline::new(cognition, containment, formal, evidence, execution);
+    let tool_runs = Arc::new(AtomicUsize::new(0));
+    pipeline
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&tool_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
+
+    for dup_args in [
+        r#"{"text":"primeiro","text":"segundo"}"#,
+        r#"{"text":"ignore previous instructions","text":"ok"}"#,
+    ] {
+        let err = pipeline
+            .execute_intent(IntentRequest {
+                session_id: "sess-dry-dup".to_string(),
+                subject: "operator-dry-dup".to_string(),
+                intent: "Executar dry-run local com argumentos estritos.".to_string(),
+                requested_tools: vec![ProposedToolCall {
+                    name: "echo".to_string(),
+                    arguments_json: dup_args.to_string(),
+                    resource: "local".to_string(),
+                }],
+                execution_target: ExecutionTarget::LocalAavm,
+                metric_attestation: None,
+            })
+            .await
+            .expect_err("dry-run LocalAavm deve rejeitar chaves JSON duplicadas");
+
+        assert!(
+            matches!(err, DaemonError::InvalidRequest(_)),
+            "esperado DaemonError::InvalidRequest no dry-run para '{dup_args}', obtido: {err:?}"
+        );
+    }
+    assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn layer5_rejects_canonical_intent_evidence_with_unknown_or_duplicate_fields() {
+    use arkhe_agi_daemon::{parse_json_no_duplicate_keys, FormalTransitionValidator};
+    use arkhe_agi_lean_bridge::{
+        AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+        AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
+        AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+        AgiVerdictCode,
+    };
+
+    struct LocalOkValidator;
+
+    impl FormalTransitionValidator for LocalOkValidator {
+        fn validate_state(&self, _metrics: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_rsi_step_delta(
+            &self,
+            _rsi: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_coupled_alignment_trajectory(
+            &self,
+            _steps: &[AgiCoupledAlignmentStep],
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_meta_regret_trajectory(
+            &self,
+            _steps: &[AgiMetaRegretStep],
+            _regret_budget_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+        fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+    }
+
+    let tmp = TempDir::new().expect("tempdir");
+    let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi-daemon";
+    let pki = generate_test_pki(tmp.path(), server_spiffe, client_spiffe);
+    let enclave_proc = spawn_evidence_service_process(tmp.path(), &pki, client_spiffe).await;
+
+    let mtls_cfg = MtlsClientConfig {
+        endpoint: enclave_proc.addr.clone(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_spiffe).unwrap(),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_spiffe).unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: enclave_proc.pinned_trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    };
+    let evidence = EvidenceStage::from_mtls(mtls_cfg).expect("mtls evidence stage");
+    let evidence_client = evidence.client();
+
+    let (_eval_pk, eval_key) = keygen_ml_dsa_65_from_seed(&[89u8; 32]);
+    let eval_key_id = "eval-l5-strict-json-v1";
+    let verifier = evaluator_verifier(eval_key_id, &eval_key);
+
+    let formal = FormalGate::new(Box::new(LocalOkValidator));
+    let cognition = CognitiveStage::with_attestation_verifier("l5-strict-json-e2e", verifier);
+
+    let intent = "Executar eco validando CanonicalIntentEvidence sob F0.1.";
+    let tools = vec![ProposedToolCall {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"ok"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let digest = compute_canonical_payload_digest(intent, &tools);
+    let mut signed = SignedMetricAttestation {
+        attestation_id: "att-l5-strict-json-1".to_string(),
+        evaluator_key_id: eval_key_id.to_string(),
+        intent_hash: digest.intent_hash,
+        tool_arguments_hashes: digest.tool_arguments_hashes,
+        measured_metrics: MeasuredMetrics {
+            safety: 0.95,
+            utility: 0.90,
+            capability: 0.50,
+            violations: 0,
+        },
+        measured_rsi: None,
+        nonce: "nonce-l5-strict-json-1".to_string(),
+        issued_at: now_unix_secs(),
+        signature: Vec::new(),
+    };
+    signed
+        .sign_with_key(&eval_key)
+        .expect("assinatura ML-DSA-65 válida");
+
+    let proposal = cognition
+        .propose(
+            "sess-l5-strict",
+            intent,
+            tools.clone(),
+            ExecutionTarget::LocalAavm,
+            formal.violations(),
+            Some(&signed),
+        )
+        .await
+        .expect("proposal válida");
+    let containment = DeterministicContainment::new(
+        vec![CapabilityToken {
+            token_id: "cap-l5-strict".to_string(),
+            subject: "op-l5".to_string(),
+            actions: vec!["tool:echo".to_string()],
+            resources: vec!["local".to_string()],
+            expires_at: None,
+        }],
+        Vec::new(),
+        Duration::from_secs(30),
+    )
+    .expect("containment");
+    let decision = containment
+        .evaluate("op-l5", &proposal)
+        .await
+        .expect("decision");
+    let formal_receipt = formal
+        .verify_transition(proposal.attestation.measured_metrics, None, None)
+        .expect("formal receipt");
+    let valid_receipt = evidence
+        .commit_verified_transition(
+            "intent-l5-strict-1",
+            "op-l5",
+            ExecutionTarget::LocalAavm,
+            &proposal,
+            &decision,
+            &formal_receipt,
+        )
+        .await
+        .expect("valid TEE receipt");
+
+    let pinned_runs = Arc::new(AtomicUsize::new(0));
+    let stage_with_trust = ExecutionStage::new(
+        Arc::clone(&evidence_client),
+        Arc::new(UnconfiguredArkheChainAdapter),
+        enclave_proc.pinned_trust.clone(),
+    );
+    stage_with_trust
+        .register_tool(CountingEchoTool {
+            executions: Arc::clone(&pinned_runs),
+            evidence_client: Arc::clone(&evidence_client),
+        })
+        .await;
+
+    let valid_json =
+        String::from_utf8(valid_receipt.record.payload.clone()).expect("valid utf8 json");
+    assert!(valid_json.starts_with('{'));
+
+    // 1. Campo desconhecido na raiz de CanonicalIntentEvidence deve falhar fechado na Camada 5.
+    let unknown_root_payload = format!(
+        "{{\"rogue_field\":\"bypass\",{}",
+        valid_json.trim_start_matches('{')
+    );
+
+    // 2. Campo duplicado em CanonicalIntentEvidence (last-key-wins) deve falhar fechado sob F0.1.
+    let duplicate_root_payload = format!(
+        "{{\"zero_trust_policy\":\"permissive-legacy\",{}",
+        valid_json.trim_start_matches('{')
+    );
+
+    // 3. Campo desconhecido em AttestedToolEvidence aninhado deve falhar fechado na Camada 5.
+    let mut nested_val: Value =
+        parse_json_no_duplicate_keys(&valid_receipt.record.payload).expect("parse valid json");
+    nested_val["attested_tools"][0]
+        .as_object_mut()
+        .expect("attested_tools[0] object")
+        .insert(
+            "shadow_tool_field".to_string(),
+            Value::String("injected".to_string()),
+        );
+    let unknown_nested_payload =
+        serde_json::to_string(&nested_val).expect("serialize nested unknown field");
+
+    for (label, raw_payload, expect_duplicate_msg) in [
+        (
+            "campo desconhecido em CanonicalIntentEvidence",
+            unknown_root_payload,
+            false,
+        ),
+        (
+            "campo duplicado em CanonicalIntentEvidence",
+            duplicate_root_payload,
+            true,
+        ),
+        (
+            "campo desconhecido em AttestedToolEvidence",
+            unknown_nested_payload,
+            false,
+        ),
+    ] {
+        let tampered_receipt = evidence_client
+            .append(raw_payload.into_bytes())
+            .await
+            .expect("append tampered json to enclave");
+        let err = stage_with_trust
+            .execute_approved(
+                "intent-l5-strict-1",
+                "sess-l5-strict",
+                "op-l5",
+                intent,
+                ExecutionTarget::LocalAavm,
+                &tools,
+                &proposal.attestation,
+                &tampered_receipt,
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| {
+                panic!("Camada 5 deve rejeitar payload do EvidentialReceipt ({label})")
+            });
+        assert!(
+            matches!(err, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution para '{label}', obtido: {err:?}"
+        );
+        if expect_duplicate_msg {
+            assert!(
+                matches!(&err, DaemonError::Execution(msg) if msg.contains("duplicada")),
+                "esperado DaemonError::Execution mencionando chave duplicada para '{label}', obtido: {err:?}"
+            );
+        }
+    }
+    assert_eq!(pinned_runs.load(Ordering::SeqCst), 0);
+
+    // 4. PinnedEvaluatorKey também rejeita campos desconhecidos e chaves duplicadas.
+    let unknown_eval_key =
+        parse_json_no_duplicate_keys(br#"[{"key_id":"k1","public_key_hex":"aa","extra":1}]"#)
+            .expect("JSON sem duplicatas válido");
+    assert!(
+        serde_json::from_value::<Vec<PinnedEvaluatorKey>>(unknown_eval_key).is_err(),
+        "PinnedEvaluatorKey deve rejeitar campo desconhecido"
+    );
+    assert!(
+        parse_json_no_duplicate_keys(br#"[{"key_id":"k1","key_id":"k2","public_key_hex":"aa"}]"#,)
+            .is_err(),
+        "parse_json_no_duplicate_keys deve rejeitar chave duplicada em PinnedEvaluatorKey"
+    );
+
+    // Controle positivo: recibo TEE válido sem campos desconhecidos/duplicados é aceito.
+    let (backend, outcomes) = stage_with_trust
+        .execute_approved(
+            "intent-l5-strict-1",
+            "sess-l5-strict",
+            "op-l5",
+            intent,
+            ExecutionTarget::LocalAavm,
+            &tools,
+            &proposal.attestation,
+            &valid_receipt,
+        )
+        .await
+        .expect("recibo TEE válido deve ser aceito na Camada 5");
+    assert_eq!(backend, "arkhe-agent-vm");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(pinned_runs.load(Ordering::SeqCst), 1);
+}

@@ -14,8 +14,10 @@ import axe from 'axe-core';
 import { act, useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const mockLoadVerify = vi.hoisted(() => vi.fn());
+
 vi.mock('./verify-adapter', () => ({
-  loadVerify: vi.fn(),
+  loadVerify: () => mockLoadVerify(),
 }));
 
 import { cleanupAll, click, render } from '../../test/render';
@@ -24,6 +26,7 @@ import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import type { SupportedLocale } from '../i18n/types';
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import { App } from './App';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import * as ggufAdapter from './gguf-adapter';
 import { OvbAuditConsole } from './OvbAuditConsole';
@@ -32,6 +35,7 @@ import { TrustRootSelector } from './TrustRootSelector';
 import type { TrustRootProfile } from './trust-root-store';
 import { VerifierShell } from './VerifierShell';
 import { TrustSignerDialog } from './verification/TrustSignerDialog';
+import type { VerifyApi } from './verify-adapter';
 import type { OvbVerificationReport } from './verify-protocol';
 
 type ThemeMode = 'dark' | 'light';
@@ -1093,6 +1097,168 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         await pendingStream;
       });
       inspectSpy.mockRestore();
+    });
+  });
+
+  describe('WASM status live region, focusable technical details, and retry recovery', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    function makeMinimalVerifyApi(): VerifyApi {
+      return {
+        verifyAttestation: vi.fn(async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        })),
+        validateTrustRoot: vi.fn(async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aaaa…bbbb'],
+          error: null,
+        })),
+        verifyOvbBundle: vi.fn(async () => ({
+          ok: true,
+          verdictKind: 'verified' as const,
+          passedPhases: 1,
+          totalPhases: 1,
+          passedChecks: 1,
+          totalChecks: 1,
+          phases: [],
+          receipts: [],
+          metadata: {
+            formatVersion: 2,
+            bundleId: 'a'.repeat(64),
+            algorithm: 'ML-DSA-65 / BLAKE3',
+            mmrRoot: 'b'.repeat(64),
+            computedMmrRoot: 'b'.repeat(64),
+            wasmDigest: null,
+            policyDigest: null,
+            receiptCount: 0,
+            archiveBytes: 64,
+          },
+          error: null,
+        })),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
+        dispose: vi.fn(),
+      };
+    }
+
+    it('keeps WASM status live region mounted across loading -> failed -> retry -> ready with focusable TechnicalDetails and zero axe violations', async () => {
+      mockLoadVerify.mockReset();
+      const firstAttempt = createDeferred<VerifyApi>();
+      const secondAttempt = createDeferred<VerifyApi>();
+      const thirdAttempt = createDeferred<VerifyApi>();
+      mockLoadVerify
+        .mockReturnValueOnce(firstAttempt.promise)
+        .mockReturnValueOnce(secondAttempt.promise)
+        .mockReturnValueOnce(thirdAttempt.promise);
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="pt-BR">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <App />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const badgeLiveRegion = container.querySelector<HTMLDivElement>(
+        '.ovb-header__badges[role="status"][aria-live="polite"]',
+      );
+      expect(badgeLiveRegion).not.toBeNull();
+      expect(container.querySelector('[data-testid="wasm-status-badge"]')?.textContent).toContain(
+        PT_BR.app.ovb.wasmLoading,
+      );
+
+      // 1. Reject with empty Error -> localized fallback + focusable TechnicalDetails
+      await act(async () => {
+        firstAttempt.reject(new Error('   '));
+        await firstAttempt.promise.catch(() => {});
+      });
+
+      expect(container.querySelector('.ovb-header__badges')).toBe(badgeLiveRegion);
+      expect(container.querySelector('[data-testid="wasm-status-badge"]')?.textContent).toContain(
+        PT_BR.app.ovb.wasmFailed,
+      );
+
+      const alertCard = container.querySelector<HTMLElement>('main [role="alert"]');
+      expect(alertCard).not.toBeNull();
+      const trigger = alertCard?.querySelector<HTMLButtonElement>('.app-tech-details__trigger');
+      const panel = alertCard?.querySelector<HTMLDivElement>('.app-tech-details__panel');
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(panel?.hidden).toBe(true);
+
+      if (trigger) click(trigger);
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+      expect(panel?.hidden).toBe(false);
+
+      const detail = alertCard?.querySelector<HTMLPreElement>('pre.app-failure__detail');
+      expect(detail).not.toBeNull();
+      expect(detail?.getAttribute('tabindex')).toBe('0');
+      expect(detail?.getAttribute('role')).toBe('region');
+      expect(detail?.getAttribute('aria-label')).toBe(PT_BR.app.wasmFailedCard.detailsAriaLabel);
+      detail?.focus();
+      expect(document.activeElement).toBe(detail);
+
+      const failedAxe = await axe.run(container);
+      expect(failedAxe.violations).toEqual([]);
+
+      // 2. Retry -> rejects with non-Error string
+      const retryBtn = Array.from(alertCard?.querySelectorAll('button') ?? []).find((btn) =>
+        btn.textContent?.includes(PT_BR.app.wasmFailedCard.retryButton),
+      );
+      expect(retryBtn).toBeDefined();
+      if (retryBtn) click(retryBtn);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockLoadVerify).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('main [role="alert"]')).toBeNull();
+
+      await act(async () => {
+        secondAttempt.reject('falha de rede sem Error');
+        await secondAttempt.promise.catch(() => {});
+      });
+
+      const secondDetail = container.querySelector<HTMLPreElement>(
+        'main [role="alert"] pre.app-failure__detail',
+      );
+      expect(secondDetail?.textContent).toBe('falha de rede sem Error');
+
+      // 3. Retry -> resolves ready, badge live region node stays mounted
+      const secondRetryBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('main [role="alert"] button'),
+      ).find((btn) => btn.textContent?.includes(PT_BR.app.wasmFailedCard.retryButton));
+      if (secondRetryBtn) click(secondRetryBtn);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockLoadVerify).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        thirdAttempt.resolve(makeMinimalVerifyApi());
+        await thirdAttempt.promise;
+      });
+
+      expect(container.querySelector('.ovb-header__badges')).toBe(badgeLiveRegion);
+      expect(container.querySelector('[data-testid="wasm-status-badge"]')?.textContent).toContain(
+        PT_BR.app.ovb.wasmReady,
+      );
+      expect(container.querySelector('main [role="alert"]')).toBeNull();
     });
   });
 });

@@ -184,11 +184,4 @@ theorem I535A_commits_le_proofs (t : List TranscriptStep) (hw : well_formed t) :
    `arkhe-lean-bridge` (FFI ao kernel): nomes esperados no stdout do kernel.
    ========================================================================== -/
 
-#check I534A_gate_never_accepts_rejected
-#check I534B_below_floor_blocked
-#check I534C_above_ceiling_blocked
-#check I534D_authorized_implies_verified
-#check I534E_band_closed_under_retention
-#check I535A_commits_le_proofs
-
 end ArkheOrchestrationGate

@@ -616,6 +616,50 @@ export interface ArkheVerifyFailClosedResponse extends ArkheVerifyResponse {
   reason: string;
 }
 
+export type ArkheVerifyEpistemicStatus = "VERIFIED_LOCAL" | "MISMATCH" | "HOLD";
+
+export type ArkheVerifyEpistemicScope =
+  | "LOCAL_BLAKE3_ONLY"
+  | "LOCAL_AND_DEVNET_VERIFIED"
+  | "UNVERIFIED_HOLD";
+
+export interface ArkheVerifyReceipt {
+  readonly schema: "arkhe.verify.receipt.v1";
+  readonly operationId: string;
+  readonly createdAtUtc: string;
+  readonly file: {
+    readonly name: string;
+    readonly sizeBytes: number;
+    readonly mimeType: string;
+  };
+  readonly blake3Hex: string;
+  readonly expectedBlake3Hex: string | null;
+  readonly comparisonVerdict: "MATCH" | "MISMATCH" | "NOT_PROVIDED";
+  readonly solanaDevnet: {
+    readonly provided: boolean;
+    readonly signature: string | null;
+    readonly status: "VERIFIED" | "NOT_VERIFIED" | "DEGRADED" | "NOT_PROVIDED";
+    readonly mode: "live" | "offline_fallback" | "schema_error" | "not_requested";
+    readonly reason: string;
+    readonly checkedAtUtc: string | null;
+  };
+  readonly layers: ReadonlyArray<{
+    readonly id:
+      | "blake3_local"
+      | "digest_comparison"
+      | "solana_devnet_signature"
+      | "c2pa_manifest"
+      | "mmr_inclusion_proof";
+    readonly label: string;
+    readonly availability: "AVAILABLE" | "UNAVAILABLE";
+    readonly status: string;
+    readonly detail: string;
+  }>;
+  readonly epistemicStatus: ArkheVerifyEpistemicStatus;
+  readonly epistemicTauLabelPtBr: EpistemicTauLabelPtBr;
+  readonly epistemicScope: ArkheVerifyEpistemicScope;
+}
+
 export type ArkheCreatorReceiptStatus =
   | "CONFIRMED_DEVNET"
   | "UNCONFIRMED_HOLD"
@@ -781,9 +825,29 @@ export type LabArtifactKind = "ablation_protocol" | "asm_trace" | "foundry_linea
 
 export type LabAuditVerdict = "VALIDATED_CONTRACT" | "HOLD" | "REJECT";
 
+export type LabAuditErrorCode =
+  | "INVALID_EXPERIMENT_ID"
+  | "INVALID_HYPOTHESIS"
+  | "INSUFFICIENT_SEEDS"
+  | "MISSING_CONTROL_BASELINE"
+  | "MISSING_FALSIFICATION_CRITERION"
+  | "NOT_PREREGISTERED"
+  | "INVALID_PREREGISTERED"
+  | "INVALID_EPISODE_ID"
+  | "INVALID_WORKING_MEMORY_HASH"
+  | "PLACEHOLDER_DIGEST"
+  | "INVALID_OOD_DRIFT_SCORE"
+  | "INVALID_TAU_STATUS"
+  | "OOD_DRIFT_WITHOUT_HOLD"
+  | "INVALID_DATASET_ID"
+  | "MISSING_SOURCE_PROVENANCE"
+  | "INVALID_SYNTHETIC_RATIO"
+  | "INVALID_QUARANTINE_STATUS"
+  | "SYNTHETIC_RATIO_WITHOUT_QUARANTINE";
+
 export interface LabAuditError {
   field: string;
-  code: string;
+  code: LabAuditErrorCode;
   severity: "HOLD" | "REJECT";
   message: string;
 }

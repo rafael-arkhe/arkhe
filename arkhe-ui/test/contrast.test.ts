@@ -395,6 +395,106 @@ describe('tokens: arquitectura em duas camadas', () => {
       resolveValue('--danger-strong', rootTokens),
     );
   });
+
+  it('valida contraste WCAG e paridade de tema para --craft-chart-* e --craft-skeleton-*', () => {
+    const craftPairs: Pair[] = [
+      {
+        label: 'craft chart axis / surface',
+        fg: '--craft-chart-axis',
+        bg: '--craft-chart-surface',
+        min: TEXT_MIN,
+      },
+      {
+        label: 'craft chart primary / surface',
+        fg: '--craft-chart-primary',
+        bg: '--craft-chart-surface',
+        min: TEXT_MIN,
+      },
+      {
+        label: 'craft chart secondary / surface',
+        fg: '--craft-chart-secondary',
+        bg: '--craft-chart-surface',
+        min: TEXT_MIN,
+      },
+      {
+        label: 'craft chart success / surface',
+        fg: '--craft-chart-success',
+        bg: '--craft-chart-surface',
+        min: TEXT_MIN,
+      },
+      {
+        label: 'craft chart warning / surface',
+        fg: '--craft-chart-warning',
+        bg: '--craft-chart-surface',
+        min: TEXT_MIN,
+      },
+      {
+        label: 'craft chart danger / surface',
+        fg: '--craft-chart-danger',
+        bg: '--craft-chart-surface',
+        min: TEXT_MIN,
+      },
+      {
+        label: 'craft chart border / surface',
+        fg: '--craft-chart-border',
+        bg: '--craft-chart-surface',
+        min: UI_MIN,
+      },
+      {
+        label: 'craft chart gridline / surface',
+        fg: '--craft-chart-gridline',
+        bg: '--craft-chart-surface',
+        min: UI_MIN,
+      },
+      {
+        label: 'craft skeleton border / base',
+        fg: '--craft-skeleton-border',
+        bg: '--craft-skeleton-base',
+        min: UI_MIN,
+      },
+      {
+        label: 'craft skeleton border / surface',
+        fg: '--craft-skeleton-border',
+        bg: '--surface',
+        min: UI_MIN,
+      },
+      {
+        label: 'craft skeleton border / panel',
+        fg: '--craft-skeleton-border',
+        bg: '--panel',
+        min: UI_MIN,
+      },
+    ];
+
+    for (const theme of THEMES) {
+      const failures: string[] = [];
+      for (const pair of craftPairs) {
+        const ratio = contrastRatio(rgbFor(theme, pair.fg), rgbFor(theme, pair.bg));
+        if (ratio < pair.min) {
+          failures.push(
+            `[${theme.name}] ${pair.label}: ${ratio.toFixed(2)}:1 < ${pair.min}:1 ` +
+              `(${pair.fg} sobre ${pair.bg})`,
+          );
+        }
+      }
+      expect(failures, formatReport(failures)).toEqual([]);
+
+      // Shimmer do skeleton deve ser opaco e visualmente distinto da base em ambos os temas.
+      expect(() => rgbFor(theme, '--craft-skeleton-highlight')).not.toThrow();
+      expect(resolveValue('--craft-skeleton-highlight', theme.tokens)).not.toBe(
+        resolveValue('--craft-skeleton-base', theme.tokens),
+      );
+    }
+
+    // Paridade entre `[data-theme="light"]` e `@media (prefers-color-scheme: light)` para `--craft-*`.
+    const mediaLightDecls = blocks
+      .filter((b) => b.selector === ':root:not([data-theme])')
+      .reduce<TokenMap>((acc, b) => Object.assign(acc, parseDeclarations(b.body)), {});
+    for (const [name, value] of Object.entries(lightOverrides)) {
+      if (!name.startsWith('--craft-chart-') && !name.startsWith('--craft-skeleton-')) continue;
+      expect(mediaLightDecls[name], `paridade prefers-color-scheme para ${name}`).toBe(value);
+    }
+  });
 });
 
 describe('contraste WCAG', () => {

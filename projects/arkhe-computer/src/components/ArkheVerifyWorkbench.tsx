@@ -50,6 +50,18 @@ function getVerdictBadgeClass(verdict: ArkheVerifyReceipt["comparisonVerdict"]):
   return "badge badge-info";
 }
 
+function getTauBadgeClass(label: ArkheVerifyReceipt["epistemicTauLabelPtBr"]): string {
+  if (label === "CONFIRMADO") return "badge badge-ok";
+  if (label === "HIPÓTESE" || label === "NÃO ENCONTRADO") return "badge badge-warn";
+  return "badge badge-info";
+}
+
+function getScopeBadgeClass(scope: ArkheVerifyReceipt["epistemicScope"]): string {
+  if (scope === "LOCAL_AND_DEVNET_VERIFIED") return "badge badge-ok";
+  if (scope === "LOCAL_BLAKE3_ONLY") return "badge badge-info";
+  return "badge badge-warn";
+}
+
 export function ArkheVerifyWorkbench() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [expectedDigest, setExpectedDigest] = useState<string>("");
@@ -224,7 +236,11 @@ export function ArkheVerifyWorkbench() {
     const expectedCheck = normalizeExpectedBlake3(expectedDigest);
     if (!expectedCheck.ok) {
       setErrorAlert(expectedCheck.message);
-      setStatusNote("Digest BLAKE3 esperado rejeitado (formato hex 64 caracteres inválido).");
+      setStatusNote(
+        expectedCheck.code === "PLACEHOLDER_DIGEST"
+          ? "Digest BLAKE3 esperado rejeitado (placeholder trivial bloqueado em modo fail-closed)."
+          : "Digest BLAKE3 esperado rejeitado (formato hex 64 caracteres inválido).",
+      );
       return;
     }
 
@@ -289,7 +305,7 @@ export function ArkheVerifyWorkbench() {
       }
 
       setStatusNote(
-        `Recibo ${receipt.operationId} gerado com BLAKE3 local (${comparison.verdict}).`,
+        `Recibo ${receipt.operationId} gerado com BLAKE3 local (${comparison.verdict}) · escopo ${receipt.epistemicScope} · disciplina tau ${receipt.epistemicTauLabelPtBr}.`,
       );
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -515,6 +531,24 @@ export function ArkheVerifyWorkbench() {
             <span>Tipo: {activeReceipt.file.mimeType}</span>
           </div>
 
+          <div className="meta-row">
+            <span data-testid="verify-epistemic-status">
+              epistemicStatus: <code>{activeReceipt.epistemicStatus}</code>
+            </span>
+            <span data-testid="verify-epistemic-tau">
+              disciplina tau:{" "}
+              <span className={getTauBadgeClass(activeReceipt.epistemicTauLabelPtBr)}>
+                {activeReceipt.epistemicTauLabelPtBr}
+              </span>
+            </span>
+            <span data-testid="verify-epistemic-scope">
+              escopo epistêmico:{" "}
+              <span className={getScopeBadgeClass(activeReceipt.epistemicScope)}>
+                {activeReceipt.epistemicScope}
+              </span>
+            </span>
+          </div>
+
           <div className="verify-digest-box">
             <span className="kpi-label">Digest BLAKE3-256 calculado localmente:</span>
             <code className="digest-copy-value" data-testid="verify-computed-blake3">
@@ -631,6 +665,8 @@ export function ArkheVerifyWorkbench() {
                     <div className="meta-row">
                       <span>{item.file.name}</span>
                       <span>{formatBytes(item.file.sizeBytes)}</span>
+                      <span>{item.epistemicScope}</span>
+                      <span>{item.epistemicTauLabelPtBr}</span>
                       <span>{item.createdAtUtc}</span>
                     </div>
                   </button>

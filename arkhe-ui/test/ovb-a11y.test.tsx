@@ -2,6 +2,10 @@ import axe from 'axe-core';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  VERIFIER_A11Y_TEST_IDS,
+  VERIFIER_SHELL_TAB_TEST_IDS,
+} from '../src/app/verification/shared-ui';
 import type { OvbVerificationReport, VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
 
@@ -106,7 +110,9 @@ describe('App verifier shell, skip link, shield badge, and FileDropzone accessib
     expect(main?.getAttribute('tabindex')).toBe('-1');
 
     // 2. Accessible trust root trigger in TopNav (no hover-only title on icon wrapper)
-    const trustRootTrigger = container.querySelector('[data-testid="trust-root-topbar-trigger"]');
+    const trustRootTrigger = container.querySelector(
+      `[data-testid="${VERIFIER_A11Y_TEST_IDS.trustRootTrigger}"]`,
+    );
     expect(trustRootTrigger).not.toBeNull();
     expect(trustRootTrigger?.getAttribute('aria-haspopup')).toBe('dialog');
     expect(container.querySelector('.ovb-topbar__icon')).toBeNull();
@@ -127,9 +133,14 @@ describe('App verifier shell, skip link, shield badge, and FileDropzone accessib
     expect(ovbAxe.violations).toEqual([]);
 
     // 5. Switch to legacy mode and verify axe-core passes as well
-    const switchBtn = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const switchBtn = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
     expect(switchBtn).not.toBeNull();
     if (switchBtn) click(switchBtn);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     await flushAsync();
 
     const legacyAxe = await axe.run(container);

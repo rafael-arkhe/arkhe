@@ -905,6 +905,30 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
         )
         adr033_path.unlink()
 
+        # 1d. Arquivos .kts (Kotlin Script) fora de allowlist ADR formal falham fechado
+        # (inclusive sob python3 -O e mesmo em rafael-arkhe/arkhe-chain, preservando ADR-033)
+        kts_file = root / "pkg" / "build.gradle.kts"
+        kts_file.parent.mkdir(parents=True, exist_ok=True)
+        kts_file.write_text('plugins { id("com.android.application") }\n', encoding="utf-8")
+        for repo_name in ("rafael-arkhe/arkhe", "rafael-arkhe/arkhe-chain"):
+            findings_kts = GUARD.audit_lang_inventory_and_lockfiles(root, repo_name)
+            if not any(
+                f.rule == GUARD.RULE_LANG_EXCLUDED_LANGUAGE
+                and "Kotlin" in f.message
+                and ".kts" in f.message
+                for f in findings_kts
+            ):
+                raise AssertionError(
+                    f"Esperado {GUARD.RULE_LANG_EXCLUDED_LANGUAGE} para .kts em {repo_name}, "
+                    f"obtido: {findings_kts}"
+                )
+            rc_kts = GUARD.main(["--repo-root", str(root), "--repository-name", repo_name])
+            if rc_kts != 1:
+                raise AssertionError(
+                    f"Esperado exit code 1 para .kts em {repo_name}, obtido: {rc_kts}"
+                )
+        kts_file.unlink()
+
         # 2. go.mod sem go.sum falha; com go.sum (stdlib-only) passa; com require e go.sum vazio falha
         go_dir = root / "svc"
         go_dir.mkdir(parents=True)
@@ -956,6 +980,75 @@ def test_lang_inventory_and_lockfile_provenance_fail_closed() -> None:
 
 TestCiSupplyChainGuard.test_lang_inventory_and_lockfile_provenance_fail_closed = lambda self: (
     test_lang_inventory_and_lockfile_provenance_fail_closed()
+)
+
+
+def test_polyglot_cbor_corpus_integrity_and_fail_closed_drift() -> None:
+    """Falha fechado se qualquer JSON de metadados ou fixture .cbor divergir do manifest reconciliado."""
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[3]
+    assert GUARD.audit_polyglot_cbor_corpus(repo_root, "rafael-arkhe/arkhe") == []
+
+    def _mut_ssot_ref(corpus_dir: Path) -> None:
+        path = corpus_dir / "traceability.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["ssot_reference"] = (
+            "rafael-arkhe/arkhe-os#538@5f8dad4d8909d1e56a25f77ad8cd1ee557ba2539"
+        )
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _mut_drop_n002(corpus_dir: Path) -> None:
+        path = corpus_dir / "manifest.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["normative_amendments"].pop("CBOR-N002")
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _mut_n018_syntax(corpus_dir: Path) -> None:
+        path = corpus_dir / "error-registry.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["layers"]["schema_profile_validation"]["fixture_ids"].remove("CBOR-N018")
+        data["layers"]["cbor_parser_syntax"]["fixture_ids"].append("CBOR-N018")
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _mut_corrupt_cbor(corpus_dir: Path) -> None:
+        target = corpus_dir / "fixtures" / "negative" / "CBOR-N002.cbor"
+        target.write_bytes(b"\xa1\x61\x61\x02")
+
+    def _mut_orphan_cbor(corpus_dir: Path) -> None:
+        (corpus_dir / "fixtures" / "positive" / "CBOR-V999.cbor").write_bytes(b"\x00")
+
+    def _mut_dup_json_key(corpus_dir: Path) -> None:
+        path = corpus_dir / "generation-report.json"
+        raw = path.read_text(encoding="utf-8").rstrip()
+        path.write_text(raw[:-1] + ', "status": "FIXTURE_PACKAGE_DRAFT"}\n', encoding="utf-8")
+
+    for label, mutator in (
+        ("ssot_reference_drift", _mut_ssot_ref),
+        ("missing_cbor_n002_amendment", _mut_drop_n002),
+        ("cbor_n018_syntax_layer", _mut_n018_syntax),
+        ("corrupted_cbor_sha256", _mut_corrupt_cbor),
+        ("orphan_cbor_fixture", _mut_orphan_cbor),
+        ("duplicate_json_key", _mut_dup_json_key),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            dst = tmp_root / GUARD.CBOR_CORPUS_REL
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(repo_root / GUARD.CBOR_CORPUS_REL, dst)
+            mutator(dst)
+            findings = GUARD.audit_polyglot_cbor_corpus(tmp_root, "rafael-arkhe/arkhe")
+            assert any(f.rule == GUARD.RULE_CBOR_CORPUS_DRIFT for f in findings), (label, findings)
+            assert (
+                GUARD.main(
+                    ["--repo-root", str(tmp_root), "--repository-name", "rafael-arkhe/arkhe"]
+                )
+                == 1
+            ), label
+
+
+TestCiSupplyChainGuard.test_polyglot_cbor_corpus_integrity_and_fail_closed_drift = lambda self: (
+    test_polyglot_cbor_corpus_integrity_and_fail_closed_drift()
 )
 
 

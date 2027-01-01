@@ -28,6 +28,7 @@ import {
   ARKHE_VERIFY_STORAGE_KEY,
   clearReceiptHistory,
   createVerifyReceipt,
+  isValidVerifyReceipt,
   loadReceiptHistory,
   saveReceiptToHistory,
 } from "../src/lib/verify-receipts.ts";
@@ -135,6 +136,25 @@ test("BLAKE3 digest normalization, MATCH/MISMATCH detection, and 50 MiB file siz
     assert.equal(norm.ok, false, `Expected '${invalid}' to be rejected`);
     if (!norm.ok) {
       assert.equal(norm.code, "INVALID_DIGEST_FORMAT");
+    }
+  }
+
+  // Trivial placeholder BLAKE3 digests (64 identical hex chars) fail closed with PLACEHOLDER_DIGEST
+  for (const placeholder of [
+    "0".repeat(64),
+    "a".repeat(64),
+    "f".repeat(64),
+    `  ${"F".repeat(64)}  `,
+  ]) {
+    const norm = normalizeExpectedBlake3(placeholder);
+    assert.equal(norm.ok, false, `Expected placeholder '${placeholder.trim().slice(0, 8)}...' to be rejected`);
+    if (!norm.ok) {
+      assert.equal(norm.code, "PLACEHOLDER_DIGEST");
+    }
+    const cmp = compareBlake3Digests(BLAKE3_ABC_VECTOR, placeholder);
+    assert.equal(cmp.ok, false);
+    if (!cmp.ok) {
+      assert.equal(cmp.code, "PLACEHOLDER_DIGEST");
     }
   }
 
@@ -277,6 +297,9 @@ test("Arkhe Verify receipts separate all 5 cryptographic layers and persist acro
 
   assert.equal(receipt.schema, ARKHE_VERIFY_RECEIPT_SCHEMA);
   assert.match(receipt.operationId, /^ARK-VRF-/);
+  assert.equal(receipt.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(receipt.epistemicTauLabelPtBr, "CONFIRMADO");
+  assert.equal(receipt.epistemicScope, "LOCAL_BLAKE3_ONLY");
   assert.equal(receipt.layers.length, 5);
 
   const byId = Object.fromEntries(receipt.layers.map((layer) => [layer.id, layer]));
@@ -313,6 +336,101 @@ test("Arkhe Verify receipts separate all 5 cryptographic layers and persist acro
   const afterClear = loadReceiptHistory(storage);
   assert.equal(afterClear.ok, true);
   assert.deepEqual(afterClear.receipts, []);
+});
+
+test("consumer-failing: Arkhe Verify aplica fail-closed em solana.provided && status !== VERIFIED, projeta epistemicScope/epistemicTauLabelPtBr e integra epistemic-tau.ts na UI", () => {
+  // 1. BLAKE3 MATCH + Solana NOT_VERIFIED -> HOLD / UNVERIFIED_HOLD / HIPÓTESE
+  const notVerifiedReceipt = createVerifyReceipt({
+    fileName: "sample.bin",
+    fileSizeBytes: 3,
+    fileMimeType: "text/plain",
+    blake3Hex: BLAKE3_ABC_VECTOR,
+    expectedBlake3Hex: BLAKE3_ABC_VECTOR,
+    comparisonVerdict: "MATCH",
+    solanaDevnet: {
+      provided: true,
+      signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      status: "NOT_VERIFIED",
+      mode: "offline_fallback",
+      reason: "Endpoint indisponível; fail-closed.",
+      checkedAtUtc: "2026-12-30T00:00:00.000Z",
+    },
+  });
+  assert.equal(notVerifiedReceipt.epistemicStatus, "HOLD");
+  assert.equal(notVerifiedReceipt.epistemicScope, "UNVERIFIED_HOLD");
+  assert.equal(notVerifiedReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+
+  // 2. BLAKE3 MATCH + Solana VERIFIED -> VERIFIED_LOCAL / LOCAL_AND_DEVNET_VERIFIED / CONFIRMADO
+  const verifiedDevnetReceipt = createVerifyReceipt({
+    fileName: "sample.bin",
+    fileSizeBytes: 3,
+    fileMimeType: "text/plain",
+    blake3Hex: BLAKE3_ABC_VECTOR,
+    expectedBlake3Hex: BLAKE3_ABC_VECTOR,
+    comparisonVerdict: "MATCH",
+    solanaDevnet: {
+      provided: true,
+      signature: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+      status: "VERIFIED",
+      mode: "live",
+      reason: "Assinatura confirmada na Solana Devnet.",
+      checkedAtUtc: "2026-12-30T00:00:00.000Z",
+    },
+  });
+  assert.equal(verifiedDevnetReceipt.epistemicStatus, "VERIFIED_LOCAL");
+  assert.equal(verifiedDevnetReceipt.epistemicScope, "LOCAL_AND_DEVNET_VERIFIED");
+  assert.equal(verifiedDevnetReceipt.epistemicTauLabelPtBr, "CONFIRMADO");
+
+  // 3. BLAKE3 NOT_PROVIDED -> HOLD / UNVERIFIED_HOLD / HIPÓTESE
+  const noExpectedReceipt = createVerifyReceipt({
+    fileName: "sample.bin",
+    fileSizeBytes: 3,
+    fileMimeType: "text/plain",
+    blake3Hex: BLAKE3_ABC_VECTOR,
+    expectedBlake3Hex: null,
+    comparisonVerdict: "NOT_PROVIDED",
+  });
+  assert.equal(noExpectedReceipt.epistemicStatus, "HOLD");
+  assert.equal(noExpectedReceipt.epistemicScope, "UNVERIFIED_HOLD");
+  assert.equal(noExpectedReceipt.epistemicTauLabelPtBr, "HIPÓTESE");
+
+  // 4. isValidVerifyReceipt rejeita recibos sem epistemicScope/epistemicTauLabelPtBr válidos ou com digest placeholder
+  assert.equal(isValidVerifyReceipt(verifiedDevnetReceipt), true);
+  assert.equal(
+    isValidVerifyReceipt({ ...verifiedDevnetReceipt, blake3Hex: "0".repeat(64) }),
+    false,
+  );
+  assert.equal(
+    isValidVerifyReceipt({ ...verifiedDevnetReceipt, expectedBlake3Hex: "f".repeat(64) }),
+    false,
+  );
+  assert.equal(
+    isValidVerifyReceipt({ ...verifiedDevnetReceipt, epistemicScope: "INVALID_SCOPE" }),
+    false,
+  );
+  assert.equal(
+    isValidVerifyReceipt({ ...verifiedDevnetReceipt, epistemicTauLabelPtBr: "VERIFIED" }),
+    false,
+  );
+
+  // 5. Guarda de wiring estático: blake3.ts e verify-receipts.ts consomem epistemic-tau.ts e ArkheVerifyWorkbench renderiza epistemicScope e epistemicTauLabelPtBr
+  const blake3Source = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "lib", "blake3.ts"),
+    "utf8",
+  );
+  const receiptsSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "lib", "verify-receipts.ts"),
+    "utf8",
+  );
+  const workbenchSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "components", "ArkheVerifyWorkbench.tsx"),
+    "utf8",
+  );
+
+  assert.match(blake3Source, /epistemic-tau\.ts/);
+  assert.match(receiptsSource, /epistemic-tau\.ts/);
+  assert.match(workbenchSource, /epistemicScope/);
+  assert.match(workbenchSource, /epistemicTauLabelPtBr/);
 });
 
 test("consumer-failing: triggerBlobDownload e triggerJsonBlobDownload falham fechado sem URL.createObjectURL ou quando createObjectURL/click lançam erro, e limpam DOM/URL determinísticamente", () => {
@@ -727,7 +845,7 @@ test("consumer-failing: paridade diferencial hash.rs (Rust) <-> src/lib/blake3.t
   assert.equal(sha256Hex(""), sha256EmptyMatch[1]);
 });
 
-test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos 177 #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
+test("consumer-failing: docs/RUST-TEST-INVENTORY.json é fonte única (sem duplicatas na raiz), contabiliza 100% dos #[test] em arkhe-verify-wasm e arkhe-ui/src-tauri e fecha G0-G2", () => {
   // Garante fonte única canônica em docs/ e falha se cópias divergentes reaparecerem na raiz
   assert.equal(
     fs.existsSync(INVENTORY_JSON_PATH),
