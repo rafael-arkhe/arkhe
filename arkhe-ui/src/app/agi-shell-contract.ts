@@ -1,0 +1,626 @@
+/**
+ * Contratos TypeScript puros do Standalone App AGI (Camadas 1 & 6):
+ * - Estado epistêmico persistente da Top Bar (`tau`, `Freeze Gate`, saúde local-first,
+ *   selo `Simulação ≠ Autoridade ≠ AGI Demonstrada` e modo de nó Browser vs. Native Daemon);
+ * - Command Palette Global (`Cmd/Ctrl + K`) cobrindo sessões, `ActionGate`, `WormGraph`,
+ *   `ModelRegistry`, comandos de contenção e navegação unificada `9 + 4`;
+ * - Isolamento explícito Multi-Workspace;
+ * - Ponte de notificações nativas OS (Desktop/Tauri) para quórum `L10`, expiração de `tau`
+ *   e gatilhos de contenção.
+ *
+ * Princípio fail-closed: qualquer estado `tau !== 'VERIFIED'` bloqueia controles mutantes
+ * e exige banner persistente na interface.
+ */
+
+import { USF_VIEWS, type UsfViewId } from './usf-studio-model';
+
+export const AGI_SHELL_TAU_STATES = Object.freeze([
+  'VERIFIED',
+  'HOLD',
+  'EXPIRED',
+  'MISSING',
+  'INVALID',
+] as const);
+
+export type AgiShellTauState = (typeof AGI_SHELL_TAU_STATES)[number];
+
+export const AGI_AUTHORITY_BOUNDARY_SEAL = 'Simulação ≠ Autoridade ≠ AGI Demonstrada' as const;
+
+export type AgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'FROZEN' | 'ARMED_READ_ONLY';
+
+export type AgiNodeMode = 'browser-outbound' | 'native-daemon';
+
+export interface AgiNodeModeDescriptor {
+  readonly id: AgiNodeMode;
+  readonly labelPtBr: string;
+  readonly shortLabelPtBr: string;
+  readonly boundaryNoticePtBr: string;
+  readonly allowsNativeDaemonControls: boolean;
+}
+
+export const AGI_NODE_MODES: Readonly<Record<AgiNodeMode, AgiNodeModeDescriptor>> = Object.freeze({
+  'browser-outbound': Object.freeze({
+    id: 'browser-outbound',
+    labelPtBr: 'Browser Node · Somente Saída',
+    shortLabelPtBr: 'Browser Node',
+    boundaryNoticePtBr:
+      'Cliente WebRTC/WebTransport somente saída; controles Tor/Onion e WireGuard ficam ocultos.',
+    allowsNativeDaemonControls: false,
+  }),
+  'native-daemon': Object.freeze({
+    id: 'native-daemon',
+    labelPtBr: 'Native Full Node / Daemon',
+    shortLabelPtBr: 'Native Daemon',
+    boundaryNoticePtBr:
+      'Daemon local (omninode / arkhe-cathedral-p2p) com ponte de notificações nativas OS.',
+    allowsNativeDaemonControls: true,
+  }),
+});
+
+export type AgiLocalEndpointId = 'bitllm' | 'arkhe-os' | 'agievm';
+
+export type AgiLocalEndpointHealth = 'LOCAL_OK' | 'DEGRADED' | 'OFFLINE';
+
+export interface AgiLocalRuntimeEndpoint {
+  readonly id: AgiLocalEndpointId;
+  readonly label: string;
+  readonly address: string;
+  readonly status: AgiLocalEndpointHealth;
+}
+
+export const DEFAULT_AGI_LOCAL_ENDPOINTS: readonly AgiLocalRuntimeEndpoint[] = Object.freeze([
+  Object.freeze({
+    id: 'bitllm',
+    label: 'BitLLM',
+    address: '127.0.0.1:7778',
+    status: 'LOCAL_OK',
+  }),
+  Object.freeze({
+    id: 'arkhe-os',
+    label: 'arkhe-os',
+    address: 'ipc://arkhe-os/local',
+    status: 'LOCAL_OK',
+  }),
+  Object.freeze({
+    id: 'agievm',
+    label: 'agievm',
+    address: '127.0.0.1:8545',
+    status: 'LOCAL_OK',
+  }),
+]);
+
+export type AgiWorkspaceId = 'ws-local-studio' | 'ws-audit-sandbox' | 'ws-gov-l10';
+
+export interface AgiWorkspaceProfile {
+  readonly id: AgiWorkspaceId;
+  readonly labelPtBr: string;
+  readonly scopeTag: string;
+  readonly isolationBoundaryPtBr: string;
+  readonly defaultUsfView: UsfViewId;
+}
+
+export const AGI_WORKSPACES: readonly AgiWorkspaceProfile[] = Object.freeze([
+  Object.freeze({
+    id: 'ws-local-studio',
+    labelPtBr: 'Workspace Local · 127.0.0.1:7778',
+    scopeTag: 'local-first',
+    isolationBoundaryPtBr: 'Sessão local-first isolada sem telemetria externa.',
+    defaultUsfView: 'workspace',
+  }),
+  Object.freeze({
+    id: 'ws-audit-sandbox',
+    labelPtBr: 'Workspace Auditoria · Sandbox OVB',
+    scopeTag: 'audit-isolated',
+    isolationBoundaryPtBr: 'Partição somente leitura para auditoria de recibos e WormGraph.',
+    defaultUsfView: 'agi-evaluation',
+  }),
+  Object.freeze({
+    id: 'ws-gov-l10',
+    labelPtBr: 'Workspace Governança · Quórum L10',
+    scopeTag: 'governance-l10',
+    isolationBoundaryPtBr: 'Escopo isolado para decisões de quórum L10 e contenção de frota.',
+    defaultUsfView: 'agi-governance',
+  }),
+]);
+
+export interface AgiShellEpistemicState {
+  readonly tau: AgiShellTauState;
+  readonly freezeGate: AgiFreezeGateStatus;
+  readonly authoritySeal: typeof AGI_AUTHORITY_BOUNDARY_SEAL;
+  readonly nodeMode: AgiNodeMode;
+  readonly workspaceId: AgiWorkspaceId;
+  readonly endpoints: readonly AgiLocalRuntimeEndpoint[];
+  readonly reasonPtBr: string;
+}
+
+export type AgiShellNavigationTab =
+  'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates' | 'usf-studio';
+
+export type AgiCommandCategory =
+  'session' | 'action-gate' | 'wormgraph' | 'model-registry' | 'containment' | 'navigation';
+
+export const AGI_COMMAND_CATEGORY_LABELS_PT_BR: Readonly<Record<AgiCommandCategory, string>> =
+  Object.freeze({
+    session: 'Sessões & Workspaces',
+    'action-gate': 'ActionGate (G1–G4)',
+    wormgraph: 'WormGraph & Evidências',
+    'model-registry': 'ModelRegistry',
+    containment: 'Contenção & Quórum L10',
+    navigation: 'Navegação 9 + 4',
+  });
+
+export type AgiNativeNotificationKind = 'quorum_l10' | 'tau_expired' | 'containment_trigger';
+
+export interface AgiNativeNotificationPayload {
+  readonly id: string;
+  readonly kind: AgiNativeNotificationKind;
+  readonly severity: 'critical' | 'warning';
+  readonly title: string;
+  readonly body: string;
+  readonly workspaceId: AgiWorkspaceId;
+  readonly tau: AgiShellTauState;
+  readonly timestampIso: string;
+}
+
+export interface AgiNativeNotificationResult {
+  readonly deliveredVia: 'tauri-native' | 'web-notification' | 'in-app-fallback';
+  readonly payload: AgiNativeNotificationPayload;
+}
+
+export interface AgiNativeNotificationDependencies {
+  readonly isTauriRuntime?: () => boolean;
+  readonly tauriInvoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+  readonly webNotificationFactory?: (title: string, options: { body: string }) => unknown;
+  readonly webNotificationPermission?: () => NotificationPermission | 'unsupported';
+}
+
+export interface AgiCommandItem {
+  readonly id: string;
+  readonly category: AgiCommandCategory;
+  readonly title: string;
+  readonly description: string;
+  readonly keywords: readonly string[];
+  readonly shortcutHint?: string;
+  readonly mutating: boolean;
+  readonly requiresNativeDaemon?: boolean;
+  readonly targetTab?: AgiShellNavigationTab;
+  readonly targetUsfView?: UsfViewId;
+  readonly targetWorkspaceId?: AgiWorkspaceId;
+  readonly notificationEvent?: AgiNativeNotificationKind;
+}
+
+export interface AgiCommandExecutionDecision {
+  readonly allowed: boolean;
+  readonly code: 'ALLOWED' | 'FAIL_CLOSED_TAU_BLOCKED' | 'FAIL_CLOSED_BROWSER_NODE_BOUNDARY';
+  readonly reasonPtBr: string;
+}
+
+export interface AgiWorkspaceIsolatedState {
+  readonly workspaceId: AgiWorkspaceId;
+  readonly recentCommandIds: readonly string[];
+  readonly notifications: readonly AgiNativeNotificationResult[];
+  readonly lastFeedbackPtBr: string | null;
+}
+
+export type AgiWorkspaceStateMap = Readonly<Record<AgiWorkspaceId, AgiWorkspaceIsolatedState>>;
+
+/**
+ * Regra fail-closed canônica do shell epistêmico: apenas `tau === 'VERIFIED'`
+ * libera controles mutantes. `HOLD`, `EXPIRED`, `MISSING` e `INVALID` mantêm bloqueio.
+ */
+export function isAgiShellFailClosed(tau: AgiShellTauState): boolean {
+  return tau !== 'VERIFIED';
+}
+
+export function resolveAgiShellTauSummaryPtBr(tau: AgiShellTauState): string {
+  switch (tau) {
+    case 'VERIFIED':
+      return 'Frescor criptográfico τ verificado dentro do envelope operacional local-first.';
+    case 'HOLD':
+      return 'Estado τ em HOLD: promoção e despacho mutante bloqueados em modo fail-closed.';
+    case 'EXPIRED':
+      return 'Estado τ EXPIRADO: recibo fora do TTL operacional; controles mutantes travados.';
+    case 'MISSING':
+      return 'Estado τ AUSENTE: sem prova criptográfica recente; operando em modo fail-closed.';
+    case 'INVALID':
+      return 'Estado τ INVÁLIDO: divergência de assinatura ou integridade; controles mutantes bloqueados.';
+  }
+}
+
+export function createInitialAgiShellState(
+  overrides: Partial<AgiShellEpistemicState> = {},
+): AgiShellEpistemicState {
+  const tau: AgiShellTauState = overrides.tau ?? 'HOLD';
+  return {
+    tau,
+    freezeGate: overrides.freezeGate ?? 'NOT_AUTHORIZED',
+    authoritySeal: AGI_AUTHORITY_BOUNDARY_SEAL,
+    nodeMode: overrides.nodeMode ?? 'browser-outbound',
+    workspaceId: overrides.workspaceId ?? 'ws-local-studio',
+    endpoints: overrides.endpoints ?? DEFAULT_AGI_LOCAL_ENDPOINTS,
+    reasonPtBr: overrides.reasonPtBr ?? resolveAgiShellTauSummaryPtBr(tau),
+  };
+}
+
+export function createIsolatedWorkspaceStateMap(): AgiWorkspaceStateMap {
+  return {
+    'ws-local-studio': {
+      workspaceId: 'ws-local-studio',
+      recentCommandIds: [],
+      notifications: [],
+      lastFeedbackPtBr: null,
+    },
+    'ws-audit-sandbox': {
+      workspaceId: 'ws-audit-sandbox',
+      recentCommandIds: [],
+      notifications: [],
+      lastFeedbackPtBr: null,
+    },
+    'ws-gov-l10': {
+      workspaceId: 'ws-gov-l10',
+      recentCommandIds: [],
+      notifications: [],
+      lastFeedbackPtBr: null,
+    },
+  };
+}
+
+/**
+ * Constrói o catálogo unificado do Command Palette (`Cmd/Ctrl + K`), preservando
+ * todas as 9 visões de Foundry + 4 visões AGI (`L0–L10`), sessões/workspaces,
+ * `ActionGate`, `WormGraph`, `ModelRegistry` e comandos de contenção.
+ */
+export function buildAgiCommandCatalog(
+  options: { readonly includeUpdatesTab?: boolean } = {},
+): readonly AgiCommandItem[] {
+  const { includeUpdatesTab = true } = options;
+
+  const sessionCommands: AgiCommandItem[] = [
+    ...AGI_WORKSPACES.map((ws) => ({
+      id: `session:workspace:${ws.id}`,
+      category: 'session' as const,
+      title: `Alternar para ${ws.labelPtBr}`,
+      description: ws.isolationBoundaryPtBr,
+      keywords: ['workspace', 'sessao', 'isolamento', ws.id, ws.scopeTag],
+      mutating: false,
+      targetWorkspaceId: ws.id,
+      targetTab: 'usf-studio' as const,
+      targetUsfView: ws.defaultUsfView,
+    })),
+    {
+      id: 'session:ovb',
+      category: 'session',
+      title: 'Sessão Verificador OVB offline',
+      description: 'Inspecionar pacotes .ovb (ML-DSA-65 / BLAKE3 / MMR) localmente.',
+      keywords: ['ovb', 'sessao', 'verificador', 'offline', 'pqc'],
+      mutating: false,
+      targetTab: 'ovb',
+    },
+    {
+      id: 'session:gguf',
+      category: 'session',
+      title: 'Sessão Workbench GGUF',
+      description: 'Validar metadados e atestações criptográficas de modelos GGUF locais.',
+      keywords: ['gguf', 'modelo', 'sessao', 'local'],
+      mutating: false,
+      targetTab: 'gguf',
+    },
+    ...(includeUpdatesTab
+      ? [
+          {
+            id: 'session:updates',
+            category: 'session' as const,
+            title: 'Sessão Atualizações Verificadas (Desktop)',
+            description: 'Verificar pacotes assinados via Hashtree no runtime Desktop.',
+            keywords: ['updates', 'atualizacoes', 'desktop', 'tauri'],
+            mutating: false,
+            requiresNativeDaemon: true,
+            targetTab: 'updates' as const,
+          },
+        ]
+      : []),
+  ];
+
+  const actionGateCommands: AgiCommandItem[] = [
+    {
+      id: 'action-gate:dispatch',
+      category: 'action-gate',
+      title: 'Despachar ação no ActionGate (G1–G4)',
+      description:
+        'Submeter ação controlada pelo funil ActionGate + SafetyPlane (exige τ VERIFIED).',
+      keywords: ['actiongate', 'dispatch', 'g1', 'g2', 'g3', 'g4', 'safetyplane', 'mutante'],
+      mutating: true,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-execution',
+    },
+    {
+      id: 'action-gate:inspect-funnel',
+      category: 'action-gate',
+      title: 'Inspecionar funil ActionGate e fila HOLD',
+      description: 'Abrir visão Execução & Contenção para auditar estágios G1–G4 em modo leitura.',
+      keywords: ['actiongate', 'hold', 'auditoria', 'execucao', 'safety'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-execution',
+    },
+  ];
+
+  const wormGraphCommands: AgiCommandItem[] = [
+    {
+      id: 'wormgraph:artifacts-worm',
+      category: 'wormgraph',
+      title: 'Navegar nós do WormGraph & Artefatos WORM',
+      description: 'Abrir trilha causal WORM_PROTECTED e registros imutáveis JCS.',
+      keywords: ['wormgraph', 'worm', 'nos', 'artefatos', 'jcs', 'causal'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'artifacts-worm',
+    },
+    {
+      id: 'wormgraph:neg-filter',
+      category: 'wormgraph',
+      title: 'WormGraph · Filtrar vetores negativos (NEG)',
+      description: 'Consultar vetores negativos e provas de rejeição na conformidade USF.',
+      keywords: ['wormgraph', 'neg', 'vetores', 'negativos', 'conformidade'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'conformance',
+    },
+    {
+      id: 'wormgraph:cognition-memory',
+      category: 'wormgraph',
+      title: 'WormGraph · Cognição, ASM & Dream-RSI',
+      description: 'Inspecionar invariantes B1–B7, ciclos Dream-RSI e evidências ACAL.',
+      keywords: ['wormgraph', 'cognicao', 'asm', 'dream-rsi', 'acal', 'memoria'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-cognition',
+    },
+  ];
+
+  const modelRegistryCommands: AgiCommandItem[] = [
+    {
+      id: 'model-registry:promote',
+      category: 'model-registry',
+      title: 'Promover modelo no ModelRegistry (pin / promote)',
+      description: 'Promover modelo auditado sob portão O-06 e Freeze Gate (exige τ VERIFIED).',
+      keywords: ['modelregistry', 'promover', 'pin', 'modelo', 'governanca', 'mutante'],
+      mutating: true,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-governance',
+    },
+    {
+      id: 'model-registry:inspect',
+      category: 'model-registry',
+      title: 'Consultar catálogo ModelRegistry e expressividade',
+      description: 'Auditar entradas TC0/NC1/Hybrid e digests fixados em modo somente leitura.',
+      keywords: ['modelregistry', 'expressividade', 'tc0', 'nc1', 'hybrid', 'digest'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-governance',
+    },
+  ];
+
+  const containmentCommands: AgiCommandItem[] = [
+    {
+      id: 'containment:kill-switch',
+      category: 'containment',
+      title: 'Acionar Contenção / InterruptAuthority (Kill-Switch)',
+      description: 'Abrir controles de contenção graduada e emitir alerta nativo de contenção.',
+      keywords: ['contencao', 'kill-switch', 'interruptauthority', 'containmentgate', 'quarentena'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-execution',
+      notificationEvent: 'containment_trigger',
+    },
+    {
+      id: 'containment:quorum-l10',
+      category: 'containment',
+      title: 'Solicitar Quórum L10 (4/7) e Quarentena de Frota',
+      description:
+        'Abrir Governança ASI (L7–L10) e emitir notificação nativa de pedido de quórum L10.',
+      keywords: ['quorum', 'l10', 'frota', 'quarentena', 'guardian', 'asi'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-governance',
+      notificationEvent: 'quorum_l10',
+    },
+    {
+      id: 'containment:tau-expired-alert',
+      category: 'containment',
+      title: 'Sinalizar expiração de τ (alerta fail-closed OS)',
+      description: 'Registrar expiração de frescor criptográfico τ e disparar notificação nativa.',
+      keywords: ['tau', 'expiracao', 'expired', 'alerta', 'notificacao', 'fail-closed'],
+      mutating: false,
+      targetTab: 'usf-studio',
+      targetUsfView: 'agi-evaluation',
+      notificationEvent: 'tau_expired',
+    },
+  ];
+
+  const navigationCommands: AgiCommandItem[] = USF_VIEWS.map((view) => ({
+    id: `nav:usf:${view.id}`,
+    category: 'navigation',
+    title: `Visão ${view.shortLabel} · ${view.label}`,
+    description: `Navegação unificada 9 + 4 — abrir ${view.label} (${view.id}).`,
+    keywords: ['navegacao', '9+4', 'foundry', 'agi', view.id, view.shortLabel, view.label],
+    mutating: false,
+    targetTab: 'usf-studio',
+    targetUsfView: view.id,
+  }));
+
+  return Object.freeze([
+    ...actionGateCommands,
+    ...wormGraphCommands,
+    ...modelRegistryCommands,
+    ...containmentCommands,
+    ...sessionCommands,
+    ...navigationCommands,
+  ]);
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function filterAgiCommands(
+  items: readonly AgiCommandItem[],
+  query: string,
+): readonly AgiCommandItem[] {
+  const normalized = normalizeSearchText(query);
+  if (normalized.length === 0) {
+    return items;
+  }
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  return items.filter((item) => {
+    const haystack = normalizeSearchText(
+      [
+        item.title,
+        item.description,
+        AGI_COMMAND_CATEGORY_LABELS_PT_BR[item.category],
+        ...item.keywords,
+      ].join(' '),
+    );
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
+/**
+ * Avalia em modo fail-closed se um comando do Command Palette pode ser executado
+ * sob o estado epistêmico `tau` e a fronteira de nó (`Browser Node` vs. `Native Daemon`).
+ */
+export function evaluateCommandExecution(
+  item: AgiCommandItem,
+  state: Pick<AgiShellEpistemicState, 'tau' | 'nodeMode'>,
+): AgiCommandExecutionDecision {
+  if (item.mutating && isAgiShellFailClosed(state.tau)) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_TAU_BLOCKED',
+      reasonPtBr: `Bloqueio fail-closed: comando mutante "${item.title}" exige τ = VERIFIED (estado atual: ${state.tau}).`,
+    };
+  }
+  if (item.requiresNativeDaemon && state.nodeMode === 'browser-outbound') {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_BROWSER_NODE_BOUNDARY',
+      reasonPtBr: `Fronteira de nó híbrida: "${item.title}" exige Native Full Node / Daemon (modo atual: Browser Node · Somente Saída).`,
+    };
+  }
+  return {
+    allowed: true,
+    code: 'ALLOWED',
+    reasonPtBr: `Comando autorizado: ${item.title}.`,
+  };
+}
+
+export function buildAgiNativeNotificationPayload(params: {
+  readonly kind: AgiNativeNotificationKind;
+  readonly workspaceId: AgiWorkspaceId;
+  readonly tau: AgiShellTauState;
+  readonly detailPtBr?: string;
+  readonly nowIso?: string;
+}): AgiNativeNotificationPayload {
+  const timestampIso = params.nowIso ?? new Date().toISOString();
+  const id = `notif-${params.kind}-${params.workspaceId}-${timestampIso}`;
+
+  switch (params.kind) {
+    case 'quorum_l10':
+      return {
+        id,
+        kind: 'quorum_l10',
+        severity: 'critical',
+        title: 'Arkhe AGI · Pedido de Quórum L10 (4/7)',
+        body:
+          params.detailPtBr ??
+          `Workspace ${params.workspaceId}: aprovação de quórum L10 requerida (τ = ${params.tau}).`,
+        workspaceId: params.workspaceId,
+        tau: params.tau,
+        timestampIso,
+      };
+    case 'tau_expired':
+      return {
+        id,
+        kind: 'tau_expired',
+        severity: 'warning',
+        title: 'Arkhe AGI · Expiração de Frescor Criptográfico τ',
+        body:
+          params.detailPtBr ??
+          `Workspace ${params.workspaceId}: estado τ degradado para ${params.tau}; controles mutantes bloqueados fail-closed.`,
+        workspaceId: params.workspaceId,
+        tau: params.tau,
+        timestampIso,
+      };
+    case 'containment_trigger':
+      return {
+        id,
+        kind: 'containment_trigger',
+        severity: 'critical',
+        title: 'Arkhe AGI · Gatilho de Contenção Acionado',
+        body:
+          params.detailPtBr ??
+          `Workspace ${params.workspaceId}: contenção graduada / InterruptAuthority sinalizada (τ = ${params.tau}).`,
+        workspaceId: params.workspaceId,
+        tau: params.tau,
+        timestampIso,
+      };
+  }
+}
+
+/**
+ * Ponte de notificações nativas OS (Desktop/Tauri) com degradação graciosa e
+ * registro auditável no workspace isolado.
+ */
+export async function dispatchAgiNativeNotification(
+  payload: AgiNativeNotificationPayload,
+  nodeMode: AgiNodeMode,
+  deps: AgiNativeNotificationDependencies = {},
+): Promise<AgiNativeNotificationResult> {
+  const isTauriEnv =
+    deps.isTauriRuntime?.() ??
+    (typeof globalThis !== 'undefined' &&
+      Boolean((globalThis as Record<string, unknown>).__TAURI_INTERNALS__));
+
+  if (nodeMode === 'native-daemon' && isTauriEnv) {
+    try {
+      if (deps.tauriInvoke) {
+        await deps.tauriInvoke('plugin:notification|notify', {
+          title: payload.title,
+          body: payload.body,
+        });
+        return { deliveredVia: 'tauri-native', payload };
+      }
+      const tauriCore = await import('@tauri-apps/api/core');
+      await tauriCore.invoke('plugin:notification|notify', {
+        title: payload.title,
+        body: payload.body,
+      });
+      return { deliveredVia: 'tauri-native', payload };
+    } catch {
+      // Fall through to Web Notification API or auditable in-app fallback.
+    }
+  }
+
+  const permission =
+    deps.webNotificationPermission?.() ??
+    (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
+
+  if (permission === 'granted') {
+    try {
+      if (deps.webNotificationFactory) {
+        deps.webNotificationFactory(payload.title, { body: payload.body });
+      } else if (typeof Notification !== 'undefined') {
+        new Notification(payload.title, { body: payload.body });
+      }
+      return { deliveredVia: 'web-notification', payload };
+    } catch {
+      // Fall through to auditable in-app fallback.
+    }
+  }
+
+  return { deliveredVia: 'in-app-fallback', payload };
+}
