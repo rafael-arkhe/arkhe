@@ -65,6 +65,7 @@ import copy
 import datetime
 import hashlib
 import json
+import math
 import multiprocessing
 import os
 import platform
@@ -73,10 +74,20 @@ import shutil
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from contextlib import contextmanager
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 from unittest import mock
+
+try:
+    from tools.ledger_v0616.crypto_and_locks_v0616 import (
+        IntegrityError as _V0616IntegrityError,
+        strict_json_loads_v0616 as _strict_json_loads_v0616,
+    )
+except ImportError:
+    _V0616IntegrityError = None  # type: ignore[assignment,misc]
+    _strict_json_loads_v0616 = None
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -91,8 +102,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 # ===========================================================================
 
 POLICY_VERSION = "ocrh-policy-v0.6.17"
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
+HEX128_RE = re.compile(r"\A[0-9a-f]{128}\Z", re.ASCII)
+SAFE_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z", re.ASCII)
 
 AUTHORITY_SCOPE = "ED25519_PER_PRINCIPAL_LOCAL_TRUST_STORE_NOT_EXTERNAL_PKI_OR_HSM"
 ANCHOR_DEPLOYMENT_SCOPE = "LOCAL_SIGNED_ANCHOR_WITH_DISJOINT_LOCAL_WITNESS_NOT_REMOTE_BFT_OR_TPM"
@@ -193,13 +205,132 @@ def is_pos_int(v) -> bool:
 
 
 def is_hex64(v) -> bool:
-    return isinstance(v, str) and bool(HEX64_RE.match(v))
+    return isinstance(v, str) and HEX64_RE.fullmatch(v) is not None
 
 
 def validate_identifier(val: object, field_name: str = "id") -> str:
-    if not isinstance(val, str) or not SAFE_ID_RE.match(val):
+    if not isinstance(val, str) or SAFE_ID_RE.fullmatch(val) is None:
         raise IntegrityError(f"INVALID_IDENTIFIER ({field_name}={val!r})")
     return val
+
+
+def _parse_finite_json_float_v0617(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise IntegrityError(f"FAIL_CLOSED: literal float JSON não-finito proibido: {token!r}.")
+    return value
+
+
+def _validate_strict_json_utf8_str_v0617(value: str) -> str:
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise IntegrityError(
+            f"FAIL_CLOSED: string JSON contém surrogate UTF-16/UTF-8 inválido: {exc}"
+        ) from exc
+    return value
+
+
+def _validate_strict_json_tree_v0617(value: Any, *, max_depth: int = 32) -> Any:
+    stack: List[Tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, str):
+            _validate_strict_json_utf8_str_v0617(current)
+        elif isinstance(current, dict):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise IntegrityError(
+                    f"FAIL_CLOSED: profundidade JSON excede o limite máximo ({max_depth})."
+                )
+            for key, item in current.items():
+                if isinstance(key, str):
+                    _validate_strict_json_utf8_str_v0617(key)
+                stack.append((item, next_depth))
+        elif isinstance(current, list):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise IntegrityError(
+                    f"FAIL_CLOSED: profundidade JSON excede o limite máximo ({max_depth})."
+                )
+            for item in current:
+                stack.append((item, next_depth))
+    return value
+
+
+def strict_json_loads_v0617(
+    raw: Any,
+    *,
+    context: str = "INVALID_JSON",
+    max_depth: int = 32,
+) -> Any:
+    """Desserializa JSON em modo estritamente fail-closed (F0.1).
+
+    Reutiliza `tools.ledger_v0616.crypto_and_locks_v0616.strict_json_loads_v0616`
+    quando disponível; em execução standalone aplica o mesmo contrato estrito
+    (rejeita chaves duplicadas/colisões NFC, NaN/Infinity, overflow float,
+    surrogates UTF-16 e profundidade > max_depth).
+    """
+    if _strict_json_loads_v0616 is not None and _V0616IntegrityError is not None:
+        try:
+            return _strict_json_loads_v0616(raw, context=context, max_depth=max_depth)
+        except _V0616IntegrityError as exc:
+            raise IntegrityError(str(exc)) from exc
+
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            text = bytes(raw).decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise IntegrityError(
+                f"{context}: FAIL_CLOSED: entrada JSON não é UTF-8 válido: {exc}"
+            ) from exc
+    elif isinstance(raw, str):
+        try:
+            text = _validate_strict_json_utf8_str_v0617(raw)
+        except IntegrityError as exc:
+            raise IntegrityError(f"{context}: {exc}") from exc
+    else:
+        raise IntegrityError(
+            f"{context}: FAIL_CLOSED: entrada deve ser str ou bytes, recebido {type(raw).__name__}."
+        )
+
+    def _reject_non_finite_constant(token: str) -> Any:
+        raise IntegrityError(
+            f"{context}: FAIL_CLOSED: constante JSON não-finita proibida: {token!r}."
+        )
+
+    def _strict_object_pairs_hook(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+        result: Dict[str, Any] = {}
+        seen_nfc: Dict[str, str] = {}
+        for key, value in pairs:
+            if key in result:
+                raise IntegrityError(
+                    f"{context}: FAIL_CLOSED: chave JSON duplicada proibida: {key!r}."
+                )
+            nfc_key = unicodedata.normalize("NFC", key)
+            if nfc_key in seen_nfc:
+                raise IntegrityError(
+                    f"{context}: FAIL_CLOSED: colisão de chaves JSON após normalização NFC: "
+                    f"{seen_nfc[nfc_key]!r} vs {key!r}."
+                )
+            seen_nfc[nfc_key] = key
+            result[key] = value
+        return result
+
+    try:
+        parsed = json.loads(
+            text,
+            object_pairs_hook=_strict_object_pairs_hook,
+            parse_constant=_reject_non_finite_constant,
+            parse_float=_parse_finite_json_float_v0617,
+        )
+        return _validate_strict_json_tree_v0617(parsed, max_depth=max_depth)
+    except IntegrityError as exc:
+        if str(exc).startswith(f"{context}:"):
+            raise
+        raise IntegrityError(f"{context}: {exc}") from exc
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise IntegrityError(f"{context}: FAIL_CLOSED: JSON inválido: {exc}") from exc
 
 
 def canonical_json(obj) -> str:
@@ -295,7 +426,7 @@ class AuthorityTrustStore:
         active: bool = True,
     ) -> None:
         validate_identifier(principal_id, "principal_id")
-        if not isinstance(public_key_hex, str) or not HEX64_RE.match(public_key_hex):
+        if not isinstance(public_key_hex, str) or HEX64_RE.fullmatch(public_key_hex) is None:
             raise IntegrityError(f"INVALID_ED25519_PUBKEY_HEX ({principal_id})")
         role_set = sorted(set(roles))
         if not role_set or any(r not in VALID_ROLES for r in role_set):
@@ -351,10 +482,9 @@ class AuthorityTrustStore:
             )
         if not isinstance(signature_hex, str) or len(signature_hex) != 128:
             raise AdjudicationError("MALFORMED_ED25519_SIGNATURE_HEX")
-        try:
-            sig_bytes = bytes.fromhex(signature_hex)
-        except ValueError as exc:
-            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE") from exc
+        if HEX128_RE.fullmatch(signature_hex) is None:
+            raise AdjudicationError("NON_HEX_ED25519_SIGNATURE")
+        sig_bytes = bytes.fromhex(signature_hex)
         pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(rec["public_key_hex"]))
         msg = domain_tag.encode("utf-8") + b"\x00" + canonical_bytes(signed_payload)
         try:
@@ -1170,10 +1300,7 @@ def replay_bytes_v0617(raw_bytes: bytes, trust_store: AuthorityTrustStore) -> Pr
             raise IntegrityError(f"INVALID_UTF8_ON_REPLAY line={lineno}") from exc
         if not s.strip():
             raise IntegrityError(f"EMPTY_LINE_FORBIDDEN line={lineno}")
-        try:
-            ev = json.loads(s)
-        except json.JSONDecodeError as exc:
-            raise IntegrityError(f"INVALID_JSON_ON_REPLAY line={lineno}") from exc
+        ev = strict_json_loads_v0617(s, context=f"INVALID_JSON_ON_REPLAY line={lineno}")
         expected_prev = apply_event_semantic(proj, ev, expected_prev, trust_store)
     return proj
 
@@ -1411,10 +1538,11 @@ ANCHOR_COMMIT_INTENT_KEYS = frozenset({
 def load_json_fail_closed(path: str, error_code: str = "CORRUPT_JSON_SIDECAR"):
     """Fail-closed UTF-8 JSON loader converting JSON/UTF-8/OS decode errors into `IntegrityError`."""
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as exc:
         raise IntegrityError(f"{error_code} ({path})") from exc
+    return strict_json_loads_v0617(raw, context=f"{error_code} ({path})")
 
 
 def read_marker_text_fail_closed(path: str, error_code: str = "H-130: CORRUPT_PENDING_MARKER") -> str:
@@ -1869,10 +1997,7 @@ class MonotonicEpochWitness:
             s = raw_line.decode("utf-8").strip()
             if not s:
                 raise IntegrityError(f"WITNESS_CHAIN_EMPTY_LINE line={seq}")
-            try:
-                rec = json.loads(s)
-            except json.JSONDecodeError as exc:
-                raise IntegrityError(f"WITNESS_CHAIN_CORRUPT_JSON line={seq}") from exc
+            rec = strict_json_loads_v0617(s, context=f"WITNESS_CHAIN_CORRUPT_JSON line={seq}")
 
             if not isinstance(rec, dict) or set(rec.keys()) != WITNESS_SEAL_KEYS:
                 raise IntegrityError("WITNESS_SEAL_SCHEMA_KEYS_INVALID")
@@ -2782,7 +2907,7 @@ def _extract_semantic_prefix(orig_bytes: bytes, trust_store: AuthorityTrustStore
             s = raw_line.decode("utf-8").strip()
             if not s:
                 raise IntegrityError(f"EMPTY_LINE_IN_SOURCE line={idx + 1}")
-            ev = json.loads(s)
+            ev = strict_json_loads_v0617(s, context=f"INVALID_JSON_IN_SOURCE line={idx + 1}")
             cand = copy.deepcopy(proj)
             expected_prev = apply_event_semantic(cand, ev, expected_prev, trust_store)
             proj = cand
