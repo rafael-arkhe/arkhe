@@ -2,6 +2,7 @@ import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@ark
 import { KeyRound } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
 import { DOCS_URLS } from './docs-links';
+import type { CommandPaletteAction, EpistemicTopBarState } from './epistemic-top-bar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {
@@ -41,6 +42,14 @@ export interface VerifierShellProps<T extends string = string> {
   onOpenTrustRoots?: () => void;
   /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
   trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
+  /** Estado fail-closed da Top Bar Epistêmica persistente. */
+  epistemicState?: EpistemicTopBarState;
+  /** Ações declarativas do Command Palette global (`Cmd/Ctrl + K`). */
+  commandActions?: readonly CommandPaletteAction[];
+  /** Callback acionado ao selecionar uma ação no Command Palette. */
+  onExecuteCommand?: (action: CommandPaletteAction) => void;
+  /** Callback acionado ao trocar o workspace isolado via Command Palette. */
+  onSelectWorkspace?: (workspaceId: string) => void;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -82,8 +91,6 @@ export function VerifierShell<T extends string = string>({
           docsHref={DOCS_URLS.index}
           docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
-          showSearch={false}
-          statusSlot={null}
           showLocaleSelector
           navigation={
             <TabList className={styles.tabList} aria-label={navAriaLabel}>
