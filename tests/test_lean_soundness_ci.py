@@ -85,6 +85,18 @@ def test_auditor_rejects_axiom_sorry_admit_and_vacuous_true(tmp_path: Path) -> N
         ("bad_axiom.lean", "axiom fake_truth : False\n", "forbidden keyword 'axiom'"),
         ("bad_sorry.lean", "theorem t : 1 = 1 := by sorry\n", "forbidden keyword 'sorry'"),
         ("bad_admit.lean", "theorem t : 1 = 1 := by admit\n", "forbidden keyword 'admit'"),
+        (
+            "bad_native_decide.lean",
+            "theorem t : 1 = 1 := by native_decide\n",
+            "forbidden keyword 'native_decide'",
+        ),
+        (
+            "bad_bv_decide.lean",
+            "theorem t : 1 = 1 := by bv_decide\n",
+            "forbidden keyword 'bv_decide'",
+        ),
+        ("bad_vcgen.lean", "theorem t : 1 = 1 := by vcgen\n", "forbidden keyword 'vcgen'"),
+        ("bad_mvcgen.lean", "theorem t : 1 = 1 := by mvcgen\n", "forbidden keyword 'mvcgen'"),
         ("bad_true.lean", "theorem t : True := trivial\n", "vacuous ': True' theorem 't'"),
         (
             "bad_arrow_true.lean",
@@ -114,9 +126,9 @@ def test_auditor_ignores_keywords_inside_comments_and_strings(tmp_path: Path) ->
     lean_file = tmp_path / "clean.lean"
     lean_file.write_text(
         """
--- axiom sorry admit : True
-/- nested /- axiom sorry admit -/ comment : True -/
-def msg : String := "axiom sorry admit : True"
+-- axiom sorry admit native_decide bv_decide vcgen mvcgen : True
+/- nested /- axiom sorry admit native_decide bv_decide vcgen mvcgen -/ comment : True -/
+def msg : String := "axiom sorry admit native_decide bv_decide vcgen mvcgen : True"
 theorem ok : 1 + 1 = 2 := rfl
 """,
         encoding="utf-8",
