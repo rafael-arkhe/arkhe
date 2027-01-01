@@ -218,6 +218,19 @@ fn capabilities_separam_permissoes_comuns_e_exclusivas_de_desktop() {
         .collect();
     assert!(desktop_perms.contains(&"hashtree-updater:default"));
     assert!(desktop_perms.contains(&"process:allow-restart"));
+    assert!(desktop_perms.contains(&"notification:allow-is-permission-granted"));
+    assert!(desktop_perms.contains(&"notification:allow-request-permission"));
+    assert!(desktop_perms.contains(&"notification:allow-notify"));
+    assert!(
+        !desktop_perms.contains(&"notification:default"),
+        "capabilities/desktop.json deve conceder apenas permissões mínimas de notificação"
+    );
+    assert!(
+        !default_perms
+            .iter()
+            .any(|perm| perm.starts_with("notification:")),
+        "permissões de notificação desktop não devem vazar para capabilities/default.json"
+    );
 }
 
 fn assert_strict_trusted_types_csp(csp: &str, source_label: &str) {
