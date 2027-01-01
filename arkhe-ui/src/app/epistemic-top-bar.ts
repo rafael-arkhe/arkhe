@@ -1,19 +1,10 @@
 import type { UsfAgiModalId } from './usf-agi-model';
 import type { UsfViewId } from './usf-studio-model';
 
-export type EpistemicTauStatus = 'VERIFIED' | 'HOLD' | 'EXPIRED' | 'MISSING' | 'INVALID';
-export type EpistemicFreezeGateStatus = 'NOT_AUTHORIZED' | 'AUTHORIZED';
 export type BitllmHealthStatus = 'ONLINE' | 'OFFLINE' | 'DEGRADED';
 
 export type EpistemicLayer =
   'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10';
-
-export interface EpistemicTopBarState {
-  readonly tau: EpistemicTauStatus;
-  readonly freezeGate: EpistemicFreezeGateStatus;
-  readonly bitllmHealth: BitllmHealthStatus;
-  readonly workspaceId: string;
-}
 
 export type CommandPaletteTarget =
   | { readonly kind: 'usf-view'; readonly viewId: UsfViewId }
@@ -48,13 +39,6 @@ export const BITLLM_LOCAL_HEALTH_URL = 'http://127.0.0.1:7778/health' as const;
 export const PROBE_BITLLM_LOCAL_IPC_COMMAND = 'probe_bitllm_local' as const;
 
 export const DEFAULT_WORKSPACE_ID = 'ws-local-default' as const;
-
-export const DEFAULT_EPISTEMIC_TOP_BAR_STATE: EpistemicTopBarState = Object.freeze({
-  tau: 'MISSING',
-  freezeGate: 'NOT_AUTHORIZED',
-  bitllmHealth: 'OFFLINE',
-  workspaceId: DEFAULT_WORKSPACE_ID,
-});
 
 export const EPISTEMIC_WORKSPACES: readonly EpistemicWorkspacePreset[] = Object.freeze([
   {

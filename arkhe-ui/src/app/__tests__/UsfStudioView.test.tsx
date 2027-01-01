@@ -227,17 +227,17 @@ function makeValidAgiSnapshot(
       action_gates: [
         {
           gate_id: 'G0',
-          name: 'OpenAC+ e assinatura PQC FIPS 204',
+          name: 'OpenAC+ e assinatura PQC (Ed25519 + ML-DSA-65)',
           decision: 'ALLOW',
           fail_closed: true,
-          latency_ms: 6,
+          latency_ms: 5,
           policy_ref: 'USF-FND-003/G0',
           evidence_digest: `sha256:${sha256Hex('gate:G0')}`,
-          summary_pt_br: 'Portão G0 OpenAC+ / PQC validado em modo fail-closed.',
+          summary_pt_br: 'Portão G0 validando OpenAC+ e assinatura PQC em modo fail-closed.',
         },
         {
           gate_id: 'G1',
-          name: 'Validação SafetyPlane e veto não-sobreponível',
+          name: 'Validação de esquema e SafetyPlane',
           decision: 'ALLOW',
           fail_closed: true,
           latency_ms: 8,
@@ -247,7 +247,7 @@ function makeValidAgiSnapshot(
         },
         {
           gate_id: 'G2',
-          name: 'Política e escopo LGPD consent_scope',
+          name: 'Política effective_trust, LGPD e guarda PII',
           decision: 'ALLOW',
           fail_closed: true,
           latency_ms: 14,
@@ -257,33 +257,35 @@ function makeValidAgiSnapshot(
         },
         {
           gate_id: 'G3',
-          name: 'Evidência JCS e disciplina epistêmica tau',
+          name: 'Evidência JCS, orçamento SafetyPlane e risco',
           decision: 'HOLD',
           fail_closed: true,
           latency_ms: 19,
           policy_ref: 'USF-FND-003/G3',
           evidence_digest: `sha256:${sha256Hex('gate:G3')}`,
           summary_pt_br: 'Portão G3 em HOLD sob revisão de orçamento.',
+          blocking_reason: 'Aguardando confirmação de orçamento SafetyPlane em G3.',
         },
         {
           gate_id: 'G4',
-          name: 'Canário e portão normativo Freeze Gate',
+          name: 'Canário e fallback REJECTED_INDETERMINATE',
           decision: 'REJECTED_INDETERMINATE',
           fail_closed: true,
           latency_ms: 11,
           policy_ref: 'USF-FND-003/G4',
           evidence_digest: `sha256:${sha256Hex('gate:G4')}`,
           summary_pt_br: 'Portão G4 com fallback REJECTED_INDETERMINATE.',
+          blocking_reason: 'Freeze Gate: NOT_AUTHORIZED impede avanço em G4.',
         },
         {
           gate_id: 'G5',
-          name: 'Atestação TEE / ZK e microVM Virtax-Firecracker',
-          decision: 'HOLD',
+          name: 'Atestação TEE / ZK (BN254 + workload_id)',
+          decision: 'ALLOW',
           fail_closed: true,
-          latency_ms: 15,
+          latency_ms: 16,
           policy_ref: 'USF-FND-003/G5',
           evidence_digest: `sha256:${sha256Hex('gate:G5')}`,
-          summary_pt_br: 'Portão G5 TEE / ZK / Virtax-Firecracker em HOLD fail-closed.',
+          summary_pt_br: 'Portão G5 validando atestação TEE/ZK em modo fail-closed.',
         },
       ],
       hold_queue: [
@@ -322,6 +324,16 @@ function makeValidAgiSnapshot(
           content: 'seeds=10 | p_value=0.0012 | effect_size=1.42 | tau=VERIFIED',
         },
       ],
+      virtax_firecracker: {
+        runtime_id: 'virtax-fc-node-01',
+        microvm_state: 'ROLLBACK_READY',
+        active_microvms: 2,
+        snapshots_count: 5,
+        last_snapshot_id: 'snap-fc-20261229-005',
+        rollback_ready: true,
+        jailer_enforced: true,
+        tau: 'VERIFIED',
+      },
       safety_plane: {
         safety_veto_active: false,
         non_overridable: true,
@@ -4228,9 +4240,7 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
     act(() => {
       (byTestId('btn-split-artifact-acal-ablation') as HTMLButtonElement).click();
     });
-    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain(
-      'seeds=10',
-    );
+    expect(byTestId('usf-agi-split-artifact-content').textContent).toContain('seeds=10');
 
     act(() => {
       (byTestId('btn-split-width-wide') as HTMLButtonElement).click();
@@ -4244,6 +4254,81 @@ describe('Guarda centralizado SHA-256 não-placeholder (fail-closed nos consumid
       (byTestId('btn-close-split-view') as HTMLButtonElement).click();
     });
     expect(container.querySelector('[data-testid="usf-agi-split-view"]')).toBeNull();
+  });
+
+  it('contrato ActionGate G0..G5 rejeita snapshot truncado G1..G4 e renderiza fila G_FAIL/Hold e resumo Virtax/Firecracker', () => {
+    const valid = makeValidAgiSnapshot();
+    const validEval = evaluateUsfAgiSnapshot(valid, AGI_FRESH_NOW_UTC);
+    expect(validEval.status).toBe('VERIFIED');
+
+    // Truncar para G1..G4 deve falhar fechado (INVALID)
+    const { jcs_sha256: _ignored, ...base } = valid;
+    const truncatedBase = {
+      ...base,
+      execution: {
+        ...base.execution,
+        action_gates: base.execution.action_gates.filter(
+          (g) => g.gate_id !== 'G0' && g.gate_id !== 'G5',
+        ),
+      },
+    };
+    const truncatedSnap = {
+      ...truncatedBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(truncatedBase),
+    };
+    const truncatedEval = evaluateUsfAgiSnapshot(truncatedSnap, AGI_FRESH_NOW_UTC);
+    expect(truncatedEval.status).toBe('INVALID');
+    expect(truncatedEval.reasonPtBr).toContain('G0..G5');
+
+    // Virtax/Firecracker com tau=VERIFIED sem jailer_enforced=true deve falhar fechado (INVALID)
+    const vf = base.execution.virtax_firecracker;
+    expect(vf).toBeDefined();
+    if (!vf) throw new Error('virtax_firecracker ausente no fixture');
+    const unsafeVfBase = {
+      ...base,
+      execution: {
+        ...base.execution,
+        virtax_firecracker: {
+          ...vf,
+          jailer_enforced: false,
+          tau: 'VERIFIED' as const,
+        },
+      },
+    };
+    const unsafeVfSnap = {
+      ...unsafeVfBase,
+      jcs_sha256: computeUsfAgiSnapshotJcsSha256(unsafeVfBase),
+    };
+    const unsafeVfEval = evaluateUsfAgiSnapshot(unsafeVfSnap, AGI_FRESH_NOW_UTC);
+    expect(unsafeVfEval.status).toBe('INVALID');
+    expect(unsafeVfEval.reasonPtBr).toContain('jailer_enforced=true');
+
+    // Renderização na visão agi-execution exibe G0..G5, fila G_FAIL/Hold e resumo Virtax/Firecracker
+    const { container } = renderUsfStudio({
+      initialView: 'agi-execution',
+      agiSnapshotOverride: valid,
+      agiNowUtcOverride: AGI_FRESH_NOW_UTC,
+    });
+    const gatesTable = container.querySelector('[data-testid="usf-agi-gates-table"]');
+    expect(gatesTable).not.toBeNull();
+    for (const gateId of ['G0', 'G1', 'G2', 'G3', 'G4', 'G5']) {
+      expect(gatesTable?.textContent).toContain(gateId);
+    }
+
+    const failHoldTable = container.querySelector('[data-testid="usf-agi-gfail-hold-table"]');
+    expect(failHoldTable).not.toBeNull();
+    expect(failHoldTable?.textContent).toContain('HOLD');
+    expect(failHoldTable?.textContent).toContain('G_FAIL');
+    expect(failHoldTable?.textContent).toContain(
+      'Freeze Gate: NOT_AUTHORIZED impede avanço em G4.',
+    );
+
+    const virtaxTable = container.querySelector('[data-testid="usf-agi-virtax-summary-table"]');
+    expect(virtaxTable).not.toBeNull();
+    expect(virtaxTable?.textContent).toContain('virtax-fc-node-01');
+    expect(virtaxTable?.textContent).toContain('ROLLBACK_READY');
+    expect(virtaxTable?.textContent).toContain('snap-fc-20261229-005');
+    expect(virtaxTable?.textContent).toContain('Jailer ativo');
   });
 
   it('unifica usf.telemetry.agi-studio.v1 (status, execution, dream_rsi_cycles[], o06_checklist) e rejeita chaves legadas divergentes', () => {

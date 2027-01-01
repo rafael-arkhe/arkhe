@@ -37,6 +37,7 @@ export {
   isAgiShellFailClosed,
   resolveAgiShellTauSummaryPtBr,
 } from './app/agi-shell-contract';
+export { CommandPalette, type CommandPaletteProps } from './app/CommandPalette';
 export {
   buildConformanceReport,
   buildUsfStudioAuditBundle,

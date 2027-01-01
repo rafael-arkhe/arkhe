@@ -672,7 +672,7 @@ export const USF_VIEWS: readonly UsfViewMeta[] = [
     index: 11,
     label: 'AGI · Execução & Contenção Fail-Closed',
     shortLabel: '11. Execução & Contenção',
-    specRef: 'G0–G5 · SafetyPlane · Virtax-Firecracker',
+    specRef: 'G0–G5 · SafetyPlane · Virtax/Firecracker · Kill-Switch',
   },
   {
     id: 'agi-evaluation',
