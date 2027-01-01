@@ -88,7 +88,7 @@ ERR_RC_AC21_INVALID_CLAIMED_VALIDITY = "ERR_RC_AC21_INVALID_CLAIMED_VALIDITY"
 FREEZE_NOT_AUTHORIZED = "FREEZE_NOT_AUTHORIZED"
 FREEZE_AUTHORIZED = "FREEZE_AUTHORIZED"
 
-HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+HEX64_RE = re.compile(r"\A[0-9a-fA-F]{64}\Z", flags=re.ASCII)
 ACAL_DIGEST_PREFIXES = ("sha256:", "blake3:", "0x")
 
 
@@ -1010,16 +1010,16 @@ def format_human_report(report: Mapping[str, Any]) -> str:
 
 def is_valid_attestation_digest(digest: str | None) -> bool:
     """Valida digest hexadecimal de 32 bytes (64 hex) não-zero (paridade `AcalEpistemic.lean`)."""
-    if not isinstance(digest, str):
+    if not isinstance(digest, str) or digest != digest.strip():
         return False
-    trimmed = digest.strip()
+    raw = digest
     for prefix in ACAL_DIGEST_PREFIXES:
-        if trimmed.startswith(prefix):
-            trimmed = trimmed[len(prefix) :]
+        if raw.startswith(prefix):
+            raw = raw[len(prefix) :]
             break
-    if not HEX64_RE.match(trimmed):
+    if not HEX64_RE.fullmatch(raw):
         return False
-    return any(ch != "0" for ch in trimmed)
+    return any(ch != "0" for ch in raw)
 
 
 def validate_acal_tau(
