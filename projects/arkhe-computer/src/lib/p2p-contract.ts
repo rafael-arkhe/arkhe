@@ -84,7 +84,8 @@ export type BrowserNodeConnectionState =
 export type BrowserNodeLimitationCode =
   | "NO_LOCAL_TOR_DAEMON"
   | "NO_LOCAL_WIREGUARD"
-  | "NO_DIRECT_TCP_LISTENING";
+  | "NO_DIRECT_TCP_LISTENING"
+  | "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT";
 
 export interface BrowserNodeLimitation {
   readonly code: BrowserNodeLimitationCode;
@@ -155,6 +156,12 @@ export const BROWSER_NODE_LIMITATIONS: readonly BrowserNodeLimitation[] = Object
     description:
       "O Browser Node atua apenas como cliente de saída via WebRTC, WebTransport ou Circuit Relay v2 autenticado.",
   }),
+  Object.freeze({
+    code: "SYMMETRIC_NAT_HOLE_PUNCH_LIMIT" as const,
+    title: "Hole punching (DCUtR) falha sob NAT simétrico",
+    description:
+      "Em redes atrás de NAT simétrico, o hole punching direto via DCUtR falha fisicamente e exige fallback explícito para Circuit Relay v2 autenticado.",
+  }),
 ]);
 
 export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
@@ -163,6 +170,92 @@ export const ALLOWED_P2_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
   "wss://relay-2.arkhe.computer",
   "https://relay-2.arkhe.computer",
 ]);
+
+export const PORTABLE_CSP_BASE_CONNECT_SRC_ORIGINS: readonly string[] = Object.freeze([
+  "'self'",
+  "https://api.devnet.solana.com",
+  "https://api.github.com",
+]);
+
+const FORBIDDEN_CENTRALIZED_HOST_PATTERN =
+  /(^|\.)(vercel\.(app|com|sh)|vercel-dns\.com|vercel-insights\.com|cloudflare\.com|cloudflareinsights\.com|cloudflare-ipfs\.com|cf-ipfs\.com|workers\.dev|pages\.dev|trycloudflare\.com)$/i;
+
+/**
+ * Valida uma origem de política CSP `connect-src` portável (IPFS/DNSLink e Arweave/ArNS)
+ * em modo fail-closed: proíbe wildcards, protocolos plaintext e acoplamento a domínios
+ * centralizados de hosting/relay Vercel ou Cloudflare.
+ */
+function normalizePortableConnectSrcEntry(
+  rawEntry: string,
+  options?: { readonly allowSelfKeyword?: boolean },
+): string {
+  if (typeof rawEntry !== "string" || rawEntry.trim().length === 0) {
+    throw new Error("FAIL_CLOSED: entrada vazia na política CSP connect-src portável.");
+  }
+  const trimmed = rawEntry.trim();
+  if (options?.allowSelfKeyword && trimmed === "'self'") {
+    return "'self'";
+  }
+  if (trimmed.includes("*") || /vercel\.json/i.test(trimmed)) {
+    throw new Error(
+      `FAIL_CLOSED: entrada CSP connect-src inválida ou com wildcard/acoplamento de hosting: "${trimmed}".`,
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`FAIL_CLOSED: origem CSP connect-src malformada: "${trimmed}".`);
+  }
+  if (parsed.protocol !== "wss:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `FAIL_CLOSED: protocolo inseguro rejeitado em CSP connect-src portável ("${parsed.protocol}"); use apenas wss: ou https:.`,
+    );
+  }
+  if (FORBIDDEN_CENTRALIZED_HOST_PATTERN.test(parsed.hostname)) {
+    throw new Error(
+      `FAIL_CLOSED: origem acoplada a hosting/relay centralizado Cloudflare ou Vercel proibida na CSP portável ("${parsed.hostname}").`,
+    );
+  }
+  return parsed.origin;
+}
+
+/**
+ * Gera a diretiva CSP `connect-src` portável para deploys estáticos descentralizados
+ * (IPFS/DNSLink e Arweave/ArNS) sem dependência de `vercel.json` ou relays Cloudflare.
+ *
+ * Nota de escopo: WebRTC Direct com troca de SDP out-of-band (QR code) permanece adiado
+ * até a Onda 2 de `libp2p-webrtc` em `omninode` sair de `p2p/experimental/webrtc-bridge`.
+ */
+export function buildPortableConnectSrcDirective(options?: {
+  readonly relayOrigins?: readonly string[];
+  readonly baseOrigins?: readonly string[];
+}): string {
+  const baseOrigins = options?.baseOrigins ?? PORTABLE_CSP_BASE_CONNECT_SRC_ORIGINS;
+  const relayOrigins = options?.relayOrigins ?? ALLOWED_P2_CONNECT_SRC_ORIGINS;
+
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const entry of baseOrigins) {
+    const valid = normalizePortableConnectSrcEntry(entry, { allowSelfKeyword: true });
+    if (!seen.has(valid)) {
+      seen.add(valid);
+      normalized.push(valid);
+    }
+  }
+  for (const entry of relayOrigins) {
+    const valid = normalizePortableConnectSrcEntry(entry, { allowSelfKeyword: false });
+    if (!seen.has(valid)) {
+      seen.add(valid);
+      normalized.push(valid);
+    }
+  }
+
+  return `connect-src ${normalized.join(" ")}`;
+}
+
+export const PORTABLE_P2P_CONNECT_SRC_DIRECTIVE: string = buildPortableConnectSrcDirective();
 
 const ALLOWED_ORIGIN_SET = new Set<string>(ALLOWED_P2_CONNECT_SRC_ORIGINS);
 const LOOPBACK_HOSTS = new Set<string>(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -552,7 +645,11 @@ export function assertHonestConnectivitySnapshot(
       "estado connected exige transporte ativo, relayPeerId autenticado e relayEndpoint explícito.",
     );
   }
-  if (snapshot.limitations.length < BROWSER_NODE_LIMITATIONS.length) {
+  const presentLimitationCodes = new Set(snapshot.limitations.map((item) => item.code));
+  if (
+    snapshot.limitations.length < BROWSER_NODE_LIMITATIONS.length ||
+    BROWSER_NODE_LIMITATIONS.some((required) => !presentLimitationCodes.has(required.code))
+  ) {
     throw new SyntheticMetricForbiddenError(
       "limitations",
       "aviso permanente das limitações do Browser Node não pode ser omitido.",
