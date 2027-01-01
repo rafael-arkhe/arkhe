@@ -290,15 +290,4 @@ theorem I538A_temporal_band_closed_under_retention (d k : Nat)
    `packages/arkhe-gpu` (paridade contra o texto que o kernel aceitou).
    ========================================================================== -/
 
-#check I536A_wellformed_entries_satisfied
-#check I536B_threads_within_band
-#check I536C_grid_within_band
-#check I536D_geometry_positive
-#check I536E_geometry_3d_shared_mem_within_band
-#check I536F_geometry_3d_threads_and_z_within_band
-#check I536G_geometry_3d_warp_aligned
-#check I537A_violations_le_launches
-#check I537B_wellformed_has_no_violations
-#check I538A_temporal_band_closed_under_retention
-
 end ArkheGpu

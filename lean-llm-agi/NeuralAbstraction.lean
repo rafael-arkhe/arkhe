@@ -456,9 +456,4 @@ theorem validateNeuralCert_implies_full_guarantees
       _ ≤ MAX_LIPSCHITZ_BOUND * PERTURBATION_BUDGET := mul_le_mul_of_nonneg_left hδle hLmax
   exact ⟨hinv_env, hdeep, hmeta_stable, hcausal⟩
 
-#check @two_layer_tanh_lipschitz
-#check @aligned_implies_preference_consistent
-#check @meta_drift_implies_finite_task_stable
-#check @validateNeuralCert_implies_full_guarantees
-
 end NeuralAbstraction

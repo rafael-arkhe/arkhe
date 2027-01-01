@@ -538,23 +538,6 @@ def overflowContract : Array Op :=
 def uncheckedCallContract : Array Op :=
   #[ Op.PUSH 1, Op.CALL 100000 48879, Op.POP, Op.STOP ]
 
-#eval orchestrator.entry ERC20_SPEC vulnerableContract 64
-#eval orchestrator.entry ERC20_SPEC safeContract 64
-#eval orchestrator.entry ERC20_SPEC overflowContract 64
-#eval orchestrator.entry ERC20_SPEC uncheckedCallContract 64
-
-#eval detectReentrancy vulnerableContract
-#eval detectOverflow overflowContract
-#eval detectUncheckedCall uncheckedCallContract
-
-#eval exportReport (analyzeContract defaultCtx defaultWorld vulnerableContract 64)
-
-#eval canonicalBoundary.stress
-        (canonicalBoundary.eject
-          { address := 1, balance := U256.zero, storage := fun _ => U256.zero, nonce := 0, timestamp := 0 })
-
-#eval U256.add (U256.wrap (2 ^ 256 - 1)) U256.one
-
 example (s : ContractState) :
     (canonicalBoundary.project (canonicalBoundary.eject s)).balance = 0 :=
   canonicalBoundary.eject_zeros_first s

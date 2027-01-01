@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -617,18 +618,103 @@ def inspect_repo_pin_consistency(
     return findings
 
 
+def _resolve_local_repo_dir(
+    repo_entry: dict[str, str],
+    workspace_root: Path,
+) -> Path:
+    repo_name = repo_entry["repo"].split("/")[-1]
+    return (
+        Path(repo_entry["local_path"])
+        if "local_path" in repo_entry
+        else (workspace_root / repo_name)
+    )
+
+
 def _resolve_local_workflow_path(
     repo_entry: dict[str, str],
     workflow_path: str,
     workspace_root: Path,
 ) -> Path:
-    repo_name = repo_entry["repo"].split("/")[-1]
-    local_dir = (
-        Path(repo_entry["local_path"])
-        if "local_path" in repo_entry
-        else (workspace_root / repo_name)
-    )
-    return local_dir / workflow_path
+    return _resolve_local_repo_dir(repo_entry, workspace_root) / workflow_path
+
+
+def _run_verify_guard_preflight(
+    selected_repos: list[dict[str, str]],
+    workspace_root: Path,
+    repo_root: Path,
+) -> list[DriftFinding]:
+    """Run `ci_supply_chain_guard.py` against each selected local satellite before `--sync-local`."""
+    guard_script = repo_root / "tools" / "scripts" / "ci_supply_chain_guard.py"
+    if not guard_script.is_file():
+        guard_script = Path(__file__).resolve().parent / "ci_supply_chain_guard.py"
+    if not guard_script.is_file():
+        return [
+            DriftFinding(
+                repo=entry["repo"],
+                category="verify-guard-failed",
+                file=".github/workflows/ci-supply-chain-guard.yml",
+                line=1,
+                message=(
+                    "FAIL_CLOSED: pre-flight --verify-guard não encontrou "
+                    "`tools/scripts/ci_supply_chain_guard.py`."
+                ),
+            )
+            for entry in selected_repos
+        ]
+
+    findings: list[DriftFinding] = []
+    for repo_entry in selected_repos:
+        repo_full = repo_entry["repo"]
+        local_dir = _resolve_local_repo_dir(repo_entry, workspace_root)
+        if not local_dir.is_dir():
+            findings.append(
+                DriftFinding(
+                    repo=repo_full,
+                    category="verify-guard-failed",
+                    file=".github/workflows/ci-supply-chain-guard.yml",
+                    line=1,
+                    message=(
+                        f"FAIL_CLOSED: diretório local '{local_dir}' ausente para "
+                        f"pre-flight --verify-guard de '{repo_full}'."
+                    ),
+                )
+            )
+            continue
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(guard_script),
+                "--repo-root",
+                str(local_dir),
+                "--repository-name",
+                repo_full,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raw_lines = [
+                line.strip()
+                for line in (proc.stdout + "\n" + proc.stderr).splitlines()
+                if line.strip()
+            ]
+            detail = raw_lines[-1] if raw_lines else "sem saída de diagnóstico"
+            findings.append(
+                DriftFinding(
+                    repo=repo_full,
+                    category="verify-guard-failed",
+                    file=".github/workflows/ci-supply-chain-guard.yml",
+                    line=1,
+                    message=(
+                        f"FAIL_CLOSED: pre-flight `ci_supply_chain_guard.py --repository-name "
+                        f"{repo_full}` falhou (exit {proc.returncode}) antes de confirmar "
+                        f"--sync-local: {detail}"
+                    ),
+                )
+            )
+    return findings
 
 
 def _load_workflow_text(
@@ -1141,6 +1227,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--verify-guard",
+        action="store_true",
+        default=False,
+        help=(
+            "Opt-in pre-flight mode that runs tools/scripts/ci_supply_chain_guard.py "
+            "--repo-root <local_dir> --repository-name <owner>/<repo> against each selected "
+            "local satellite before confirming --sync-local (fails closed on violations or "
+            "with --source github)."
+        ),
+    )
+    parser.add_argument(
         "--report-out",
         default=None,
         help="Optional path to write JSON drift report.",
@@ -1153,8 +1250,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.sync_local and args.source == "github":
         print("::error::--sync-local cannot be used with --source github; use --source local.")
         return 1
+    if args.verify_guard and args.source == "github":
+        print("::error::--verify-guard cannot be used with --source github; use --source local.")
+        return 1
 
-    effective_source = "local" if args.sync_local else args.source
+    effective_source = "local" if (args.sync_local or args.verify_guard) else args.source
     repo_root = Path(args.repo_root).resolve()
     workspace_root = (
         Path(args.workspace_root).resolve() if args.workspace_root else repo_root.parent
@@ -1274,7 +1374,19 @@ def main(argv: list[str] | None = None) -> int:
     workflow_lint_pins_by_repo: dict[str, str] = {}
     workflow_lint_pin_lines: dict[str, int] = {}
 
-    for repo_entry in selected_repos:
+    preflight_failed = False
+    if args.verify_guard:
+        preflight_findings = _run_verify_guard_preflight(
+            selected_repos=selected_repos,
+            workspace_root=workspace_root,
+            repo_root=repo_root,
+        )
+        if preflight_findings:
+            preflight_failed = True
+            checked_repos.extend(entry["repo"] for entry in selected_repos)
+            findings.extend(preflight_findings)
+
+    for repo_entry in [] if preflight_failed else selected_repos:
         repo_full = repo_entry["repo"]
         checked_repos.append(repo_full)
         cached_workflows: dict[str, str] = {}
