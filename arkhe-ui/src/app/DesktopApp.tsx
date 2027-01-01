@@ -6,6 +6,7 @@ import {
   AGI_NODE_MODES,
   AGI_WORKSPACES,
   type AgiCommandItem,
+  type AgiLocalEndpointHealth,
   type AgiNativeNotificationDependencies,
   type AgiNodeMode,
   type AgiShellEpistemicState,
@@ -19,6 +20,7 @@ import {
   dispatchAgiNativeNotification,
   resolveAgiShellTauSummaryPtBr,
 } from './agi-shell-contract';
+import { type BitllmHealthStatus, probeBitllmLocalSafe } from './epistemic-top-bar';
 import { PreregSummaryCard, type PreregSummaryCardProps } from './PreregSummaryCard';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
@@ -163,6 +165,28 @@ function DesktopAppShell({
     createIsolatedWorkspaceStateMap(),
   );
   const agiCommands = useMemo(() => buildAgiCommandCatalog({ includeUpdatesTab: true }), []);
+
+  useEffect(() => {
+    let active = true;
+    const mapBitllmHealth = (status: BitllmHealthStatus): AgiLocalEndpointHealth => {
+      if (status === 'ONLINE') return 'LOCAL_OK';
+      if (status === 'DEGRADED') return 'DEGRADED';
+      return 'OFFLINE';
+    };
+    void probeBitllmLocalSafe().then((probe) => {
+      if (!active) return;
+      const mapped = mapBitllmHealth(probe.status);
+      setAgiShellState((prev) => ({
+        ...prev,
+        endpoints: prev.endpoints.map((ep) =>
+          ep.id === 'bitllm' ? { ...ep, status: mapped } : ep,
+        ),
+      }));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleNodeModeChange = useCallback(
     (nextMode: AgiNodeMode) => {

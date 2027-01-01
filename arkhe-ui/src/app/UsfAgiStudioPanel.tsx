@@ -69,6 +69,7 @@ export interface UsfAgiStudioPanelProps {
   readonly agiNowUtcOverride?: string;
   readonly agiBusyModalOverride?: UsfAgiModalId | null;
   readonly isOnline?: boolean;
+  readonly requestedModal?: { readonly id: UsfAgiModalId; readonly nonce: number } | null;
 }
 
 export interface AgiModalProps {
@@ -214,12 +215,19 @@ export function UsfAgiStudioPanel({
   agiNowUtcOverride,
   agiBusyModalOverride,
   isOnline,
+  requestedModal,
 }: UsfAgiStudioPanelProps) {
   const { announce } = useLiveAnnouncer();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModal, setActiveModal] = useState<UsfAgiModalId | null>(null);
   const [exportFeedback, setExportFeedback] = useState<UsfActionFeedback | null>(null);
+
+  useEffect(() => {
+    if (requestedModal) {
+      setActiveModal(requestedModal.id);
+    }
+  }, [requestedModal]);
 
   // Camada 2: Composer Cognitivo & WormGraph
   const [composerRuntime, setComposerRuntime] = useState<UsfAgiLocalRuntimeId>('bitllm-local');

@@ -10,6 +10,13 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
+import { CommandPalette as EpistemicCommandPalette } from './CommandPalette';
+import {
+  BITLLM_LOCAL_HEALTH_URL,
+  buildDefaultCommandPaletteActions,
+  DEFAULT_WORKSPACE_ID,
+  probeBitllmLocalSafe,
+} from './epistemic-top-bar';
 import type { CommandPaletteAction } from './epistemic-topbar';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 
@@ -218,6 +225,50 @@ describe('VerifierShell', () => {
     });
     expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+
+    cleanupAll();
+  });
+
+  it('valida contrato epistemic-top-bar (probeBitllmLocalSafe fail-closed) e combobox CommandPalette sem autoridade direta', async () => {
+    const probe = await probeBitllmLocalSafe();
+    expect(probe.status).toBe('OFFLINE');
+    expect(probe.endpoint).toBe(BITLLM_LOCAL_HEALTH_URL);
+
+    const actions = buildDefaultCommandPaletteActions();
+    const onClose = vi.fn();
+    const onSelectAction = vi.fn();
+    const { container } = render(
+      <EpistemicCommandPalette
+        open
+        actions={actions}
+        workspaceId={DEFAULT_WORKSPACE_ID}
+        onClose={onClose}
+        onSelectAction={onSelectAction}
+      />,
+    );
+
+    const combobox = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-combobox"]',
+    );
+    expect(combobox).not.toBeNull();
+    expect(combobox?.getAttribute('role')).toBe('combobox');
+    expect(combobox?.getAttribute('aria-expanded')).toBe('true');
+
+    const options = container.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThanOrEqual(17);
+    for (const option of options) {
+      expect(option.getAttribute('data-requires-authority')).toBe('false');
+    }
+
+    act(() => {
+      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
 
     cleanupAll();
   });
