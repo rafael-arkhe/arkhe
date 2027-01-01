@@ -3573,6 +3573,19 @@ test("consumidor fail-closed: @arkhe/tokens, slop:gate --strict (tell_score=0) e
     "file:../../arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
     "package.json deve consumir o tarball canônico @arkhe/tokens",
   );
+  const vendorTarballPath = path.join(REPO_ROOT, "arkhe-ui", "vendor", "arkhe-tokens-0.1.0.tgz");
+  const expectedIntegrity = `sha512-${crypto
+    .createHash("sha512")
+    .update(fs.readFileSync(vendorTarballPath))
+    .digest("base64")}`;
+  const packageLock = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "package-lock.json"), "utf8"),
+  );
+  assert.equal(
+    packageLock.packages?.["node_modules/@arkhe/tokens"]?.integrity,
+    expectedIntegrity,
+    "projects/arkhe-computer/package-lock.json deve sincronizar packages['node_modules/@arkhe/tokens'].integrity com arkhe-ui/vendor/arkhe-tokens-0.1.0.tgz",
+  );
   assert.match(
     String(pkg.scripts?.["slop:gate"] ?? ""),
     /check-css-tokens\.mjs\s+--slop-gate\s+--strict\s+--target\s+\./,
