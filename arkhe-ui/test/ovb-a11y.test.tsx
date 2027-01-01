@@ -56,6 +56,7 @@ vi.mock('../src/app/verify-adapter', () => ({
 }));
 
 import { App } from '../src/app/App';
+import { VERIFIER_SHELL_TAB_TEST_IDS } from '../src/app/VerifierShell';
 
 async function flushAsync(): Promise<void> {
   await act(async () => {
@@ -127,7 +128,9 @@ describe('App verifier shell, skip link, shield badge, and FileDropzone accessib
     expect(ovbAxe.violations).toEqual([]);
 
     // 5. Switch to legacy mode and verify axe-core passes as well
-    const switchBtn = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const switchBtn = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
     expect(switchBtn).not.toBeNull();
     if (switchBtn) click(switchBtn);
     await flushAsync();

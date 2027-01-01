@@ -14,7 +14,8 @@ vi.mock('../src/app/verify-adapter', () => ({
 }));
 
 import { App } from '../src/app/App';
-import { LocaleProvider } from '../src/i18n';
+import { VERIFIER_SHELL_TAB_TEST_IDS } from '../src/app/VerifierShell';
+import { EN, LocaleProvider, PT_BR } from '../src/i18n';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_CSS = readFileSync(resolve(__dirname, '../src/app/verifier.css'), 'utf8');
@@ -69,9 +70,11 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     );
 
     expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).toBeNull();
-    const toggles = container.querySelectorAll('[data-testid="nav-tab-legacy"]');
+    const toggles = container.querySelectorAll(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
     expect(toggles).toHaveLength(1);
-    expect(toggles[0].textContent).toContain('JSON');
+    expect(toggles[0].textContent).toBe(PT_BR.app.ovb.navSwitchMode);
 
     const localeSelect = container.querySelector<HTMLSelectElement>(
       '[data-testid="locale-selector"]',
@@ -85,7 +88,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       }
     });
 
-    expect(toggles[0].textContent).toContain('Legacy JSON');
+    expect(toggles[0].textContent).toBe(EN.app.ovb.navSwitchMode);
   });
 
   it('maintains sequential h1 -> h2 heading hierarchy in OVB mode and legacy failure state', async () => {
@@ -138,14 +141,25 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     ).toBe(true);
 
     // Switch to legacy JSON mode and trigger a verification failure
-    const modeToggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const modeToggle = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
     expect(modeToggle).not.toBeNull();
     click(modeToggle as HTMLElement);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
 
-    const form = container.querySelector('form') as HTMLFormElement;
+    let form = container.querySelector<HTMLFormElement>('form');
+    for (let i = 0; i < 50 && !form; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      form = container.querySelector<HTMLFormElement>('form');
+    }
     expect(form).not.toBeNull();
     await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
       await Promise.resolve();
     });

@@ -828,6 +828,7 @@ function LegacyAttestationPanelView({
             <TechnicalDetails
               detail={failure.rawDetail}
               ariaLabel={catalog.app.verificationFailureCard.detailsAriaLabel}
+              testIdPrefix="legacy-failure"
             />
           </div>
         </div>
