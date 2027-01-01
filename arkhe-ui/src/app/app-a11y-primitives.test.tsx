@@ -1,3 +1,4 @@
+import { LiveAnnouncerProvider } from '@arkhe/ui';
 import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -136,35 +137,46 @@ describe('App accessibility — errors, live status regions, headings, and local
 
     const { container } = render(
       <LocaleProvider>
-        <App />
+        <LiveAnnouncerProvider>
+          <App />
+        </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
-    const resultsCardHeader = container.querySelector('.ovb-grid__main .ovb-card__header');
-    const liveStatus = resultsCardHeader?.querySelector(
-      '[role="status"][aria-live="polite"][aria-atomic="true"]',
+    const liveStatus = container.querySelector<HTMLElement>(
+      '[data-slot="live-announcer-polite"][role="status"][aria-live="polite"][aria-atomic="true"]',
     );
     expect(liveStatus).not.toBeNull();
 
     await flushMicrotasks();
-    expect(liveStatus?.textContent).toContain(PT_BR.app.ovb.verifyingLabel);
+    const verifyingBadge = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-verifying-badge"]',
+    );
+    expect(verifyingBadge?.textContent).toContain(PT_BR.app.ovb.verifyingLabel);
 
     await act(async () => {
       ovbDeferred.resolve(makeOvbReport(true));
       await ovbDeferred.promise;
     });
+    await flushMicrotasks();
 
     expect(
-      resultsCardHeader?.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]'),
+      container.querySelector(
+        '[data-slot="live-announcer-polite"][role="status"][aria-live="polite"][aria-atomic="true"]',
+      ),
     ).toBe(liveStatus);
-    expect(liveStatus?.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
-    expect(liveStatus?.textContent).toContain('Verificada');
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')?.textContent).toContain(
+      'Verificada',
+    );
+    expect(liveStatus?.textContent).toContain(PT_BR.app.ovb.verdictPassed(10, 10, 44, 44));
 
     expect(container.querySelectorAll('h1')).toHaveLength(1);
     expect(container.querySelectorAll('h3')).toHaveLength(0);
-    expect(container.querySelector('h2.ovb-card__eyebrow')?.textContent).toBe(
-      PT_BR.app.ovb.metadataTitle,
+    const h2Texts = Array.from(container.querySelectorAll('h2')).map((el) =>
+      el.textContent?.trim(),
     );
+    expect(h2Texts).toContain(PT_BR.app.ovb.bundleCardTitle);
+    expect(h2Texts).toContain(PT_BR.app.ovb.resultsTitle);
 
     const axeResults = await axe.run(container, {
       runOnly: { type: 'rule', values: ['heading-order', 'page-has-heading-one', 'valid-lang'] },
@@ -289,7 +301,7 @@ describe('App accessibility — errors, live status regions, headings, and local
     const select = container.querySelector<HTMLSelectElement>('[data-testid="locale-selector"]');
     expect(select).not.toBeNull();
     expect(document.documentElement.lang).toBe('pt-BR');
-    expect(document.title).toBe(PT_BR.documentTitle);
+    expect(document.title).toBe(PT_BR.app.documentTitles.ovb);
 
     const options = Array.from(select?.querySelectorAll('option') ?? []);
     expect(options.map((opt) => [opt.value, opt.getAttribute('lang')])).toEqual([
@@ -305,6 +317,6 @@ describe('App accessibility — errors, live status regions, headings, and local
     });
 
     expect(document.documentElement.lang).toBe('en');
-    expect(document.title).toBe(EN.documentTitle);
+    expect(document.title).toBe(EN.app.documentTitles.ovb);
   });
 });

@@ -689,7 +689,8 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       );
 
       // OvbAuditConsole unmapped English check detail
-      const checkDetail = container.querySelector('.ovb-check__detail');
+      const checkDetail = container.querySelector('.ovb-check-row__detail');
+      expect(checkDetail).not.toBeNull();
       expect(checkDetail?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
         expectLangEn ? 'Raw canonical English check detail' : null,
       );
