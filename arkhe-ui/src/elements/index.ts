@@ -429,6 +429,496 @@ export class ArkheUsfAuthorityBannerElement extends BaseHTMLElement {
   }
 }
 
+function resolveAgiTauState(raw: string | null): ArkheAgiTauState {
+  if (raw == null || raw.trim() === '') return 'HOLD';
+  const normalized = raw.trim().toUpperCase();
+  if (
+    normalized === 'VERIFIED' ||
+    normalized === 'HOLD' ||
+    normalized === 'EXPIRED' ||
+    normalized === 'INVALID'
+  ) {
+    return normalized;
+  }
+  return 'INVALID';
+}
+
+function resolveAgiFreezeGateState(raw: string | null): ArkheAgiFreezeGateState {
+  if (raw == null || raw.trim() === '') return 'NOT_AUTHORIZED';
+  const normalized = raw.trim().toUpperCase();
+  if (normalized === 'NOT_AUTHORIZED' || normalized === 'FROZEN' || normalized === 'AUTHORIZED') {
+    return normalized;
+  }
+  return 'NOT_AUTHORIZED';
+}
+
+function mapAgiTauToCanonicalPtBr(tau: ArkheAgiTauState): string {
+  if (tau === 'VERIFIED') return 'CONFIRMADO';
+  if (tau === 'HOLD') return 'HIPÓTESE';
+  return 'NÃO ENCONTRADO';
+}
+
+function mapAgiTauToStatus(tau: ArkheAgiTauState): ArkheElementStatus {
+  if (tau === 'VERIFIED') return 'verified';
+  if (tau === 'HOLD') return 'partial';
+  return 'error';
+}
+
+/**
+ * `<arkhe-agi-top-bar>` — Barra Epistêmica AGI persistente somente leitura
+ * (`tau`, `Freeze Gate`, separação `Simulação ≠ Autoridade` e status do runtime local).
+ * Não expõe ações mutáveis (modais `dispatch`, `containment`, `promotion` permanecem exclusivos do React 19).
+ */
+export class ArkheAgiTopBarElement extends BaseHTMLElement {
+  static get observedAttributes(): string[] {
+    return ['tau', 'freeze-gate', 'runtime-status', 'authority-boundary', 'spec-version', 'label'];
+  }
+
+  connectedCallback(): void {
+    this.render();
+  }
+
+  attributeChangedCallback(): void {
+    this.render();
+  }
+
+  private render(): void {
+    const tau = resolveAgiTauState(this.getAttribute('tau'));
+    const freezeGate = resolveAgiFreezeGateState(this.getAttribute('freeze-gate'));
+    const runtimeStatus = this.getAttribute('runtime-status')?.trim() || 'local:offline';
+    const authorityBoundary =
+      this.getAttribute('authority-boundary')?.trim() || 'Sem autoridade de segurança';
+    const specVersion = this.getAttribute('spec-version')?.trim() || 'USF-P7 · AGI Somente Leitura';
+    const ariaLabel =
+      this.getAttribute('label')?.trim() || 'Barra Epistêmica AGI (somente leitura)';
+
+    const tauTokens = STATUS_VARS[mapAgiTauToStatus(tau)];
+    const freezeTokens = freezeGate === 'AUTHORIZED' ? STATUS_VARS.verified : STATUS_VARS.error;
+    const doc = this.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+    const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = `
+      :host {
+        display: block;
+        background-color: var(--panel, #18181b);
+        color: var(--text-primary, #fafafa);
+        border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.12));
+        border-radius: var(--radius-control, 0.375rem);
+        font-family: var(--font-sans, system-ui, sans-serif);
+        padding: 0.5rem 0.75rem;
+      }
+      .top-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .pills {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 9999px;
+        padding: 0.125rem 0.5rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        line-height: 1.25;
+        border: 1px solid transparent;
+      }
+      .pill--readonly {
+        background-color: var(--status-pending-bg, #232327);
+        color: var(--status-pending-fg, #d4d4d8);
+        border-color: var(--status-pending-border, #232327);
+      }
+      .pill--tau {
+        background-color: ${tauTokens.bg};
+        color: ${tauTokens.fg};
+        border-color: ${tauTokens.border};
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+      }
+      .pill--freeze {
+        background-color: ${freezeTokens.bg};
+        color: ${freezeTokens.fg};
+        border-color: ${freezeTokens.border};
+        font-family: var(--font-mono, ui-monospace, monospace);
+      }
+      .pill--boundary {
+        background-color: var(--status-error-bg, #2c1419);
+        color: var(--status-error-fg, #fb7185);
+        border-color: var(--status-error-border, #2c1419);
+      }
+      .meta {
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        color: var(--text-secondary, #a1a1aa);
+      }
+    `;
+
+    const section = doc.createElement('section');
+    section.className = 'top-bar';
+    section.setAttribute('role', 'region');
+    section.setAttribute('aria-label', ariaLabel);
+    section.setAttribute('data-mode', 'readonly');
+    section.setAttribute('data-tau-state', tau);
+    section.setAttribute('data-freeze-gate', freezeGate);
+
+    const pills = doc.createElement('div');
+    pills.className = 'pills';
+
+    const readonlyPill = doc.createElement('span');
+    readonlyPill.className = 'pill pill--readonly';
+    readonlyPill.textContent = 'Somente leitura';
+
+    const tauPill = doc.createElement('span');
+    tauPill.className = 'pill pill--tau';
+    tauPill.setAttribute('role', 'status');
+    tauPill.setAttribute('aria-live', 'polite');
+    tauPill.setAttribute('data-tau-state', tau);
+    tauPill.textContent = `tau: ${tau} (${mapAgiTauToCanonicalPtBr(tau)})`;
+
+    const freezePill = doc.createElement('span');
+    freezePill.className = 'pill pill--freeze';
+    freezePill.setAttribute('data-freeze-gate', freezeGate);
+    freezePill.textContent = `Freeze Gate: ${freezeGate}`;
+
+    const boundaryPill = doc.createElement('span');
+    boundaryPill.className = 'pill pill--boundary';
+    boundaryPill.textContent = `Simulação ≠ Autoridade · ${authorityBoundary}`;
+
+    pills.append(readonlyPill, tauPill, freezePill, boundaryPill);
+
+    const meta = doc.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = `Runtime: ${runtimeStatus} · ${specVersion}`;
+
+    section.append(pills, meta);
+    root.replaceChildren(styleEl, section);
+  }
+}
+
+/**
+ * `<arkhe-agi-evidence-inspector>` — Inspetor de Evidência AGI somente leitura
+ * (recibo RFC 8785 JCS, digest SHA-256, suíte criptográfica e cópia acessível em 1 clique).
+ * Não expõe controles mutáveis.
+ */
+export class ArkheAgiEvidenceInspectorElement extends BaseHTMLElement {
+  private copyButton: HTMLButtonElement | null = null;
+  private feedbackEl: HTMLParagraphElement | null = null;
+
+  static get observedAttributes(): string[] {
+    return [
+      'evidence-id',
+      'title',
+      'kind',
+      'tau',
+      'digest',
+      'jcs-sha256',
+      'signature-suite',
+      'receipt-json',
+    ];
+  }
+
+  private handleCopyClick = (): void => {
+    const evidenceId = this.getAttribute('evidence-id')?.trim() || 'sem-evidencia';
+    const jcsSha256 = this.getAttribute('jcs-sha256')?.trim() || 'indisponível';
+    const receiptJson = this.getAttribute('receipt-json') ?? '{}';
+
+    const finalize = (copied: boolean): void => {
+      if (this.feedbackEl) {
+        this.feedbackEl.textContent = copied
+          ? 'Recibo RFC 8785 JCS copiado para a área de transferência.'
+          : 'Área de transferência indisponível neste contexto.';
+      }
+      const detail: ArkheAgiEvidenceCopyDetail = {
+        evidenceId,
+        jcsSha256,
+        receiptJson,
+        copied,
+      };
+      this.dispatchEvent(
+        new CustomEvent<ArkheAgiEvidenceCopyDetail>('arkhe-evidence-copy', {
+          detail,
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    };
+
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (clipboard && typeof clipboard.writeText === 'function') {
+      void Promise.resolve(clipboard.writeText(receiptJson)).then(
+        () => finalize(true),
+        () => finalize(false),
+      );
+      return;
+    }
+    finalize(false);
+  };
+
+  connectedCallback(): void {
+    this.render();
+  }
+
+  disconnectedCallback(): void {
+    this.copyButton?.removeEventListener('click', this.handleCopyClick);
+    this.copyButton = null;
+    this.feedbackEl = null;
+  }
+
+  attributeChangedCallback(): void {
+    this.render();
+  }
+
+  private formatReceiptJson(raw: string): { text: string; parseError: boolean } {
+    const trimmed = raw.trim();
+    if (!trimmed) return { text: '{}', parseError: false };
+    try {
+      return { text: JSON.stringify(JSON.parse(trimmed), null, 2), parseError: false };
+    } catch {
+      return { text: raw, parseError: true };
+    }
+  }
+
+  private render(): void {
+    const evidenceId = this.getAttribute('evidence-id')?.trim() || 'sem-evidencia';
+    const title =
+      this.getAttribute('title')?.trim() || 'Inspetor de Evidência AGI (somente leitura)';
+    const kind = this.getAttribute('kind')?.trim() || 'receipt.jcs.v1';
+    const tau = resolveAgiTauState(this.getAttribute('tau'));
+    const digest = this.getAttribute('digest')?.trim() || 'indisponível';
+    const jcsSha256 = this.getAttribute('jcs-sha256')?.trim() || 'indisponível';
+    const signatureSuite =
+      this.getAttribute('signature-suite')?.trim() || 'Ed25519 + ML-DSA-65 / C2PA';
+    const rawReceipt = this.getAttribute('receipt-json') ?? '{}';
+    const formatted = this.formatReceiptJson(rawReceipt);
+
+    const tauTokens = STATUS_VARS[mapAgiTauToStatus(tau)];
+    const doc = this.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+    const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+
+    this.copyButton?.removeEventListener('click', this.handleCopyClick);
+
+    const styleEl = doc.createElement('style');
+    styleEl.textContent = `
+      :host {
+        display: block;
+        background-color: var(--panel, #18181b);
+        color: var(--text-primary, #fafafa);
+        border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.12));
+        border-radius: var(--radius-control, 0.375rem);
+        font-family: var(--font-sans, system-ui, sans-serif);
+        padding: 0.75rem 1rem;
+      }
+      .inspector {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+      .header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .title {
+        margin: 0;
+        font-size: 0.9375rem;
+        font-weight: 600;
+        color: var(--text-primary, #fafafa);
+      }
+      .badges {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 9999px;
+        padding: 0.125rem 0.5rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border: 1px solid transparent;
+      }
+      .pill--readonly {
+        background-color: var(--status-pending-bg, #232327);
+        color: var(--status-pending-fg, #d4d4d8);
+        border-color: var(--status-pending-border, #232327);
+      }
+      .pill--tau {
+        background-color: ${tauTokens.bg};
+        color: ${tauTokens.fg};
+        border-color: ${tauTokens.border};
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+      }
+      .meta-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+        gap: 0.5rem 1rem;
+        margin: 0;
+      }
+      .meta-item {
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+      }
+      dt {
+        font-size: 0.75rem;
+        color: var(--text-secondary, #a1a1aa);
+      }
+      dd {
+        margin: 0;
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        color: var(--text-primary, #fafafa);
+        word-break: break-all;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      .copy-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.25rem;
+        padding: 0.375rem 0.75rem;
+        border-radius: var(--radius-control, 0.375rem);
+        border: 1px solid var(--border-control, #71717a);
+        background-color: var(--control, #27272a);
+        color: var(--text-primary, #fafafa);
+        font-family: var(--font-sans, system-ui, sans-serif);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .copy-btn:focus-visible {
+        outline: 2px solid var(--focus-ring, #22d3ee);
+        outline-offset: 2px;
+      }
+      .feedback {
+        margin: 0;
+        font-size: 0.75rem;
+        color: var(--text-secondary, #a1a1aa);
+      }
+      .receipt-pre {
+        margin: 0;
+        padding: 0.75rem;
+        border-radius: var(--radius-control, 0.375rem);
+        border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.12));
+        background-color: var(--surface, #09090b);
+        color: var(--text-primary, #fafafa);
+        font-family: var(--font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        line-height: 1.45;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    `;
+
+    const section = doc.createElement('section');
+    section.className = 'inspector';
+    section.setAttribute('role', 'region');
+    section.setAttribute('aria-label', `${title} (${evidenceId})`);
+    section.setAttribute('data-mode', 'readonly');
+    section.setAttribute('data-tau-state', tau);
+    section.setAttribute('data-evidence-id', evidenceId);
+
+    const header = doc.createElement('header');
+    header.className = 'header';
+
+    const titleEl = doc.createElement('h3');
+    titleEl.className = 'title';
+    titleEl.textContent = title;
+
+    const badges = doc.createElement('div');
+    badges.className = 'badges';
+
+    const readonlyPill = doc.createElement('span');
+    readonlyPill.className = 'pill pill--readonly';
+    readonlyPill.textContent = 'Somente leitura';
+
+    const tauPill = doc.createElement('span');
+    tauPill.className = 'pill pill--tau';
+    tauPill.setAttribute('data-tau-state', tau);
+    tauPill.textContent = `tau: ${tau} (${mapAgiTauToCanonicalPtBr(tau)})`;
+
+    badges.append(readonlyPill, tauPill);
+    header.append(titleEl, badges);
+
+    const dl = doc.createElement('dl');
+    dl.className = 'meta-list';
+
+    const rows: readonly [string, string, string][] = [
+      ['ID da Evidência', evidenceId, 'evidence-id'],
+      ['Tipo de Evidência', kind, 'evidence-kind'],
+      ['Digest', digest, 'evidence-digest'],
+      ['SHA-256 RFC 8785 JCS', jcsSha256, 'evidence-jcs-sha256'],
+      ['Suíte Criptográfica', signatureSuite, 'evidence-signature-suite'],
+    ];
+
+    for (const [term, value, slot] of rows) {
+      const item = doc.createElement('div');
+      item.className = 'meta-item';
+      const dt = doc.createElement('dt');
+      dt.textContent = term;
+      const dd = doc.createElement('dd');
+      dd.setAttribute('data-field', slot);
+      dd.textContent = value;
+      item.append(dt, dd);
+      dl.append(item);
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'actions';
+
+    const copyBtn = doc.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'copy-btn';
+    copyBtn.setAttribute('data-action', 'copy-jcs-receipt');
+    copyBtn.textContent = 'Copiar Recibo RFC 8785 JCS';
+    copyBtn.addEventListener('click', this.handleCopyClick);
+    this.copyButton = copyBtn;
+
+    const feedback = doc.createElement('p');
+    feedback.className = 'feedback';
+    feedback.setAttribute('role', 'status');
+    feedback.setAttribute('aria-live', 'polite');
+    feedback.textContent = formatted.parseError
+      ? 'Aviso fail-closed: payload JSON não estruturado exibido em modo bruto somente leitura.'
+      : '';
+    this.feedbackEl = feedback;
+
+    actions.append(copyBtn, feedback);
+
+    const pre = doc.createElement('pre');
+    pre.className = 'receipt-pre';
+    pre.setAttribute('data-field', 'receipt-json');
+    pre.textContent = formatted.text;
+
+    section.append(header, dl, actions, pre);
+    root.replaceChildren(styleEl, section);
+  }
+}
+
 export function registerArkheElements(): void {
   if (typeof customElements === 'undefined') return;
   if (!customElements.get('arkhe-status-badge')) {
@@ -442,5 +932,11 @@ export function registerArkheElements(): void {
   }
   if (!customElements.get('arkhe-usf-authority-banner')) {
     customElements.define('arkhe-usf-authority-banner', ArkheUsfAuthorityBannerElement);
+  }
+  if (!customElements.get('arkhe-agi-top-bar')) {
+    customElements.define('arkhe-agi-top-bar', ArkheAgiTopBarElement);
+  }
+  if (!customElements.get('arkhe-agi-evidence-inspector')) {
+    customElements.define('arkhe-agi-evidence-inspector', ArkheAgiEvidenceInspectorElement);
   }
 }

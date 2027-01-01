@@ -109,10 +109,12 @@ export {
   ARKHE_AGI_READONLY_ELEMENT_TAGS,
   type ArkheAgiEvidenceCopyDetail,
   type ArkheAgiEvidenceInspectorAttributes,
+  ArkheAgiEvidenceInspectorElement,
   type ArkheAgiFreezeGateState,
   type ArkheAgiReadonlyElementTag,
   type ArkheAgiTauState,
   type ArkheAgiTopBarAttributes,
+  ArkheAgiTopBarElement,
   ArkheUsfAuthorityBannerElement,
   registerArkheElements,
 } from './elements';
