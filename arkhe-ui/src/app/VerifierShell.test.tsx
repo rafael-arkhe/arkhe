@@ -1,8 +1,23 @@
-import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider, useLiveAnnouncer } from '@arkhe/ui';
+import {
+  LiveAnnouncerProvider,
+  LocaleProvider,
+  TabPanel,
+  ThemeProvider,
+  useLiveAnnouncer,
+} from '@arkhe/ui';
+import axe from 'axe-core';
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
+import { CommandPalette as EpistemicCommandPalette } from './CommandPalette';
+import {
+  BITLLM_LOCAL_HEALTH_URL,
+  buildDefaultCommandPaletteActions,
+  DEFAULT_WORKSPACE_ID,
+  probeBitllmLocalSafe,
+} from './epistemic-top-bar';
+import type { CommandPaletteAction } from './epistemic-topbar';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 
 function LiveAnnouncementProbe() {
@@ -88,6 +103,172 @@ describe('VerifierShell', () => {
     const politeRegion = container.querySelector('[aria-live="polite"]');
     expect(politeRegion).not.toBeNull();
     expect(politeRegion?.textContent).toContain('Verificação concluída com sucesso');
+
+    cleanupAll();
+  });
+
+  it('exibe EpistemicTopBar fail-closed (BitLLM: UNPROBED_OFFLINE e Freeze Gate: NOT_AUTHORIZED) e abre CommandPalette via Ctrl+K', () => {
+    const onTabChange = vi.fn();
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <VerifierShell
+            tabs={SAMPLE_TABS}
+            activeTab="ovb"
+            onTabChange={onTabChange}
+            navAriaLabel="Navegação principal"
+          >
+            <h1>Verificador Web</h1>
+          </VerifierShell>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const topBar = container.querySelector<HTMLElement>('[data-testid="epistemic-topbar"]');
+    expect(topBar).not.toBeNull();
+    expect(topBar?.getAttribute('data-epistemic-tau')).toBe('HOLD');
+    expect(topBar?.getAttribute('data-freeze-gate')).toBe('NOT_AUTHORIZED');
+    expect(topBar?.getAttribute('data-bitllm-status')).toBe('UNPROBED_OFFLINE');
+    expect(topBar?.textContent).toContain('BitLLM: UNPROBED_OFFLINE');
+    expect(topBar?.textContent).toContain('Freeze Gate: NOT_AUTHORIZED');
+    expect(topBar?.textContent).toContain('Sem autoridade de segurança');
+
+    // Abre CommandPalette via atalho global Ctrl+K
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="command-palette-dialog"]');
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-input"]',
+    );
+    expect(dialog).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    // Seleciona aba "JSON legado" pela paleta de comandos
+    const legacyOption = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-item-tab-legacy"]',
+    );
+    expect(legacyOption).not.toBeNull();
+    click(legacyOption as HTMLElement);
+    expect(onTabChange).toHaveBeenCalledWith('legacy');
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+
+    cleanupAll();
+  });
+
+  it('bloqueia ação mutante (requiresVerifiedTau) em modo fail-closed e fecha CommandPalette com Escape sem violações axe-core', async () => {
+    const blockedSelect = vi.fn();
+    const guardedActions: readonly CommandPaletteAction[] = [
+      {
+        id: 'promote-model',
+        label: 'Promover modelo no ModelRegistry',
+        description: 'Requer tau VERIFIED, Freeze Gate AUTHORIZED e BitLLM local',
+        category: 'governance',
+        requiresVerifiedTau: true,
+        onSelect: blockedSelect,
+      },
+    ];
+
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <VerifierShell
+            tabs={SAMPLE_TABS}
+            activeTab="ovb"
+            onTabChange={vi.fn()}
+            navAriaLabel="Navegação principal"
+            commandActions={guardedActions}
+          >
+            <TabPanel value="ovb">
+              <h1>Verificador Web</h1>
+            </TabPanel>
+          </VerifierShell>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    // Abre via botão acessível da EpistemicTopBar
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+    click(trigger as HTMLElement);
+
+    const lockedOption = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-item-promote-model"]',
+    );
+    expect(lockedOption).not.toBeNull();
+    expect(lockedOption?.getAttribute('aria-disabled')).toBe('true');
+
+    click(lockedOption as HTMLElement);
+    expect(blockedSelect).not.toHaveBeenCalled();
+
+    const blockedAlert = container.querySelector('[data-testid="command-palette-blocked-alert"]');
+    expect(blockedAlert).not.toBeNull();
+    expect(blockedAlert?.textContent).toContain('BitLLM: UNPROBED_OFFLINE');
+
+    const openAxe = await axe.run(container, {
+      rules: { 'color-contrast': { enabled: false } },
+    });
+    expect(openAxe.violations).toEqual([]);
+
+    // Fecha com Escape e restaura foco ao gatilho
+    const dialog = container.querySelector<HTMLElement>('[data-testid="command-palette-dialog"]');
+    act(() => {
+      dialog?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    cleanupAll();
+  });
+
+  it('valida contrato epistemic-top-bar (probeBitllmLocalSafe fail-closed) e combobox CommandPalette sem autoridade direta', async () => {
+    const probe = await probeBitllmLocalSafe();
+    expect(probe.status).toBe('OFFLINE');
+    expect(probe.endpoint).toBe(BITLLM_LOCAL_HEALTH_URL);
+
+    const actions = buildDefaultCommandPaletteActions();
+    const onClose = vi.fn();
+    const onSelectAction = vi.fn();
+    const { container } = render(
+      <EpistemicCommandPalette
+        open
+        actions={actions}
+        workspaceId={DEFAULT_WORKSPACE_ID}
+        onClose={onClose}
+        onSelectAction={onSelectAction}
+      />,
+    );
+
+    const combobox = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-combobox"]',
+    );
+    expect(combobox).not.toBeNull();
+    expect(combobox?.getAttribute('role')).toBe('combobox');
+    expect(combobox?.getAttribute('aria-expanded')).toBe('true');
+
+    const options = container.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThanOrEqual(17);
+    for (const option of options) {
+      expect(option.getAttribute('data-requires-authority')).toBe('false');
+    }
+
+    act(() => {
+      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
 
     cleanupAll();
   });

@@ -45,11 +45,12 @@
 //!   substituído; ver `icons/PROVISORIO.md`.
 
 use std::collections::HashMap;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arkhe_verify::gguf::{
     inspect_gguf_reader, verify_model_attestation_reader, GgufAttestationReport, GgufHeaderReport,
@@ -70,6 +71,143 @@ pub const ARKHE_UNSAFE_MODEL_FORMAT: &str = "ARKHE_UNSAFE_MODEL_FORMAT";
 /// Evento nativo emitido pelo backend Rust durante o arrasto de arquivos GGUF
 /// sobre a janela desktop, entregando apenas identificadores opacos aprovados.
 pub const GGUF_DRAG_DROP_EVENT: &str = "arkhe://gguf-file-drop";
+
+/// Endpoint loopback exclusivo da sonda local BitLLM (zero exfiltração).
+pub const BITLLM_LOCAL_HEALTH_URL: &str = "http://127.0.0.1:7778/health";
+const BITLLM_LOCAL_PORT: u16 = 7778;
+const BITLLM_PROBE_TIMEOUT_MS: u64 = 1200;
+
+/// Estado de saúde do runtime local BitLLM, alinhado a `EpistemicTopBarState['bitllmHealth']`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum BitllmHealthStatus {
+    Online,
+    Offline,
+    Degraded,
+}
+
+/// Resultado estruturado da sonda fail-closed `probe_bitllm_local`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BitllmLocalProbe {
+    pub status: BitllmHealthStatus,
+    pub endpoint: String,
+    pub http_status: Option<u16>,
+    pub detail: String,
+}
+
+fn parse_http_status_code(response: &str) -> Option<u16> {
+    let first_line = response.lines().next()?;
+    let mut parts = first_line.split_whitespace();
+    let proto = parts.next()?;
+    if !proto.starts_with("HTTP/1.") {
+        return None;
+    }
+    parts.next()?.parse::<u16>().ok()
+}
+
+/// Executa a sonda HTTP/1.1 em loopback estrito (`127.0.0.1`), sem redirecionamentos
+/// nem variáveis de proxy, garantindo zero exfiltração de dados para hosts externos.
+pub fn probe_bitllm_loopback_addr(addr: SocketAddr, timeout: Duration) -> BitllmLocalProbe {
+    let endpoint = BITLLM_LOCAL_HEALTH_URL.to_string();
+    if !addr.ip().is_loopback() {
+        return BitllmLocalProbe {
+            status: BitllmHealthStatus::Offline,
+            endpoint,
+            http_status: None,
+            detail:
+                "Endereço rejeitado em modo fail-closed: somente loopback 127.0.0.1 é permitido."
+                    .to_string(),
+        };
+    }
+
+    let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
+        Ok(stream) => stream,
+        Err(err) => {
+            return BitllmLocalProbe {
+                status: BitllmHealthStatus::Offline,
+                endpoint,
+                http_status: None,
+                detail: format!(
+                    "BitLLM local inacessível em 127.0.0.1:7778 ({})",
+                    err.kind()
+                ),
+            };
+        }
+    };
+
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let request = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:7778\r\nConnection: close\r\n\r\n";
+    if let Err(err) = stream.write_all(request) {
+        return BitllmLocalProbe {
+            status: BitllmHealthStatus::Offline,
+            endpoint,
+            http_status: None,
+            detail: format!("Falha ao enviar sonda local BitLLM ({})", err.kind()),
+        };
+    }
+
+    let mut buf = [0u8; 512];
+    let bytes_read = match stream.read(&mut buf) {
+        Ok(n) if n > 0 => n,
+        Ok(_) => {
+            return BitllmLocalProbe {
+                status: BitllmHealthStatus::Degraded,
+                endpoint,
+                http_status: None,
+                detail: "BitLLM local encerrou conexão sem resposta HTTP.".to_string(),
+            };
+        }
+        Err(err) => {
+            return BitllmLocalProbe {
+                status: BitllmHealthStatus::Offline,
+                endpoint,
+                http_status: None,
+                detail: format!("Falha ao ler resposta local BitLLM ({})", err.kind()),
+            };
+        }
+    };
+
+    let response = String::from_utf8_lossy(&buf[..bytes_read]);
+    match parse_http_status_code(&response) {
+        Some(200) => BitllmLocalProbe {
+            status: BitllmHealthStatus::Online,
+            endpoint,
+            http_status: Some(200),
+            detail: "BitLLM local operacional em http://127.0.0.1:7778/health.".to_string(),
+        },
+        Some(code) => BitllmLocalProbe {
+            status: BitllmHealthStatus::Degraded,
+            endpoint,
+            http_status: Some(code),
+            detail: format!("BitLLM local respondeu HTTP {code} (estado DEGRADED)."),
+        },
+        None => BitllmLocalProbe {
+            status: BitllmHealthStatus::Degraded,
+            endpoint,
+            http_status: None,
+            detail: "Resposta HTTP inválida da sonda local BitLLM.".to_string(),
+        },
+    }
+}
+
+/// Comando IPC fail-closed restrito exclusivamente a `http://127.0.0.1:7778/health`.
+/// Não aceita URL externa nem parâmetros de destino (zero exfiltração).
+#[tauri::command]
+async fn probe_bitllm_local() -> BitllmLocalProbe {
+    let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, BITLLM_LOCAL_PORT));
+    let timeout = Duration::from_millis(BITLLM_PROBE_TIMEOUT_MS);
+    tauri::async_runtime::spawn_blocking(move || probe_bitllm_loopback_addr(addr, timeout))
+        .await
+        .unwrap_or_else(|_| BitllmLocalProbe {
+            status: BitllmHealthStatus::Offline,
+            endpoint: BITLLM_LOCAL_HEALTH_URL.to_string(),
+            http_status: None,
+            detail: "Falha interna ao agendar sonda local BitLLM (fail-closed OFFLINE)."
+                .to_string(),
+        })
+}
 
 /// Identificador opaco emitido pelo backend Rust para um arquivo regular
 /// aprovado via diálogo nativo ou drag-and-drop nativo na sessão corrente.
@@ -670,7 +808,8 @@ pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
         .invoke_handler(tauri::generate_handler![
             pick_gguf_model,
             inspect_gguf_model,
-            verify_model_attestation
+            verify_model_attestation,
+            probe_bitllm_local
         ])
 }
 
@@ -766,6 +905,7 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_hashtree_updater::init());
 
     builder

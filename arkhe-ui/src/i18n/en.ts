@@ -271,6 +271,11 @@ export const EN: MessageCatalog = {
         copiedFeedback: 'Content copied to clipboard.',
         copyFailedFeedback: 'Could not copy to clipboard in this browser.',
       },
+      cognitiveComposer: {
+        navLabel: 'Cognitive Composer',
+        title: 'Local Cognitive Composer',
+        lede: 'Typed CognitiveStreamEventV1 streaming over local loopback (BitLLM 127.0.0.1:7778 or local Ollama), RFC 8785 JCS citations, DPG S1, and WormGraph (NEG).',
+      },
     },
     desktop: {
       brandTitle: 'Arkhe Desktop',

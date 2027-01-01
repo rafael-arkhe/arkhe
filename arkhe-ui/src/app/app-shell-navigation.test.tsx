@@ -2177,4 +2177,83 @@ describe('Browser vs Desktop capability parity and worker unmount cleanup', () =
       consoleErrorSpy.mockRestore();
     }
   });
+
+  it('switches isolated workspace, probes BitLLM fail-closed, and navigates 9+4 views via Cmd/Ctrl+K Command Palette with zero axe violations', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="agi-epistemic-topbar"]') !== null,
+    );
+
+    // BitLLM loopback probe fails closed to OFFLINE outside Tauri runtime
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="agi-endpoint-bitllm"]')
+          ?.textContent?.includes('OFFLINE') ?? false,
+    );
+
+    expect(
+      container
+        .querySelector('[data-testid="agi-epistemic-topbar"]')
+        ?.getAttribute('data-workspace-id'),
+    ).toBe('ws-local-studio');
+
+    // Open Command Palette with Ctrl+K and switch to isolated workspace ws-audit-sandbox
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const workspaceOption = container.querySelector<HTMLElement>(
+      '[data-testid="agi-cmd-session:workspace:ws-audit-sandbox"]',
+    );
+    expect(workspaceOption).not.toBeNull();
+    click(workspaceOption as HTMLElement);
+    expect(
+      container
+        .querySelector('[data-testid="agi-epistemic-topbar"]')
+        ?.getAttribute('data-workspace-id'),
+    ).toBe('ws-audit-sandbox');
+
+    // Open Command Palette and jump to AGI L10 Governance view (9+4 navigation)
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const agiGovOption = container.querySelector<HTMLElement>(
+      '[data-testid="agi-cmd-nav:usf:agi-governance"]',
+    );
+    expect(agiGovOption).not.toBeNull();
+    click(agiGovOption as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="usf-nav-agi-governance"]') !== null,
+    );
+    expect(
+      container
+        .querySelector('[data-testid="usf-nav-agi-governance"]')
+        ?.getAttribute('aria-current'),
+    ).toBe('page');
+    expect(container.querySelector('[data-testid="agi-epistemic-topbar"]')).not.toBeNull();
+
+    // Open Command Palette and check axe-core accessibility
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="agi-command-palette"]')).not.toBeNull();
+    const axeResults = await axe.run(container);
+    expect(axeResults.violations).toEqual([]);
+  });
 });
