@@ -1141,6 +1141,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--verify-guard",
+        action="store_true",
+        default=False,
+        help=(
+            "Opt-in pre-flight mode that runs tools/scripts/ci_supply_chain_guard.py "
+            "--repo-root <local_dir> --repository-name <owner>/<repo> against each selected "
+            "local satellite before confirming --sync-local (fails closed on violations or "
+            "with --source github)."
+        ),
+    )
+    parser.add_argument(
         "--report-out",
         default=None,
         help="Optional path to write JSON drift report.",
