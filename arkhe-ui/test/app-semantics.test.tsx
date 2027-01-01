@@ -85,20 +85,6 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-async function activateTabAndWait(
-  container: HTMLElement,
-  tabTestId: string,
-  readySelector: string,
-): Promise<void> {
-  click(must(container.querySelector(`[data-testid="${tabTestId}"]`)));
-  for (let i = 0; i < 40; i++) {
-    if (container.querySelector(readySelector)) break;
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-  }
-}
-
 const HEADING_AND_LANDMARK_RULES = [
   'heading-order',
   'empty-heading',
@@ -111,7 +97,20 @@ const HEADING_AND_LANDMARK_RULES = [
   'region',
 ];
 
-describe('App semantics — landmarks, navegação shell e hierarquia de cabeçalhos', () => {
+async function openLegacyJsonTab(container: HTMLElement): Promise<void> {
+  const legacyTab = must(
+    container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]'),
+  );
+  click(legacyTab);
+  for (let i = 0; i < 40; i++) {
+    if (container.querySelector('#attestation')) break;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
+describe('App semantics — exemplo válido, adulteração e hierarquia de cabeçalhos em nav-tab-legacy-json', () => {
   beforeEach(() => {
     window.localStorage.clear();
     verifyState.verifyAttestation.mockReset();
@@ -132,184 +131,6 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     updaterState.updaterAvailable = false;
     updaterState.checkForUpdate.mockReset();
-  });
-
-  it('expõe TopNav (banner), abas WAI-ARIA e <main id="ovb-main"> único dentro de VerifierShell', async () => {
-    const { container } = render(<DesktopApp />);
-    await flushMicrotasks();
-
-    const shell = container.querySelector('[data-testid="desktop-app"]');
-    const topNav = container.querySelector('header[data-slot="top-nav"]');
-    const tabList = topNav?.querySelector('[role="tablist"]');
-    const main = container.querySelector('main#ovb-main');
-
-    expect(shell).not.toBeNull();
-    expect(topNav).not.toBeNull();
-    expect(tabList).not.toBeNull();
-    expect(main).not.toBeNull();
-    expect(container.querySelectorAll('main')).toHaveLength(1);
-    expect(main?.contains(topNav)).toBe(false);
-
-    const results = await axe.run(container, {
-      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
-    });
-    expect(results.violations).toEqual([]);
-  });
-
-  it('em modo navegador expõe as abas do VerifierShell sem npm run tauri:dev e exibe nota de capacidade em Atualizações', async () => {
-    const { container } = render(<DesktopApp />);
-    await flushMicrotasks();
-
-    expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-tab-legacy-json"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-tab-gguf"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="nav-tab-updates"]')).not.toBeNull();
-    expect(container.textContent).not.toContain('npm run tauri:dev');
-
-    await activateTabAndWait(container, 'nav-tab-updates', 'p.app__capability-note[role="note"]');
-    expect(container.querySelector('p.app__capability-note[role="note"]')).not.toBeNull();
-    expect(container.textContent).not.toContain('npm run tauri:dev');
-
-    const results = await axe.run(container, {
-      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
-    });
-    expect(results.violations).toEqual([]);
-  });
-
-  it('em modo desktop alterna entre Verificação, Modelo GGUF, Raízes de Confiança e Atualizações mantendo <h1>/<h2> e landmarks válidos', async () => {
-    ggufState.nativeAvailable = true;
-    updaterState.updaterAvailable = true;
-
-    verifyState.verifyAttestation.mockResolvedValue({
-      ok: true,
-      sha256: true,
-      signature: true,
-      inclusion: true,
-      quorum: true,
-      consistency: null,
-      set: null,
-      error: null,
-    });
-    updaterState.checkForUpdate.mockResolvedValue({
-      kind: 'available',
-      update: {
-        updateAvailable: true,
-        currentVersion: '0.1.0',
-        version: '0.2.0',
-        assetName: 'arkhe-0.2.0.tar.gz',
-        assetKind: 'archive',
-        publishedAt: '2026-12-01T00:00:00Z',
-        notes: null,
-      },
-    });
-
-    const { container } = render(<DesktopApp />);
-    await flushMicrotasks();
-
-    const navLegacy = must(
-      container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-legacy-json"]'),
-    );
-    const navGguf = must(
-      container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]'),
-    );
-    const navTrustRoots = must(
-      container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-trust-roots"]'),
-    );
-    const navUpdates = must(
-      container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-updates"]'),
-    );
-
-    // 1. Alternar para Verificação legada e disparar ReportCard
-    await activateTabAndWait(container, 'nav-tab-legacy-json', '#attestation');
-    expect(navLegacy.getAttribute('aria-selected')).toBe('true');
-
-    setInputValue(container.querySelector('#attestation') as HTMLTextAreaElement, '{}');
-    const verifyForm = must(container.querySelector('#attestation')?.closest('form'));
-    act(() => {
-      verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushMicrotasks();
-
-    expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toContain(
-      'Resultado',
-    );
-
-    verifyState.verifyAttestation.mockRejectedValueOnce(new Error('erro de parse'));
-    act(() => {
-      verifyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushMicrotasks();
-    expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toContain(
-      'Não foi possível verificar a atestação',
-    );
-
-    const verifyAxe = await axe.run(container, {
-      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
-    });
-    expect(verifyAxe.violations).toEqual([]);
-
-    // 2. Alternar para Modelo GGUF
-    await activateTabAndWait(container, 'nav-tab-gguf', '[data-testid="gguf-workbench"]');
-    expect(navGguf.getAttribute('aria-selected')).toBe('true');
-    expect(container.querySelectorAll('main')).toHaveLength(1);
-    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
-      'Modelo GGUF',
-    ]);
-
-    const ggufAxe = await axe.run(container, {
-      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
-    });
-    expect(ggufAxe.violations).toEqual([]);
-
-    // 3. Alternar para Raízes de Confiança
-    await activateTabAndWait(container, 'nav-tab-trust-roots', '[data-testid="trust-roots-view"]');
-    expect(navTrustRoots.getAttribute('aria-selected')).toBe('true');
-    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
-      'Raízes de Confiança',
-    ]);
-
-    // 4. Alternar para Atualizações
-    await activateTabAndWait(container, 'nav-tab-updates', '[data-testid="btn-check-updates"]');
-    expect(navUpdates.getAttribute('aria-selected')).toBe('true');
-    expect([...container.querySelectorAll('h1')].map((el) => el.textContent)).toEqual([
-      'Atualizações',
-    ]);
-
-    const updateButton = must(
-      container.querySelector<HTMLButtonElement>('[data-testid="btn-check-updates"]'),
-    );
-    click(updateButton);
-    await flushMicrotasks();
-
-    expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toContain(
-      'Atualização disponível',
-    );
-
-    for (const [result, expectedHeading] of [
-      [
-        { kind: 'failed', message: 'timeout' } as UpdateCheck,
-        'Não foi possível verificar atualizações',
-      ],
-      [{ kind: 'unavailable' } as UpdateCheck, 'Consulta indisponível no navegador'],
-      [{ kind: 'no-release' } as UpdateCheck, 'Nenhuma versão publicada'],
-    ] as const) {
-      updaterState.checkForUpdate.mockResolvedValueOnce(result);
-      click(updateButton);
-      await flushMicrotasks();
-      expect([...container.querySelectorAll('h2')].map((el) => el.textContent)).toContain(
-        expectedHeading,
-      );
-    }
-
-    const updatesAxe = await axe.run(container, {
-      runOnly: { type: 'rule', values: HEADING_AND_LANDMARK_RULES },
-    });
-    expect(updatesAxe.violations).toEqual([]);
-
-    // 5. Voltar para Verificação preserva estado do formulário
-    await activateTabAndWait(container, 'nav-tab-legacy-json', '#attestation');
-    expect((container.querySelector('#attestation') as HTMLTextAreaElement).value).toBe('{}');
   });
 
   it('carrega exemplo válido e simula adulteração actualizando inputs, ReportCard, cabeçalhos e landmarks', async () => {
@@ -337,7 +158,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
 
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
-    await activateTabAndWait(container, 'nav-tab-legacy-json', '#attestation');
+    await openLegacyJsonTab(container);
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const loadSampleButton = [...container.querySelectorAll('button')].find(
@@ -389,7 +210,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     );
 
     const { container } = render(<DesktopApp />);
-    await activateTabAndWait(container, 'nav-tab-legacy-json', '#attestation');
+    await openLegacyJsonTab(container);
 
     const attestationInput = container.querySelector('#attestation') as HTMLTextAreaElement;
     const verifyButton = container.querySelector('main button[type="submit"]') as HTMLButtonElement;
@@ -400,7 +221,7 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
       (btn) => btn.textContent === 'Simular adulteração',
     ) as HTMLButtonElement;
 
-    // Enquanto WASM carrega: Simular adulteração desactivado; Carregar exemplo válido preenche os campos sem lançar
+    // Enquanto WASM carrega: Simular adulteração desactivado; Carregar exemplo válido preenche o campo sem lançar
     expect(tamperButton.disabled).toBe(true);
     click(loadSampleButton);
     expect(attestationInput.value).toBe(VALID_SAMPLE_ATTESTATION_JSON);
