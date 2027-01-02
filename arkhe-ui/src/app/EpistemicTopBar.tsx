@@ -1,11 +1,13 @@
 import { ShieldAlert, Terminal } from 'lucide-react';
 import type { RefObject } from 'react';
 import {
+  type AgiOperationalProfile,
   type EpistemicTopBarState,
   type EpistemicTopBarTauStatus,
   formatBitLlmStatusBadge,
   formatFreezeGateBadge,
-} from './epistemic-topbar';
+  formatOperationalProfileBadge,
+} from './agi-shell-contract';
 import styles from './VerifierShell.module.css';
 
 export interface EpistemicTopBarProps {
@@ -22,12 +24,21 @@ function tauBadgeClass(tau: EpistemicTopBarTauStatus): string {
   return `${styles.epistemicBadge} ${styles.epistemicBadgeError}`;
 }
 
+function operationalProfileBadgeClass(profile: AgiOperationalProfile): string {
+  if (profile === 'LOCAL_ONLINE' || profile === 'DISTRIBUTED_CONNECTED') {
+    return `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`;
+  }
+  if (profile === 'LOCAL_OFFLINE') {
+    return `${styles.epistemicBadge} ${styles.epistemicBadgeWarning}`;
+  }
+  return `${styles.epistemicBadge} ${styles.epistemicBadgeError}`;
+}
 /**
  * Top Bar Epistêmica persistente renderizada no `statusSlot` do `TopNav`.
  *
- * Mantém disciplina fail-closed explícita (`τ`, `Freeze Gate`, `BitLLM: UNPROBED_OFFLINE`
- * e aviso de ausência de autoridade de segurança) e oferece gatilho acessível para
- * a Paleta de Comandos (`Cmd/Ctrl+K`).
+ * Mantém disciplina fail-closed explícita (`τ`, perfil operacional derivado,
+ * `Freeze Gate`, `BitLLM: ONLINE | OFFLINE | DEGRADED` e aviso de ausência de
+ * autoridade de segurança) e oferece gatilho acessível para a Paleta de Comandos (`Cmd/Ctrl+K`).
  */
 export function EpistemicTopBar({
   state,
@@ -44,10 +55,18 @@ export function EpistemicTopBar({
       data-epistemic-tau={state.tau}
       data-freeze-gate={state.freezeGate}
       data-bitllm-status={state.bitLlmStatus}
+      data-operational-profile={state.operationalProfile}
     >
       <span className={tauBadgeClass(state.tau)} data-testid="epistemic-tau-pill">
         <span className={styles.epistemicDot} aria-hidden="true" />
         {`τ: ${state.tau}`}
+      </span>
+      <span
+        className={operationalProfileBadgeClass(state.operationalProfile)}
+        data-testid="epistemic-operational-profile"
+        data-operational-profile={state.operationalProfile}
+      >
+        {formatOperationalProfileBadge(state.operationalProfile)}
       </span>
       <span
         className={`${styles.epistemicBadge} ${
@@ -61,7 +80,7 @@ export function EpistemicTopBar({
       </span>
       <span
         className={`${styles.epistemicBadge} ${
-          state.bitLlmStatus === 'REACHABLE_LOCAL'
+          state.bitLlmStatus === 'ONLINE'
             ? styles.epistemicBadgeVerified
             : styles.epistemicBadgeWarning
         }`}

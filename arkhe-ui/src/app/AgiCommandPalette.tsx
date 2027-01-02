@@ -6,12 +6,15 @@ import {
   AGI_WORKSPACES,
   type AgiCommandItem,
   type AgiNodeMode,
+  type AgiOperationalProfile,
   type AgiShellEpistemicState,
   type AgiWorkspaceId,
   type AgiWorkspaceIsolatedState,
   evaluateCommandExecution,
   filterAgiCommands,
+  formatOperationalProfileBadge,
   isAgiShellFailClosed,
+  isOperationalProfileMutatingBlocked,
   resolveAgiFailClosedBannerRole,
 } from './agi-shell-contract';
 import { CommandPaletteDialog } from './CommandPalette';
@@ -39,6 +42,19 @@ function resolveTauPillModifier(tau: AgiShellEpistemicState['tau']): string {
   }
 }
 
+function resolveOperationalProfileModifier(profile: AgiOperationalProfile): string {
+  switch (profile) {
+    case 'LOCAL_ONLINE':
+    case 'DISTRIBUTED_CONNECTED':
+      return 'agi-topbar__pill--verified';
+    case 'LOCAL_OFFLINE':
+      return 'agi-topbar__pill--warning';
+    case 'DEGRADED':
+    case 'RECOVERY':
+      return 'agi-topbar__pill--error';
+  }
+}
+
 export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
   state,
   workspaceState,
@@ -49,8 +65,11 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
   onWorkspaceChange,
 }: AgiEpistemicTopBarProps) {
   const workspaceSelectId = useId();
-  const failClosed = isAgiShellFailClosed(state.tau);
-  const failClosedBannerRole = resolveAgiFailClosedBannerRole(state.tau);
+  const failClosed =
+    isAgiShellFailClosed(state.tau) ||
+    isOperationalProfileMutatingBlocked(state.operationalProfile);
+  const failClosedBannerRole =
+    state.operationalProfile === 'RECOVERY' ? 'alert' : resolveAgiFailClosedBannerRole(state.tau);
   const activeWorkspace =
     AGI_WORKSPACES.find((ws) => ws.id === state.workspaceId) ?? AGI_WORKSPACES[0];
   const activeNodeDescriptor = AGI_NODE_MODES[state.nodeMode];
@@ -63,6 +82,7 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
       data-testid="agi-epistemic-topbar"
       data-tau-state={state.tau}
       data-fail-closed={failClosed ? 'true' : 'false'}
+      data-operational-profile={state.operationalProfile}
       data-node-mode={state.nodeMode}
       data-workspace-id={state.workspaceId}
     >
@@ -79,6 +99,14 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
               <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
             )}
             <span className="agi-mono-tabular">τ: {state.tau}</span>
+          </span>
+
+          <span
+            className={`agi-topbar__pill agi-mono-tabular ${resolveOperationalProfileModifier(state.operationalProfile)}`}
+            data-testid="agi-operational-profile-pill"
+            data-operational-profile={state.operationalProfile}
+          >
+            {formatOperationalProfileBadge(state.operationalProfile)}
           </span>
 
           <span

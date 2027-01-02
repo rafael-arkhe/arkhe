@@ -3,9 +3,11 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
-import { LocaleProvider } from '../i18n';
+import { LocaleProvider } from '@arkhe/ui';
 import { PT_BR } from '../i18n/pt-BR';
 import { TrustRootSelector } from './TrustRootSelector';
+import { TRUST_ROOTS_VIEW_TEST_IDS } from './TrustRootsView';
+import { VERIFIER_SHELL_TAB_TEST_IDS } from './VerifierShell';
 import {
   BUILT_IN_TRUST_ROOT_PRESETS,
   DEFAULT_PRESET_ID,
@@ -27,7 +29,7 @@ function defaultMockValidateTrustRoot(json: string): Promise<TrustRootValidation
     const parsed: unknown = JSON.parse(json);
     if (
       !Array.isArray(parsed) ||
-      !parsed.every((k) => typeof k === 'string' && /^[0-9a-fA-F]{64}$/.test(k))
+      !parsed.every((k) => typeof k === 'string' && /^[0-9a-fA-F]{64}$|^[0-9a-fA-F]{3904}$/.test(k))
     ) {
       return Promise.resolve({
         ok: false,
@@ -117,7 +119,7 @@ function selectOption(select: HTMLSelectElement, value: string): void {
   });
 }
 
-async function openLegacyMode(): Promise<HTMLElement> {
+async function openTrustRootsView(): Promise<HTMLElement> {
   const { container } = render(<App />);
   await waitForCondition(
     () =>
@@ -125,16 +127,20 @@ async function openLegacyMode(): Promise<HTMLElement> {
         .querySelector('[data-testid="wasm-status-badge"]')
         ?.textContent?.includes('pronto') ?? false,
   );
-  const toggleBtn = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
-  expect(toggleBtn).not.toBeNull();
-  click(toggleBtn as HTMLElement);
+  const trustRootsTab = container.querySelector<HTMLElement>(
+    `[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.tab}"]`,
+  );
+  expect(trustRootsTab).not.toBeNull();
+  click(trustRootsTab as HTMLElement);
   await waitForCondition(
-    () => container.querySelector('[data-testid="trust-root-selector"]') !== null,
+    () =>
+      container.querySelector(`[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.root}"]`) !== null &&
+      container.querySelector('[data-testid="trust-root-selector"]') !== null,
   );
   return container;
 }
 
-describe('Inline TrustRootSelector in legacy verifier form', () => {
+describe('TrustRootSelector in TrustRootsView', () => {
   beforeEach(() => {
     window.localStorage.clear();
     mockValidateTrustRoot.mockReset();
@@ -156,21 +162,23 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
   });
 
   it('defaults to Arkhe Official preset, validates keys via WASM, and disables rename/delete', async () => {
-    const container = await openLegacyMode();
+    const container = await openTrustRootsView();
 
     await waitForCondition(() =>
       (
         container.querySelector('[data-testid="trust-root-validation-badge"]')?.textContent ?? ''
-      ).includes('3 chaves válidas'),
+      ).includes('4 chaves válidas'),
     );
 
     const select = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
     );
     expect(select?.value).toBe(DEFAULT_PRESET_ID);
-    expect(container.querySelector('[data-testid="trust-root-fingerprints"]')?.textContent).toBe(
-      '43a7…fd3c · 66be…473a · 0b51…9f2d',
-    );
+    const fingerprintText =
+      container.querySelector('[data-testid="trust-root-fingerprints"]')?.textContent ?? '';
+    for (const fp of ['43a7…fd3c', '66be…473a', '0b51…9f2d', 'efaf…ca08']) {
+      expect(fingerprintText).toContain(fp);
+    }
     expect(container.querySelector('[data-testid="trust-root-kind-badge"]')?.textContent).toBe(
       PT_BR.trustRoots.picker.builtInBadge,
     );
@@ -203,7 +211,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
   });
 
   it('switches profiles, re-runs validateTrustRoot, and persists active selection across reload', async () => {
-    const container = await openLegacyMode();
+    const container = await openTrustRootsView();
     const select = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
     );
@@ -222,7 +230,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
 
     // Simulate reload by unmounting and mounting a fresh App
     cleanupAll();
-    const reloaded = await openLegacyMode();
+    const reloaded = await openTrustRootsView();
     const reloadedSelect = reloaded.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
     );
@@ -230,7 +238,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
   });
 
   it('imports a valid .json file, saves a custom profile, supports rename/update/export/delete, and persists across reload', async () => {
-    const container = await openLegacyMode();
+    const container = await openTrustRootsView();
     const customKey = 'a'.repeat(64);
     const customJson = JSON.stringify([customKey]);
     const file = new File([customJson], 'equipa-auditoria.json', { type: 'application/json' });
@@ -319,7 +327,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
 
     // Reload and confirm renamed & updated custom profile persists
     cleanupAll();
-    const reloaded = await openLegacyMode();
+    const reloaded = await openTrustRootsView();
     const reloadedSelect = reloaded.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
     );
@@ -352,7 +360,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
   });
 
   it('rejects an invalid imported .json file via validateTrustRoot and surfaces inline error', async () => {
-    const container = await openLegacyMode();
+    const container = await openTrustRootsView();
     const badFile = new File(['["not-a-hex-key"]'], 'broken.json', { type: 'application/json' });
     const importInput = container.querySelector<HTMLInputElement>(
       '[data-testid="trust-root-import-input"]',
@@ -373,14 +381,34 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
     ).toBe(DEFAULT_PRESET_ID);
   });
 
-  it('offers one-click Save as profile when a trust root file is loaded via FileDropzone', async () => {
-    const container = await openLegacyMode();
+  it('offers one-click Save permanently when a trust root file is loaded via legacy FileDropzone', async () => {
+    const { container } = render(<App />);
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="wasm-status-badge"]')
+          ?.textContent?.includes('pronto') ?? false,
+    );
+    const legacyTab = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        container.querySelector(
+          'section.ovb-legacy input[type="file"][accept=".json,application/json"]',
+        ) !== null,
+    );
+
     const droppedKey = 'c'.repeat(64);
     const file = new File([JSON.stringify([droppedKey])], 'team-root.json', {
       type: 'application/json',
     });
 
-    const dropzoneInput = container.querySelector<HTMLInputElement>('input[type="file"][multiple]');
+    const dropzoneInput = container.querySelector<HTMLInputElement>(
+      'section.ovb-legacy input[type="file"][accept=".json,application/json"]',
+    );
     expect(dropzoneInput).not.toBeNull();
 
     await act(async () => {
@@ -388,34 +416,57 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
       dropzoneInput?.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
+    await waitForCondition(() =>
+      (
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent ?? ''
+      ).includes('team-root'),
+    );
+
+    const trustRootsTab = container.querySelector<HTMLElement>(
+      `[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.tab}"]`,
+    );
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLElement);
+
     await waitForCondition(
-      () => container.querySelector('[data-testid="trust-root-dropzone-save-btn"]') !== null,
+      () =>
+        container.querySelector(`[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.promoteButton}"]`) !==
+        null,
     );
 
     click(
       container.querySelector<HTMLElement>(
-        '[data-testid="trust-root-dropzone-save-btn"]',
+        `[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.promoteButton}"]`,
       ) as HTMLElement,
     );
 
     await waitForCondition(
-      () => container.querySelector('[data-testid="trust-root-dropzone-save-btn"]') === null,
+      () =>
+        container.querySelector(`[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.promoteButton}"]`) ===
+        null,
     );
 
     const select = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
     );
-    expect(select?.selectedOptions[0]?.textContent).toBe('team-root');
+    expect(select?.selectedOptions[0]?.textContent).toBe('team-root.json');
   });
 
   it('surfaces localized notice when localStorage is corrupted and still allows verification', async () => {
     window.localStorage.setItem(TRUST_ROOT_STORAGE_KEY, '{corrupted json');
-    const container = await openLegacyMode();
+    const container = await openTrustRootsView();
 
     const notice = container.querySelector('[data-testid="trust-root-storage-notice"]');
     expect(notice?.textContent).toBe(PT_BR.trustRoots.notices.corruptedReset);
 
-    // Verification still works normally
+    // Verification still works normally in the legacy verifier tab
+    const legacyTab = container.querySelector<HTMLElement>(
+      `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS['legacy-json']}"]`,
+    );
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLElement);
+    await waitForCondition(() => container.querySelector('main form') !== null);
+
     const form = container.querySelector<HTMLFormElement>('main form');
     expect(form).not.toBeNull();
     act(() => {
@@ -436,7 +487,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
       throw new Error('SecurityError');
     });
 
-    const container = await openLegacyMode();
+    const container = await openTrustRootsView();
 
     const notice = container.querySelector('[data-testid="trust-root-storage-notice"]');
     expect(notice?.textContent).toBe(PT_BR.trustRoots.notices.storageBlocked);

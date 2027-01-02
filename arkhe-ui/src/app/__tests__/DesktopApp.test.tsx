@@ -1257,4 +1257,90 @@ describe('Standalone App AGI — Camadas 1 & 6 (Command Palette, Top Bar Epistê
       container.querySelector('[data-testid="agi-notifications-indicator"]')?.textContent,
     ).toContain('Alertas: 0');
   });
+
+  it('conecta probe_bitllm_local do Tauri para derivar LOCAL_ONLINE e bloqueia mutações em RECOVERY', async () => {
+    const tauriWindow = window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+    };
+    const previousInternals = tauriWindow.__TAURI_INTERNALS__;
+    tauriWindow.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === 'probe_bitllm_local') {
+          return {
+            status: 'ONLINE',
+            endpoint: 'http://127.0.0.1:7778/health',
+            http_status: 200,
+            detail: 'BitLLM local operacional em http://127.0.0.1:7778/health.',
+          };
+        }
+        return null;
+      }),
+    };
+
+    try {
+      const { container: onlineContainer } = render(
+        <LocaleProvider>
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <DesktopApp initialTauState="VERIFIED" initialNodeMode="native-daemon" />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+      await flushMicrotasks();
+
+      const topBarOnline = onlineContainer.querySelector<HTMLElement>(
+        '[data-testid="agi-epistemic-topbar"]',
+      );
+      expect(topBarOnline?.getAttribute('data-operational-profile')).toBe('LOCAL_ONLINE');
+      expect(
+        onlineContainer.querySelector('[data-testid="agi-operational-profile-pill"]')?.textContent,
+      ).toContain('Perfil: LOCAL_ONLINE');
+      cleanupAll();
+
+      // RECOVERY bloqueia comandos mutantes mesmo com tau = VERIFIED e BitLLM ONLINE
+      const { container: recoveryContainer } = render(
+        <LocaleProvider>
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <DesktopApp
+                initialTauState="VERIFIED"
+                initialNodeMode="native-daemon"
+                initialRecoveryMode={true}
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+      await flushMicrotasks();
+
+      const topBarRecovery = recoveryContainer.querySelector<HTMLElement>(
+        '[data-testid="agi-epistemic-topbar"]',
+      );
+      expect(topBarRecovery?.getAttribute('data-operational-profile')).toBe('RECOVERY');
+      expect(topBarRecovery?.getAttribute('data-fail-closed')).toBe('true');
+
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+        );
+      });
+      const dispatchCmd = recoveryContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="agi-cmd-action-gate:dispatch"]',
+      );
+      expect(dispatchCmd?.getAttribute('aria-disabled')).toBe('true');
+      expect(dispatchCmd?.getAttribute('data-blocked')).toBe('true');
+      click(dispatchCmd as HTMLElement);
+      expect(
+        recoveryContainer.querySelector('[data-testid="agi-command-palette-blocked-alert"]')
+          ?.textContent,
+      ).toContain('RECOVERY');
+    } finally {
+      if (previousInternals === undefined) {
+        delete tauriWindow.__TAURI_INTERNALS__;
+      } else {
+        tauriWindow.__TAURI_INTERNALS__ = previousInternals;
+      }
+    }
+  });
 });

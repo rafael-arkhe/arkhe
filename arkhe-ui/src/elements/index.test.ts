@@ -4,6 +4,7 @@ import { AGI_COMMAND_CATEGORY_LABELS_PT_BR } from '../app/agi-shell-contract';
 import {
   type ArkheAgiFailClosedModalElement,
   type ArkheAgiSubmitDetail,
+  type ArkheAgiTopBarElement,
   registerArkheElements,
   validateArkheAgiModalPreconditions,
 } from './index';
@@ -142,6 +143,23 @@ describe('Contrato fail-closed G0–G5, O-06 (48/48) e confirmação em 2 etapas
 
       const results = await axe.run(host);
       expect(results.violations).toEqual([]);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('mantém padrões fail-closed em <arkhe-agi-top-bar> sem atributos (tau=HOLD, bitllm-health=UNKNOWN)', () => {
+    registerArkheElements();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    try {
+      const topBar = document.createElement('arkhe-agi-top-bar') as ArkheAgiTopBarElement;
+      host.appendChild(topBar);
+
+      expect(topBar.tauState).toBe('HOLD');
+      expect(topBar.freezeGateStatus).toBe('NOT_AUTHORIZED');
+      expect(topBar.bitllmHealth).toBe('UNKNOWN');
+      expect(topBar.isAuthorityLocked).toBe(true);
     } finally {
       host.remove();
     }

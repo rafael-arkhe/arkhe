@@ -18,6 +18,16 @@
 //       which also removes the draft's INV_K/atan scaling ambiguity.
 //   C2  full AXI4-Lite write response channel (bvalid/bresp) implemented.
 //   M6  AR->R read path pipelined to a single cycle, VALID independent of READY.
+//
+// AXI4-Lite write channel contract (split-cycle compliant):
+//   - AW (s_axi_awvalid/s_axi_awready) and W (s_axi_wvalid/s_axi_wready) may
+//     handshake in the same cycle or in distinct cycles in either order
+//     (AW-before-W or W-before-AW).
+//   - Each channel is accepted at most once per write transaction while no
+//     B response is pending (~s_axi_bvalid), keeping READY independent of VALID.
+//   - Once both AW and W have been accepted, s_axi_bvalid asserts on the next
+//     clock edge with RESP_OKAY (ADDR_CTRL) or RESP_DECERR (other addresses)
+//     and holds until s_axi_bready completes the B handshake.
 
 module afe_smith_cordic #(
     parameter int unsigned IN_W        = 16,     // signed input width (Q2.13 fits +/-4.0)

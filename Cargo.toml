@@ -184,11 +184,11 @@ serde-big-array = "0.5.1"
 nalgebra = { version = "0.35", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
 # Crates canônicos compartilhados consolidados em rafael-arkhe/arkhe-chain (fixados por SHA único)
-arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "3638bfb9f43e754f9333fb990bfa643f163f7c91", default-features = false, features = ["ring"] }
-arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "3638bfb9f43e754f9333fb990bfa643f163f7c91" }
-arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "3638bfb9f43e754f9333fb990bfa643f163f7c91" }
-arkhe-safety-transport = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "3638bfb9f43e754f9333fb990bfa643f163f7c91" }
-arkhe-strict-json = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "3638bfb9f43e754f9333fb990bfa643f163f7c91" }
+arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "6bd2ca88f5053cb9c8bfd716389be9fac72d2c57", default-features = false, features = ["ring"] }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "6bd2ca88f5053cb9c8bfd716389be9fac72d2c57" }
+arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "6bd2ca88f5053cb9c8bfd716389be9fac72d2c57" }
+arkhe-safety-transport = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "6bd2ca88f5053cb9c8bfd716389be9fac72d2c57" }
+arkhe-strict-json = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "6bd2ca88f5053cb9c8bfd716389be9fac72d2c57" }
 # Ponte Lean 4 ABI v2 (propriedade canônica consolidada em rafael-arkhe/arkhe)
 arkhe-agi-lean-bridge = { path = "safe-core-monorepo/crates/arkhe-agi-lean-bridge", version = "0.1.0" }
 
