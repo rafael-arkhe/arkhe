@@ -456,6 +456,7 @@ function OvbVerifierPanelView({
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const recoveryFallbackFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
@@ -520,6 +521,7 @@ function OvbVerifierPanelView({
     open: recoveryError !== null,
     containerRef: modalRef,
     initialFocusRef: modalCloseBtnRef,
+    fallbackFocusRef: recoveryFallbackFocusRef,
     onClose: dismissRecoveryModal,
   });
 
