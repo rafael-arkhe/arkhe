@@ -1327,6 +1327,13 @@ function OvbVerifierPanelView({
       const controller = new AbortController();
       activeAbortRef.current = controller;
 
+      const activeEl =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      recoveryFallbackFocusRef.current =
+        activeEl && activeEl !== document.body ? activeEl : null;
+
       setTamperRunning(true);
       setOvbError(null);
       setRecoveryError(null);
@@ -1364,6 +1371,7 @@ function OvbVerifierPanelView({
               ),
             );
             setTamperRunning(false);
+            recoveryFallbackFocusRef.current = null;
             announcePolite(mapped.summary);
             return;
           }
@@ -1396,6 +1404,7 @@ function OvbVerifierPanelView({
                 ),
               );
               setTamperRunning(false);
+              recoveryFallbackFocusRef.current = null;
               announcePolite(formatVerdictAnnouncement(report));
             });
         })
@@ -1412,6 +1421,7 @@ function OvbVerifierPanelView({
               ),
             );
             setTamperRunning(false);
+            recoveryFallbackFocusRef.current = null;
             announcePolite(mapped.summary);
             return;
           }
@@ -1430,6 +1440,7 @@ function OvbVerifierPanelView({
               receiptIndex,
             });
           } else {
+            recoveryFallbackFocusRef.current = null;
             setOvbError(mapped);
           }
           setTamperRunning(false);
