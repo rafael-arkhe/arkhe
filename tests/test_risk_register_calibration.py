@@ -1140,3 +1140,185 @@ def test_warn_within_days_alerts_expiring_open_risks_without_blocking(tmp_path: 
     assert any("(R1)" in err and "vencido" in err for err in overdue_payload["errors"])
     assert any("(R2)" in err and "vencido" in err for err in overdue_payload["errors"])
     assert [item["risk_id"] for item in overdue_payload["expiring_soon"]] == ["R3", "R4"]
+
+
+@pytest.mark.parametrize(
+    "cosmetic_criterion",
+    [
+        "",
+        "   ",
+        "TBD",
+        "N/A",
+        "TODO",
+        "----------",
+        "——————————",
+        "aaaaaaaaaaaa",
+        "--- TBD ---",
+        "TBD...........",
+        "TBD - a definir depois",
+        "TODO: preencher critério objetivo na Fase 3",
+        "FIXME: definir métrica verificável de resolução",
+        "A definir na próxima revisão de arquitetura",
+        "Pendente de definição pelo owner do domínio",
+        "N/A - não aplicável ao escopo atual",
+        "Sem critério objetivo definido no momento",
+        "Em aberto até nova revisão do comitê",
+        "Critério [TODO] para validação futura",
+    ],
+)
+def test_is_placeholder_resolution_criterion_rejects_cosmetic_placeholders(
+    cosmetic_criterion: str,
+) -> None:
+    """Teste negativo (Guardrail #1): rejeita placeholders cosméticos, padding e marcadores >= 10 chars."""
+    assert validator.is_placeholder_resolution_criterion(cosmetic_criterion) is True
+
+
+@pytest.mark.parametrize(
+    "valid_criterion",
+    [
+        "Execução bem-sucedida da suíte de isolamento do sandbox no CI até o fechamento da Semana 18 (outcome=0 se entregue no prazo; outcome=1 caso contrário).",
+        "Latência p95 >= 100 ms no Integration Spike",
+        "Validação em todo o pipeline de CI com latência p95 < 100 ms",
+        "Nenhuma falha de build ou teste no Domínio A até 2027-03-31",
+    ],
+)
+def test_is_placeholder_resolution_criterion_accepts_objective_criteria(
+    valid_criterion: str,
+) -> None:
+    """Aceita critérios objetivos verificáveis sem falsos positivos em pt-BR (ex.: palavra 'todo')."""
+    assert validator.is_placeholder_resolution_criterion(valid_criterion) is False
+
+
+@pytest.mark.parametrize(
+    "cosmetic_criterion",
+    [
+        "----------",
+        "aaaaaaaaaaaa",
+        "TBD - a definir depois",
+        "TODO: preencher critério objetivo na Fase 3",
+        "A definir na próxima revisão de arquitetura",
+        "Pendente de definição pelo owner do domínio",
+        "N/A - não aplicável ao escopo atual",
+        "Sem critério objetivo definido no momento",
+    ],
+)
+def test_symmetric_anti_placeholder_blocks_markdown_and_json_paths(
+    tmp_path: Path,
+    cosmetic_criterion: str,
+) -> None:
+    """Teste negativo simétrico (Guardrail #1): bloqueia critério cosmético >= 10 chars no JSON e no Markdown."""
+    payload = _load_production_register()
+    payload["risks"][0]["resolution_criteria"] = cosmetic_criterion
+
+    # 1) Caminho de schema/contrato JSON (`validate_risk_register`)
+    json_schema_errors = validate_risk_register(payload)
+    assert any("resolution_criteria" in err for err in json_schema_errors), (
+        f"Esperava rejeição em validate_risk_register para {cosmetic_criterion!r}"
+    )
+
+    # 2) Caminho de paridade JSON (`validate_markdown_parity`), mesmo com Markdown renderizado do próprio JSON
+    rendered_md = validator.render_risk_register_markdown(payload)
+    parity_errors = validator.validate_markdown_parity(payload, rendered_md)
+    assert any("critério objetivo de resolução" in err for err in parity_errors), (
+        f"Esperava rejeição em validate_markdown_parity para {cosmetic_criterion!r}"
+    )
+
+    # 3) Caminho Markdown (`validate_markdown`)
+    md_report = validator.validate_markdown(
+        rendered_md,
+        source="fixture-cosmetico.md",
+        as_of=datetime.date(2027, 1, 1),
+    )
+    assert not md_report.ok
+    assert any("(R1)" in err and "critério objetivo de resolução" in err for err in md_report.errors)
+
+    # 4) Caminho integrado `validate_file` com `json_source`
+    json_path = tmp_path / "risk-register-cosmetic.json"
+    md_path = tmp_path / "ARKHE-RISK-REGISTER-v1.1.md"
+    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    md_path.write_text(rendered_md, encoding="utf-8")
+    file_report = validator.validate_file(
+        md_path,
+        as_of=datetime.date(2027, 1, 1),
+        json_source=json_path,
+    )
+    assert not file_report.ok
+    assert any("critério objetivo de resolução" in err for err in file_report.errors)
+
+
+def test_validate_file_enforces_strict_json_f01(tmp_path: Path) -> None:
+    """Teste negativo F0.1 (Guardrail #1): rejeita chaves duplicadas, colisão NFC e NaN/Infinity em --json-source."""
+    md_path = tmp_path / "ARKHE-RISK-REGISTER-v1.1.md"
+    md_path.write_text(REAL_REGISTER_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    base_json_text = RISK_REGISTER_JSON_PATH.read_text(encoding="utf-8")
+
+    # 1) Chave JSON duplicada exata
+    dup_json_path = tmp_path / "dup-keys.json"
+    dup_json_text = base_json_text.replace(
+        '"schema_version": "1.0.0",',
+        '"schema_version": "1.0.0",\n  "schema_version": "1.0.0",',
+        1,
+    )
+    assert dup_json_text != base_json_text
+    dup_json_path.write_text(dup_json_text, encoding="utf-8")
+    dup_report = validator.validate_file(
+        md_path,
+        as_of=datetime.date(2027, 1, 1),
+        json_source=dup_json_path,
+    )
+    assert not dup_report.ok
+    assert any("chave JSON duplicada" in err for err in dup_report.errors)
+
+    # 2) Colisão Unicode NFC de chaves JSON
+    nfc_json_path = tmp_path / "nfc-collision.json"
+    nfc_json_path.write_text(
+        '{"crit\u00e9rio": 1, "crite\u0301rio": 2}\n',
+        encoding="utf-8",
+    )
+    nfc_report = validator.validate_file(
+        md_path,
+        as_of=datetime.date(2027, 1, 1),
+        json_source=nfc_json_path,
+    )
+    assert not nfc_report.ok
+    assert any("colisão NFC" in err for err in nfc_report.errors)
+
+    # 3) Constante JSON não padronizada (NaN / Infinity)
+    nan_json_path = tmp_path / "nan-constant.json"
+    nan_json_text = base_json_text.replace('"probability": 0.65,', '"probability": NaN,', 1)
+    assert nan_json_text != base_json_text
+    nan_json_path.write_text(nan_json_text, encoding="utf-8")
+    nan_report = validator.validate_file(
+        md_path,
+        as_of=datetime.date(2027, 1, 1),
+        json_source=nan_json_path,
+    )
+    assert not nan_report.ok
+    assert any("constante JSON não padronizada" in err for err in nan_report.errors)
+
+
+def test_validator_has_no_assert_statements_and_runs_under_python_optimize() -> None:
+    """Garante ausência de `assert` em produção e execução íntegra sob `python3 -O`."""
+    import ast
+
+    source = VALIDATOR_SCRIPT.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(VALIDATOR_SCRIPT))
+    assert_lines = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Assert)]
+    assert assert_lines == [], f"Encontrados `assert` proibidos nas linhas: {assert_lines}"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-O",
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2027-01-01",
+            "--json",
+            str(REAL_REGISTER_PATH),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert json.loads(proc.stdout)["ok"] is True

@@ -170,6 +170,15 @@ def _normalize_key(text: str) -> str:
     return re.sub(r"\s+", " ", ascii_only).strip()
 
 
+def is_placeholder_resolution_criterion(text: str) -> bool:
+    """Retorna True se o critério de resolução for vazio, curto demais ou placeholder cosmético."""
+    if not isinstance(text, str):
+        return True
+    cleaned = _strip_markdown(text)
+    norm = _normalize_key(cleaned)
+    return norm in PLACEHOLDER_CRITERIA or len(cleaned) < MIN_CRITERION_LENGTH
+
+
 def _split_markdown_row(line: str) -> list[str]:
     """Divide uma linha de tabela Markdown respeitando pipes escapados (`\\|`)."""
     stripped = line.strip()
