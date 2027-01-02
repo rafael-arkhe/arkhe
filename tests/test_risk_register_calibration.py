@@ -308,10 +308,8 @@ def validate_risk_register(
 
             # Critério verificável de resolução
             criteria = entry.get("resolution_criteria")
-            if (
-                not isinstance(criteria, str)
-                or len(criteria.strip()) < 10
-                or criteria.strip().lower() in FORBIDDEN_CRITERIA_PLACEHOLDERS
+            if not isinstance(criteria, str) or validator.is_placeholder_resolution_criterion(
+                criteria
             ):
                 errors.append(
                     f"{ctx}.resolution_criteria deve conter critério verificável (>= 10 caracteres)"
@@ -1230,7 +1228,9 @@ def test_symmetric_anti_placeholder_blocks_markdown_and_json_paths(
         as_of=datetime.date(2027, 1, 1),
     )
     assert not md_report.ok
-    assert any("(R1)" in err and "critério objetivo de resolução" in err for err in md_report.errors)
+    assert any(
+        "(R1)" in err and "critério objetivo de resolução" in err for err in md_report.errors
+    )
 
     # 4) Caminho integrado `validate_file` com `json_source`
     json_path = tmp_path / "risk-register-cosmetic.json"

@@ -32,6 +32,12 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+
 DEFAULT_REGISTER_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
 DEFAULT_JSON_REGISTER_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
 
@@ -81,6 +87,19 @@ PLACEHOLDER_CRITERIA: frozenset[str] = frozenset(
         "sem criterio",
     }
 )
+PLACEHOLDER_CRITERION_RE = re.compile(
+    r"(?:"
+    r"\b(?:tbd|tba|fixme|xxx|wip|placeholder|nao aplicavel|not applicable)\b"
+    r"|\bn\s*/\s*a\b"
+    r"|\b(?:a definir|a ser definid[oa]|por definir|em definicao|"
+    r"pendente de definicao|aguardando definicao|sem criterio|sem definicao|"
+    r"to be determined|to be defined|coming soon|em breve)\b"
+    r"|^(?:pendente|em aberto)\b"
+    r"|^nenhum(?:a)?(?:\s+(?:criterio|definid[oa]|definicao|aplicavel))?\s*$"
+    r"|^todo(?:\s*[:\-–—]|\s+(?:definir|preencher)\b|$)"
+    r")"
+)
+UPPERCASE_TODO_RE = re.compile(r"(?:^|[\s(\[\-–—])TODO(?=$|[\s:)\]\-–—])")
 
 
 @dataclass(frozen=True)
@@ -176,7 +195,19 @@ def is_placeholder_resolution_criterion(text: str) -> bool:
         return True
     cleaned = _strip_markdown(text)
     norm = _normalize_key(cleaned)
-    return norm in PLACEHOLDER_CRITERIA or len(cleaned) < MIN_CRITERION_LENGTH
+    if not norm or len(cleaned) < MIN_CRITERION_LENGTH or norm in PLACEHOLDER_CRITERIA:
+        return True
+    words_only = re.sub(r"[^a-z0-9]+", " ", norm).strip()
+    alnum_only = words_only.replace(" ", "")
+    if (
+        len(words_only) < MIN_CRITERION_LENGTH
+        or words_only in PLACEHOLDER_CRITERIA
+        or len(set(alnum_only)) < 3
+    ):
+        return True
+    if PLACEHOLDER_CRITERION_RE.search(norm) or UPPERCASE_TODO_RE.search(cleaned):
+        return True
+    return False
 
 
 def _split_markdown_row(line: str) -> list[str]:
@@ -441,8 +472,21 @@ def render_risk_register_markdown(payload: dict[str, Any]) -> str:
 
 
 def validate_markdown_parity(payload: dict[str, Any], markdown_text: str) -> list[str]:
-    """Valida ausência de probabilidades verbais na tabela e paridade exata com o JSON."""
+    """Valida critérios anti-placeholder no JSON, ausência de probabilidades verbais e paridade com o JSON."""
     errors: list[str] = []
+    risks_entries = payload.get("risks")
+    if isinstance(risks_entries, list):
+        for idx, entry in enumerate(risks_entries):
+            if not isinstance(entry, dict):
+                continue
+            risk_id = entry.get("id", f"risks[{idx}]")
+            criterion = entry.get("resolution_criteria")
+            if not isinstance(criterion, str) or is_placeholder_resolution_criterion(criterion):
+                errors.append(
+                    f"FAIL_CLOSED: risks[{idx}] ({risk_id}): critério objetivo de resolução "
+                    f"ausente ou genérico no JSON ({criterion!r}; mínimo {MIN_CRITERION_LENGTH} caracteres)."
+                )
+
     for line_no, line in enumerate(markdown_text.splitlines(), start=1):
         if VERBAL_TABLE_ROW_RE.match(line):
             errors.append(f"linha {line_no}: probabilidade verbal proibida detectada: {line}")
@@ -603,7 +647,13 @@ def validate_markdown(
     if state_col is None:
         missing_cols.append("Estado")
 
-    if missing_cols:
+    if (
+        id_col is None
+        or risk_col is None
+        or prob_col is None
+        or criterion_col is None
+        or state_col is None
+    ):
         errors.append(
             f"FAIL_CLOSED: linha {header_line}: colunas obrigatórias ausentes na tabela de riscos: "
             f"{', '.join(missing_cols)}."
@@ -612,19 +662,15 @@ def validate_markdown(
             ok=False,
             path=source,
             as_of=as_of_iso,
+            warn_within_days=warn_within_days,
             total_risks=0,
             open_count=0,
             resolved_count=0,
             brier_score=None,
             risks=[],
+            expiring_soon=[],
             errors=errors,
         )
-
-    assert id_col is not None
-    assert risk_col is not None
-    assert prob_col is not None
-    assert criterion_col is not None
-    assert state_col is not None
 
     if not rows:
         errors.append(f"FAIL_CLOSED: linha {header_line}: tabela de riscos sem nenhuma linha R*.")
@@ -662,8 +708,7 @@ def validate_markdown(
             errors.append(f"linha {line_no} ({risk_id}): {prob_err}")
 
         criterion = _strip_markdown(cells[criterion_col])
-        norm_criterion = _normalize_key(criterion)
-        if norm_criterion in PLACEHOLDER_CRITERIA or len(criterion) < MIN_CRITERION_LENGTH:
+        if is_placeholder_resolution_criterion(criterion):
             errors.append(
                 f"FAIL_CLOSED: linha {line_no} ({risk_id}): critério objetivo de resolução ausente ou genérico "
                 f"({criterion!r}; mínimo {MIN_CRITERION_LENGTH} caracteres)."
@@ -835,8 +880,8 @@ def validate_file(
         )
     else:
         try:
-            payload = json.loads(effective_json_source.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            payload = parse_strict_json(effective_json_source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
             parity_errors.append(
                 f"FAIL_CLOSED: erro ao carregar fonte JSON {effective_json_source}: {exc}"
             )
