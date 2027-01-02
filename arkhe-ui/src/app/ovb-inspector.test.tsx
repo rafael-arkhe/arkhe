@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
 import {
+  type OvbBundleInput,
   type OvbPhaseReport,
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
+  readOvbBundleBytes,
 } from './verify-protocol';
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
@@ -183,11 +185,13 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
     mockLoadVerify.mockImplementation(async () => ({
       verifyAttestation: vi.fn(),
       validateTrustRoot: vi.fn(),
-      verifyOvbBundle: vi.fn(async (bundleBytes: Uint8Array) => {
+      verifyOvbBundle: vi.fn(async (bundleInput: OvbBundleInput) => {
+        const bundleBytes = await readOvbBundleBytes(bundleInput);
         const isTampered = bundleBytes.length > 0 && bundleBytes[0] === TAMPER_MARKER;
         return makeReport(isTampered);
       }),
-      tamperOvbReceiptByte: vi.fn(async (bundleBytes: Uint8Array) => {
+      tamperOvbReceiptByte: vi.fn(async (bundleInput: OvbBundleInput) => {
+        const bundleBytes = await readOvbBundleBytes(bundleInput);
         const next = new Uint8Array(bundleBytes);
         next[0] = TAMPER_MARKER;
         return next;
