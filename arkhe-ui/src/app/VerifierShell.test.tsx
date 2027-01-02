@@ -6,7 +6,7 @@ import {
   useLiveAnnouncer,
 } from '@arkhe/ui';
 import axe from 'axe-core';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
@@ -19,6 +19,7 @@ import {
 } from './epistemic-top-bar';
 import type { CommandPaletteAction } from './epistemic-topbar';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
+import { getFocusableElements } from './verification/shared-ui';
 
 function LiveAnnouncementProbe() {
   const { announce } = useLiveAnnouncer();
@@ -269,6 +270,187 @@ describe('VerifierShell', () => {
       combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    cleanupAll();
+  });
+
+  it('retém Tab/Shift+Tab, fecha com Escape no botão Fechar e restaura foco em CommandPalette', () => {
+    const actions = buildDefaultCommandPaletteActions();
+
+    function CommandPaletteHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" data-testid="palette-outside-before">
+            Fora antes
+          </button>
+          <button type="button" data-testid="palette-open-trigger" onClick={() => setOpen(true)}>
+            Abrir Command Palette
+          </button>
+          <EpistemicCommandPalette
+            open={open}
+            actions={actions}
+            workspaceId={DEFAULT_WORKSPACE_ID}
+            onClose={() => setOpen(false)}
+            onSelectAction={vi.fn()}
+          />
+          <button type="button" data-testid="palette-outside-after">
+            Fora depois
+          </button>
+        </div>
+      );
+    }
+
+    const { container } = render(<CommandPaletteHarness />);
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="palette-open-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+
+    act(() => {
+      trigger?.focus();
+    });
+    expect(document.activeElement).toBe(trigger);
+
+    click(trigger as HTMLElement);
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="command-palette-dialog"]');
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-close"]',
+    );
+    const combobox = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-combobox"]',
+    );
+    expect(dialog).not.toBeNull();
+    expect(closeBtn).not.toBeNull();
+    expect(combobox).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+
+    const focusables = getFocusableElements(dialog as HTMLElement);
+    expect(focusables[0]).toBe(closeBtn);
+    expect(focusables[focusables.length - 1]).toBe(combobox);
+    expect(document.activeElement).toBe(combobox);
+
+    // Tab no último elemento focável cicla para o primeiro (sem escapar para o fundo)
+    act(() => {
+      combobox?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Shift+Tab no primeiro elemento focável cicla para o último
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(combobox);
+
+    // Escape fecha mesmo com foco no botão Fechar e restaura foco ao disparador
+    act(() => {
+      closeBtn?.focus();
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    cleanupAll();
+  });
+
+  it('retém Tab/Shift+Tab, fecha com Escape no botão Fechar e restaura foco na CommandPalette de EpistemicTopBar', () => {
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <VerifierShell
+            tabs={SAMPLE_TABS}
+            activeTab="ovb"
+            onTabChange={vi.fn()}
+            navAriaLabel="Navegação principal"
+          >
+            <h1>Verificador Web</h1>
+          </VerifierShell>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+
+    act(() => {
+      trigger?.focus();
+    });
+    expect(document.activeElement).toBe(trigger);
+
+    click(trigger as HTMLElement);
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="command-palette-dialog"]');
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-close"]',
+    );
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-input"]',
+    );
+    expect(dialog).not.toBeNull();
+    expect(closeBtn).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    const focusables = getFocusableElements(dialog as HTMLElement);
+    expect(focusables.length).toBeGreaterThanOrEqual(2);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    expect(first).toBe(closeBtn);
+
+    // Tab no último elemento focável cicla para o primeiro (sem escapar do diálogo modal)
+    act(() => {
+      last?.focus();
+    });
+    expect(document.activeElement).toBe(last);
+    act(() => {
+      last?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(first);
+
+    // Shift+Tab no primeiro elemento focável cicla para o último
+    act(() => {
+      first?.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(last);
+
+    // Escape no botão Fechar fecha o diálogo e restaura o foco ao disparador
+    act(() => {
+      closeBtn?.focus();
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
 
     cleanupAll();
   });
