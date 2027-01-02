@@ -4,9 +4,11 @@
  *
  * Disciplina epistêmica:
  * - Default fail-closed: exige seleção explícita do runtime + health check local.
- * - Loopback estrito: aceita apenas `http://127.0.0.1:7778` ou `http://127.0.0.1:11434` / `localhost:11434`.
+ * - Loopback estrito (RFC 6761 / SA-I13): aceita apenas `127.0.0.1`, `localhost`, `::1` ou subdomínios `*.localhost` nas portas locais autorizadas (`7778` ou `11434`).
  * - Qualquer quadro SSE fora do contrato é rejeitado em modo fail-closed.
  */
+
+import { isLocalhostHostname } from '../surfaces/index';
 
 export const COGNITIVE_STREAM_SCHEMA_VERSION = 'arkhe.cognitive_stream.v1' as const;
 
@@ -162,7 +164,8 @@ export function isValidJcsSha256(value: unknown): value is string {
 
 /**
  * Valida em modo fail-closed se uma URL aponta exclusivamente para loopback local
- * (`127.0.0.1` ou `localhost`) nas portas locais autorizadas (`7778` ou `11434`).
+ * RFC 6761 (`127.0.0.1`, `localhost`, `::1` ou subdomínios `*.localhost` por workspace)
+ * nas portas locais autorizadas (`7778` ou `11434`).
  */
 export function isLocalLoopbackUrl(rawUrl: string): boolean {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
@@ -174,8 +177,7 @@ export function isLocalLoopbackUrl(rawUrl: string): boolean {
   }
   if (parsed.protocol !== 'http:') return false;
   if (parsed.username || parsed.password) return false;
-  const host = parsed.hostname.toLowerCase();
-  if (host !== '127.0.0.1' && host !== 'localhost') return false;
+  if (!isLocalhostHostname(parsed.hostname)) return false;
   if (parsed.port !== '7778' && parsed.port !== '11434') return false;
   return true;
 }
