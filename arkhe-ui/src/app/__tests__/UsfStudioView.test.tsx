@@ -31,6 +31,7 @@ import {
   deriveEvidenceProvenanceStatus,
   evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
+  type EvidenceItem,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
@@ -1866,14 +1867,15 @@ describe('UsfStudioView — 4 visões AGI, 4 modais acessíveis fail-closed, JCS
     expect(promoBlocked.ok).toBe(false);
     expect(promoBlocked.blockedByNormativeGate).toBe(true);
 
-    const evidencePayload = buildAgiEvidenceJcsPayload({
+    const evidenceItem: EvidenceItem = {
       kind: 'ACAL',
       id: 'ACAL-MULTI-01',
       title: 'GWT+HOT',
       digest: valid.cognition.acal_evidence[0].jcs_receipt_digest,
       tau: 'VERIFIED',
       payload: { seeds: 10 },
-    });
+    };
+    const evidencePayload = buildAgiEvidenceJcsPayload(evidenceItem);
     expect(evidencePayload.sha256Hex).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.parse(evidencePayload.canonicalJson)).toMatchObject({
       tau: 'VERIFIED',
