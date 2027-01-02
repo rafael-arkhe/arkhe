@@ -73,17 +73,17 @@ module afe_smith_cordic #(
     localparam logic [1:0] RESP_OKAY    = 2'b00;
     localparam logic [1:0] RESP_DECERR  = 2'b11;
 
-    // Q16.16 constant 1.0 (33-bit signed to match coup_raw subtraction/comparison width)
+    // Q16.16 constant 1.0 (33-bit signed for comparison with coup_raw)
     localparam logic signed [32:0] ONE_Q16 = 33'sh0_0001_0000;
-    localparam logic [$clog2(N_ITER+1)-1:0] LAST_ITER = ($clog2(N_ITER+1))'(N_ITER - 1);
-    localparam logic [$clog2(CH)-1:0]       LAST_CH   = ($clog2(CH))'(CH - 1);
+    localparam int unsigned        ITER_W  = $clog2(N_ITER + 1);
+    localparam int unsigned        CH_W    = $clog2(CH);
 
     // ================= CORDIC datapath =================
     typedef enum logic [1:0] {S_IDLE, S_RUN, S_DONE} state_t;
     state_t                     state;
     logic signed [INT_W-1:0]    x, y;
-    logic [$clog2(N_ITER+1)-1:0] iter;
-    logic [$clog2(CH)-1:0]      ch_sel;
+    logic [ITER_W-1:0]          iter;
+    logic [CH_W-1:0]            ch_sel;
     logic                       all_done;   // full D vector captured at least once
 
     logic [31:0] domain_d [0:CH-1];
@@ -103,7 +103,7 @@ module afe_smith_cordic #(
 
     // descale + square + coupling (combinational, evaluated in S_DONE entry)
     wire signed [INT_W+16:0] mag_scaled = $signed(x) * $signed(INV_K);      // Q(2.13)*Q0.15
-    wire signed [31:0]       mag_q13    = $signed(32'(mag_scaled >>> INV_K_SHIFT)); // back to Q2.13
+    wire signed [31:0]       mag_q13    = 32'(mag_scaled >>> INV_K_SHIFT);    // back to Q2.13
     wire signed [31:0]       mag_q16    = mag_q13 <<< 3;                      // Q2.13 -> Q16.16
     wire [31:0]              gamma_sq_w = 32'((64'($unsigned(mag_q16)) * 64'($unsigned(mag_q16))) >> 16);
     wire signed [32:0]       coup_raw   = ONE_Q16 - $signed({1'b0, gamma_sq_w});
@@ -121,6 +121,7 @@ module afe_smith_cordic #(
             all_done <= 1'b0;
             for (int k = 0; k < CH; k++) domain_d[k] <= '0;
         end else begin
+            all_done <= 1'b0;
             case (state)
                 S_IDLE: begin
                     if (adc_valid) begin
@@ -138,15 +139,15 @@ module afe_smith_cordic #(
                         x <= x - y_sh;
                         y <= y + x_sh;
                     end
-                    if (iter == LAST_ITER)
+                    if (iter == ITER_W'(N_ITER-1))
                         state <= S_DONE;
                     else
                         iter <= iter + 1'b1;
                 end
                 S_DONE: begin
                     domain_d[ch_sel] <= coup_clip;
-                    ch_sel   <= (ch_sel == LAST_CH) ? '0 : ch_sel + 1'b1;  // wrap (C-fix)
-                    all_done <= (ch_sel == LAST_CH);                       // pulse on full vector
+                    ch_sel   <= (ch_sel == CH_W'(CH-1)) ? '0 : ch_sel + 1'b1;  // wrap (C-fix)
+                    all_done <= (ch_sel == CH_W'(CH-1));                       // pulse on full vector
                     state    <= S_IDLE;
                 end
                 default: state <= S_IDLE;
@@ -154,56 +155,64 @@ module afe_smith_cordic #(
         end
     end
 
-    // ================= AXI4-Lite write channel (C2, split-cycle) =================
-    // Only CTRL.bit0 is writable; tie off unused upper AXI write bus bits cleanly.
-    wire _unused_axi_w = &{1'b0, s_axi_wdata[31:1], s_axi_wstrb[3:1]};
+    // ================= AXI4-Lite write channel (C2) =================
+    // Independent AW and W channel latching: supports AW-before-W, W-before-AW,
+    // and simultaneous AW+W handshakes without combinational VALID->READY loops.
+    logic        aw_seen;
+    logic [7:0]  aw_addr_reg;
+    logic        w_seen;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0] w_data_reg;
+    logic [3:0]  w_strb_reg;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic        aw_hs, w_hs;
 
-    logic       aw_seen, w_seen;
-    logic [7:0] aw_addr_latched;
-    logic       w_clear_latched;
-    logic       aw_hs, w_hs;
-    logic       have_aw, have_w;
-    logic [7:0] eff_awaddr;
-    logic       eff_wclear;
-
-    assign s_axi_awready = ~aw_seen & ~s_axi_bvalid;   // accept AW once while no B pending
-    assign s_axi_wready  = ~w_seen  & ~s_axi_bvalid;   // accept W once while no B pending
+    assign s_axi_awready = ~aw_seen & ~s_axi_bvalid;
+    assign s_axi_wready  = ~w_seen  & ~s_axi_bvalid;
     assign aw_hs         = s_axi_awvalid & s_axi_awready;
     assign w_hs          = s_axi_wvalid  & s_axi_wready;
-    assign have_aw       = aw_seen | aw_hs;
-    assign have_w        = w_seen  | w_hs;
-    assign eff_awaddr    = aw_hs ? s_axi_awaddr : aw_addr_latched;
-    assign eff_wclear    = w_hs  ? (s_axi_wstrb[0] & s_axi_wdata[0]) : w_clear_latched;
+
+    wire        write_fire = (aw_seen | aw_hs) & (w_seen | w_hs);
+    wire [7:0]  wr_addr    = aw_seen ? aw_addr_reg : s_axi_awaddr;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0] wr_data    = w_seen  ? w_data_reg  : s_axi_wdata;
+    wire [3:0]  wr_strb    = w_seen  ? w_strb_reg  : s_axi_wstrb;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     logic done_clear;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            s_axi_bvalid    <= 1'b0;
-            s_axi_bresp     <= RESP_OKAY;
-            done_clear      <= 1'b0;
-            aw_seen         <= 1'b0;
-            w_seen          <= 1'b0;
-            aw_addr_latched <= 8'd0;
-            w_clear_latched <= 1'b0;
+            aw_seen      <= 1'b0;
+            aw_addr_reg  <= 8'd0;
+            w_seen       <= 1'b0;
+            w_data_reg   <= 32'd0;
+            w_strb_reg   <= 4'd0;
+            s_axi_bvalid <= 1'b0;
+            s_axi_bresp  <= RESP_OKAY;
+            done_clear   <= 1'b0;
         end else begin
             done_clear <= 1'b0;
+
             if (s_axi_bvalid && s_axi_bready) begin
                 s_axi_bvalid <= 1'b0;                  // response consumed
-            end else if (have_aw && have_w) begin
+            end
+
+            if (write_fire) begin
+                aw_seen      <= 1'b0;
+                w_seen       <= 1'b0;
                 s_axi_bvalid <= 1'b1;
-                s_axi_bresp  <= (eff_awaddr == ADDR_CTRL) ? RESP_OKAY : RESP_DECERR;
-                if (eff_awaddr == ADDR_CTRL && eff_wclear)
-                    done_clear <= 1'b1;                // CTRL.bit0 clears 'done'
-                aw_seen <= 1'b0;
-                w_seen  <= 1'b0;
+                s_axi_bresp  <= (wr_addr == ADDR_CTRL) ? RESP_OKAY : RESP_DECERR;
+                if (wr_addr == ADDR_CTRL && wr_strb[0] && wr_data[0])
+                    done_clear <= 1'b1;               // CTRL.bit0 clears 'done'
             end else begin
                 if (aw_hs) begin
-                    aw_seen         <= 1'b1;
-                    aw_addr_latched <= s_axi_awaddr;
+                    aw_seen     <= 1'b1;
+                    aw_addr_reg <= s_axi_awaddr;
                 end
                 if (w_hs) begin
-                    w_seen          <= 1'b1;
-                    w_clear_latched <= s_axi_wstrb[0] & s_axi_wdata[0];
+                    w_seen     <= 1'b1;
+                    w_data_reg <= s_axi_wdata;
+                    w_strb_reg <= s_axi_wstrb;
                 end
             end
         end
@@ -218,7 +227,6 @@ module afe_smith_cordic #(
     end
 
     // ================= AXI4-Lite read channel (M6: 1-cycle AR->R) =================
-    wire [$clog2(CH)-1:0] ar_ch_idx = ($clog2(CH))'((s_axi_araddr - ADDR_D_BASE) >> 2);
     logic [31:0] rdata_mux;
     always_comb begin
         unique case (s_axi_araddr)
@@ -229,7 +237,7 @@ module afe_smith_cordic #(
                 if (s_axi_araddr >= ADDR_D_BASE &&
                     s_axi_araddr <  ADDR_D_BASE + 8'(4*CH) &&
                     s_axi_araddr[1:0] == 2'b00)
-                    rdata_mux = domain_d[ar_ch_idx];
+                    rdata_mux = domain_d[CH_W'((s_axi_araddr - ADDR_D_BASE) >> 2)];
                 else
                     rdata_mux = 32'hDEAD_0000;
             end

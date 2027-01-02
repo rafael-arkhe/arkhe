@@ -22,7 +22,6 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
     output wire             valid_out,
     output wire signed [31:0] quot
 );
-/* verilator lint_on DECLFILENAME */
 
   localparam signed [31:0] SATURATE_Q = 32'sh01000000;  // 1.0 em Q8.24
 
@@ -31,20 +30,21 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
   reg [32:0] b_pipe [0:STAGES];
   reg        n_pipe [0:STAGES];
   reg        s_pipe [0:STAGES];
-  reg        v_pipe [0:STAGES];
+  reg        v_pipe [0:STAGES-1];
+  reg        valid_o;  // valid registrado alinhado no mesmo ciclo que quot
 
-  // Combinational input magnitude decode (no blocking assignments in sequential block)
-  wire [31:0] A_comb = (num[31]) ? (~num + 32'd1) : num[31:0];
-  wire [31:0] B_comb = (den[31]) ? (~den + 32'd1) : den[31:0];
-
-  // Combinational restoring-division stage next-state logic
   reg [32:0] r_next [0:STAGES-1];
   reg [31:0] q_next [0:STAGES-1];
   reg [32:0] rv;
   reg [31:0] qv;
   integer ci;
   integer cj;
+  integer si;
 
+  wire [31:0] abs_num = (num[31]) ? (~num + 32'd1) : num[31:0];
+  wire [31:0] abs_den = (den[31]) ? (~den + 32'd1) : den[31:0];
+
+  // Logica combinacional dos estagios do divisor (atribuicoes bloqueantes puras)
   always @* begin
     for (ci = 0; ci < STAGES; ci = ci + 1) begin
       rv = r_pipe[ci];
@@ -61,33 +61,39 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
     end
   end
 
-  integer i;
-
+  // Registradores de pipeline puros (somente atribuicoes nao-bloqueantes <=)
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (i = 0; i <= STAGES; i = i + 1) begin
-        r_pipe[i] <= 33'd0;
-        q_pipe[i] <= 32'd0;
-        b_pipe[i] <= 33'd0;
-        n_pipe[i] <= 1'b0;
-        s_pipe[i] <= 1'b0;
-        v_pipe[i] <= 1'b0;
+      for (si = 0; si <= STAGES; si = si + 1) begin
+        r_pipe[si] <= 33'd0;
+        q_pipe[si] <= 32'd0;
+        b_pipe[si] <= 33'd0;
+        n_pipe[si] <= 1'b0;
+        s_pipe[si] <= 1'b0;
       end
+      for (si = 0; si < STAGES; si = si + 1) begin
+        v_pipe[si] <= 1'b0;
+      end
+      valid_o <= 1'b0;
     end else begin
-      for (i = 0; i < STAGES; i = i + 1) begin
-        v_pipe[i + 1] <= v_pipe[i];
-        n_pipe[i + 1] <= n_pipe[i];
-        s_pipe[i + 1] <= s_pipe[i];
-        r_pipe[i + 1] <= r_next[i];
-        q_pipe[i + 1] <= q_next[i];
-        b_pipe[i + 1] <= b_pipe[i];
+      for (si = 0; si < STAGES; si = si + 1) begin
+        r_pipe[si + 1] <= r_next[si];
+        q_pipe[si + 1] <= q_next[si];
+        b_pipe[si + 1] <= b_pipe[si];
+        n_pipe[si + 1] <= n_pipe[si];
+        s_pipe[si + 1] <= s_pipe[si];
       end
+      for (si = 0; si < STAGES - 1; si = si + 1) begin
+        v_pipe[si + 1] <= v_pipe[si];
+      end
+      // valid_o atualiza no mesmo ciclo que q_pipe[STAGES], s_pipe[STAGES] e n_pipe[STAGES]
+      valid_o <= v_pipe[STAGES - 1];
       if (valid_in) begin
-        b_pipe[0] <= {1'b0, B_comb};
-        r_pipe[0] <= {1'b0, A_comb};
+        b_pipe[0] <= {1'b0, abs_den};
+        r_pipe[0] <= {1'b0, abs_num};
         q_pipe[0] <= 32'd0;
         n_pipe[0] <= num[31] ^ den[31];
-        s_pipe[0] <= (den == 32'sd0) || (A_comb >= B_comb);
+        s_pipe[0] <= (den == 32'sd0) || (abs_num >= abs_den);
         v_pipe[0] <= 1'b1;
       end else begin
         v_pipe[0] <= 1'b0;
@@ -95,12 +101,13 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
     end
   end
 
-  // Saida combinacional sobre o ultimo estagio (alinhada ao valid_out = v_pipe[STAGES])
   wire signed [31:0] quot_i = s_pipe[STAGES] ? SATURATE_Q : $signed(q_pipe[STAGES]);
   assign quot      = n_pipe[STAGES] ? (-quot_i) : quot_i;
-  assign valid_out = v_pipe[STAGES];
+
+  assign valid_out = valid_o;
 
 endmodule
+/* verilator lint_on DECLFILENAME */
 
 // ------------------------------------------------------------
 // ctc_detector_enhanced_v2_6: topo com divisores pipelineados
@@ -461,7 +468,6 @@ module ctc_detector_enhanced_v2_6 (
   wire        div_tau_valid;
   wire signed [31:0] pctc;
   wire signed [31:0] tau_q;
-  wire        _unused_div_tau_valid = &{1'b0, div_tau_valid};
 
   qdiv_pipe #(.STAGES(12), .ITERS(2)) div_pctc (
       .clk(clk), .rst_n(rst_n), .valid_in(valid_in),
@@ -479,10 +485,12 @@ module ctc_detector_enhanced_v2_6 (
   reg signed [31:0] cap_d [0:12];
   reg signed [31:0] eta_d [0:12];
   reg signed [31:0] sgh_d [0:12];
+  reg [12:0] v_d;
   integer di;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      v_d <= 0;
       for (di = 0; di <= 12; di = di + 1) begin
         cap_d[di] <= 32'sd0;
         eta_d[di] <= 32'sd0;
@@ -492,6 +500,7 @@ module ctc_detector_enhanced_v2_6 (
       cap_d[0] <= cap;
       eta_d[0] <= eta_retro;
       sgh_d[0] <= sig_arg_h;
+      v_d <= {v_d[11:0], valid_in};
       for (di = 0; di < 12; di = di + 1) begin
         cap_d[di + 1] <= cap_d[di];
         eta_d[di + 1] <= eta_d[di];
@@ -520,7 +529,7 @@ module ctc_detector_enhanced_v2_6 (
       eff_eff        <= eff;
       torsion        <= tau_q;
       horizon        <= horizon_i;
-      valid_out      <= div_valid;
+      valid_out      <= v_d[12] & div_valid & div_tau_valid;
     end
   end
 
