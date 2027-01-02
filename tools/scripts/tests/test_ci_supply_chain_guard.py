@@ -1143,5 +1143,60 @@ TestCiSupplyChainGuard.test_polyglot_cbor_corpus_integrity_and_fail_closed_drift
 )
 
 
+def test_regex_dollar_match_ast_guard_blocks_vulnerable_patterns() -> None:
+    """Regra AST `regex-dollar-match` rejeita `re.compile(r\"^...$\")` + `.match()` no escopo de ledger/verificação."""
+    vulnerable_snippet = (
+        'import re\n'
+        'SAFE_ID_RE = re.compile(r"^[a-z]+$")\n'
+        'def check(val: str) -> bool:\n'
+        '    return bool(SAFE_ID_RE.match(val))\n'
+    )
+    safe_snippet = (
+        'import re\n'
+        'SAFE_ID_RE = re.compile(r"\\A[a-z]+\\Z", re.ASCII)\n'
+        'MULTILINE_RE = re.compile(r"^[a-z]+$", re.MULTILINE)\n'
+        'def check(val: str) -> bool:\n'
+        '    return SAFE_ID_RE.fullmatch(val) is not None and bool(MULTILINE_RE.match(val))\n'
+    )
+
+    for rel in (
+        "cognition/arkhe-runtime/arkhe_runtime/ledger_v0616/crypto_and_locks_v0616.py",
+        "packages/agi-core/src/agi_core/aaca_ledger/crypto_and_locks_v0616.py",
+        "scripts/verify_example_contract.py",
+        "orch_m1_m4_recovery_v0617.py",
+    ):
+        assert GUARD.is_regex_dollar_guard_target(rel), rel
+        findings = GUARD.audit_regex_dollar_match_source(rel, vulnerable_snippet)
+        assert len(findings) == 1, (rel, findings)
+        assert findings[0].rule == GUARD.RULE_REGEX_DOLLAR_MATCH
+        assert findings[0].line == 4
+        assert GUARD.audit_regex_dollar_match_source(rel, safe_snippet) == []
+
+    # Inline re.compile(r"^...$").match(...) também é rejeitado
+    inline_snippet = 'import re\ndef f(x: str):\n    return re.compile(r"^[0-9a-f]{64}$").match(x)\n'
+    inline_findings = GUARD.audit_regex_dollar_match_source("scripts/verify_inline.py", inline_snippet)
+    assert len(inline_findings) == 1
+    assert inline_findings[0].rule == GUARD.RULE_REGEX_DOLLAR_MATCH
+
+    # Fora do escopo (scripts genéricos / testes) não dispara falso positivo
+    assert not GUARD.is_regex_dollar_guard_target("tools/scripts/other_helper.py")
+    assert not GUARD.is_regex_dollar_guard_target("verification/ledger_v0616/test_ledger_v0616.py")
+
+    # Validação via repo temporário
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = Path(tmp)
+        bad_file = tmp_root / "verification" / "ledger_v0616" / "crypto_and_locks_v0616.py"
+        bad_file.parent.mkdir(parents=True, exist_ok=True)
+        bad_file.write_text(vulnerable_snippet, encoding="utf-8")
+        repo_findings = GUARD.audit_regex_dollar_match_repo(tmp_root)
+        assert len(repo_findings) == 1
+        assert repo_findings[0].rule == GUARD.RULE_REGEX_DOLLAR_MATCH
+
+
+TestCiSupplyChainGuard.test_regex_dollar_match_ast_guard_blocks_vulnerable_patterns = (
+    lambda self: test_regex_dollar_match_ast_guard_blocks_vulnerable_patterns()
+)
+
+
 if __name__ == "__main__":
     unittest.main()

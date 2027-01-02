@@ -20,6 +20,7 @@ manifestos de modelos (`*model-manifest*.json`) e scripts (`tools/`, `scripts/`,
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -47,6 +48,10 @@ RULE_LANG_I06_EMPTY_GO_SUM = "lang-i06-empty-go-sum-with-requires"
 RULE_LANG_I06_MISSING_UV_LOCK = "lang-i06-missing-uv-lock"
 RULE_LANG_I06_UNHASHED_PYTHON_REQ = "lang-i06-unhashed-python-requirements"
 RULE_CBOR_CORPUS_DRIFT = "cbor-corpus-integrity-drift"
+RULE_REGEX_DOLLAR_MATCH = "regex-dollar-match"
+
+REGEX_DOLLAR_GUARD_DIR_NAMES: frozenset[str] = frozenset({"ledger_v0616", "aaca_ledger"})
+REGEX_DOLLAR_GUARD_RECOVERY_PREFIX = "orch_m1_m4_recovery_"
 
 CBOR_CORPUS_REL = "docs/contracts/vectors/arkhe-polyglot-cbor-corpus-v0.1"
 CBOR_CORPUS_PACKAGE_ID = "ARKHE-POLYGLOT-CBOR-CONFORMANCE-CORPUS-v0.1"
@@ -2230,6 +2235,227 @@ def audit_polyglot_cbor_corpus(
                 "`CBOR-N018` deve declarar `schema_profile_validation` e proibir `cbor_parser_syntax`.",
             )
 
+    return findings
+
+
+def is_regex_dollar_guard_target(rel_posix: str) -> bool:
+    """Retorna True se o caminho relativo pertence ao escopo de ledger/verificação da regra AST."""
+    if not rel_posix.endswith(".py"):
+        return False
+    parts = tuple(p for p in rel_posix.split("/") if p)
+    if not parts:
+        return False
+    if any(part in LANG_INVENTORY_SKIP_DIRS for part in parts):
+        return False
+    filename = parts[-1]
+    if filename.startswith("test_") or filename.endswith("_test.py"):
+        return False
+    if any(part in REGEX_DOLLAR_GUARD_DIR_NAMES for part in parts[:-1]):
+        return True
+    if len(parts) == 2 and parts[0] == "scripts" and filename.startswith("verify_"):
+        return True
+    if filename.startswith(REGEX_DOLLAR_GUARD_RECOVERY_PREFIX):
+        return True
+    return False
+
+
+def _ends_with_unescaped_dollar(pattern: str) -> bool:
+    if not pattern.endswith("$"):
+        return False
+    backslashes = 0
+    idx = len(pattern) - 2
+    while idx >= 0 and pattern[idx] == "\\":
+        backslashes += 1
+        idx -= 1
+    return (backslashes % 2) == 0
+
+
+def _expr_has_multiline_flag(node: ast.AST | None, re_aliases: set[str]) -> bool:
+    if node is None:
+        return False
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _expr_has_multiline_flag(node.left, re_aliases) or _expr_has_multiline_flag(
+            node.right, re_aliases
+        )
+    if isinstance(node, ast.Attribute):
+        return (
+            isinstance(node.value, ast.Name)
+            and node.value.id in re_aliases
+            and node.attr in {"MULTILINE", "M"}
+        )
+    if isinstance(node, ast.Name):
+        return node.id in {"MULTILINE", "M"}
+    return False
+
+
+def _extract_anchored_dollar_pattern(arg: ast.AST) -> str | None:
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        pat = arg.value
+        if pat.startswith("^") and _ends_with_unescaped_dollar(pat):
+            return pat
+        return None
+    if isinstance(arg, ast.JoinedStr) and arg.values:
+        first = arg.values[0]
+        last = arg.values[-1]
+        if (
+            isinstance(first, ast.Constant)
+            and isinstance(first.value, str)
+            and first.value.startswith("^")
+            and isinstance(last, ast.Constant)
+            and isinstance(last.value, str)
+            and _ends_with_unescaped_dollar(last.value)
+        ):
+            return f"{first.value}...{last.value}"
+    return None
+
+
+def _is_re_compile_call(
+    call: ast.Call,
+    re_aliases: set[str],
+    compile_aliases: set[str],
+) -> bool:
+    if isinstance(call.func, ast.Attribute):
+        return (
+            isinstance(call.func.value, ast.Name)
+            and call.func.value.id in re_aliases
+            and call.func.attr == "compile"
+        )
+    if isinstance(call.func, ast.Name):
+        return call.func.id in compile_aliases
+    return False
+
+
+def _extract_vulnerable_compile_pattern(
+    call: ast.Call,
+    re_aliases: set[str],
+    compile_aliases: set[str],
+) -> str | None:
+    if not _is_re_compile_call(call, re_aliases, compile_aliases):
+        return None
+    pattern_arg: ast.AST | None = call.args[0] if call.args else None
+    flags_arg: ast.AST | None = call.args[1] if len(call.args) >= 2 else None
+    for kw in call.keywords:
+        if kw.arg == "pattern" and pattern_arg is None:
+            pattern_arg = kw.value
+        elif kw.arg == "flags":
+            flags_arg = kw.value
+    if pattern_arg is None:
+        return None
+    if _expr_has_multiline_flag(flags_arg, re_aliases):
+        return None
+    return _extract_anchored_dollar_pattern(pattern_arg)
+
+
+def audit_regex_dollar_match_source(rel_path: str, source: str) -> list[Finding]:
+    """Audita AST Python contra `re.compile(r\"^...$\")` combinado com `.match()` (aceita `\\n` final)."""
+    findings: list[Finding] = []
+    try:
+        tree = ast.parse(source, filename=rel_path)
+    except SyntaxError as exc:
+        findings.append(
+            Finding(
+                file=rel_path,
+                line=exc.lineno or 1,
+                rule=RULE_REGEX_DOLLAR_MATCH,
+                message=f"Erro de sintaxe Python impediu auditoria AST de regex: {exc.msg}",
+            )
+        )
+        return findings
+
+    re_aliases: set[str] = {"re"}
+    compile_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "re":
+                    re_aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "re":
+            for alias in node.names:
+                if alias.name == "compile":
+                    compile_aliases.add(alias.asname or alias.name)
+
+    anchored_vars: dict[str, tuple[int, str]] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+        ):
+            pat = _extract_vulnerable_compile_pattern(node.value, re_aliases, compile_aliases)
+            if pat is not None:
+                anchored_vars[node.targets[0].id] = (node.lineno, pat)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and isinstance(node.value, ast.Call)
+        ):
+            pat = _extract_vulnerable_compile_pattern(node.value, re_aliases, compile_aliases)
+            if pat is not None:
+                anchored_vars[node.target.id] = (node.lineno, pat)
+
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "match"
+        ):
+            continue
+        target = node.func.value
+        if isinstance(target, ast.Name) and target.id in anchored_vars:
+            def_line, pat = anchored_vars[target.id]
+            findings.append(
+                Finding(
+                    file=rel_path,
+                    line=node.lineno,
+                    rule=RULE_REGEX_DOLLAR_MATCH,
+                    message=(
+                        f"Padrão `{target.id}` (linha {def_line}, `{pat!r}`) usa âncora `$` "
+                        "com `.match()`, aceitando `\\n` final; use `\\A...\\Z` e `.fullmatch()`."
+                    ),
+                )
+            )
+        elif isinstance(target, ast.Call):
+            pat = _extract_vulnerable_compile_pattern(target, re_aliases, compile_aliases)
+            if pat is not None:
+                findings.append(
+                    Finding(
+                        file=rel_path,
+                        line=node.lineno,
+                        rule=RULE_REGEX_DOLLAR_MATCH,
+                        message=(
+                            f"`re.compile({pat!r}).match(...)` usa âncora `$` que aceita `\\n` "
+                            "final; use `\\A...\\Z` e `.fullmatch()`."
+                        ),
+                    )
+                )
+
+    findings.sort(key=lambda item: (item.file, item.line, item.message))
+    return findings
+
+
+def audit_regex_dollar_match_repo(repo_root: Path) -> list[Finding]:
+    """Varre módulos de ledger e verificação no repositório sob a regra `regex-dollar-match`."""
+    findings: list[Finding] = []
+    for path in sorted(repo_root.rglob("*.py")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel_posix = path.relative_to(repo_root).as_posix()
+        if not is_regex_dollar_guard_target(rel_posix):
+            continue
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            findings.append(
+                Finding(
+                    file=rel_posix,
+                    line=1,
+                    rule=RULE_REGEX_DOLLAR_MATCH,
+                    message=f"Falha ao ler módulo alvo da regra AST de regex: {exc}",
+                )
+            )
+            continue
+        findings.extend(audit_regex_dollar_match_source(rel_posix, source))
     return findings
 
 
