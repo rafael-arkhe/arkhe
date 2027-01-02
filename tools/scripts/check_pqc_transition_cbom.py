@@ -163,7 +163,7 @@ REGULATORY_EXCEPTION_REQUIRED_KEYS: frozenset[str] = frozenset(
     }
 )
 
-ENTRY_ID_RE = re.compile(r"^CBOM-[A-Z0-9]+-[0-9]{3,}$")
+ENTRY_ID_RE = re.compile(r"\ACBOM-[A-Z0-9]+-[0-9]{3,}\Z")
 ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MIN_JUSTIFICATION_LEN = 20
 
@@ -665,7 +665,7 @@ def validate_cbom(
             _check_closed_keys(entry, ENTRY_REQUIRED_KEYS, loc, violations)
 
             entry_id = entry.get("id")
-            if not isinstance(entry_id, str) or not ENTRY_ID_RE.match(entry_id):
+            if not isinstance(entry_id, str) or not ENTRY_ID_RE.fullmatch(entry_id):
                 violations.append(
                     Violation(
                         code="MALFORMED_METADATA",
