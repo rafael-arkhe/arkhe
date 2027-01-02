@@ -2543,7 +2543,7 @@
       "portalCapabilityState": "LOCAL_BUILD",
       "tsTarget": null,
       "testTarget": null,
-      "justification": "Despacho IPC fail-closed do probe local BitLLM restrito a loopback 127.0.0.1:7778 é específico do shell desktop nativo Tauri (LOCAL_BUILD)."
+      "justification": "Despacho IPC do comando probe_bitllm_local restrito a loopback 127.0.0.1:7778 é específico do shell desktop Tauri (LOCAL_BUILD)."
     },
     {
       "id": "TAURI-030",
@@ -2557,7 +2557,7 @@
       "portalCapabilityState": "LOCAL_BUILD",
       "tsTarget": null,
       "testTarget": null,
-      "justification": "Validação fail-closed de endereço loopback (rejeição de hosts externos e classificação HTTP local) do probe BitLLM pertence ao backend desktop nativo Tauri (LOCAL_BUILD)."
+      "justification": "Validação fail-closed de probe_bitllm_loopback_addr (rejeição de host externo e classificação HTTP local) é específica do shell desktop Tauri (LOCAL_BUILD)."
     }
   ]
 }

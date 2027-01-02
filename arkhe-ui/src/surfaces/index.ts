@@ -82,6 +82,7 @@ const DEFAULT_SURFACE_COPY: MessageCatalog['surfaces'] = {
 };
 
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const RFC6761_LOCALHOST_SUBDOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost$/;
 
 const SURFACE_ENV_KEYS: Readonly<Record<ArkheSurfaceId, readonly [string, string]>> = Object.freeze(
   {
@@ -107,7 +108,7 @@ function normalizeUrl(value: string | null | undefined): string | undefined {
 export function isLocalhostHostname(hostname: string | undefined): boolean {
   if (!hostname) return false;
   const normalized = hostname.trim().toLowerCase();
-  return LOCALHOST_HOSTNAMES.has(normalized) || normalized.endsWith('.localhost');
+  return LOCALHOST_HOSTNAMES.has(normalized) || RFC6761_LOCALHOST_SUBDOMAIN_RE.test(normalized);
 }
 
 function readRuntimeEnv(
