@@ -819,8 +819,6 @@ export interface UsfAgiEvidenceInspectorTarget {
   readonly signatures?: AuditEvidenceSignaturesV1;
 }
 
-export type EvidenceItem = UsfAgiEvidenceInspectorTarget;
-
 export interface UsfAgiDispatchActionInput {
   readonly actionScope: string;
   readonly budgetCentsRaw: string;
