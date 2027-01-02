@@ -97,7 +97,7 @@
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "npm run build:wasm && vitest run",
     "test:usf-studio": "vitest run src/app/__tests__/UsfStudioView.test.tsx",
-    "ci:usf-studio": "npm run test:usf-studio && npm run slop:gate -- --strict",
+    "ci:usf-studio": "npm run test:usf-studio && npm run slop:gate -- --strict && npm run check:reachability",
     "test:watch": "npm run build:wasm && vitest",
     "test:coverage": "npm run build:wasm && vitest run --coverage",
     "test:e2e": "playwright test",
