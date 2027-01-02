@@ -399,6 +399,9 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     click(receiptsTab as HTMLElement);
 
     expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(2);
+    expect(
+      container.querySelector('[data-testid="ovb-receipts-tbody"]')?.textContent,
+    ).not.toContain('#04');
     const tamperReceipt1Btn = container.querySelector<HTMLElement>(
       '[data-testid="btn-tamper-receipt-1"]',
     );
@@ -455,8 +458,10 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     expect(tamperBtn?.disabled).toBe(true);
 
     const receiptsTab = container.querySelector<HTMLElement>('[data-testid="tab-receipts"]');
+    expect(receiptsTab).not.toBeNull();
     click(receiptsTab as HTMLElement);
     expect(container.querySelector('[data-testid="receipts-empty-state"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid^="btn-tamper-receipt-"]')).toHaveLength(0);
     expect(tamperSpy).not.toHaveBeenCalled();
   });
 
@@ -781,21 +786,21 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     );
     expect(errorBanner?.getAttribute('role')).toBe('alert');
     expect(errorBanner?.textContent).toContain('vazio');
-    expect(container.querySelector('[data-testid="ovb-history-table"]')?.textContent).toContain(
-      'empty.ovb',
-    );
-    expect(container.querySelector('[data-testid="ovb-history-table"]')?.textContent).toContain(
-      'extra1.ovb',
-    );
-    expect(container.querySelector('[data-testid="ovb-history-table"]')?.textContent).toContain(
-      'extra2.ovb',
-    );
+    expect(errorBanner?.querySelector('.ovb-error-banner__hint')?.textContent).toBeTruthy();
+
+    const historyText = container.querySelector('[data-testid="ovb-history-table"]')?.textContent;
+    expect(historyText).toContain('empty.ovb');
+    expect(historyText).toContain('extra1.ovb');
+    expect(historyText).toContain('extra2.ovb');
 
     const dismissBtn = container.querySelector<HTMLElement>(
       '[data-testid="btn-dismiss-ovb-error"]',
     );
     expect(dismissBtn).not.toBeNull();
     click(dismissBtn as HTMLElement);
+    expect(
+      container.querySelector(`[data-testid="${VERIFIER_A11Y_TEST_IDS.ovbErrorBanner}"]`),
+    ).toBeNull();
 
     const demoRow = Array.from(
       container.querySelectorAll<HTMLButtonElement>('[data-testid="ovb-history-table"] button'),
@@ -805,12 +810,9 @@ describe('App .ovb verifier workflow (real WASM)', () => {
 
     await waitForCondition(() => {
       return (
-        container.querySelector(`[data-testid="${VERIFIER_A11Y_TEST_IDS.ovbErrorBanner}"]`) ===
-          null &&
-        (container
+        container
           .querySelector('[data-testid="ovb-overall-verdict"]')
-          ?.textContent?.includes('Verificada · 10/10 fases') ??
-          false)
+          ?.textContent?.includes('Verificada · 10/10 fases') ?? false
       );
     });
   });
@@ -942,42 +944,49 @@ describe('classifyOvbFailure', () => {
 
   it('switches tabs, searches receipts, displays untruncated metadata, and renders CLI-parity JSON', async () => {
     overrideVerifyOvbBundle = async () => makeSyntheticReport(12, true);
-    const { container } = render(<App />);
+    try {
+      const { container } = render(<App />);
 
-    await waitForCondition(() => {
-      const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
-      return badge?.textContent?.includes('Verificada · 10/10 fases (44/44 passos)') ?? false;
-    });
+      await waitForCondition(() => {
+        const badge = container.querySelector('[data-testid="ovb-overall-verdict"]');
+        return badge?.textContent?.includes('Verificada · 10/10 fases (44/44 passos)') ?? false;
+      });
 
-    // Switch to Receipts tab and verify all 12 demo receipts are rendered
-    const receiptsTab = container.querySelector<HTMLElement>('[data-testid="tab-receipts"]');
-    expect(receiptsTab).not.toBeNull();
-    click(receiptsTab as HTMLElement);
-    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(12);
+      // Switch to Receipts tab and verify all 12 demo receipts are rendered
+      const receiptsTab = container.querySelector<HTMLElement>('[data-testid="tab-receipts"]');
+      expect(receiptsTab).not.toBeNull();
+      click(receiptsTab as HTMLElement);
+      expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(12);
 
-    // Switch to Metadata tab and confirm MMR root matched
-    const metadataTab = container.querySelector<HTMLElement>('[data-testid="tab-metadata"]');
-    expect(metadataTab).not.toBeNull();
-    click(metadataTab as HTMLElement);
-    expect(
-      container.querySelector('[data-testid="ovb-mmr-match-status"]')?.getAttribute('data-status'),
-    ).toBe('matched');
+      // Switch to Metadata tab and confirm MMR root matched
+      const metadataTab = container.querySelector<HTMLElement>('[data-testid="tab-metadata"]');
+      expect(metadataTab).not.toBeNull();
+      click(metadataTab as HTMLElement);
+      expect(
+        container
+          .querySelector('[data-testid="ovb-mmr-match-status"]')
+          ?.getAttribute('data-status'),
+      ).toBe('matched');
 
-    // Switch to Raw JSON tab and verify VerifiableDiagnosticBundle structure
-    const rawJsonTab = container.querySelector<HTMLElement>('[data-testid="tab-raw-json"]');
-    expect(rawJsonTab).not.toBeNull();
-    click(rawJsonTab as HTMLElement);
-    const jsonText =
-      container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
-    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
-    const ovbPayload = parsed.ovb_payload as Record<string, unknown>;
-    const epistemicState = parsed.epistemic_state as Record<string, unknown>;
-    expect(parsed.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
-    expect(epistemicState.tau).toBe('CONFIRMADO');
-    expect(epistemicState.degraded).toBe(false);
-    expect(ovbPayload.ok).toBe(true);
-    expect(ovbPayload.passed_phases).toBe(10);
-    expect(ovbPayload.total_checks).toBe(44);
+      // Switch to Raw JSON tab and verify VerifiableDiagnosticBundle structure
+      const rawJsonTab = container.querySelector<HTMLElement>('[data-testid="tab-raw-json"]');
+      expect(rawJsonTab).not.toBeNull();
+      click(rawJsonTab as HTMLElement);
+      const jsonText =
+        container.querySelector('[data-testid="ovb-raw-json-code"]')?.textContent ?? '';
+      const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+      const ovbPayload = parsed.ovb_payload as Record<string, unknown>;
+      const epistemicState = parsed.epistemic_state as Record<string, unknown>;
+      expect(parsed.bundle_digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(epistemicState.tau).toBe('CONFIRMADO');
+      expect(epistemicState.degraded).toBe(false);
+      expect(ovbPayload.ok).toBe(true);
+      expect(ovbPayload.passed_phases).toBe(10);
+      expect(ovbPayload.total_checks).toBe(44);
+    } finally {
+      overrideVerifyOvbBundle = null;
+      cleanupAll();
+    }
   });
 
   it('loads demo.ovb asynchronously without blocking initial OvbVerifierPanel render', async () => {

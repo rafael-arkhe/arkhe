@@ -232,6 +232,26 @@ export function isAgiShellFailClosed(tau: AgiShellTauState): boolean {
   return tau !== 'VERIFIED';
 }
 
+/**
+ * Contrato de live-region ARIA para o banner fail-closed da `AgiEpistemicTopBar`:
+ * - `VERIFIED`: sem banner (`null`);
+ * - `HOLD`: estado passivo/montagem inicial usa `role="status"` (`aria-live="polite"`)
+ *   para não colidir com `[role="alert"]` de erros ativos dentro de `<main>`;
+ * - `EXPIRED` | `MISSING` | `INVALID`: erro epistêmico ativo escala para `role="alert"`.
+ */
+export function resolveAgiFailClosedBannerRole(tau: AgiShellTauState): 'alert' | 'status' | null {
+  switch (tau) {
+    case 'VERIFIED':
+      return null;
+    case 'HOLD':
+      return 'status';
+    case 'EXPIRED':
+    case 'MISSING':
+    case 'INVALID':
+      return 'alert';
+  }
+}
+
 export function resolveAgiShellTauSummaryPtBr(tau: AgiShellTauState): string {
   switch (tau) {
     case 'VERIFIED':
