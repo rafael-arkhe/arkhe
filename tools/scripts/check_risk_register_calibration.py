@@ -170,6 +170,11 @@ def _normalize_key(text: str) -> str:
     return re.sub(r"\s+", " ", ascii_only).strip()
 
 
+def is_placeholder_resolution_criterion(text: str) -> bool:
+    """Retorna True se o critério de resolução for vazio, placeholder ou repetição trivial."""
+    return _normalize_key(text) in PLACEHOLDER_CRITERIA
+
+
 def _split_markdown_row(line: str) -> list[str]:
     """Divide uma linha de tabela Markdown respeitando pipes escapados (`\\|`)."""
     stripped = line.strip()
@@ -653,8 +658,7 @@ def validate_markdown(
             errors.append(f"linha {line_no} ({risk_id}): {prob_err}")
 
         criterion = _strip_markdown(cells[criterion_col])
-        norm_criterion = _normalize_key(criterion)
-        if norm_criterion in PLACEHOLDER_CRITERIA or len(criterion) < MIN_CRITERION_LENGTH:
+        if is_placeholder_resolution_criterion(criterion) or len(criterion) < MIN_CRITERION_LENGTH:
             errors.append(
                 f"FAIL_CLOSED: linha {line_no} ({risk_id}): critério objetivo de resolução ausente ou genérico "
                 f"({criterion!r}; mínimo {MIN_CRITERION_LENGTH} caracteres)."

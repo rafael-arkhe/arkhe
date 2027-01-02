@@ -10,6 +10,7 @@ mantendo paridade determinística entre o JSON canônico e o Markdown.
 
 from __future__ import annotations
 
+import ast
 import copy
 import datetime
 import json
@@ -1140,3 +1141,174 @@ def test_warn_within_days_alerts_expiring_open_risks_without_blocking(tmp_path: 
     assert any("(R1)" in err and "vencido" in err for err in overdue_payload["errors"])
     assert any("(R2)" in err and "vencido" in err for err in overdue_payload["errors"])
     assert [item["risk_id"] for item in overdue_payload["expiring_soon"]] == ["R3", "R4"]
+
+
+@pytest.mark.parametrize(
+    "placeholder_criterion",
+    [
+        "TODO: definir criterio depois",
+        "TBD - aguardando definicao",
+        "N/A (sem criterio definido)",
+        "....................",
+        "aaaaaaaaaaaaaaaa",
+        "placeholder criterio",
+        "FIXME: ajustar criterio antes da release",
+        "WIP - criterio em rascunho",
+        "a definir na proxima revisao trimestral",
+        "pendente de definicao pelo owner",
+    ],
+)
+def test_rejects_placeholder_and_trivial_resolution_criteria(
+    placeholder_criterion: str,
+) -> None:
+    """Teste negativo (Guardrail #1): rejeita placeholders e repetições triviais no critério."""
+    assert validator.is_placeholder_resolution_criterion(placeholder_criterion) is True
+
+    markdown = (
+        "# Registro com Critério Placeholder\n\n"
+        "| ID | Risco | Probabilidade | Critério de Resolução | Estado |\n"
+        "|---|---|---|---|---|\n"
+        f"| R1 | Risco com placeholder | 0.45 | {placeholder_criterion} | Aberto |\n"
+    )
+    report = validator.validate_markdown(markdown, source="fixture-placeholder.md")
+    assert not report.ok
+    assert any("(R1)" in err and "critério objetivo de resolução" in err for err in report.errors)
+
+
+@pytest.mark.parametrize(
+    "valid_criterion",
+    [
+        "Na Fase 5, taxa média de erro de leitura medida em QPU real exceder 2.0%",
+        "Qualquer PR em todo o workspace que quebre compilação Rust na branch main",
+        "Relatório pós-roteamento no VE2602 atingir WNS >= 0 ns em 100 MHz sem exigir fallback",
+    ],
+)
+def test_accepts_legitimate_resolution_criteria_without_false_positives(
+    valid_criterion: str,
+) -> None:
+    """Regressão anti-falso-positivo: não confunde preposição 'Na ...' com 'N/A' nem 'todo' em pt-BR."""
+    assert validator.is_placeholder_resolution_criterion(valid_criterion) is False
+
+    markdown = (
+        "# Registro Válido\n\n"
+        "| ID | Risco | Probabilidade | Critério de Resolução | Estado |\n"
+        "|---|---|---|---|---|\n"
+        f"| R1 | Risco calibrado | 0.35 | {valid_criterion} | Aberto |\n"
+    )
+    report = validator.validate_markdown(markdown, source="fixture-valid-criterion.md")
+    assert report.ok, report.errors
+
+
+def test_validate_file_enforces_strict_json_f01_on_risk_register(tmp_path: Path) -> None:
+    """Teste negativo F0.1 (Guardrail #1): rejeita chave duplicada, colisão NFC e NaN/Infinity."""
+    base_json = RISK_REGISTER_JSON_PATH.read_text(encoding="utf-8")
+    md_copy = tmp_path / "ARKHE-RISK-REGISTER-v1.1.md"
+    md_copy.write_text(REAL_REGISTER_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
+    # 1) Chave JSON duplicada
+    dup_json = base_json.replace(
+        '"schema_version": "1.0.0",',
+        '"schema_version": "1.0.0",\n  "schema_version": "1.0.0",',
+        1,
+    )
+    assert dup_json != base_json
+    dup_path = tmp_path / "dup-key.json"
+    dup_path.write_text(dup_json, encoding="utf-8")
+    dup_report = validator.validate_file(
+        md_copy,
+        as_of=datetime.date(2027, 1, 2),
+        json_source=dup_path,
+    )
+    assert not dup_report.ok
+    assert any(
+        err.startswith("FAIL_CLOSED:") and "duplicada" in err for err in dup_report.errors
+    ), dup_report.errors
+
+    # 2) Colisão Unicode NFC (chaves equivalentes sob NFC)
+    nfc_json = base_json.replace(
+        '"schema_version": "1.0.0",',
+        '"schema_version": "1.0.0",\n  "vers\u00e3o": "1",\n  "versa\u0303o": "2",',
+        1,
+    )
+    nfc_path = tmp_path / "nfc-collision.json"
+    nfc_path.write_text(nfc_json, encoding="utf-8")
+    nfc_report = validator.validate_file(
+        md_copy,
+        as_of=datetime.date(2027, 1, 2),
+        json_source=nfc_path,
+    )
+    assert not nfc_report.ok
+    assert any(
+        err.startswith("FAIL_CLOSED:") and "NFC" in err for err in nfc_report.errors
+    ), nfc_report.errors
+
+    # 3) Constante JSON não padronizada (NaN / Infinity)
+    nan_json = base_json.replace(
+        '"schema_version": "1.0.0",',
+        '"schema_version": "1.0.0",\n  "extra_nan": NaN,',
+        1,
+    )
+    nan_path = tmp_path / "nan-constant.json"
+    nan_path.write_text(nan_json, encoding="utf-8")
+    nan_report = validator.validate_file(
+        md_copy,
+        as_of=datetime.date(2027, 1, 2),
+        json_source=nan_path,
+    )
+    assert not nan_report.ok
+    assert any(
+        err.startswith("FAIL_CLOSED:") and "NaN" in err for err in nan_report.errors
+    ), nan_report.errors
+
+
+def test_validator_has_no_runtime_asserts_and_runs_under_python_dash_o(tmp_path: Path) -> None:
+    """Garante ausência de `assert` em runtime e execução fail-closed sob `python3 -O`."""
+    tree = ast.parse(VALIDATOR_SCRIPT.read_text(encoding="utf-8"), filename=str(VALIDATOR_SCRIPT))
+    assert_lines = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Assert)]
+    assert assert_lines == [], f"assert de runtime proibido em check_risk_register_calibration.py: linhas {assert_lines}"
+
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            "-O",
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2027-01-02",
+            "--json",
+            str(REAL_REGISTER_PATH),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    ok_payload = json.loads(ok_proc.stdout)
+    assert ok_payload["ok"] is True
+    assert ok_payload["total_risks"] == 13
+
+    bad_file = tmp_path / "placeholder_dash_o.md"
+    bad_file.write_text(
+        "| ID | Risco | Probabilidade | Critério de Resolução | Estado |\n"
+        "|---|---|---|---|---|\n"
+        "| R1 | Risco sem criterio | 0.50 | TODO: definir criterio depois | Aberto |\n",
+        encoding="utf-8",
+    )
+    fail_proc = subprocess.run(
+        [
+            sys.executable,
+            "-O",
+            str(VALIDATOR_SCRIPT),
+            "--as-of",
+            "2027-01-02",
+            "--json",
+            str(bad_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert fail_proc.returncode == 1
+    fail_payload = json.loads(fail_proc.stdout)
+    assert fail_payload["ok"] is False
+    assert any("critério objetivo de resolução" in err for err in fail_payload["errors"])
+
