@@ -12,6 +12,26 @@ import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { VERIFIER_A11Y_TEST_IDS } from './verification/shared-ui';
 import type { OvbPhaseReport, OvbReceiptSummary } from './verify-protocol';
 
+export type OvbPhaseAccordionTestIdStyle = 'accordion' | 'console';
+
+export function ovbPhaseToggleTestId(
+  phaseNumber: number,
+  style: OvbPhaseAccordionTestIdStyle = 'accordion',
+): string {
+  return style === 'console'
+    ? `ovb-phase-toggle-${phaseNumber}`
+    : `ovb-phase-${phaseNumber}-toggle`;
+}
+
+export function ovbPhaseReceiptCopyActualTestId(
+  receiptIndex: number,
+  style: OvbPhaseAccordionTestIdStyle = 'accordion',
+): string {
+  return style === 'console'
+    ? `btn-copy-phase-receipt-actual-${receiptIndex}`
+    : `btn-copy-receipt-actual-${receiptIndex}`;
+}
+
 export interface OvbPhaseAccordionProps {
   phases: readonly OvbPhaseReport[];
   receipts: readonly OvbReceiptSummary[];
@@ -22,7 +42,7 @@ export interface OvbPhaseAccordionProps {
   catalog: MessageCatalog;
   failTone?: 'warning' | 'error';
   /** Controls testid naming for compatibility between standalone and console layouts. */
-  testIdStyle?: 'accordion' | 'console';
+  testIdStyle?: OvbPhaseAccordionTestIdStyle;
   onTogglePhase: (phaseNumber: number) => void;
   onToggleFailedOnly: (checked: boolean) => void;
   onCopy: (key: string, value: string, label: string) => void;
@@ -81,11 +101,7 @@ export function OvbPhaseAccordion({
               className="ovb-phase__trigger"
               aria-expanded={isExpanded}
               aria-controls={panelId}
-              data-testid={
-                testIdStyle === 'console'
-                  ? `ovb-phase-toggle-${phase.number}`
-                  : `ovb-phase-${phase.number}-toggle`
-              }
+              data-testid={ovbPhaseToggleTestId(phase.number, testIdStyle)}
               onClick={() => onTogglePhase(phase.number)}
             >
               <span className="ovb-phase__heading">
@@ -395,11 +411,10 @@ export function OvbPhaseAccordion({
                                             ? `btn-reveal-phase-receipt-actual-${receipt.index}`
                                             : `btn-reveal-receipt-actual-${receipt.index}`
                                         }
-                                        copyButtonTestId={
-                                          testIdStyle === 'console'
-                                            ? `btn-copy-phase-receipt-actual-${receipt.index}`
-                                            : `btn-copy-receipt-actual-${receipt.index}`
-                                        }
+                                        copyButtonTestId={ovbPhaseReceiptCopyActualTestId(
+                                          receipt.index,
+                                          testIdStyle,
+                                        )}
                                       />
                                     </div>
                                   </div>
