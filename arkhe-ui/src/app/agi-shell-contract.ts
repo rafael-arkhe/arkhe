@@ -13,6 +13,7 @@
  */
 
 import { isLocalhostHostname } from '../surfaces/index';
+import type { UsfAgiModalId } from './usf-agi-model';
 import type { UsfViewId } from './usf-studio-model';
 
 const AGI_UNIFIED_VIEWS: ReadonlyArray<{
@@ -45,9 +46,82 @@ export const AGI_SHELL_FRESHNESS_STATES = Object.freeze([
 
 export type AgiShellTauState = (typeof AGI_SHELL_FRESHNESS_STATES)[number];
 
+export type EpistemicTopBarTauStatus = AgiShellTauState;
+
+export const AGI_OPERATIONAL_PROFILES = Object.freeze([
+  'LOCAL_ONLINE',
+  'LOCAL_OFFLINE',
+  'DISTRIBUTED_CONNECTED',
+  'DEGRADED',
+  'RECOVERY',
+] as const);
+
+export type AgiOperationalProfile = (typeof AGI_OPERATIONAL_PROFILES)[number];
+
+/**
+ * Enum canônico único de saúde do runtime local BitLLM (`127.0.0.1:7778`),
+ * alinhado ao comando IPC Tauri `probe_bitllm_local` (`src-tauri/src/lib.rs`).
+ */
+export const BITLLM_HEALTH_STATUSES = Object.freeze(['ONLINE', 'OFFLINE', 'DEGRADED'] as const);
+
+export type BitllmHealthStatus = (typeof BITLLM_HEALTH_STATUSES)[number];
+
+export type BitLlmRuntimeStatus = BitllmHealthStatus;
+
+export const DEFAULT_BITLLM_HEALTH_STATUS: BitllmHealthStatus = 'OFFLINE';
+
 export const AGI_AUTHORITY_BOUNDARY_SEAL = 'Simulação ≠ Autoridade ≠ AGI Demonstrada' as const;
 
-export type AgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'FROZEN' | 'ARMED_READ_ONLY';
+export type AgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'FROZEN' | 'ARMED_READ_ONLY' | 'AUTHORIZED';
+
+export type EpistemicFreezeGateStatus = 'NOT_AUTHORIZED' | 'AUTHORIZED' | 'FROZEN';
+
+export interface DeriveOperationalProfileInput {
+  readonly bitllmHealth: BitllmHealthStatus;
+  readonly p2pConnected: boolean;
+  readonly tau: AgiShellTauState;
+  readonly freezeGate: AgiFreezeGateStatus;
+  readonly recoveryMode: boolean;
+}
+
+/**
+ * Máquina de estados pura e determinística dos 5 Perfis Operacionais do Standalone App AGI:
+ * 1. `RECOVERY`: quarentena/contenção ativa (precedência máxima, bloqueia mutações);
+ * 2. `DEGRADED`: `tau !== 'VERIFIED'`, `freezeGate === 'FROZEN'`, `bitllmHealth === 'DEGRADED'`
+ *    ou valor desconhecido (fail-closed);
+ * 3. `DISTRIBUTED_CONNECTED`: `tau === 'VERIFIED'` e malha P2P conectada;
+ * 4. `LOCAL_ONLINE`: `tau === 'VERIFIED'`, sem P2P e BitLLM local `ONLINE`;
+ * 5. `LOCAL_OFFLINE`: `tau === 'VERIFIED'`, sem P2P e BitLLM local `OFFLINE` (air-gapped).
+ */
+export function deriveOperationalProfile(
+  input: DeriveOperationalProfileInput,
+): AgiOperationalProfile {
+  if (input.recoveryMode) {
+    return 'RECOVERY';
+  }
+  if (
+    input.tau !== 'VERIFIED' ||
+    input.freezeGate === 'FROZEN' ||
+    input.bitllmHealth === 'DEGRADED'
+  ) {
+    return 'DEGRADED';
+  }
+  if (input.bitllmHealth !== 'ONLINE' && input.bitllmHealth !== 'OFFLINE') {
+    return 'DEGRADED';
+  }
+  if (input.p2pConnected) {
+    return 'DISTRIBUTED_CONNECTED';
+  }
+  return input.bitllmHealth === 'ONLINE' ? 'LOCAL_ONLINE' : 'LOCAL_OFFLINE';
+}
+
+export function isOperationalProfileMutatingBlocked(profile: AgiOperationalProfile): boolean {
+  return profile === 'DEGRADED' || profile === 'RECOVERY';
+}
+
+export function formatOperationalProfileBadge(profile: AgiOperationalProfile): string {
+  return `Perfil: ${profile}`;
+}
 
 export type AgiNodeMode = 'browser-outbound' | 'native-daemon';
 
@@ -80,7 +154,7 @@ export const AGI_NODE_MODES: Readonly<Record<AgiNodeMode, AgiNodeModeDescriptor>
 
 export type AgiLocalEndpointId = 'bitllm' | 'arkhe-os' | 'agievm';
 
-export type AgiLocalEndpointHealth = 'LOCAL_OK' | 'DEGRADED' | 'OFFLINE';
+export type AgiLocalEndpointHealth = BitllmHealthStatus;
 
 export interface AgiLocalRuntimeEndpoint {
   readonly id: AgiLocalEndpointId;
@@ -94,19 +168,19 @@ export const DEFAULT_AGI_LOCAL_ENDPOINTS: readonly AgiLocalRuntimeEndpoint[] = O
     id: 'bitllm',
     label: 'BitLLM',
     address: '127.0.0.1:7778',
-    status: 'LOCAL_OK',
+    status: DEFAULT_BITLLM_HEALTH_STATUS,
   }),
   Object.freeze({
     id: 'arkhe-os',
     label: 'arkhe-os',
     address: 'ipc://arkhe-os/local',
-    status: 'LOCAL_OK',
+    status: 'ONLINE',
   }),
   Object.freeze({
     id: 'agievm',
     label: 'agievm',
     address: '127.0.0.1:8545',
-    status: 'LOCAL_OK',
+    status: 'ONLINE',
   }),
 ]);
 
@@ -385,6 +459,9 @@ export interface AgiShellEpistemicState {
   readonly nodeMode: AgiNodeMode;
   readonly workspaceId: AgiWorkspaceId;
   readonly endpoints: readonly AgiLocalRuntimeEndpoint[];
+  readonly p2pConnected: boolean;
+  readonly recoveryMode: boolean;
+  readonly operationalProfile: AgiOperationalProfile;
   readonly reasonPtBr: string;
 }
 
@@ -446,7 +523,11 @@ export interface AgiCommandItem {
 
 export interface AgiCommandExecutionDecision {
   readonly allowed: boolean;
-  readonly code: 'ALLOWED' | 'FAIL_CLOSED_TAU_BLOCKED' | 'FAIL_CLOSED_BROWSER_NODE_BOUNDARY';
+  readonly code:
+    | 'ALLOWED'
+    | 'FAIL_CLOSED_TAU_BLOCKED'
+    | 'FAIL_CLOSED_RECOVERY_BLOCKED'
+    | 'FAIL_CLOSED_BROWSER_NODE_BOUNDARY';
   readonly reasonPtBr: string;
 }
 
@@ -506,13 +587,31 @@ export function createInitialAgiShellState(
   overrides: Partial<AgiShellEpistemicState> = {},
 ): AgiShellEpistemicState {
   const tau: AgiShellTauState = overrides.tau ?? 'HOLD';
+  const freezeGate: AgiFreezeGateStatus = overrides.freezeGate ?? 'NOT_AUTHORIZED';
+  const endpoints = overrides.endpoints ?? DEFAULT_AGI_LOCAL_ENDPOINTS;
+  const p2pConnected = overrides.p2pConnected ?? false;
+  const recoveryMode = overrides.recoveryMode ?? false;
+  const bitllmHealth: BitllmHealthStatus =
+    endpoints.find((ep) => ep.id === 'bitllm')?.status ?? DEFAULT_BITLLM_HEALTH_STATUS;
+  const operationalProfile =
+    overrides.operationalProfile ??
+    deriveOperationalProfile({
+      bitllmHealth,
+      p2pConnected,
+      tau,
+      freezeGate,
+      recoveryMode,
+    });
   return {
     tau,
-    freezeGate: overrides.freezeGate ?? 'NOT_AUTHORIZED',
+    freezeGate,
     authoritySeal: AGI_AUTHORITY_BOUNDARY_SEAL,
     nodeMode: overrides.nodeMode ?? 'browser-outbound',
     workspaceId: overrides.workspaceId ?? 'ws-local-studio',
-    endpoints: overrides.endpoints ?? DEFAULT_AGI_LOCAL_ENDPOINTS,
+    endpoints,
+    p2pConnected,
+    recoveryMode,
+    operationalProfile,
     reasonPtBr: overrides.reasonPtBr ?? resolveAgiShellTauSummaryPtBr(tau),
   };
 }
@@ -777,13 +876,25 @@ export function filterAgiCommands(
 
 /**
  * Avalia em modo fail-closed se um comando do Command Palette pode ser executado
- * sob o estado epistêmico `tau` e a fronteira de nó (`Browser Node` vs. `Native Daemon`).
+ * sob o estado epistêmico `tau`, o perfil operacional (`RECOVERY`/`DEGRADED`)
+ * e a fronteira de nó (`Browser Node` vs. `Native Daemon`).
  */
 export function evaluateCommandExecution(
   item: AgiCommandItem,
-  state: Pick<AgiShellEpistemicState, 'tau' | 'nodeMode'>,
+  state: Pick<AgiShellEpistemicState, 'tau' | 'nodeMode'> &
+    Partial<Pick<AgiShellEpistemicState, 'operationalProfile' | 'recoveryMode'>>,
 ): AgiCommandExecutionDecision {
-  if (item.mutating && isAgiShellFailClosed(state.tau)) {
+  if (item.mutating && (state.recoveryMode || state.operationalProfile === 'RECOVERY')) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_RECOVERY_BLOCKED',
+      reasonPtBr: `Bloqueio fail-closed (RECOVERY): comando mutante "${item.title}" permanece travado durante quarentena/reconciliação.`,
+    };
+  }
+  if (
+    item.mutating &&
+    (isAgiShellFailClosed(state.tau) || state.operationalProfile === 'DEGRADED')
+  ) {
     return {
       allowed: false,
       code: 'FAIL_CLOSED_TAU_BLOCKED',
@@ -909,4 +1020,423 @@ export async function dispatchAgiNativeNotification(
   }
 
   return { deliveredVia: 'in-app-fallback', payload };
+}
+
+/* ============================================================================
+ * Contratos consolidados de EpistemicTopBar, CommandPalette e sonda Tauri
+ * `probe_bitllm_local` (anteriormente fragmentados em epistemic-top-bar.ts e
+ * epistemic-topbar.ts).
+ * ============================================================================ */
+
+export type EpistemicLayer =
+  'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10';
+
+export type CommandPaletteTarget =
+  | { readonly kind: 'usf-view'; readonly viewId: UsfViewId }
+  | { readonly kind: 'workspace'; readonly workspaceId: string }
+  | { readonly kind: 'agi-modal'; readonly modalId: UsfAgiModalId; readonly viewId: UsfViewId };
+
+export interface EpistemicCommandPaletteAction {
+  readonly id: string;
+  readonly label: string;
+  readonly layer: EpistemicLayer;
+  readonly shortcut: string;
+  readonly requiresAuthority: false;
+  readonly target?: CommandPaletteTarget;
+  readonly keywords?: readonly string[];
+}
+
+export interface EpistemicWorkspacePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly layer: EpistemicLayer;
+  readonly shortcut: string;
+}
+
+export interface BitllmLocalProbeResult {
+  readonly status: BitllmHealthStatus;
+  readonly endpoint: typeof BITLLM_LOCAL_HEALTH_URL;
+  readonly http_status: number | null;
+  readonly detail: string;
+}
+
+export const BITLLM_LOCAL_HEALTH_URL = 'http://127.0.0.1:7778/health' as const;
+export const PROBE_BITLLM_LOCAL_IPC_COMMAND = 'probe_bitllm_local' as const;
+export const DEFAULT_WORKSPACE_ID = 'ws-local-default' as const;
+
+export const EPISTEMIC_WORKSPACES: readonly EpistemicWorkspacePreset[] = Object.freeze([
+  {
+    id: 'ws-local-default',
+    label: 'Workspace · Local Padrão',
+    layer: 'L0',
+    shortcut: 'W 1',
+  },
+  {
+    id: 'ws-audit-sandbox',
+    label: 'Workspace · Auditoria Isolada',
+    layer: 'L4',
+    shortcut: 'W 2',
+  },
+  {
+    id: 'ws-agi-containment',
+    label: 'Workspace · Contenção AGI',
+    layer: 'L8',
+    shortcut: 'W 3',
+  },
+]);
+
+export function buildDefaultCommandPaletteActions(): readonly EpistemicCommandPaletteAction[] {
+  return Object.freeze([
+    {
+      id: 'view:workspace',
+      label: '1. Unified Studio Workspace (25 Labs)',
+      layer: 'L0',
+      shortcut: 'G 1',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'workspace' },
+      keywords: ['workspace', 'labs', 'foundry', 'usf'],
+    },
+    {
+      id: 'view:dependency-graph',
+      label: '2. Grafo de Dependências (DAG I5)',
+      layer: 'L1',
+      shortcut: 'G 2',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'dependency-graph' },
+      keywords: ['dag', 'grafo', 'dependencias', 'i5'],
+    },
+    {
+      id: 'view:execution-debugger',
+      label: '3. Inspeção de Execução e Debugger',
+      layer: 'L2',
+      shortcut: 'G 3',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'execution-debugger' },
+      keywords: ['execucao', 'debugger', 'syscalls', 'exec-002'],
+    },
+    {
+      id: 'view:policy-mount',
+      label: '4. Policy & Mount Manager',
+      layer: 'L2',
+      shortcut: 'G 4',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'policy-mount' },
+      keywords: ['policy', 'mount', 'fhs', 'leases'],
+    },
+    {
+      id: 'view:artifacts-worm',
+      label: '5. Artefatos e Evidências WORM',
+      layer: 'L3',
+      shortcut: 'G 5',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'artifacts-worm' },
+      keywords: ['artefatos', 'worm', 'quarentena'],
+    },
+    {
+      id: 'view:conformance',
+      label: '6. Executor de Conformidade (14+35)',
+      layer: 'L4',
+      shortcut: 'G 6',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'conformance' },
+      keywords: ['conformidade', 'ucc', 'neg'],
+    },
+    {
+      id: 'view:xcf-review',
+      label: '7. Revisão de Consistência Cruzada (XCF)',
+      layer: 'L4',
+      shortcut: 'G 7',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'xcf-review' },
+      keywords: ['xcf', 'freeze', 'revisao'],
+    },
+    {
+      id: 'view:trust-identity',
+      label: '8. Auditoria de Trust & Identidade',
+      layer: 'L5',
+      shortcut: 'G 8',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'trust-identity' },
+      keywords: ['trust', 'identidade', 'delegation'],
+    },
+    {
+      id: 'view:ipc-rpc',
+      label: '9. Protocolo IPC/RPC (USF-RPC/1)',
+      layer: 'L5',
+      shortcut: 'G 9',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'ipc-rpc' },
+      keywords: ['ipc', 'rpc', 'idempotencia'],
+    },
+    {
+      id: 'view:agi-cognition',
+      label: '10. AGI · Cognição & Memória',
+      layer: 'L6',
+      shortcut: 'A 1',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'agi-cognition' },
+      keywords: ['agi', 'cognicao', 'memoria', 'asm', 'dream-rsi'],
+    },
+    {
+      id: 'view:agi-execution',
+      label: '11. AGI · Execução & Contenção Fail-Closed',
+      layer: 'L7',
+      shortcut: 'A 2',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'agi-execution' },
+      keywords: ['agi', 'execucao', 'contencao', 'actiongate', 'kill-switch'],
+    },
+    {
+      id: 'view:agi-evaluation',
+      label: '12. AGI · Avaliação F1–F6 & Provas Formais',
+      layer: 'L8',
+      shortcut: 'A 3',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'agi-evaluation' },
+      keywords: ['agi', 'avaliacao', 'provas', 'lean', 'acal'],
+    },
+    {
+      id: 'view:agi-governance',
+      label: '13. AGI · Governança ASI L7–L10 & Federação',
+      layer: 'L10',
+      shortcut: 'A 4',
+      requiresAuthority: false,
+      target: { kind: 'usf-view', viewId: 'agi-governance' },
+      keywords: ['agi', 'asi', 'governanca', 'modelregistry', 'juno'],
+    },
+    {
+      id: 'modal:agi-dispatch-action',
+      label: 'Portão Fail-Closed · Despachar Ação AGI',
+      layer: 'L7',
+      shortcut: 'M 1',
+      requiresAuthority: false,
+      target: { kind: 'agi-modal', modalId: 'agi-dispatch-action', viewId: 'agi-execution' },
+      keywords: ['modal', 'dispatch', 'actiongate', 'despachar'],
+    },
+    {
+      id: 'modal:agi-containment-control',
+      label: 'Portão Fail-Closed · Controle de Contenção',
+      layer: 'L8',
+      shortcut: 'M 2',
+      requiresAuthority: false,
+      target: { kind: 'agi-modal', modalId: 'agi-containment-control', viewId: 'agi-execution' },
+      keywords: ['modal', 'contencao', 'quarentena', 'kill-switch'],
+    },
+    {
+      id: 'modal:agi-evidence-inspector',
+      label: 'Portão Fail-Closed · Inspetor de Evidência JCS',
+      layer: 'L9',
+      shortcut: 'M 3',
+      requiresAuthority: false,
+      target: { kind: 'agi-modal', modalId: 'agi-evidence-inspector', viewId: 'agi-evaluation' },
+      keywords: ['modal', 'evidencia', 'jcs', 'recibo'],
+    },
+    {
+      id: 'modal:agi-model-promotion',
+      label: 'Portão Fail-Closed · Promoção no ModelRegistry',
+      layer: 'L10',
+      shortcut: 'M 4',
+      requiresAuthority: false,
+      target: { kind: 'agi-modal', modalId: 'agi-model-promotion', viewId: 'agi-governance' },
+      keywords: ['modal', 'modelregistry', 'promocao', 'freeze'],
+    },
+    ...EPISTEMIC_WORKSPACES.map(
+      (workspace): EpistemicCommandPaletteAction => ({
+        id: `workspace:${workspace.id}`,
+        label: workspace.label,
+        layer: workspace.layer,
+        shortcut: workspace.shortcut,
+        requiresAuthority: false,
+        target: { kind: 'workspace', workspaceId: workspace.id },
+        keywords: ['workspace', 'isolado', workspace.id],
+      }),
+    ),
+  ]);
+}
+
+export function filterEpistemicCommandPaletteActions(
+  actions: readonly EpistemicCommandPaletteAction[],
+  query: string,
+): readonly EpistemicCommandPaletteAction[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) {
+    return actions;
+  }
+  return actions.filter((action) => {
+    if (action.label.toLowerCase().includes(normalized)) return true;
+    if (action.layer.toLowerCase().includes(normalized)) return true;
+    if (action.id.toLowerCase().includes(normalized)) return true;
+    if (action.shortcut.toLowerCase().includes(normalized)) return true;
+    return (action.keywords ?? []).some((kw) => kw.toLowerCase().includes(normalized));
+  });
+}
+
+interface TauriInternalsLike {
+  invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+/**
+ * Sonda fail-closed do BitLLM local via comando IPC Tauri `probe_bitllm_local`
+ * (`src-tauri/src/lib.rs:198`), restrita exclusivamente a `http://127.0.0.1:7778/health`.
+ * Fora do runtime Tauri (ou em qualquer erro), retorna `OFFLINE`.
+ */
+export async function probeBitllmLocalSafe(): Promise<BitllmLocalProbeResult> {
+  const fallback: BitllmLocalProbeResult = {
+    status: 'OFFLINE',
+    endpoint: BITLLM_LOCAL_HEALTH_URL,
+    http_status: null,
+    detail: 'Runtime nativo Tauri indisponível; estado fail-closed OFFLINE.',
+  };
+
+  if (typeof window === 'undefined') {
+    return fallback;
+  }
+
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternalsLike })
+    .__TAURI_INTERNALS__;
+  if (typeof internals?.invoke !== 'function') {
+    return fallback;
+  }
+
+  try {
+    const raw = await internals.invoke<Partial<BitllmLocalProbeResult>>(
+      PROBE_BITLLM_LOCAL_IPC_COMMAND,
+    );
+    const status: BitllmHealthStatus =
+      raw?.status === 'ONLINE' || raw?.status === 'DEGRADED' || raw?.status === 'OFFLINE'
+        ? raw.status
+        : 'OFFLINE';
+    return {
+      status,
+      endpoint: BITLLM_LOCAL_HEALTH_URL,
+      http_status: typeof raw?.http_status === 'number' ? raw.http_status : null,
+      detail:
+        typeof raw?.detail === 'string' && raw.detail.length > 0 ? raw.detail : fallback.detail,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export type CommandPaletteActionCategory =
+  'navigation' | 'verification' | 'epistemic' | 'governance';
+
+export const DEFAULT_FREEZE_GATE_STATUS: EpistemicFreezeGateStatus = 'NOT_AUTHORIZED';
+export const DEFAULT_AUTHORITY_NOTICE = 'Sem autoridade de segurança';
+
+export interface EpistemicTopBarState {
+  readonly tau: EpistemicTopBarTauStatus;
+  readonly freezeGate: EpistemicFreezeGateStatus;
+  readonly bitLlmStatus: BitLlmRuntimeStatus;
+  readonly p2pConnected: boolean;
+  readonly recoveryMode: boolean;
+  readonly operationalProfile: AgiOperationalProfile;
+  readonly authorityNotice: string;
+  readonly activeSurface: string;
+  readonly mutatingActionsLocked: boolean;
+}
+
+export interface CommandPaletteAction {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly category: CommandPaletteActionCategory;
+  readonly shortcutHint?: string;
+  readonly keywords?: readonly string[];
+  readonly disabled?: boolean;
+  readonly requiresVerifiedTau?: boolean;
+  readonly onSelect: () => void;
+}
+
+/**
+ * Cria o estado epistêmico da Top Bar com disciplina fail-closed:
+ * qualquer ausência de `tau === 'VERIFIED'`, `freezeGate === 'AUTHORIZED'`
+ * ou `bitLlmStatus === 'ONLINE'`, bem como `recoveryMode === true` ou perfil
+ * `DEGRADED`/`RECOVERY`, mantém `mutatingActionsLocked = true`.
+ */
+export function createFailClosedEpistemicTopBarState(
+  overrides: Partial<
+    Omit<EpistemicTopBarState, 'mutatingActionsLocked' | 'operationalProfile'>
+  > = {},
+): EpistemicTopBarState {
+  const tau = overrides.tau ?? 'HOLD';
+  const freezeGate = overrides.freezeGate ?? DEFAULT_FREEZE_GATE_STATUS;
+  const bitLlmStatus = overrides.bitLlmStatus ?? DEFAULT_BITLLM_HEALTH_STATUS;
+  const p2pConnected = overrides.p2pConnected ?? false;
+  const recoveryMode = overrides.recoveryMode ?? false;
+  const operationalProfile = deriveOperationalProfile({
+    bitllmHealth: bitLlmStatus,
+    p2pConnected,
+    tau,
+    freezeGate,
+    recoveryMode,
+  });
+  const authorityNotice = overrides.authorityNotice?.trim() || DEFAULT_AUTHORITY_NOTICE;
+  const activeSurface = overrides.activeSurface?.trim() || 'VerifierShell';
+  const mutatingActionsLocked =
+    tau !== 'VERIFIED' ||
+    freezeGate !== 'AUTHORIZED' ||
+    bitLlmStatus !== 'ONLINE' ||
+    recoveryMode ||
+    isOperationalProfileMutatingBlocked(operationalProfile);
+
+  return Object.freeze({
+    tau,
+    freezeGate,
+    bitLlmStatus,
+    p2pConnected,
+    recoveryMode,
+    operationalProfile,
+    authorityNotice,
+    activeSurface,
+    mutatingActionsLocked,
+  });
+}
+
+/**
+ * Avalia em modo fail-closed se uma ação da paleta pode ser executada no estado atual.
+ */
+export function canExecuteCommandPaletteAction(
+  action: Pick<CommandPaletteAction, 'disabled' | 'requiresVerifiedTau'>,
+  state: EpistemicTopBarState,
+): boolean {
+  if (action.disabled) return false;
+  if (
+    action.requiresVerifiedTau &&
+    (state.mutatingActionsLocked || isOperationalProfileMutatingBlocked(state.operationalProfile))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Filtra ações da paleta por rótulo, descrição, categoria ou palavras-chave.
+ */
+export function filterCommandPaletteActions(
+  actions: readonly CommandPaletteAction[],
+  rawQuery: string,
+): readonly CommandPaletteAction[] {
+  const normalized = rawQuery.trim().toLocaleLowerCase('pt-BR');
+  if (!normalized) return actions;
+
+  return actions.filter((action) => {
+    const haystack = [
+      action.label,
+      action.description ?? '',
+      action.category,
+      ...(action.keywords ?? []),
+    ]
+      .join(' ')
+      .toLocaleLowerCase('pt-BR');
+    return haystack.includes(normalized);
+  });
+}
+
+export function formatBitLlmStatusBadge(status: BitllmHealthStatus): string {
+  return `BitLLM: ${status}`;
+}
+
+export function formatFreezeGateBadge(status: AgiFreezeGateStatus): string {
+  return `Freeze Gate: ${status}`;
 }

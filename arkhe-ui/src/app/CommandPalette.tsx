@@ -12,17 +12,15 @@ import {
   useState,
 } from 'react';
 import {
-  type CommandPaletteAction as EpistemicLayerAction,
-  filterCommandPaletteActions as filterEpistemicLayerActions,
-} from './epistemic-top-bar';
-import {
   canExecuteCommandPaletteAction,
+  type CommandPaletteAction as TopBarCommandPaletteAction,
+  type EpistemicCommandPaletteAction as EpistemicLayerAction,
   type EpistemicTopBarState,
   filterCommandPaletteActions as filterTopBarActions,
+  filterEpistemicCommandPaletteActions as filterEpistemicLayerActions,
   formatBitLlmStatusBadge,
   formatFreezeGateBadge,
-  type CommandPaletteAction as TopBarCommandPaletteAction,
-} from './epistemic-topbar';
+} from './agi-shell-contract';
 import styles from './VerifierShell.module.css';
 import { useModalFocusTrap } from './verification/shared-ui';
 
