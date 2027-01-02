@@ -160,8 +160,8 @@ def load_canonical_invariant_ids(catalog_path: Path | None = None) -> tuple[str,
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             raise ValueError(f"{catalog_path}: entrada invariants[{idx}] sem campo string `id`")
         inv_id = entry["id"]
-        if not INVARIANT_ID_RE.fullmatch(inv_id):
-            raise ValueError(f"{catalog_path}: ID de invariante inválido `{inv_id}`")
+        if inv_id != inv_id.strip() or not INVARIANT_ID_RE.fullmatch(inv_id):
+            raise ValueError(f"{catalog_path}: ID de invariante inválido {inv_id!r}")
         if inv_id in seen:
             raise ValueError(f"{catalog_path}: ID de invariante duplicado `{inv_id}`")
         seen.add(inv_id)
@@ -217,6 +217,12 @@ def validate_graph_schema(
             if not isinstance(val, str) or not val.strip():
                 errors.append(f"nodes[{idx}]: campo `{field_name}` deve ser string não vazia")
                 invalid_field = True
+            elif field_name == "invariant_id" and val != val.strip():
+                errors.append(
+                    f"nodes[{idx}]: `invariant_id` inválido {val!r} "
+                    "(espaços ou quebras de linha nas bordas são proibidos)"
+                )
+                invalid_field = True
             else:
                 ph = FORBIDDEN_PLACEHOLDER_RE.search(val)
                 if ph is not None:
@@ -232,7 +238,7 @@ def validate_graph_schema(
 
         inv_id = field_values["invariant_id"]
         if not INVARIANT_ID_RE.fullmatch(inv_id):
-            errors.append(f"nodes[{idx}]: `invariant_id` inválido `{inv_id}`")
+            errors.append(f"nodes[{idx}]: `invariant_id` inválido {inv_id!r}")
             continue
         if inv_id in seen_ids:
             errors.append(f"nodes[{idx}]: `invariant_id` duplicado no grafo: `{inv_id}`")

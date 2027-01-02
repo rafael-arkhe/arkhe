@@ -19,6 +19,12 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPTS_DIR = REPO_ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import check_pqc_transition_cbom  # noqa: E402
+
 MONOREPO_REL = Path("arkhe-monorepo")
 CBOM_PATH = REPO_ROOT / "governance" / "pqc-cbom.v1.json"
 PQC_VERIFIER_PATH = REPO_ROOT / "tools" / "scripts" / "check_pqc_transition_cbom.py"
@@ -447,6 +453,28 @@ class TestPqcTransitionCbomVerifier(unittest.TestCase):
             ]
             self.assertTrue(date_violations, report_date["violations"])
             self.assertIn("Data ISO inválida", date_violations[0]["message"])
+
+    def test_rejects_entry_id_with_trailing_newline(self) -> None:
+        """Fail-closed F0.1/V-01: `validate_cbom()` deve rejeitar `entries[0]['id']` com `\\n` final."""
+        payload = self._load_canonical_cbom()
+        payload["entries"][0]["id"] = f"{payload['entries'][0]['id']}\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cbom_file = Path(tmp) / "trailing-newline-id.json"
+            cbom_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+            report = check_pqc_transition_cbom.validate_cbom(
+                cbom_file,
+                verify_local_paths=False,
+            )
+            self.assertFalse(report.ok)
+            self.assertTrue(
+                any(
+                    v.code == "MALFORMED_METADATA" and v.location == "$.entries[0].id"
+                    for v in report.violations
+                ),
+                f"Esperada violação MALFORMED_METADATA em $.entries[0].id; obtido: {report.violations}",
+            )
 
 
 if __name__ == "__main__":
