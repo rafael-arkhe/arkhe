@@ -46,7 +46,7 @@ try:
 except ImportError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None
 
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA40_RE = re.compile(r"\A[0-9a-f]{40}\Z", re.ASCII)
 WORKFLOW_USES_RE = re.compile(
     r"^\s*(?:-\s*)?uses:\s*['\"]?(rafael-arkhe/arkhe/\.github/workflows/[^@'\"\s#]+)@([^'\"\s#]+)['\"]?"
 )
@@ -343,7 +343,7 @@ def validate_precommit_config(
                         message=f"Repositório remoto '{repo_url}' deve declarar `rev:`.",
                     )
                 )
-            elif enforce_sha_pins and not SHA40_RE.match(str(rev)):
+            elif enforce_sha_pins and not SHA40_RE.fullmatch(str(rev)):
                 findings.append(
                     Finding(
                         category="sha-pin",
@@ -461,7 +461,7 @@ def verify_hub_sha_reachable(
         or invalid, or None if reachability cannot be determined (e.g., offline without
         full local git history).
     """
-    if not SHA40_RE.match(sha):
+    if not SHA40_RE.fullmatch(sha):
         return False
 
     local_hub = _resolve_local_hub_repo(hub_repo_root)
@@ -637,7 +637,7 @@ def validate_cross_repo_workflow_pins(
             if not match:
                 continue
             target_wf, ref = match.group(1), match.group(2)
-            if not SHA40_RE.match(ref):
+            if not SHA40_RE.fullmatch(ref):
                 findings.append(
                     Finding(
                         category="sha-pin",

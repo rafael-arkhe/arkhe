@@ -41,8 +41,8 @@ MIN_CRITERION_LENGTH = 10
 BRIER_CELL_TOLERANCE = 1e-4
 DEFAULT_WARN_WITHIN_DAYS = 7
 
-RISK_ID_RE = re.compile(r"^R\d+$")
-ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+RISK_ID_RE = re.compile(r"\AR\d+\Z", re.ASCII)
+ISO_DATE_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", re.ASCII)
 SEPARATOR_CELL_RE = re.compile(r"^:?-{3,}:?$")
 PROBABILITY_RE = re.compile(
     r"^\s*(?:p\s*=\s*)?([+-]?\d+(?:[.,]\d+)?)\s*(%?)\s*(?:\(([^()]*)\))?\s*$",
@@ -334,7 +334,7 @@ def validate_brier_cell(
 def parse_iso_date(raw: str) -> tuple[datetime.date | None, str | None]:
     """Valida e converte uma data estritamente no formato ISO-8601 `YYYY-MM-DD`."""
     cleaned = _strip_markdown(raw)
-    if not ISO_DATE_RE.match(cleaned):
+    if not ISO_DATE_RE.fullmatch(cleaned):
         return (
             None,
             f"FAIL_CLOSED: data inválida {cleaned!r} (esperado formato ISO YYYY-MM-DD).",
@@ -632,7 +632,7 @@ def validate_markdown(
             continue
 
         risk_id = _strip_markdown(cells[id_col])
-        if not RISK_ID_RE.match(risk_id):
+        if not RISK_ID_RE.fullmatch(risk_id):
             errors.append(
                 f"FAIL_CLOSED: linha {line_no}: identificador de risco inválido {risk_id!r} (esperado padrão R*)."
             )

@@ -31,7 +31,7 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA40_RE = re.compile(r"\A[0-9a-f]{40}\Z", re.ASCII)
 USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^@'\"\s#]+)@([^'\"\s#]+)['\"]?")
 HUB_REF_RE = re.compile(r"^\s*hub_ref\s*:\s*([^#\n]+)")
 VALIDATE_CI_PARITY_RE = re.compile(r"^\s*validate_ci_parity\s*:\s*([^#\n]+)")
@@ -175,7 +175,7 @@ def _resolve_hub_sha(repo_root: Path, hub_ref: str) -> str:
         check=True,
     )
     sha = proc.stdout.strip()
-    if not SHA40_RE.match(sha):
+    if not SHA40_RE.fullmatch(sha):
         raise ValueError(f"Resolved hub ref '{hub_ref}' is not a 40-char SHA: {sha!r}")
     return sha
 
@@ -200,7 +200,7 @@ def _resolve_required_hub_sha(
     if proc.returncode != 0:
         return hub_sha, False
     sha = proc.stdout.strip()
-    if SHA40_RE.match(sha):
+    if SHA40_RE.fullmatch(sha):
         return sha, True
     return hub_sha, False
 
@@ -244,7 +244,7 @@ def _resolve_canonical_main_ref(repo_root: Path) -> tuple[str, str] | None:
         )
         if proc.returncode == 0:
             sha = proc.stdout.strip()
-            if SHA40_RE.match(sha):
+            if SHA40_RE.fullmatch(sha):
                 return label, sha
     return None
 
@@ -309,12 +309,12 @@ def _audit_min_supported_sha(
     Fails closed whenever a satellite pin is older than `min_supported_sha` (or is not a
     descendant in local git history), regardless of `max_lag_commits`.
     """
-    if not SHA40_RE.match(min_supported_sha):
+    if not SHA40_RE.fullmatch(min_supported_sha):
         raise ValueError(f"Invalid {field_name} '{min_supported_sha}': expected 40-char hex SHA.")
 
     findings: list[DriftFinding] = []
     for repo, pinned_sha in sorted(pins_by_repo.items()):
-        if not SHA40_RE.match(pinned_sha):
+        if not SHA40_RE.fullmatch(pinned_sha):
             continue
         if pinned_sha == min_supported_sha:
             continue
@@ -564,7 +564,7 @@ def inspect_repo_pin_consistency(
             if not _is_consistency_audited_target(target, hub_repo):
                 continue
             ref = _strip_scalar(uses_match.group(2))
-            if not SHA40_RE.match(ref):
+            if not SHA40_RE.fullmatch(ref):
                 findings.append(
                     DriftFinding(
                         repo=repo,
@@ -814,7 +814,7 @@ def inspect_workflow_text(
         )
         return findings
 
-    if not SHA40_RE.match(uses_sha):
+    if not SHA40_RE.fullmatch(uses_sha):
         findings.append(
             DriftFinding(
                 repo=repo,
@@ -859,7 +859,7 @@ def inspect_workflow_text(
             )
 
     if ref_input_val is not None:
-        if not SHA40_RE.match(ref_input_val):
+        if not SHA40_RE.fullmatch(ref_input_val):
             findings.append(
                 DriftFinding(
                     repo=repo,
@@ -926,7 +926,7 @@ def inspect_optional_reusable_workflow(
             if not uses_match or uses_match.group(1) != reusable_workflow:
                 continue
             uses_sha = _strip_scalar(uses_match.group(2))
-            if not SHA40_RE.match(uses_sha):
+            if not SHA40_RE.fullmatch(uses_sha):
                 findings.append(
                     DriftFinding(
                         repo=repo,
@@ -983,7 +983,7 @@ def sync_workflow_text(
     Preserves indentation, quoting, inline comments, and line endings. Returns
     `(updated_text, changed)`. Raises `ValueError` if `target_sha` is not a 40-char hex SHA.
     """
-    if not SHA40_RE.match(target_sha):
+    if not SHA40_RE.fullmatch(target_sha):
         raise ValueError(f"Invalid target_sha '{target_sha}': expected 40-char hex SHA.")
 
     uses_line_re = re.compile(r"^(\s*(?:-\s*)?uses:\s*['\"]?)([^@'\"\s#]+)@([^'\"\s#]+)(.*)$")
@@ -1286,7 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
     min_supported_dora_sha: str | None = None
     if raw_min_dora is not None:
         min_supported_dora_sha = str(raw_min_dora).strip()
-        if not SHA40_RE.match(min_supported_dora_sha):
+        if not SHA40_RE.fullmatch(min_supported_dora_sha):
             print(
                 f"::error::Invalid min_supported_dora_hub_sha '{min_supported_dora_sha}': "
                 "expected 40-char hex SHA."
@@ -1297,7 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
     min_supported_ptbr_sha: str | None = None
     if raw_min_ptbr is not None:
         min_supported_ptbr_sha = str(raw_min_ptbr).strip()
-        if not SHA40_RE.match(min_supported_ptbr_sha):
+        if not SHA40_RE.fullmatch(min_supported_ptbr_sha):
             print(
                 f"::error::Invalid min_supported_ptbr_hub_sha '{min_supported_ptbr_sha}': "
                 "expected 40-char hex SHA."
@@ -1308,7 +1308,7 @@ def main(argv: list[str] | None = None) -> int:
     min_supported_workflow_lint_sha: str | None = None
     if raw_min_workflow_lint is not None:
         min_supported_workflow_lint_sha = str(raw_min_workflow_lint).strip()
-        if not SHA40_RE.match(min_supported_workflow_lint_sha):
+        if not SHA40_RE.fullmatch(min_supported_workflow_lint_sha):
             print(
                 f"::error::Invalid min_supported_workflow_lint_hub_sha "
                 f"'{min_supported_workflow_lint_sha}': expected 40-char hex SHA."
@@ -1317,7 +1317,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.hub_sha:
         hub_sha = args.hub_sha.strip()
-        if not SHA40_RE.match(hub_sha):
+        if not SHA40_RE.fullmatch(hub_sha):
             print(f"::error::Invalid --hub-sha '{hub_sha}': expected 40-char hex SHA.")
             return 1
     else:
@@ -1416,7 +1416,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if wf_path == DORA_WORKFLOW_PATH and min_supported_dora_sha is not None:
                         pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
-                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                        if pre_sha is not None and SHA40_RE.fullmatch(pre_sha):
                             pre_findings.extend(
                                 audit_dora_min_supported_sha(
                                     {repo_full: pre_sha},
@@ -1428,7 +1428,7 @@ def main(argv: list[str] | None = None) -> int:
                             )
                     if wf_path == PTBR_WORKFLOW_PATH and min_supported_ptbr_sha is not None:
                         pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
-                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                        if pre_sha is not None and SHA40_RE.fullmatch(pre_sha):
                             pre_findings.extend(
                                 audit_ptbr_min_supported_sha(
                                     {repo_full: pre_sha},
@@ -1443,7 +1443,7 @@ def main(argv: list[str] | None = None) -> int:
                         and min_supported_workflow_lint_sha is not None
                     ):
                         pre_sha, pre_line = _extract_uses_sha(current_text, spec.reusable_workflow)
-                        if pre_sha is not None and SHA40_RE.match(pre_sha):
+                        if pre_sha is not None and SHA40_RE.fullmatch(pre_sha):
                             pre_findings.extend(
                                 audit_workflow_lint_min_supported_sha(
                                     {repo_full: pre_sha},
@@ -1546,19 +1546,19 @@ def main(argv: list[str] | None = None) -> int:
             cached_workflows[wf_path] = text
             if wf_path == DORA_WORKFLOW_PATH:
                 dora_uses_sha, dora_uses_line = _extract_uses_sha(text, spec.reusable_workflow)
-                if dora_uses_sha is not None and SHA40_RE.match(dora_uses_sha):
+                if dora_uses_sha is not None and SHA40_RE.fullmatch(dora_uses_sha):
                     dora_pins_by_repo[repo_full] = dora_uses_sha
                     dora_pin_lines[repo_full] = dora_uses_line
             elif wf_path == PTBR_WORKFLOW_PATH:
                 ptbr_uses_sha, ptbr_uses_line = _extract_uses_sha(text, spec.reusable_workflow)
-                if ptbr_uses_sha is not None and SHA40_RE.match(ptbr_uses_sha):
+                if ptbr_uses_sha is not None and SHA40_RE.fullmatch(ptbr_uses_sha):
                     ptbr_pins_by_repo[repo_full] = ptbr_uses_sha
                     ptbr_pin_lines[repo_full] = ptbr_uses_line
             elif wf_path == WORKFLOW_LINT_WORKFLOW_PATH:
                 wf_lint_uses_sha, wf_lint_uses_line = _extract_uses_sha(
                     text, spec.reusable_workflow
                 )
-                if wf_lint_uses_sha is not None and SHA40_RE.match(wf_lint_uses_sha):
+                if wf_lint_uses_sha is not None and SHA40_RE.fullmatch(wf_lint_uses_sha):
                     workflow_lint_pins_by_repo[repo_full] = wf_lint_uses_sha
                     workflow_lint_pin_lines[repo_full] = wf_lint_uses_line
             findings.extend(

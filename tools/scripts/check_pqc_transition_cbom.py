@@ -163,8 +163,8 @@ REGULATORY_EXCEPTION_REQUIRED_KEYS: frozenset[str] = frozenset(
     }
 )
 
-ENTRY_ID_RE = re.compile(r"^CBOM-[A-Z0-9]+-[0-9]{3,}$")
-ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+ENTRY_ID_RE = re.compile(r"\ACBOM-[A-Z0-9]+-[0-9]{3,}\Z", re.ASCII)
+ISO_DATE_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", re.ASCII)
 MIN_JUSTIFICATION_LEN = 20
 
 CLASSICAL_SOURCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -240,7 +240,7 @@ class CbomValidationReport:
 
 
 def _parse_iso_date(raw: Any, location: str, violations: list[Violation]) -> datetime.date | None:
-    if not isinstance(raw, str) or not ISO_DATE_RE.match(raw):
+    if not isinstance(raw, str) or not ISO_DATE_RE.fullmatch(raw):
         violations.append(
             Violation(
                 code="INVALID_DATE_FORMAT",
@@ -665,7 +665,7 @@ def validate_cbom(
             _check_closed_keys(entry, ENTRY_REQUIRED_KEYS, loc, violations)
 
             entry_id = entry.get("id")
-            if not isinstance(entry_id, str) or not ENTRY_ID_RE.match(entry_id):
+            if not isinstance(entry_id, str) or not ENTRY_ID_RE.fullmatch(entry_id):
                 violations.append(
                     Violation(
                         code="MALFORMED_METADATA",

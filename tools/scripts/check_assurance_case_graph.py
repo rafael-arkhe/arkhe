@@ -28,7 +28,7 @@ from strict_json_f01 import dumps_strict_json, parse_strict_json  # noqa: E402
 
 SCHEMA_VERSION = "assurance-case-graph-v1"
 ALLOWED_GRAPH_TOP_KEYS: frozenset[str] = frozenset({"schema_version", "nodes"})
-INVARIANT_ID_RE = re.compile(r"^INV-ARKHE-\d{2}$")
+INVARIANT_ID_RE = re.compile(r"\AINV-ARKHE-\d{2}\Z", re.ASCII)
 FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
 ALLOWED_LEAN_PREFIXES: tuple[str, ...] = ("lean-llm-agi/", "lean-ethereum/")
 
@@ -68,7 +68,7 @@ ASSURANCE_CASE_GRAPH_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "invariant_id": {
                         "type": "string",
-                        "pattern": INVARIANT_ID_RE.pattern,
+                        "pattern": r"^INV-ARKHE-\d{2}$",
                     },
                     "lean_module": {
                         "type": "string",
@@ -159,8 +159,8 @@ def load_canonical_invariant_ids(catalog_path: Path | None = None) -> tuple[str,
     for idx, entry in enumerate(invariants):
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             raise ValueError(f"{catalog_path}: entrada invariants[{idx}] sem campo string `id`")
-        inv_id = entry["id"].strip()
-        if not INVARIANT_ID_RE.match(inv_id):
+        inv_id = entry["id"]
+        if not INVARIANT_ID_RE.fullmatch(inv_id):
             raise ValueError(f"{catalog_path}: ID de invariante inválido `{inv_id}`")
         if inv_id in seen:
             raise ValueError(f"{catalog_path}: ID de invariante duplicado `{inv_id}`")
@@ -226,12 +226,12 @@ def validate_graph_schema(
                     )
                     invalid_field = True
                 else:
-                    field_values[field_name] = val.strip()
+                    field_values[field_name] = val if field_name == "invariant_id" else val.strip()
         if invalid_field:
             continue
 
         inv_id = field_values["invariant_id"]
-        if not INVARIANT_ID_RE.match(inv_id):
+        if not INVARIANT_ID_RE.fullmatch(inv_id):
             errors.append(f"nodes[{idx}]: `invariant_id` inválido `{inv_id}`")
             continue
         if inv_id in seen_ids:
