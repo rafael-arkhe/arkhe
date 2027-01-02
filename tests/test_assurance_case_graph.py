@@ -12,7 +12,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_PATH = ROOT / "tools" / "scripts" / "check_assurance_case_graph.py"
+SCRIPTS_DIR = ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import check_assurance_case_graph as acg  # noqa: E402
+
+SCRIPT_PATH = SCRIPTS_DIR / "check_assurance_case_graph.py"
 
 
 def _run_checker(
@@ -330,6 +336,46 @@ class TestAssuranceCaseGraph(unittest.TestCase):
             proc_cat_dup = _run_checker(catalog_path=catalog_dup)
             self.assertEqual(proc_cat_dup.returncode, 1)
             self.assertIn("duplicada", proc_cat_dup.stderr)
+
+    def test_rejects_invariant_id_with_trailing_newline_or_edge_spaces(self) -> None:
+        """Fail-closed F0.1/V-01: rejeita `invariant_id` com `\\n` final ou espaços nas bordas."""
+        graph = _emit_canonical_graph()
+        malformed_ids = (
+            "INV-ARKHE-01\n",
+            " INV-ARKHE-01",
+            "INV-ARKHE-01 ",
+            " INV-ARKHE-01\n",
+        )
+
+        # 1. `validate_graph_schema()` deve rejeitar todos os casos sem `.strip()` silencioso.
+        for bad_id in malformed_ids:
+            mutated_graph = copy.deepcopy(graph)
+            assert isinstance(mutated_graph["nodes"], list)
+            mutated_graph["nodes"][0]["invariant_id"] = bad_id
+            _nodes, errors = acg.validate_graph_schema(
+                mutated_graph,
+                acg.CANONICAL_INVARIANT_IDS,
+            )
+            self.assertTrue(
+                any("invariant_id" in err for err in errors),
+                f"validate_graph_schema deveria rejeitar invariant_id={bad_id!r}; erros={errors}",
+            )
+
+        # 2. `load_canonical_invariant_ids()` deve rejeitar `\n` ou espaços nas bordas no catálogo.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for idx, bad_id in enumerate(malformed_ids):
+                catalog = {
+                    "schema_version": 1,
+                    "invariants": [
+                        {"id": bad_id},
+                        *[{"id": f"INV-ARKHE-{i:02d}"} for i in range(2, 19)],
+                    ],
+                }
+                catalog_file = tmp_path / f"bad_catalog_{idx}.json"
+                catalog_file.write_text(json.dumps(catalog, indent=2), encoding="utf-8")
+                with self.assertRaises(ValueError, msg=f"Deveria rejeitar id={bad_id!r}"):
+                    acg.load_canonical_invariant_ids(catalog_file)
 
 
 if __name__ == "__main__":
