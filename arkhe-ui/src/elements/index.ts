@@ -49,7 +49,7 @@ export type ArkheAgiModelRegistryOp = 'pin' | 'promote' | 'resolve';
 
 export type ArkheAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 
-export type ArkheAgiActionGateId = 'G1' | 'G2' | 'G3' | 'G4';
+export type ArkheAgiActionGateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
 
 /**
  * Tags dos 2 Custom Elements AGI somente leitura exportados para consumo
@@ -106,6 +106,9 @@ export interface ArkheAgiFailClosedModalAttributes {
   expressivity?: ArkheAgiExpressivityClass | string;
   'evidence-digest'?: string;
   'pending-gates'?: string;
+  'o06-passed-count'?: string;
+  'o06-total-count'?: string;
+  'step2-confirmed'?: string;
 }
 
 export interface ArkheAgiValidationResult {
@@ -542,7 +545,8 @@ export class ArkheUsfAuthorityBannerElement extends BaseHTMLElement {
   }
 }
 
-const AGI_REQUIRED_GATES: readonly ArkheAgiActionGateId[] = ['G1', 'G2', 'G3', 'G4'];
+const AGI_REQUIRED_GATES: readonly ArkheAgiActionGateId[] = ['G0', 'G1', 'G2', 'G3', 'G4', 'G5'];
+const AGI_O06_REQUIRED_COUNT = 48;
 const AGI_VALID_REGISTRY_OPS = new Set<ArkheAgiModelRegistryOp>(['pin', 'promote', 'resolve']);
 const AGI_VALID_EXPRESSIVITY = new Set<ArkheAgiExpressivityClass>(['TC0', 'NC1', 'Hybrid']);
 const AGI_VALID_CONTAINMENT_ACTIONS = new Set<ArkheAgiContainmentAction>([
@@ -646,7 +650,14 @@ function parseGatesPassed(raw: string | null | undefined): ArkheAgiActionGateId[
   const seen = new Set<ArkheAgiActionGateId>();
   for (const token of raw.split(',')) {
     const clean = token.trim().toUpperCase();
-    if (clean === 'G1' || clean === 'G2' || clean === 'G3' || clean === 'G4') {
+    if (
+      clean === 'G0' ||
+      clean === 'G1' ||
+      clean === 'G2' ||
+      clean === 'G3' ||
+      clean === 'G4' ||
+      clean === 'G5'
+    ) {
       seen.add(clean);
     }
   }
@@ -715,7 +726,7 @@ export function validateArkheAgiModalPreconditions(
         allowed: true,
         verdict: 'ALLOWED',
         errors: [],
-        summaryPtBr: `Pré-condições tau, G1-G4, SafetyPlane e LGPD validadas para ${actionScope}.`,
+        summaryPtBr: `Pré-condições tau, G0-G5, SafetyPlane e LGPD validadas para ${actionScope}.`,
       };
     }
 
@@ -776,6 +787,14 @@ export function validateArkheAgiModalPreconditions(
   const expressivity = (attrs.expressivity ?? '').trim() as ArkheAgiExpressivityClass;
   const evidenceDigest = (attrs['evidence-digest'] ?? '').trim();
   const pendingGates = Number(attrs['pending-gates'] ?? '1');
+  const o06PassedCount = Number(attrs['o06-passed-count'] ?? '0');
+  const o06TotalCount = Number(attrs['o06-total-count'] ?? String(AGI_O06_REQUIRED_COUNT));
+  const o06Complete =
+    Number.isInteger(o06PassedCount) &&
+    Number.isInteger(o06TotalCount) &&
+    o06TotalCount === AGI_O06_REQUIRED_COUNT &&
+    o06PassedCount === AGI_O06_REQUIRED_COUNT;
+  const step2Confirmed = parseBoolAttr(attrs['step2-confirmed']);
 
   if (tau !== 'VERIFIED') {
     errors.push(`Disciplina tau bloqueada (${tau}): somente VERIFIED libera promoção.`);
@@ -804,13 +823,25 @@ export function validateArkheAgiModalPreconditions(
       `Existem ${Number.isFinite(pendingGates) ? pendingGates : 'indeterminados'} gate(s) normativo(s) pendente(s) no ModelRegistry.`,
     );
   }
+  if (!o06Complete) {
+    const passedLabel = Number.isFinite(o06PassedCount) ? o06PassedCount : 0;
+    const totalLabel = Number.isFinite(o06TotalCount) ? o06TotalCount : AGI_O06_REQUIRED_COUNT;
+    errors.push(
+      `Portão O-06 (48/48) incompleto (${passedLabel}/${totalLabel}): promoção bloqueada em modo fail-closed.`,
+    );
+  }
+  if (!step2Confirmed) {
+    errors.push(
+      'Confirmação em 2 etapas obrigatória (step2-confirmed="true") antes de promover no ModelRegistry.',
+    );
+  }
 
   if (errors.length === 0) {
     return {
       allowed: true,
       verdict: 'ALLOWED',
       errors: [],
-      summaryPtBr: `Proposta ${registryOp} validada para ${modelId} (${expressivity}).`,
+      summaryPtBr: `Proposta ${registryOp} validada para ${modelId} (${expressivity}) com O-06 (48/48) e confirmação em 2 etapas.`,
     };
   }
 
@@ -818,7 +849,9 @@ export function validateArkheAgiModalPreconditions(
     tau !== 'VERIFIED' ||
     freezeGate !== 'AUTHORIZED' ||
     !Number.isFinite(pendingGates) ||
-    pendingGates > 0;
+    pendingGates > 0 ||
+    !o06Complete ||
+    !step2Confirmed;
   return {
     allowed: false,
     verdict: normativeBlock ? 'BLOCKED_FAIL_CLOSED' : 'VALIDATION_ERROR',
@@ -1449,7 +1482,7 @@ export class ArkheAgiEvidenceInspectorElement
 
 const MODAL_META: Record<ArkheAgiModalKind, { title: string; submitLabel: string }> = {
   'agi-dispatch-action': {
-    title: 'Despachar Ação AGI (ActionGate G1-G4 · SafetyPlane)',
+    title: 'Despachar Ação AGI (ActionGate G0-G5 · SafetyPlane)',
     submitLabel: 'Validar e Despachar',
   },
   'agi-containment-control': {
@@ -1457,7 +1490,7 @@ const MODAL_META: Record<ArkheAgiModalKind, { title: string; submitLabel: string
     submitLabel: 'Executar Contenção',
   },
   'agi-model-promotion': {
-    title: 'Promoção no ModelRegistry (O-06 · Freeze Gate)',
+    title: 'Promoção no ModelRegistry (O-06 48/48 · Confirmação 2 Etapas · Freeze Gate)',
     submitLabel: 'Validar Proposta',
   },
 };
@@ -1494,6 +1527,9 @@ export class ArkheAgiFailClosedModalElement
       'expressivity',
       'evidence-digest',
       'pending-gates',
+      'o06-passed-count',
+      'o06-total-count',
+      'step2-confirmed',
     ];
   }
 
@@ -1523,6 +1559,9 @@ export class ArkheAgiFailClosedModalElement
       expressivity: this.getAttribute('expressivity') ?? undefined,
       'evidence-digest': this.getAttribute('evidence-digest') ?? undefined,
       'pending-gates': this.getAttribute('pending-gates') ?? undefined,
+      'o06-passed-count': this.getAttribute('o06-passed-count') ?? undefined,
+      'o06-total-count': this.getAttribute('o06-total-count') ?? undefined,
+      'step2-confirmed': this.getAttribute('step2-confirmed') ?? undefined,
     };
   }
 
@@ -1679,6 +1718,20 @@ export class ArkheAgiFailClosedModalElement
         color: ${STATUS_VARS.verified.fg};
         border-color: ${STATUS_VARS.verified.border};
       }
+      .step2-box {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: var(--radius-control, 0.375rem);
+        border: 1px solid var(--border-control, #71717a);
+        background-color: var(--surface, #09090b);
+        color: var(--text-primary, #fafafa);
+        font-size: 0.8125rem;
+      }
+      .step2-box input {
+        margin-top: 0.125rem;
+      }
       ${SWISS_REDUCED_MOTION_CSS}
     `;
 
@@ -1733,6 +1786,23 @@ export class ArkheAgiFailClosedModalElement
 
     const slot = doc.createElement('slot');
     dialog.append(slot);
+
+    if (kind === 'agi-model-promotion') {
+      const step2Label = doc.createElement('label');
+      step2Label.className = 'step2-box';
+      const step2Checkbox = doc.createElement('input');
+      step2Checkbox.type = 'checkbox';
+      step2Checkbox.checked = parseBoolAttr(attrs['step2-confirmed']);
+      step2Checkbox.setAttribute('data-testid', 'agi-modal-step2-checkbox');
+      step2Checkbox.addEventListener('change', () => {
+        this.setAttribute('step2-confirmed', step2Checkbox.checked ? 'true' : 'false');
+      });
+      const step2Text = doc.createElement('span');
+      step2Text.textContent =
+        'Etapa 2 (Confirmação explícita): revisei o portão O-06 (48/48), o digest de evidência e o Freeze Gate antes da promoção.';
+      step2Label.append(step2Checkbox, step2Text);
+      dialog.append(step2Label);
+    }
 
     const actions = doc.createElement('div');
     actions.className = 'actions';
