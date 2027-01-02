@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { VERIFIER_SHELL_TAB_TEST_IDS } from '../src/app/verification/shared-ui';
+import {
+  VERIFIER_A11Y_TEST_IDS,
+  VERIFIER_SHELL_TAB_TEST_IDS,
+} from '../src/app/verification/shared-ui';
 import type { VerifyApi } from '../src/app/verify-adapter';
 import { click, render } from './render';
 
@@ -164,7 +167,9 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       await Promise.resolve();
     });
 
-    const alertCard = container.querySelector('[role="alert"]');
+    const alertCard = container.querySelector(
+      `main [data-testid="${VERIFIER_A11Y_TEST_IDS.legacyFailureCard}"][role="alert"]`,
+    );
     expect(alertCard).not.toBeNull();
     expect(alertCard?.querySelector('h2')).not.toBeNull();
     expect(alertCard?.querySelector('h3')).toBeNull();

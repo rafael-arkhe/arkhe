@@ -792,7 +792,7 @@ function LegacyAttestationPanelView({
       {failure && (
         <div
           className="ovb-card ovb-card--error app-failure-card"
-          data-testid="legacy-failure-card"
+          data-testid={VERIFIER_A11Y_TEST_IDS.legacyFailureCard}
           role="alert"
         >
           <div className="ovb-card__header">

@@ -45,6 +45,7 @@ import {
   shortenReceiptDigest,
 } from './ovb-export';
 import { formatOvbVerdict } from './ovb-verdict';
+import { VERIFIER_A11Y_TEST_IDS } from './verification/shared-ui';
 import type { OvbVerdictKind, OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
@@ -377,7 +378,7 @@ export function OvbAuditConsole({
   return (
     <section
       className="ovb-console"
-      data-testid="ovb-audit-console"
+      data-testid={VERIFIER_A11Y_TEST_IDS.ovbAuditConsole}
       data-epistemic-tau={ovbEpistemicTau?.state}
     >
       {/* Unified Top Verdict Bar + Local Export Actions */}
@@ -444,7 +445,7 @@ export function OvbAuditConsole({
             <button
               type="button"
               className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-restore-ovb"
+              data-testid={VERIFIER_A11Y_TEST_IDS.ovbRestoreButton}
               disabled={disabled || verifying}
               onClick={onRestoreOriginal}
             >
@@ -455,7 +456,7 @@ export function OvbAuditConsole({
             <button
               type="button"
               className="ovb-btn ovb-btn--danger-outline ovb-btn--compact"
-              data-testid="btn-tamper-ovb"
+              data-testid={VERIFIER_A11Y_TEST_IDS.ovbTamperButton}
               disabled={disabled || verifying || receipts.length === 0}
               onClick={() => onSimulateTamper(defaultTamperIndex)}
             >

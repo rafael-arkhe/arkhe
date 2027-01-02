@@ -1841,7 +1841,7 @@ function OvbVerifierPanelView({
       </section>
 
       {/* Split Triage Workspace: Left Release Queue + Right Audit Inspector */}
-      <div className="ovb-batch-workspace" data-testid="ovb-batch-workspace">
+      <div className="ovb-batch-workspace" data-testid={VERIFIER_A11Y_TEST_IDS.ovbBatchWorkspace}>
         <section
           className="ovb-card ovb-batch-queue"
           data-testid="batch-queue-panel"
