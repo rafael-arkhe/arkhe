@@ -460,42 +460,38 @@ pub async fn spawn_witness_unix_server_with_limits(
 
     let initial_state = load_witness_state(&config.state_path)?;
 
-    if config.socket_path.exists() {
-        let _ = std::fs::remove_file(&config.socket_path);
-    }
-    if let Some(parent) = config.socket_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                EvidenceClientError::Io(format!(
-                    "falha ao criar diretório do socket da testemunha '{}': {e}",
-                    parent.display()
-                ))
-            })?;
-        }
-    }
-
-    let listener = UnixListener::bind(&config.socket_path).map_err(|e| {
-        EvidenceClientError::Io(format!(
-            "falha ao abrir Unix socket da testemunha '{}': {e}",
-            config.socket_path.display()
-        ))
-    })?;
-
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(
-            &config.socket_path,
-            std::fs::Permissions::from_mode(config.socket_mode),
-        )
-        .map_err(|e| {
+    let listener = {
+        let std_listener =
+            arkhe_core::bind_hardened_unix_listener(&config.socket_path, config.socket_mode)
+                .map_err(|e| match e {
+                    arkhe_core::HardenedUnixBindError::Io { .. } => EvidenceClientError::Io(
+                        format!("falha ao abrir Unix socket endurecido da testemunha: {e}"),
+                    ),
+                    other => EvidenceClientError::Rejected(format!(
+                        "abertura do Unix socket da testemunha rejeitada (fail-closed): {other}"
+                    )),
+                })?;
+        std_listener.set_nonblocking(true).map_err(|e| {
             EvidenceClientError::Io(format!(
-                "falha ao aplicar permissões {:04o} ao socket '{}': {e}",
-                config.socket_mode,
+                "falha ao configurar modo não-bloqueante no socket '{}': {e}",
                 config.socket_path.display()
             ))
         })?;
-    }
+        UnixListener::from_std(std_listener).map_err(|e| {
+            EvidenceClientError::Io(format!(
+                "falha ao registrar Unix socket da testemunha '{}' no runtime Tokio: {e}",
+                config.socket_path.display()
+            ))
+        })?
+    };
+
+    #[cfg(not(unix))]
+    let listener = {
+        return Err(EvidenceClientError::Rejected(
+            "Unix domain socket endurecido da testemunha requer plataforma Unix".to_string(),
+        ));
+    };
 
     let runtime = Arc::new(WitnessRuntime {
         witness_id: config.witness_id,
@@ -1030,6 +1026,110 @@ mod tests {
         assert!(matches!(err, Err(EvidenceClientError::Rejected(_))));
 
         handle.shutdown().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn witness_socket_rejects_symlink_and_regular_file_at_socket_path() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let dir = TempDir::new().expect("tempdir");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-hardened".to_string());
+
+        let make_config = |socket_path: PathBuf, state_path: PathBuf| WitnessServerConfig {
+            witness_id: "witness-hardened-bind".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(17)),
+            auth_token: token.clone(),
+            socket_path,
+            state_path,
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_IO_TIMEOUT,
+        };
+
+        // 1. Symlink em socket_path deve ser rejeitado fail-closed sem remover o symlink nem o alvo.
+        let target_file = dir.path().join("protected-target.txt");
+        std::fs::write(&target_file, b"segredo-intacto").expect("gravar alvo");
+        let symlink_sock = dir.path().join("witness-link.sock");
+        symlink(&target_file, &symlink_sock).expect("criar symlink");
+
+        let err_symlink = spawn_witness_unix_server(make_config(
+            symlink_sock.clone(),
+            dir.path().join("state-link.json"),
+        ))
+        .await
+        .err()
+        .expect("symlink em socket_path deve ser rejeitado");
+        assert!(
+            matches!(err_symlink, EvidenceClientError::Rejected(_)),
+            "esperado Rejected para symlink, obtido {err_symlink:?}"
+        );
+        assert!(std::fs::symlink_metadata(&symlink_sock)
+            .expect("symlink preservado")
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read(&target_file).expect("alvo preservado"),
+            b"segredo-intacto"
+        );
+
+        // 2. Arquivo regular em socket_path deve ser rejeitado fail-closed sem ser apagado.
+        let regular_sock = dir.path().join("witness-regular.sock");
+        std::fs::write(&regular_sock, b"arquivo-existente").expect("gravar arquivo regular");
+
+        let err_regular = spawn_witness_unix_server(make_config(
+            regular_sock.clone(),
+            dir.path().join("state-regular.json"),
+        ))
+        .await
+        .err()
+        .expect("arquivo regular em socket_path deve ser rejeitado");
+        assert!(
+            matches!(err_regular, EvidenceClientError::Rejected(_)),
+            "esperado Rejected para arquivo regular, obtido {err_regular:?}"
+        );
+        assert_eq!(
+            std::fs::read(&regular_sock).expect("arquivo regular preservado"),
+            b"arquivo-existente"
+        );
+
+        // 3. Diretório pai gravável por outros (0o777) deve ser rejeitado fail-closed.
+        let loose_parent = dir.path().join("loose-parent");
+        std::fs::create_dir(&loose_parent).expect("criar diretório pai permissivo");
+        std::fs::set_permissions(&loose_parent, std::fs::Permissions::from_mode(0o777))
+            .expect("definir 0o777");
+        let err_parent_mode = spawn_witness_unix_server(make_config(
+            loose_parent.join("witness.sock"),
+            dir.path().join("state-loose.json"),
+        ))
+        .await
+        .err()
+        .expect("diretório pai com permissão 0o777 deve ser rejeitado");
+        assert!(
+            matches!(err_parent_mode, EvidenceClientError::Rejected(_)),
+            "esperado Rejected para diretório pai permissivo, obtido {err_parent_mode:?}"
+        );
+
+        // 4. Diretório pai como symlink deve ser rejeitado fail-closed.
+        let real_parent = dir.path().join("real-parent");
+        std::fs::create_dir(&real_parent).expect("criar real-parent");
+        std::fs::set_permissions(&real_parent, std::fs::Permissions::from_mode(0o700))
+            .expect("definir 0o700");
+        let link_parent = dir.path().join("link-parent");
+        symlink(&real_parent, &link_parent).expect("criar symlink de diretório pai");
+        let err_parent_link = spawn_witness_unix_server(make_config(
+            link_parent.join("witness.sock"),
+            dir.path().join("state-link-parent.json"),
+        ))
+        .await
+        .err()
+        .expect("diretório pai symlink deve ser rejeitado");
+        assert!(
+            matches!(err_parent_link, EvidenceClientError::Rejected(_)),
+            "esperado Rejected para diretório pai symlink, obtido {err_parent_link:?}"
+        );
     }
 
     #[tokio::test]

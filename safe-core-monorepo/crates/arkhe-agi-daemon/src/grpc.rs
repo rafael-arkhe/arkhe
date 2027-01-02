@@ -411,61 +411,34 @@ pub async fn spawn_unix_server(
         None => vec![current_effective_uid()?],
     };
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-                let mut builder = std::fs::DirBuilder::new();
-                builder.recursive(true).mode(0o700);
-                builder.create(parent).map_err(|e| {
-                    DaemonError::Execution(format!(
-                        "falha ao criar diretório privado do Unix socket '{}': {e}",
-                        parent.display()
-                    ))
-                })?;
-                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(
-                    |e| {
-                        DaemonError::Execution(format!(
-                            "falha ao aplicar permissão 0o700 no diretório '{}': {e}",
-                            parent.display()
-                        ))
-                    },
-                )?;
-            }
-            #[cfg(not(unix))]
-            {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    DaemonError::Execution(format!(
-                        "falha ao criar diretório do Unix socket '{}': {e}",
-                        parent.display()
-                    ))
-                })?;
-            }
-        }
-    }
-
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-
-    let listener = UnixListener::bind(path).map_err(|e| {
-        DaemonError::Execution(format!(
-            "falha ao abrir Unix domain socket '{}': {e}",
-            path.display()
-        ))
-    })?;
-
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
+    let listener = {
+        let std_listener = arkhe_core::bind_hardened_unix_listener(path, 0o600).map_err(|e| {
             DaemonError::Execution(format!(
-                "falha ao aplicar permissão 0o600 no Unix socket '{}': {e}",
+                "falha ao abrir Unix domain socket endurecido '{}': {e}",
                 path.display()
             ))
         })?;
-    }
+        std_listener.set_nonblocking(true).map_err(|e| {
+            DaemonError::Execution(format!(
+                "falha ao configurar modo não-bloqueante no Unix socket '{}': {e}",
+                path.display()
+            ))
+        })?;
+        UnixListener::from_std(std_listener).map_err(|e| {
+            DaemonError::Execution(format!(
+                "falha ao registrar Unix socket '{}' no runtime Tokio: {e}",
+                path.display()
+            ))
+        })?
+    };
+
+    #[cfg(not(unix))]
+    let listener = {
+        return Err(DaemonError::Execution(
+            "Unix domain socket endurecido requer plataforma Unix".to_string(),
+        ));
+    };
 
     let incoming = PeerCredUnixIncoming {
         listener,
@@ -904,6 +877,202 @@ mod proto_contract_roundtrip {
         assert_eq!(
             &actual, expected,
             "agi_daemon.proto divergiu do contrato congelado em proto-contract-golden.json"
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use arkhe_agi_lean_bridge::{
+        AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+        AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
+        AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+        AgiVerdictCode,
+    };
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::cognition::CognitiveStage;
+    use crate::containment::DeterministicContainment;
+    use crate::execution::{ExecutionStage, UnconfiguredArkheChainAdapter};
+    use crate::formal::{FormalGate, FormalTransitionValidator};
+    use crate::pipeline::OrchestrationPipeline;
+    use crate::provenance::EvidenceStage;
+
+    struct AlwaysOkValidator;
+
+    impl FormalTransitionValidator for AlwaysOkValidator {
+        fn validate_state(&self, _metrics: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_rsi_step_delta(
+            &self,
+            _rsi: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_coupled_alignment_trajectory(
+            &self,
+            _steps: &[AgiCoupledAlignmentStep],
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_meta_regret_trajectory(
+            &self,
+            _steps: &[AgiMetaRegretStep],
+            _regret_budget_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+    }
+
+    fn build_test_pipeline() -> SharedPipeline {
+        let evidence = EvidenceStage::fail_closed("teste unitário de bind UDS endurecido");
+        let evidence_client = evidence.client();
+        let cognition = CognitiveStage::new("grpc-uds-hardened-test");
+        let containment =
+            DeterministicContainment::new(Vec::new(), Vec::new(), Duration::from_secs(30))
+                .expect("containment");
+        let formal = FormalGate::new(Box::new(AlwaysOkValidator));
+        let execution =
+            ExecutionStage::fail_closed(evidence_client, Arc::new(UnconfiguredArkheChainAdapter));
+
+        Arc::new(OrchestrationPipeline::new(
+            cognition,
+            containment,
+            formal,
+            evidence,
+            execution,
+        ))
+    }
+
+    #[tokio::test]
+    async fn agi_daemon_unix_bind_rejects_symlink_and_regular_file() {
+        let tmp = TempDir::new().expect("tempdir");
+        let pipeline = build_test_pipeline();
+        let auth = AuthPolicy::require_bearer_token("segredo-teste-uds-hardened").expect("auth");
+
+        // 1. Symlink em socket_path deve ser rejeitado fail-closed sem remover symlink nem alvo.
+        let target_file = tmp.path().join("protected-target.txt");
+        std::fs::write(&target_file, b"conteudo-intacto").expect("gravar alvo");
+        let symlink_sock = tmp.path().join("daemon-link.sock");
+        symlink(&target_file, &symlink_sock).expect("criar symlink");
+
+        let err_symlink = spawn_unix_server(&symlink_sock, Arc::clone(&pipeline), auth.clone())
+            .await
+            .err()
+            .expect("symlink em socket_path deve falhar fechado");
+        assert!(
+            matches!(err_symlink, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution para symlink, obtido {err_symlink:?}"
+        );
+        assert!(std::fs::symlink_metadata(&symlink_sock)
+            .expect("symlink preservado")
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read(&target_file).expect("alvo preservado"),
+            b"conteudo-intacto"
+        );
+
+        // 2. Arquivo regular em socket_path deve ser rejeitado fail-closed sem ser apagado.
+        let regular_sock = tmp.path().join("daemon-regular.sock");
+        std::fs::write(&regular_sock, b"arquivo-preservado").expect("gravar arquivo regular");
+
+        let err_regular = spawn_unix_server(&regular_sock, Arc::clone(&pipeline), auth.clone())
+            .await
+            .err()
+            .expect("arquivo regular em socket_path deve falhar fechado");
+        assert!(
+            matches!(err_regular, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution para arquivo regular, obtido {err_regular:?}"
+        );
+        assert_eq!(
+            std::fs::read(&regular_sock).expect("arquivo regular preservado"),
+            b"arquivo-preservado"
+        );
+
+        // 3. Diretório pai gravável por outros (0o777) deve ser rejeitado fail-closed.
+        let loose_parent = tmp.path().join("loose-parent");
+        std::fs::create_dir(&loose_parent).expect("criar diretório pai permissivo");
+        std::fs::set_permissions(&loose_parent, std::fs::Permissions::from_mode(0o777))
+            .expect("definir 0o777");
+        let err_parent_mode = spawn_unix_server(
+            loose_parent.join("daemon.sock"),
+            Arc::clone(&pipeline),
+            auth.clone(),
+        )
+        .await
+        .err()
+        .expect("diretório pai com permissão 0o777 deve falhar fechado");
+        assert!(
+            matches!(err_parent_mode, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution para diretório pai permissivo, obtido {err_parent_mode:?}"
+        );
+
+        // 4. Diretório pai como symlink deve ser rejeitado fail-closed.
+        let real_parent = tmp.path().join("real-parent");
+        std::fs::create_dir(&real_parent).expect("criar real-parent");
+        std::fs::set_permissions(&real_parent, std::fs::Permissions::from_mode(0o700))
+            .expect("definir 0o700");
+        let link_parent = tmp.path().join("link-parent");
+        symlink(&real_parent, &link_parent).expect("criar symlink de diretório pai");
+        let err_parent_link = spawn_unix_server(link_parent.join("daemon.sock"), pipeline, auth)
+            .await
+            .err()
+            .expect("diretório pai symlink deve falhar fechado");
+        assert!(
+            matches!(err_parent_link, DaemonError::Execution(_)),
+            "esperado DaemonError::Execution para diretório pai symlink, obtido {err_parent_link:?}"
         );
     }
 }
