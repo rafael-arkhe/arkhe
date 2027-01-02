@@ -162,7 +162,7 @@ export type AgiCommandCategory =
 export const AGI_COMMAND_CATEGORY_LABELS_PT_BR: Readonly<Record<AgiCommandCategory, string>> =
   Object.freeze({
     session: 'Sessões & Workspaces',
-    'action-gate': 'ActionGate (G1–G4)',
+    'action-gate': 'ActionGate (G0–G5)',
     wormgraph: 'WormGraph & Evidências',
     'model-registry': 'ModelRegistry',
     containment: 'Contenção & Quórum L10',
@@ -365,10 +365,10 @@ export function buildAgiCommandCatalog(
     {
       id: 'action-gate:dispatch',
       category: 'action-gate',
-      title: 'Despachar ação no ActionGate (G1–G4)',
+      title: 'Despachar ação no ActionGate (G0–G5)',
       description:
         'Submeter ação controlada pelo funil ActionGate + SafetyPlane (exige τ VERIFIED).',
-      keywords: ['actiongate', 'dispatch', 'g1', 'g2', 'g3', 'g4', 'safetyplane', 'mutante'],
+      keywords: ['actiongate', 'dispatch', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'safetyplane', 'mutante'],
       mutating: true,
       targetTab: 'usf-studio',
       targetUsfView: 'agi-execution',
@@ -377,7 +377,7 @@ export function buildAgiCommandCatalog(
       id: 'action-gate:inspect-funnel',
       category: 'action-gate',
       title: 'Inspecionar funil ActionGate e fila HOLD',
-      description: 'Abrir visão Execução & Contenção para auditar estágios G1–G4 em modo leitura.',
+      description: 'Abrir visão Execução & Contenção para auditar estágios G0–G5 em modo leitura.',
       keywords: ['actiongate', 'hold', 'auditoria', 'execucao', 'safety'],
       mutating: false,
       targetTab: 'usf-studio',

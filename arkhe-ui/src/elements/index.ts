@@ -49,7 +49,7 @@ export type ArkheAgiModelRegistryOp = 'pin' | 'promote' | 'resolve';
 
 export type ArkheAgiExpressivityClass = 'TC0' | 'NC1' | 'Hybrid';
 
-export type ArkheAgiActionGateId = 'G1' | 'G2' | 'G3' | 'G4';
+export type ArkheAgiActionGateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
 
 /**
  * Tags dos 2 Custom Elements AGI somente leitura exportados para consumo
@@ -106,6 +106,11 @@ export interface ArkheAgiFailClosedModalAttributes {
   expressivity?: ArkheAgiExpressivityClass | string;
   'evidence-digest'?: string;
   'pending-gates'?: string;
+  'o06-passed'?: string;
+  'o06-total'?: string;
+  'current-digest'?: string;
+  'candidate-digest'?: string;
+  'confirm-step'?: '1' | '2' | string;
 }
 
 export interface ArkheAgiValidationResult {
@@ -542,7 +547,7 @@ export class ArkheUsfAuthorityBannerElement extends BaseHTMLElement {
   }
 }
 
-const AGI_REQUIRED_GATES: readonly ArkheAgiActionGateId[] = ['G1', 'G2', 'G3', 'G4'];
+const AGI_REQUIRED_GATES: readonly ArkheAgiActionGateId[] = ['G0', 'G1', 'G2', 'G3', 'G4', 'G5'];
 const AGI_VALID_REGISTRY_OPS = new Set<ArkheAgiModelRegistryOp>(['pin', 'promote', 'resolve']);
 const AGI_VALID_EXPRESSIVITY = new Set<ArkheAgiExpressivityClass>(['TC0', 'NC1', 'Hybrid']);
 const AGI_VALID_CONTAINMENT_ACTIONS = new Set<ArkheAgiContainmentAction>([
@@ -849,7 +854,7 @@ function pqcStatusTone(pqc: ArkheAgiPqcStatus): ArkheElementStatus {
 }
 
 /**
- * `<arkhe-agi-top-bar tau="HOLD" freeze-gate="NOT_AUTHORIZED" bitllm-health="ONLINE">`
+ * `<arkhe-agi-top-bar tau="HOLD" freeze-gate="NOT_AUTHORIZED" bitllm-health="OFFLINE">`
  * Barra epistêmica superior fail-closed somente leitura (*Swiss Technical Studio*, `@arkhe/tokens`).
  */
 export class ArkheAgiTopBarElement
@@ -1449,7 +1454,7 @@ export class ArkheAgiEvidenceInspectorElement
 
 const MODAL_META: Record<ArkheAgiModalKind, { title: string; submitLabel: string }> = {
   'agi-dispatch-action': {
-    title: 'Despachar Ação AGI (ActionGate G1-G4 · SafetyPlane)',
+    title: 'Despachar Ação AGI (ActionGate G0–G5 · SafetyPlane)',
     submitLabel: 'Validar e Despachar',
   },
   'agi-containment-control': {
@@ -1457,8 +1462,8 @@ const MODAL_META: Record<ArkheAgiModalKind, { title: string; submitLabel: string
     submitLabel: 'Executar Contenção',
   },
   'agi-model-promotion': {
-    title: 'Promoção no ModelRegistry (O-06 · Freeze Gate)',
-    submitLabel: 'Validar Proposta',
+    title: 'Promoção no ModelRegistry (O-06 48/48 · Freeze Gate)',
+    submitLabel: 'Confirmar Promoção (Etapa 2)',
   },
 };
 
@@ -1494,6 +1499,11 @@ export class ArkheAgiFailClosedModalElement
       'expressivity',
       'evidence-digest',
       'pending-gates',
+      'o06-passed',
+      'o06-total',
+      'current-digest',
+      'candidate-digest',
+      'confirm-step',
     ];
   }
 
@@ -1523,6 +1533,11 @@ export class ArkheAgiFailClosedModalElement
       expressivity: this.getAttribute('expressivity') ?? undefined,
       'evidence-digest': this.getAttribute('evidence-digest') ?? undefined,
       'pending-gates': this.getAttribute('pending-gates') ?? undefined,
+      'o06-passed': this.getAttribute('o06-passed') ?? undefined,
+      'o06-total': this.getAttribute('o06-total') ?? undefined,
+      'current-digest': this.getAttribute('current-digest') ?? undefined,
+      'candidate-digest': this.getAttribute('candidate-digest') ?? undefined,
+      'confirm-step': this.getAttribute('confirm-step') ?? undefined,
     };
   }
 
