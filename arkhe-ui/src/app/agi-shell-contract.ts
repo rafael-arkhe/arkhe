@@ -17,6 +17,7 @@
  * bloqueia controles mutantes e exige banner persistente na interface.
  */
 
+import { isLocalhostHostname } from '../surfaces/index';
 import type { UsfAgiModalId } from './usf-agi-model';
 import type { UsfViewId } from './usf-studio-model';
 
@@ -50,11 +51,13 @@ export const AGI_SHELL_FRESHNESS_STATES = Object.freeze([
 
 export type AgiShellTauState = (typeof AGI_SHELL_FRESHNESS_STATES)[number];
 
+export type EpistemicTopBarTauStatus = AgiShellTauState;
+
 /**
  * Os 5 Perfis Operacionais canônicos do Standalone App AGI (`SA-I10`),
  * com serialização JSON/JCS idêntica em `arkhe`, `arkhe-chain`, `arkhe-os` e `quadratic-agi`.
  */
-export const OPERATIONAL_PROFILES = Object.freeze([
+export const AGI_OPERATIONAL_PROFILES = Object.freeze([
   'LOCAL_ONLINE',
   'LOCAL_OFFLINE',
   'DISTRIBUTED_CONNECTED',
@@ -62,7 +65,11 @@ export const OPERATIONAL_PROFILES = Object.freeze([
   'RECOVERY',
 ] as const);
 
-export type OperationalProfile = (typeof OPERATIONAL_PROFILES)[number];
+export type AgiOperationalProfile = (typeof AGI_OPERATIONAL_PROFILES)[number];
+
+export const OPERATIONAL_PROFILES = AGI_OPERATIONAL_PROFILES;
+
+export type OperationalProfile = AgiOperationalProfile;
 
 export interface OperationalProfileDescriptor {
   readonly id: OperationalProfile;
@@ -137,13 +144,70 @@ export function resolveOperationalProfile(input: {
   return 'LOCAL_ONLINE';
 }
 
-export function formatOperationalProfileBadge(profile: OperationalProfile): string {
-  return `Perfil: ${profile}`;
-}
+/**
+ * Enum canônico único de saúde do runtime local BitLLM (`127.0.0.1:7778`),
+ * alinhado ao comando IPC Tauri `probe_bitllm_local` (`src-tauri/src/lib.rs`).
+ */
+export const BITLLM_HEALTH_STATUSES = Object.freeze(['ONLINE', 'OFFLINE', 'DEGRADED'] as const);
+
+export type BitllmHealthStatus = (typeof BITLLM_HEALTH_STATUSES)[number];
+
+export type BitLlmRuntimeStatus = BitllmHealthStatus;
+
+export const DEFAULT_BITLLM_HEALTH_STATUS: BitllmHealthStatus = 'OFFLINE';
 
 export const AGI_AUTHORITY_BOUNDARY_SEAL = 'Simulação ≠ Autoridade ≠ AGI Demonstrada' as const;
 
-export type AgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'FROZEN' | 'ARMED_READ_ONLY';
+export type AgiFreezeGateStatus = 'NOT_AUTHORIZED' | 'FROZEN' | 'ARMED_READ_ONLY' | 'AUTHORIZED';
+
+export type EpistemicFreezeGateStatus = 'NOT_AUTHORIZED' | 'AUTHORIZED' | 'FROZEN';
+
+export interface DeriveOperationalProfileInput {
+  readonly bitllmHealth: BitllmHealthStatus;
+  readonly p2pConnected: boolean;
+  readonly tau: AgiShellTauState;
+  readonly freezeGate: AgiFreezeGateStatus;
+  readonly recoveryMode: boolean;
+}
+
+/**
+ * Máquina de estados pura e determinística dos 5 Perfis Operacionais do Standalone App AGI:
+ * 1. `RECOVERY`: quarentena/contenção ativa (precedência máxima, bloqueia mutações);
+ * 2. `DEGRADED`: `tau !== 'VERIFIED'`, `freezeGate === 'FROZEN'`, `bitllmHealth === 'DEGRADED'`
+ *    ou valor desconhecido (fail-closed);
+ * 3. `DISTRIBUTED_CONNECTED`: `tau === 'VERIFIED'` e malha P2P conectada;
+ * 4. `LOCAL_ONLINE`: `tau === 'VERIFIED'`, sem P2P e BitLLM local `ONLINE`;
+ * 5. `LOCAL_OFFLINE`: `tau === 'VERIFIED'`, sem P2P e BitLLM local `OFFLINE` (air-gapped).
+ */
+export function deriveOperationalProfile(
+  input: DeriveOperationalProfileInput,
+): AgiOperationalProfile {
+  if (input.recoveryMode) {
+    return 'RECOVERY';
+  }
+  if (
+    input.tau !== 'VERIFIED' ||
+    input.freezeGate === 'FROZEN' ||
+    input.bitllmHealth === 'DEGRADED'
+  ) {
+    return 'DEGRADED';
+  }
+  if (input.bitllmHealth !== 'ONLINE' && input.bitllmHealth !== 'OFFLINE') {
+    return 'DEGRADED';
+  }
+  if (input.p2pConnected) {
+    return 'DISTRIBUTED_CONNECTED';
+  }
+  return input.bitllmHealth === 'ONLINE' ? 'LOCAL_ONLINE' : 'LOCAL_OFFLINE';
+}
+
+export function isOperationalProfileMutatingBlocked(profile: AgiOperationalProfile): boolean {
+  return profile === 'DEGRADED' || profile === 'RECOVERY';
+}
+
+export function formatOperationalProfileBadge(profile: AgiOperationalProfile): string {
+  return `Perfil: ${profile}`;
+}
 
 export type AgiNodeMode = 'browser-outbound' | 'native-daemon';
 
@@ -176,7 +240,7 @@ export const AGI_NODE_MODES: Readonly<Record<AgiNodeMode, AgiNodeModeDescriptor>
 
 export type AgiLocalEndpointId = 'bitllm' | 'arkhe-os' | 'agievm';
 
-export type AgiLocalEndpointHealth = 'LOCAL_OK' | 'DEGRADED' | 'OFFLINE';
+export type AgiLocalEndpointHealth = BitllmHealthStatus;
 
 export interface AgiLocalRuntimeEndpoint {
   readonly id: AgiLocalEndpointId;
@@ -190,28 +254,45 @@ export const DEFAULT_AGI_LOCAL_ENDPOINTS: readonly AgiLocalRuntimeEndpoint[] = O
     id: 'bitllm',
     label: 'BitLLM',
     address: '127.0.0.1:7778',
-    status: 'LOCAL_OK',
+    status: DEFAULT_BITLLM_HEALTH_STATUS,
   }),
   Object.freeze({
     id: 'arkhe-os',
     label: 'arkhe-os',
     address: 'ipc://arkhe-os/local',
-    status: 'LOCAL_OK',
+    status: 'ONLINE',
   }),
   Object.freeze({
     id: 'agievm',
     label: 'agievm',
     address: '127.0.0.1:8545',
-    status: 'LOCAL_OK',
+    status: 'ONLINE',
   }),
 ]);
 
 export type AgiWorkspaceId = 'ws-local-studio' | 'ws-audit-sandbox' | 'ws-gov-l10';
 
+export const SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR =
+  'RFC 6761 / SA-I13: browsers resolvem *.localhost nativamente em loopback com Secure Context; ferramentas CLI/OS em Linux/Docker (curl, Node, Rust, Python) dependem do resolver do sistema operacional (systemd-resolved ou /etc/hosts).' as const;
+
+export const FORBIDDEN_SAME_ORIGIN_PROXY_PREFIXES: readonly string[] = Object.freeze([
+  '/vscode',
+  '/code-server',
+  '/ide-proxy',
+  '/proxy',
+  '/_proxy',
+]);
+
 export interface AgiWorkspaceProfile {
   readonly id: AgiWorkspaceId;
   readonly labelPtBr: string;
   readonly scopeTag: string;
+  /** Subdomínio *.localhost dedicado ao workspace (RFC 6761 + W3C Secure Contexts / SA-I13). */
+  readonly originHost: `${string}.localhost`;
+  /** Chave lógica de partição de armazenamento por workspace (jamais compartilhada com proxies terceiros). */
+  readonly storagePartitionKey: string;
+  /** Proíbe estritamente proxy de superfícies terceiras (ex.: IDE/code-server) na mesma origem do Canvas (OpenHands#16492). */
+  readonly forbidsSameOriginThirdPartyProxy: true;
   readonly isolationBoundaryPtBr: string;
   readonly defaultUsfView: UsfViewId;
 }
@@ -219,35 +300,254 @@ export interface AgiWorkspaceProfile {
 export const AGI_WORKSPACES: readonly AgiWorkspaceProfile[] = Object.freeze([
   Object.freeze({
     id: 'ws-local-studio',
-    labelPtBr: 'Workspace Local · 127.0.0.1:7778',
+    labelPtBr: 'Workspace Local · studio.localhost (127.0.0.1:7778)',
     scopeTag: 'local-first',
-    isolationBoundaryPtBr: 'Sessão local-first isolada sem telemetria externa.',
+    originHost: 'studio.localhost',
+    storagePartitionKey: 'arkhe:ws:ws-local-studio',
+    forbidsSameOriginThirdPartyProxy: true,
+    isolationBoundaryPtBr:
+      'Sessão local-first isolada em studio.localhost (SA-I13), sem telemetria externa e sem proxy same-origin.',
     defaultUsfView: 'workspace',
   }),
   Object.freeze({
     id: 'ws-audit-sandbox',
-    labelPtBr: 'Workspace Auditoria · Sandbox OVB',
+    labelPtBr: 'Workspace Auditoria · audit.localhost (Sandbox OVB)',
     scopeTag: 'audit-isolated',
-    isolationBoundaryPtBr: 'Partição somente leitura para auditoria de recibos e WormGraph.',
+    originHost: 'audit.localhost',
+    storagePartitionKey: 'arkhe:ws:ws-audit-sandbox',
+    forbidsSameOriginThirdPartyProxy: true,
+    isolationBoundaryPtBr:
+      'Partição somente leitura em audit.localhost (SA-I13) para auditoria de recibos e WormGraph.',
     defaultUsfView: 'agi-evaluation',
   }),
   Object.freeze({
     id: 'ws-gov-l10',
-    labelPtBr: 'Workspace Governança · Quórum L10',
+    labelPtBr: 'Workspace Governança · gov-l10.localhost (Quórum L10)',
     scopeTag: 'governance-l10',
-    isolationBoundaryPtBr: 'Escopo isolado para decisões de quórum L10 e contenção de frota.',
+    originHost: 'gov-l10.localhost',
+    storagePartitionKey: 'arkhe:ws:ws-gov-l10',
+    forbidsSameOriginThirdPartyProxy: true,
+    isolationBoundaryPtBr:
+      'Escopo isolado em gov-l10.localhost (SA-I13) para decisões de quórum L10 e contenção de frota.',
     defaultUsfView: 'agi-governance',
   }),
 ]);
 
+const WORKSPACE_SUBDOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost$/;
+
+export type AgiSurfaceOriginKind = 'canvas' | 'auxiliary-third-party' | 'local-runtime';
+
+export type AgiWorkspaceOriginIsolationCode =
+  | 'ALLOWED_ISOLATED_ORIGIN'
+  | 'FAIL_CLOSED_INVALID_ORIGIN'
+  | 'FAIL_CLOSED_SAME_ORIGIN_PROXY_BLOCKED'
+  | 'FAIL_CLOSED_WORKSPACE_ORIGIN_MISMATCH'
+  | 'FAIL_CLOSED_FORBIDDEN_PROXY_PATH';
+
+export interface AgiWorkspaceOriginIsolationDecision {
+  readonly allowed: boolean;
+  readonly code: AgiWorkspaceOriginIsolationCode;
+  readonly reasonPtBr: string;
+  readonly osCliResolverNotePtBr: typeof SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR;
+}
+
+export interface AgiWorkspaceLocalStorageDecision {
+  readonly allowed: boolean;
+  readonly code:
+    | 'ALLOWED_WORKSPACE_STORAGE'
+    | 'FAIL_CLOSED_SHARED_STORAGE_BLOCKED'
+    | 'FAIL_CLOSED_WORKSPACE_ORIGIN_MISMATCH'
+    | 'FAIL_CLOSED_INVALID_ORIGIN';
+  readonly partitionKey: string | null;
+  readonly reasonPtBr: string;
+}
+
+/**
+ * Valida se o hostname é um subdomínio `*.localhost` válido conforme RFC 6761
+ * (excluindo o apex `localhost` e IPs literais, que não separam origens por workspace).
+ */
+export function isWorkspaceSubdomainHost(hostname: string | undefined): boolean {
+  if (!hostname) return false;
+  const normalized = hostname.trim().toLowerCase();
+  return WORKSPACE_SUBDOMAIN_RE.test(normalized);
+}
+
+/**
+ * Verifica se o pathname corresponde a um prefixo de proxy same-origin proibido
+ * (vetor OpenHands#16492: montar IDE/code-server sob `/vscode` na mesma origem do Canvas).
+ */
+export function isForbiddenSameOriginProxyPath(pathname: string | undefined): boolean {
+  if (!pathname) return false;
+  const normalized = pathname.trim().toLowerCase();
+  return FORBIDDEN_SAME_ORIGIN_PROXY_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
+}
+
+function parseOriginUrl(raw: string): URL | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve o perfil de workspace proprietário de uma origem ou URL `*.localhost`.
+ */
+export function resolveWorkspaceByOrigin(originOrUrl: string): AgiWorkspaceProfile | null {
+  const parsed = parseOriginUrl(originOrUrl);
+  if (!parsed) return null;
+  const host = parsed.hostname.toLowerCase();
+  return AGI_WORKSPACES.find((ws) => ws.originHost === host) ?? null;
+}
+
+/**
+ * Guarda fail-closed de isolamento multi-origem por workspace (SA-I13 / OpenHands#16492):
+ * - Bloqueia superfícies auxiliares/terceiras (IDE, code-server, extensões) na mesma origem do Canvas;
+ * - Bloqueia caminhos de proxy same-origin proibidos (`/vscode`, `/code-server`, `/proxy`, etc.);
+ * - Garante que um workspace declarado opere exclusivamente em sua origem `*.localhost` designada.
+ */
+export function evaluateWorkspaceOriginIsolation(params: {
+  readonly canvasOrigin: string;
+  readonly targetOrigin: string;
+  readonly targetPath?: string;
+  readonly surfaceKind: AgiSurfaceOriginKind;
+  readonly workspaceId?: AgiWorkspaceId;
+}): AgiWorkspaceOriginIsolationDecision {
+  const canvasUrl = parseOriginUrl(params.canvasOrigin);
+  const targetUrl = parseOriginUrl(params.targetOrigin);
+
+  if (
+    !canvasUrl ||
+    !targetUrl ||
+    !isLocalhostHostname(canvasUrl.hostname) ||
+    !isLocalhostHostname(targetUrl.hostname)
+  ) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_INVALID_ORIGIN',
+      reasonPtBr:
+        'Origem inválida ou fora de loopback local RFC 6761 (*.localhost / 127.0.0.1 / localhost).',
+      osCliResolverNotePtBr: SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+    };
+  }
+
+  if (params.workspaceId) {
+    const expectedProfile = AGI_WORKSPACES.find((ws) => ws.id === params.workspaceId);
+    if (!expectedProfile || canvasUrl.hostname.toLowerCase() !== expectedProfile.originHost) {
+      return {
+        allowed: false,
+        code: 'FAIL_CLOSED_WORKSPACE_ORIGIN_MISMATCH',
+        reasonPtBr: `Isolamento SA-I13 violado: workspace "${params.workspaceId}" exige origem "${expectedProfile?.originHost ?? 'desconhecida'}", recebido "${canvasUrl.hostname}".`,
+        osCliResolverNotePtBr: SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+      };
+    }
+  }
+
+  const sameOrigin = canvasUrl.origin === targetUrl.origin;
+  const effectivePath = params.targetPath ?? targetUrl.pathname;
+
+  if (sameOrigin && isForbiddenSameOriginProxyPath(effectivePath)) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_FORBIDDEN_PROXY_PATH',
+      reasonPtBr: `Proxy same-origin proibido (SA-I13 / OpenHands#16492): caminho "${effectivePath}" não pode compartilhar a origem ${canvasUrl.origin} do Canvas.`,
+      osCliResolverNotePtBr: SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+    };
+  }
+
+  if (params.surfaceKind === 'auxiliary-third-party' && sameOrigin) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_SAME_ORIGIN_PROXY_BLOCKED',
+      reasonPtBr: `Superfície auxiliar/terceira bloqueada na mesma origem ${canvasUrl.origin} (SA-I13 / OpenHands#16492): risco de leitura de localStorage/chaves de sessão do Canvas.`,
+      osCliResolverNotePtBr: SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+    };
+  }
+
+  if (params.surfaceKind === 'auxiliary-third-party') {
+    const targetWorkspace = resolveWorkspaceByOrigin(targetUrl.origin);
+    if (targetWorkspace) {
+      return {
+        allowed: false,
+        code: 'FAIL_CLOSED_WORKSPACE_ORIGIN_MISMATCH',
+        reasonPtBr: `Superfície auxiliar não pode reutilizar a origem reservada "${targetWorkspace.originHost}" do workspace "${targetWorkspace.id}".`,
+        osCliResolverNotePtBr: SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    code: 'ALLOWED_ISOLATED_ORIGIN',
+    reasonPtBr: `Origem isolada autorizada (${canvasUrl.origin} -> ${targetUrl.origin}) sob SA-I13.`,
+    osCliResolverNotePtBr: SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+  };
+}
+
+/**
+ * Bloqueia acesso compartilhado a `localStorage` entre Canvas e superfícies auxiliares
+ * e exige correspondência estrita com o `originHost` (`*.localhost`) do workspace ativo.
+ */
+export function evaluateWorkspaceLocalStorageAccess(params: {
+  readonly workspaceId: AgiWorkspaceId;
+  readonly activeOrigin: string;
+  readonly surfaceKind: 'canvas' | 'auxiliary-third-party';
+}): AgiWorkspaceLocalStorageDecision {
+  const parsed = parseOriginUrl(params.activeOrigin);
+  if (!parsed || !isLocalhostHostname(parsed.hostname)) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_INVALID_ORIGIN',
+      partitionKey: null,
+      reasonPtBr:
+        'Acesso a localStorage bloqueado: origem ativa inválida ou fora de loopback local.',
+    };
+  }
+
+  if (params.surfaceKind !== 'canvas') {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_SHARED_STORAGE_BLOCKED',
+      partitionKey: null,
+      reasonPtBr:
+        'Acesso a localStorage bloqueado (SA-I13): superfícies auxiliares não podem compartilhar armazenamento com o Canvas.',
+    };
+  }
+
+  const profile = AGI_WORKSPACES.find((ws) => ws.id === params.workspaceId);
+  if (!profile || parsed.hostname.toLowerCase() !== profile.originHost) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_WORKSPACE_ORIGIN_MISMATCH',
+      partitionKey: null,
+      reasonPtBr: `Acesso a localStorage bloqueado (SA-I13): workspace "${params.workspaceId}" exige "${profile?.originHost ?? 'desconhecida'}", recebido "${parsed.hostname}".`,
+    };
+  }
+
+  return {
+    allowed: true,
+    code: 'ALLOWED_WORKSPACE_STORAGE',
+    partitionKey: profile.storagePartitionKey,
+    reasonPtBr: `Partição localStorage "${profile.storagePartitionKey}" autorizada exclusivamente para ${profile.originHost}.`,
+  };
+}
+
 export interface AgiShellEpistemicState {
   readonly tau: AgiShellTauState;
-  readonly operationalProfile: OperationalProfile;
   readonly freezeGate: AgiFreezeGateStatus;
   readonly authoritySeal: typeof AGI_AUTHORITY_BOUNDARY_SEAL;
   readonly nodeMode: AgiNodeMode;
   readonly workspaceId: AgiWorkspaceId;
   readonly endpoints: readonly AgiLocalRuntimeEndpoint[];
+  readonly p2pConnected: boolean;
+  readonly recoveryMode: boolean;
+  readonly operationalProfile: AgiOperationalProfile;
   readonly reasonPtBr: string;
 }
 
@@ -260,7 +560,7 @@ export type AgiCommandCategory =
 export const AGI_COMMAND_CATEGORY_LABELS_PT_BR: Readonly<Record<AgiCommandCategory, string>> =
   Object.freeze({
     session: 'Sessões & Workspaces',
-    'action-gate': 'ActionGate (G1–G4)',
+    'action-gate': 'ActionGate (G0–G5)',
     wormgraph: 'WormGraph & Evidências',
     'model-registry': 'ModelRegistry',
     containment: 'Contenção & Quórum L10',
@@ -309,7 +609,11 @@ export interface AgiCommandItem {
 
 export interface AgiCommandExecutionDecision {
   readonly allowed: boolean;
-  readonly code: 'ALLOWED' | 'FAIL_CLOSED_TAU_BLOCKED' | 'FAIL_CLOSED_BROWSER_NODE_BOUNDARY';
+  readonly code:
+    | 'ALLOWED'
+    | 'FAIL_CLOSED_TAU_BLOCKED'
+    | 'FAIL_CLOSED_RECOVERY_BLOCKED'
+    | 'FAIL_CLOSED_BROWSER_NODE_BOUNDARY';
   readonly reasonPtBr: string;
 }
 
@@ -369,23 +673,31 @@ export function createInitialAgiShellState(
   overrides: Partial<AgiShellEpistemicState> = {},
 ): AgiShellEpistemicState {
   const tau: AgiShellTauState = overrides.tau ?? 'HOLD';
+  const freezeGate: AgiFreezeGateStatus = overrides.freezeGate ?? 'NOT_AUTHORIZED';
   const endpoints = overrides.endpoints ?? DEFAULT_AGI_LOCAL_ENDPOINTS;
-  const bitllmEndpoint = endpoints.find((ep) => ep.id === 'bitllm');
-  const operationalProfile: OperationalProfile =
+  const p2pConnected = overrides.p2pConnected ?? false;
+  const recoveryMode = overrides.recoveryMode ?? false;
+  const bitllmHealth: BitllmHealthStatus =
+    endpoints.find((ep) => ep.id === 'bitllm')?.status ?? DEFAULT_BITLLM_HEALTH_STATUS;
+  const operationalProfile =
     overrides.operationalProfile ??
-    resolveOperationalProfile({
+    deriveOperationalProfile({
+      bitllmHealth,
+      p2pConnected,
       tau,
-      degraded: bitllmEndpoint?.status === 'DEGRADED',
-      offline: bitllmEndpoint?.status === 'OFFLINE',
+      freezeGate,
+      recoveryMode,
     });
   return {
     tau,
-    operationalProfile,
-    freezeGate: overrides.freezeGate ?? 'NOT_AUTHORIZED',
+    freezeGate,
     authoritySeal: AGI_AUTHORITY_BOUNDARY_SEAL,
     nodeMode: overrides.nodeMode ?? 'browser-outbound',
     workspaceId: overrides.workspaceId ?? 'ws-local-studio',
     endpoints,
+    p2pConnected,
+    recoveryMode,
+    operationalProfile,
     reasonPtBr: overrides.reasonPtBr ?? resolveAgiShellTauSummaryPtBr(tau),
   };
 }
@@ -473,10 +785,21 @@ export function buildAgiCommandCatalog(
     {
       id: 'action-gate:dispatch',
       category: 'action-gate',
-      title: 'Despachar ação no ActionGate (G1–G4)',
+      title: 'Despachar ação no ActionGate (G0–G5)',
       description:
         'Submeter ação controlada pelo funil ActionGate + SafetyPlane (exige τ VERIFIED).',
-      keywords: ['actiongate', 'dispatch', 'g1', 'g2', 'g3', 'g4', 'safetyplane', 'mutante'],
+      keywords: [
+        'actiongate',
+        'dispatch',
+        'g0',
+        'g1',
+        'g2',
+        'g3',
+        'g4',
+        'g5',
+        'safetyplane',
+        'mutante',
+      ],
       mutating: true,
       targetTab: 'usf-studio',
       targetUsfView: 'agi-execution',
@@ -485,7 +808,7 @@ export function buildAgiCommandCatalog(
       id: 'action-gate:inspect-funnel',
       category: 'action-gate',
       title: 'Inspecionar funil ActionGate e fila HOLD',
-      description: 'Abrir visão Execução & Contenção para auditar estágios G1–G4 em modo leitura.',
+      description: 'Abrir visão Execução & Contenção para auditar estágios G0–G5 em modo leitura.',
       keywords: ['actiongate', 'hold', 'auditoria', 'execucao', 'safety'],
       mutating: false,
       targetTab: 'usf-studio',
@@ -639,13 +962,25 @@ export function filterAgiCommands(
 
 /**
  * Avalia em modo fail-closed se um comando do Command Palette pode ser executado
- * sob o estado epistêmico `tau` e a fronteira de nó (`Browser Node` vs. `Native Daemon`).
+ * sob o estado epistêmico `tau`, o perfil operacional (`RECOVERY`/`DEGRADED`)
+ * e a fronteira de nó (`Browser Node` vs. `Native Daemon`).
  */
 export function evaluateCommandExecution(
   item: AgiCommandItem,
-  state: Pick<AgiShellEpistemicState, 'tau' | 'nodeMode'>,
+  state: Pick<AgiShellEpistemicState, 'tau' | 'nodeMode'> &
+    Partial<Pick<AgiShellEpistemicState, 'operationalProfile' | 'recoveryMode'>>,
 ): AgiCommandExecutionDecision {
-  if (item.mutating && isAgiShellFailClosed(state.tau)) {
+  if (item.mutating && (state.recoveryMode || state.operationalProfile === 'RECOVERY')) {
+    return {
+      allowed: false,
+      code: 'FAIL_CLOSED_RECOVERY_BLOCKED',
+      reasonPtBr: `Bloqueio fail-closed (RECOVERY): comando mutante "${item.title}" permanece travado durante quarentena/reconciliação.`,
+    };
+  }
+  if (
+    item.mutating &&
+    (isAgiShellFailClosed(state.tau) || state.operationalProfile === 'DEGRADED')
+  ) {
     return {
       allowed: false,
       code: 'FAIL_CLOSED_TAU_BLOCKED',
@@ -773,74 +1108,21 @@ export async function dispatchAgiNativeNotification(
   return { deliveredVia: 'in-app-fallback', payload };
 }
 
-// ---------------------------------------------------------------------------
-// Contratos consolidados de EpistemicTopBar, CommandPalette e Sonda BitLLM
-// (anteriormente fragmentados em epistemic-top-bar.ts e epistemic-topbar.ts)
-// ---------------------------------------------------------------------------
-
-export type EpistemicTopBarTauStatus = AgiShellTauState;
-
-export type EpistemicFreezeGateStatus = 'NOT_AUTHORIZED' | 'AUTHORIZED';
-
-export type BitLlmRuntimeStatus = 'UNPROBED_OFFLINE' | 'REACHABLE_LOCAL' | 'DEGRADED';
-
-export type BitllmHealthStatus = 'ONLINE' | 'OFFLINE' | 'DEGRADED';
+/* ============================================================================
+ * Contratos consolidados de EpistemicTopBar, CommandPalette e sonda Tauri
+ * `probe_bitllm_local` (anteriormente fragmentados em epistemic-top-bar.ts e
+ * epistemic-topbar.ts).
+ * ============================================================================ */
 
 export type EpistemicLayer =
-  | 'L0'
-  | 'L1'
-  | 'L2'
-  | 'L3'
-  | 'L4'
-  | 'L5'
-  | 'L6'
-  | 'L7'
-  | 'L8'
-  | 'L9'
-  | 'L10';
-
-export type CommandPaletteActionCategory =
-  | 'navigation'
-  | 'verification'
-  | 'epistemic'
-  | 'governance';
-
-export const DEFAULT_BITLLM_RUNTIME_STATUS: BitLlmRuntimeStatus = 'UNPROBED_OFFLINE';
-export const DEFAULT_FREEZE_GATE_STATUS: EpistemicFreezeGateStatus = 'NOT_AUTHORIZED';
-export const DEFAULT_AUTHORITY_NOTICE = 'Sem autoridade de segurança';
-
-export const BITLLM_LOCAL_HEALTH_URL = 'http://127.0.0.1:7778/health' as const;
-export const PROBE_BITLLM_LOCAL_IPC_COMMAND = 'probe_bitllm_local' as const;
-export const DEFAULT_WORKSPACE_ID = 'ws-local-default' as const;
-
-export interface EpistemicTopBarState {
-  readonly tau: EpistemicTopBarTauStatus;
-  readonly operationalProfile: OperationalProfile;
-  readonly freezeGate: EpistemicFreezeGateStatus;
-  readonly bitLlmStatus: BitLlmRuntimeStatus;
-  readonly authorityNotice: string;
-  readonly activeSurface: string;
-  readonly mutatingActionsLocked: boolean;
-}
-
-export interface CommandPaletteAction {
-  readonly id: string;
-  readonly label: string;
-  readonly description?: string;
-  readonly category: CommandPaletteActionCategory;
-  readonly shortcutHint?: string;
-  readonly keywords?: readonly string[];
-  readonly disabled?: boolean;
-  readonly requiresVerifiedTau?: boolean;
-  readonly onSelect: () => void;
-}
+  'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10';
 
 export type CommandPaletteTarget =
   | { readonly kind: 'usf-view'; readonly viewId: UsfViewId }
   | { readonly kind: 'workspace'; readonly workspaceId: string }
   | { readonly kind: 'agi-modal'; readonly modalId: UsfAgiModalId; readonly viewId: UsfViewId };
 
-export interface EpistemicNavCommandAction {
+export interface EpistemicCommandPaletteAction {
   readonly id: string;
   readonly label: string;
   readonly layer: EpistemicLayer;
@@ -864,6 +1146,9 @@ export interface BitllmLocalProbeResult {
   readonly detail: string;
 }
 
+export const BITLLM_LOCAL_HEALTH_URL = 'http://127.0.0.1:7778/health' as const;
+export const PROBE_BITLLM_LOCAL_IPC_COMMAND = 'probe_bitllm_local' as const;
+export const DEFAULT_WORKSPACE_ID = 'ws-local-default' as const;
 export const EPISTEMIC_WORKSPACES: readonly EpistemicWorkspacePreset[] = Object.freeze([
   {
     id: 'ws-local-default',
@@ -885,88 +1170,7 @@ export const EPISTEMIC_WORKSPACES: readonly EpistemicWorkspacePreset[] = Object.
   },
 ]);
 
-/**
- * Cria o estado epistêmico da Top Bar com disciplina fail-closed:
- * qualquer ausência de `tau === 'VERIFIED'`, `freezeGate === 'AUTHORIZED'`,
- * `bitLlmStatus === 'REACHABLE_LOCAL'` ou perfil `DEGRADED`/`RECOVERY` mantém
- * `mutatingActionsLocked = true`.
- */
-export function createFailClosedEpistemicTopBarState(
-  overrides: Partial<Omit<EpistemicTopBarState, 'mutatingActionsLocked'>> = {},
-): EpistemicTopBarState {
-  const tau = overrides.tau ?? 'HOLD';
-  const freezeGate = overrides.freezeGate ?? DEFAULT_FREEZE_GATE_STATUS;
-  const bitLlmStatus = overrides.bitLlmStatus ?? DEFAULT_BITLLM_RUNTIME_STATUS;
-  const authorityNotice = overrides.authorityNotice?.trim() || DEFAULT_AUTHORITY_NOTICE;
-  const activeSurface = overrides.activeSurface?.trim() || 'VerifierShell';
-  const operationalProfile: OperationalProfile =
-    overrides.operationalProfile ??
-    resolveOperationalProfile({
-      tau,
-      degraded: bitLlmStatus === 'DEGRADED',
-      offline: bitLlmStatus === 'UNPROBED_OFFLINE',
-    });
-  const mutatingActionsLocked =
-    tau !== 'VERIFIED' ||
-    freezeGate !== 'AUTHORIZED' ||
-    bitLlmStatus !== 'REACHABLE_LOCAL' ||
-    !OPERATIONAL_PROFILE_DESCRIPTORS[operationalProfile].allowsMutations;
-
-  return Object.freeze({
-    tau,
-    operationalProfile,
-    freezeGate,
-    bitLlmStatus,
-    authorityNotice,
-    activeSurface,
-    mutatingActionsLocked,
-  });
-}
-
-/**
- * Avalia em modo fail-closed se uma ação da paleta pode ser executada no estado atual.
- */
-export function canExecuteCommandPaletteAction(
-  action: Pick<CommandPaletteAction, 'disabled' | 'requiresVerifiedTau'>,
-  state: EpistemicTopBarState,
-): boolean {
-  if (action.disabled) return false;
-  if (action.requiresVerifiedTau && state.mutatingActionsLocked) return false;
-  return true;
-}
-
-/**
- * Filtra ações da paleta por rótulo, descrição, categoria ou palavras-chave.
- */
-export function filterCommandPaletteActions(
-  actions: readonly CommandPaletteAction[],
-  rawQuery: string,
-): readonly CommandPaletteAction[] {
-  const normalized = rawQuery.trim().toLocaleLowerCase('pt-BR');
-  if (!normalized) return actions;
-
-  return actions.filter((action) => {
-    const haystack = [
-      action.label,
-      action.description ?? '',
-      action.category,
-      ...(action.keywords ?? []),
-    ]
-      .join(' ')
-      .toLocaleLowerCase('pt-BR');
-    return haystack.includes(normalized);
-  });
-}
-
-export function formatBitLlmStatusBadge(status: BitLlmRuntimeStatus): string {
-  return `BitLLM: ${status}`;
-}
-
-export function formatFreezeGateBadge(status: EpistemicFreezeGateStatus): string {
-  return `Freeze Gate: ${status}`;
-}
-
-export function buildDefaultCommandPaletteActions(): readonly EpistemicNavCommandAction[] {
+export function buildDefaultCommandPaletteActions(): readonly EpistemicCommandPaletteAction[] {
   return Object.freeze([
     {
       id: 'view:workspace',
@@ -1122,7 +1326,7 @@ export function buildDefaultCommandPaletteActions(): readonly EpistemicNavComman
       keywords: ['modal', 'modelregistry', 'promocao', 'freeze'],
     },
     ...EPISTEMIC_WORKSPACES.map(
-      (workspace): EpistemicNavCommandAction => ({
+      (workspace): EpistemicCommandPaletteAction => ({
         id: `workspace:${workspace.id}`,
         label: workspace.label,
         layer: workspace.layer,
@@ -1135,10 +1339,10 @@ export function buildDefaultCommandPaletteActions(): readonly EpistemicNavComman
   ]);
 }
 
-export function filterEpistemicNavCommandActions(
-  actions: readonly EpistemicNavCommandAction[],
+export function filterEpistemicCommandPaletteActions(
+  actions: readonly EpistemicCommandPaletteAction[],
   query: string,
-): readonly EpistemicNavCommandAction[] {
+): readonly EpistemicCommandPaletteAction[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) {
     return actions;
@@ -1198,4 +1402,126 @@ export async function probeBitllmLocalSafe(): Promise<BitllmLocalProbeResult> {
   } catch {
     return fallback;
   }
+}
+export type CommandPaletteActionCategory =
+  'navigation' | 'verification' | 'epistemic' | 'governance';
+
+export const DEFAULT_FREEZE_GATE_STATUS: EpistemicFreezeGateStatus = 'NOT_AUTHORIZED';
+export const DEFAULT_AUTHORITY_NOTICE = 'Sem autoridade de segurança';
+
+export interface EpistemicTopBarState {
+  readonly tau: EpistemicTopBarTauStatus;
+  readonly freezeGate: EpistemicFreezeGateStatus;
+  readonly bitLlmStatus: BitLlmRuntimeStatus;
+  readonly p2pConnected: boolean;
+  readonly recoveryMode: boolean;
+  readonly operationalProfile: AgiOperationalProfile;
+  readonly authorityNotice: string;
+  readonly activeSurface: string;
+  readonly mutatingActionsLocked: boolean;
+}
+
+export interface CommandPaletteAction {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly category: CommandPaletteActionCategory;
+  readonly shortcutHint?: string;
+  readonly keywords?: readonly string[];
+  readonly disabled?: boolean;
+  readonly requiresVerifiedTau?: boolean;
+  readonly onSelect: () => void;
+}
+
+/**
+ * Cria o estado epistêmico da Top Bar com disciplina fail-closed:
+ * qualquer ausência de `tau === 'VERIFIED'`, `freezeGate === 'AUTHORIZED'`
+ * ou `bitLlmStatus === 'ONLINE'`, bem como `recoveryMode === true` ou perfil
+ * `DEGRADED`/`RECOVERY`, mantém `mutatingActionsLocked = true`.
+ */
+export function createFailClosedEpistemicTopBarState(
+  overrides: Partial<
+    Omit<EpistemicTopBarState, 'mutatingActionsLocked' | 'operationalProfile'>
+  > = {},
+): EpistemicTopBarState {
+  const tau = overrides.tau ?? 'HOLD';
+  const freezeGate = overrides.freezeGate ?? DEFAULT_FREEZE_GATE_STATUS;
+  const bitLlmStatus = overrides.bitLlmStatus ?? DEFAULT_BITLLM_HEALTH_STATUS;
+  const p2pConnected = overrides.p2pConnected ?? false;
+  const recoveryMode = overrides.recoveryMode ?? false;
+  const operationalProfile = deriveOperationalProfile({
+    bitllmHealth: bitLlmStatus,
+    p2pConnected,
+    tau,
+    freezeGate,
+    recoveryMode,
+  });
+  const authorityNotice = overrides.authorityNotice?.trim() || DEFAULT_AUTHORITY_NOTICE;
+  const activeSurface = overrides.activeSurface?.trim() || 'VerifierShell';
+  const mutatingActionsLocked =
+    tau !== 'VERIFIED' ||
+    freezeGate !== 'AUTHORIZED' ||
+    bitLlmStatus !== 'ONLINE' ||
+    recoveryMode ||
+    isOperationalProfileMutatingBlocked(operationalProfile);
+
+  return Object.freeze({
+    tau,
+    freezeGate,
+    bitLlmStatus,
+    p2pConnected,
+    recoveryMode,
+    operationalProfile,
+    authorityNotice,
+    activeSurface,
+    mutatingActionsLocked,
+  });
+}
+
+/**
+ * Avalia em modo fail-closed se uma ação da paleta pode ser executada no estado atual.
+ */
+export function canExecuteCommandPaletteAction(
+  action: Pick<CommandPaletteAction, 'disabled' | 'requiresVerifiedTau'>,
+  state: EpistemicTopBarState,
+): boolean {
+  if (action.disabled) return false;
+  if (
+    action.requiresVerifiedTau &&
+    (state.mutatingActionsLocked || isOperationalProfileMutatingBlocked(state.operationalProfile))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Filtra ações da paleta por rótulo, descrição, categoria ou palavras-chave.
+ */
+export function filterCommandPaletteActions(
+  actions: readonly CommandPaletteAction[],
+  rawQuery: string,
+): readonly CommandPaletteAction[] {
+  const normalized = rawQuery.trim().toLocaleLowerCase('pt-BR');
+  if (!normalized) return actions;
+
+  return actions.filter((action) => {
+    const haystack = [
+      action.label,
+      action.description ?? '',
+      action.category,
+      ...(action.keywords ?? []),
+    ]
+      .join(' ')
+      .toLocaleLowerCase('pt-BR');
+    return haystack.includes(normalized);
+  });
+}
+
+export function formatBitLlmStatusBadge(status: BitllmHealthStatus): string {
+  return `BitLLM: ${status}`;
+}
+
+export function formatFreezeGateBadge(status: AgiFreezeGateStatus): string {
+  return `Freeze Gate: ${status}`;
 }

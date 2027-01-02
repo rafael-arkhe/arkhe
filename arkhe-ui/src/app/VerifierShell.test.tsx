@@ -16,8 +16,10 @@ import {
   type CommandPaletteAction,
   createFailClosedEpistemicTopBarState,
   DEFAULT_WORKSPACE_ID,
+  deriveOperationalProfile,
   isOperationalProfile,
   OPERATIONAL_PROFILES,
+  PROBE_BITLLM_LOCAL_IPC_COMMAND,
   probeBitllmLocalSafe,
   resolveOperationalProfile,
 } from './agi-shell-contract';
@@ -138,7 +140,7 @@ describe('VerifierShell', () => {
     cleanupAll();
   });
 
-  it('exibe EpistemicTopBar fail-closed (BitLLM: UNPROBED_OFFLINE e Freeze Gate: NOT_AUTHORIZED) e abre CommandPalette via Ctrl+K', () => {
+  it('exibe EpistemicTopBar fail-closed (BitLLM: OFFLINE e Freeze Gate: NOT_AUTHORIZED) e abre CommandPalette via Ctrl+K', () => {
     const onTabChange = vi.fn();
     const { container } = render(
       <LocaleProvider>
@@ -159,8 +161,10 @@ describe('VerifierShell', () => {
     expect(topBar).not.toBeNull();
     expect(topBar?.getAttribute('data-epistemic-tau')).toBe('HOLD');
     expect(topBar?.getAttribute('data-freeze-gate')).toBe('NOT_AUTHORIZED');
-    expect(topBar?.getAttribute('data-bitllm-status')).toBe('UNPROBED_OFFLINE');
-    expect(topBar?.textContent).toContain('BitLLM: UNPROBED_OFFLINE');
+    expect(topBar?.getAttribute('data-bitllm-status')).toBe('OFFLINE');
+    expect(topBar?.getAttribute('data-operational-profile')).toBe('DEGRADED');
+    expect(topBar?.textContent).toContain('BitLLM: OFFLINE');
+    expect(topBar?.textContent).toContain('Perfil: DEGRADED');
     expect(topBar?.textContent).toContain('Freeze Gate: NOT_AUTHORIZED');
     expect(topBar?.textContent).toContain('Sem autoridade de segurança');
 
@@ -240,7 +244,7 @@ describe('VerifierShell', () => {
 
     const blockedAlert = container.querySelector('[data-testid="command-palette-blocked-alert"]');
     expect(blockedAlert).not.toBeNull();
-    expect(blockedAlert?.textContent).toContain('BitLLM: UNPROBED_OFFLINE');
+    expect(blockedAlert?.textContent).toContain('BitLLM: OFFLINE');
 
     const openAxe = await axe.run(container, {
       rules: { 'color-contrast': { enabled: false } },
@@ -296,8 +300,41 @@ describe('VerifierShell', () => {
     });
     expect(options[1]?.getAttribute('aria-selected')).toBe('true');
 
+    // Tab mantém o foco preso dentro do diálogo (combobox <-> botão Fechar)
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    expect(document.activeElement).toBe(combobox);
+
     act(() => {
-      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(combobox);
+
+    // Move foco para o botão Fechar e garante que Escape ainda fecha via useModalFocusTrap
+    act(() => {
+      closeBtn?.focus();
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
     });
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -372,7 +409,7 @@ describe('VerifierShell', () => {
     cleanupAll();
   });
 
-  it('retém Tab/Shift+Tab, fecha com Escape no botão Fechar e restaura foco na CommandPalette de EpistemicTopBar', () => {
+  it('mantém focus trap (Tab/Shift+Tab), fecha por Escape no botão Fechar e restaura foco no CommandPalette do VerifierShell', () => {
     const { container } = render(
       <LocaleProvider>
         <ThemeProvider>
@@ -429,6 +466,7 @@ describe('VerifierShell', () => {
       );
     });
     expect(document.activeElement).toBe(first);
+    expect(dialog?.contains(document.activeElement)).toBe(true);
 
     // Shift+Tab no primeiro elemento focável cicla para o último
     act(() => {
@@ -479,13 +517,92 @@ describe('VerifierShell', () => {
     const degradedState = createFailClosedEpistemicTopBarState();
     expect(degradedState.operationalProfile).toBe('DEGRADED');
     expect(degradedState.mutatingActionsLocked).toBe(true);
+  });
 
+  it('valida as 5 transições determinísticas de deriveOperationalProfile, bloqueio de mutações em RECOVERY e sonda Tauri probe_bitllm_local', async () => {
+    // 1. LOCAL_ONLINE: tau VERIFIED + BitLLM ONLINE + sem P2P + sem recoveryMode
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'ONLINE',
+        p2pConnected: false,
+        tau: 'VERIFIED',
+        freezeGate: 'AUTHORIZED',
+        recoveryMode: false,
+      }),
+    ).toBe('LOCAL_ONLINE');
+
+    // 2. LOCAL_OFFLINE: tau VERIFIED + BitLLM OFFLINE + sem P2P (fallback air-gapped fail-closed)
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'OFFLINE',
+        p2pConnected: false,
+        tau: 'VERIFIED',
+        freezeGate: 'NOT_AUTHORIZED',
+        recoveryMode: false,
+      }),
+    ).toBe('LOCAL_OFFLINE');
+
+    // 3. DISTRIBUTED_CONNECTED: tau VERIFIED + malha P2P ativa
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'ONLINE',
+        p2pConnected: true,
+        tau: 'VERIFIED',
+        freezeGate: 'AUTHORIZED',
+        recoveryMode: false,
+      }),
+    ).toBe('DISTRIBUTED_CONNECTED');
+
+    // 4. DEGRADED: tau != VERIFIED, BitLLM DEGRADED ou Freeze Gate FROZEN
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'ONLINE',
+        p2pConnected: true,
+        tau: 'HOLD',
+        freezeGate: 'AUTHORIZED',
+        recoveryMode: false,
+      }),
+    ).toBe('DEGRADED');
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'DEGRADED',
+        p2pConnected: false,
+        tau: 'VERIFIED',
+        freezeGate: 'AUTHORIZED',
+        recoveryMode: false,
+      }),
+    ).toBe('DEGRADED');
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'ONLINE',
+        p2pConnected: false,
+        tau: 'VERIFIED',
+        freezeGate: 'FROZEN',
+        recoveryMode: false,
+      }),
+    ).toBe('DEGRADED');
+
+    // 5. RECOVERY: precedência máxima mesmo com tau VERIFIED, BitLLM ONLINE e P2P ativo
+    expect(
+      deriveOperationalProfile({
+        bitllmHealth: 'ONLINE',
+        p2pConnected: true,
+        tau: 'VERIFIED',
+        freezeGate: 'AUTHORIZED',
+        recoveryMode: true,
+      }),
+    ).toBe('RECOVERY');
+
+    // Integração na EpistemicTopBar + CommandPalette: RECOVERY bloqueia mutações mesmo com tau VERIFIED
+    const recoverySelect = vi.fn();
     const recoveryState = createFailClosedEpistemicTopBarState({
       tau: 'VERIFIED',
       freezeGate: 'AUTHORIZED',
-      bitLlmStatus: 'REACHABLE_LOCAL',
-      operationalProfile: 'RECOVERY',
+      bitLlmStatus: 'ONLINE',
+      p2pConnected: true,
+      recoveryMode: true,
     });
+    expect(recoveryState.operationalProfile).toBe('RECOVERY');
     expect(recoveryState.mutatingActionsLocked).toBe(true);
 
     const { container } = render(
@@ -497,6 +614,15 @@ describe('VerifierShell', () => {
             onTabChange={vi.fn()}
             navAriaLabel="Navegação principal"
             epistemicState={recoveryState}
+            commandActions={[
+              {
+                id: 'dispatch-recovery-blocked',
+                label: 'Despachar mutação bloqueada em RECOVERY',
+                category: 'governance',
+                requiresVerifiedTau: true,
+                onSelect: recoverySelect,
+              },
+            ]}
           >
             <h1>Verificador Web</h1>
           </VerifierShell>
@@ -511,6 +637,52 @@ describe('VerifierShell', () => {
     );
     expect(profilePill?.textContent).toContain('Perfil: RECOVERY');
 
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-trigger"]',
+    );
+    click(trigger as HTMLElement);
+
+    const recoveryOption = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-item-dispatch-recovery-blocked"]',
+    );
+    expect(recoveryOption?.getAttribute('aria-disabled')).toBe('true');
+    click(recoveryOption as HTMLElement);
+    expect(recoverySelect).not.toHaveBeenCalled();
     cleanupAll();
+
+    // Sonda Tauri real (`probe_bitllm_local`) via __TAURI_INTERNALS__
+    const tauriWindow = window as unknown as {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> };
+    };
+    const previousInternals = tauriWindow.__TAURI_INTERNALS__;
+    const invokeSpy = vi.fn(async (cmd: string) => {
+      if (cmd === PROBE_BITLLM_LOCAL_IPC_COMMAND) {
+        return {
+          status: 'ONLINE',
+          endpoint: BITLLM_LOCAL_HEALTH_URL,
+          http_status: 200,
+          detail: 'BitLLM local operacional.',
+        };
+      }
+      return {
+        status: 'OFFLINE',
+        endpoint: BITLLM_LOCAL_HEALTH_URL,
+        http_status: null,
+        detail: '',
+      };
+    });
+    tauriWindow.__TAURI_INTERNALS__ = { invoke: invokeSpy };
+    try {
+      const onlineProbe = await probeBitllmLocalSafe();
+      expect(invokeSpy).toHaveBeenCalledWith(PROBE_BITLLM_LOCAL_IPC_COMMAND);
+      expect(onlineProbe.status).toBe('ONLINE');
+      expect(onlineProbe.http_status).toBe(200);
+    } finally {
+      if (previousInternals === undefined) {
+        delete tauriWindow.__TAURI_INTERNALS__;
+      } else {
+        tauriWindow.__TAURI_INTERNALS__ = previousInternals;
+      }
+    }
   });
 });

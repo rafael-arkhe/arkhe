@@ -6,18 +6,17 @@ import {
   AGI_NODE_MODES,
   AGI_WORKSPACES,
   type AgiCommandItem,
-  type AgiLocalEndpointHealth,
   type AgiNativeNotificationDependencies,
   type AgiNodeMode,
   type AgiShellEpistemicState,
   type AgiShellTauState,
   type AgiWorkspaceId,
   type AgiWorkspaceStateMap,
-  type BitllmHealthStatus,
   buildAgiCommandCatalog,
   buildAgiNativeNotificationPayload,
   createInitialAgiShellState,
   createIsolatedWorkspaceStateMap,
+  deriveOperationalProfile,
   dispatchAgiNativeNotification,
   probeBitllmLocalSafe,
   resolveAgiShellTauSummaryPtBr,
@@ -103,6 +102,10 @@ export interface DesktopAppProps {
   initialTauState?: AgiShellTauState;
   /** Modo inicial de nó (`browser-outbound` vs `native-daemon`). */
   initialNodeMode?: AgiNodeMode;
+  /** Indica se a malha P2P está conectada inicialmente (derivação do perfil operacional). */
+  initialP2pConnected?: boolean;
+  /** Indica se o shell inicia em modo de quarentena/recuperação `RECOVERY`. */
+  initialRecoveryMode?: boolean;
   /** Dependências injetáveis opcionais da ponte de notificações nativas OS (testes determinísticos). */
   notificationDeps?: AgiNativeNotificationDependencies;
 }
@@ -114,6 +117,8 @@ interface DesktopAppShellProps {
   preregSummary?: PreregSummaryCardProps | null;
   initialTauState?: AgiShellTauState;
   initialNodeMode?: AgiNodeMode;
+  initialP2pConnected?: boolean;
+  initialRecoveryMode?: boolean;
   notificationDeps?: AgiNativeNotificationDependencies;
 }
 
@@ -135,6 +140,8 @@ function DesktopAppShell({
   preregSummary,
   initialTauState,
   initialNodeMode,
+  initialP2pConnected,
+  initialRecoveryMode,
   notificationDeps,
 }: DesktopAppShellProps) {
   const { catalog } = useLocale();
@@ -160,6 +167,8 @@ function DesktopAppShell({
     createInitialAgiShellState({
       tau: initialTauState ?? 'HOLD',
       nodeMode: detectInitialDesktopNodeMode(initialNodeMode),
+      p2pConnected: initialP2pConnected ?? false,
+      recoveryMode: initialRecoveryMode ?? false,
     }),
   );
   const [workspaceStates, setWorkspaceStates] = useState<AgiWorkspaceStateMap>(() =>
@@ -169,19 +178,20 @@ function DesktopAppShell({
 
   useEffect(() => {
     let active = true;
-    const mapBitllmHealth = (status: BitllmHealthStatus): AgiLocalEndpointHealth => {
-      if (status === 'ONLINE') return 'LOCAL_OK';
-      if (status === 'DEGRADED') return 'DEGRADED';
-      return 'OFFLINE';
-    };
     void probeBitllmLocalSafe().then((probe) => {
       if (!active) return;
-      const mapped = mapBitllmHealth(probe.status);
       setAgiShellState((prev) => ({
         ...prev,
         endpoints: prev.endpoints.map((ep) =>
-          ep.id === 'bitllm' ? { ...ep, status: mapped } : ep,
+          ep.id === 'bitllm' ? { ...ep, status: probe.status } : ep,
         ),
+        operationalProfile: deriveOperationalProfile({
+          bitllmHealth: probe.status,
+          p2pConnected: prev.p2pConnected,
+          tau: prev.tau,
+          freezeGate: prev.freezeGate,
+          recoveryMode: prev.recoveryMode,
+        }),
       }));
     });
     return () => {
@@ -270,19 +280,23 @@ function DesktopAppShell({
       const nextTau: AgiShellTauState =
         command.notificationEvent === 'tau_expired' ? 'EXPIRED' : agiShellState.tau;
 
-      if (command.targetWorkspaceId) {
-        setAgiShellState((prev) => ({
-          ...prev,
-          workspaceId: command.targetWorkspaceId ?? prev.workspaceId,
-          tau: nextTau,
-          reasonPtBr: resolveAgiShellTauSummaryPtBr(nextTau),
-        }));
-      } else if (command.notificationEvent === 'tau_expired') {
-        setAgiShellState((prev) => ({
-          ...prev,
-          tau: 'EXPIRED',
-          reasonPtBr: resolveAgiShellTauSummaryPtBr('EXPIRED'),
-        }));
+      if (command.targetWorkspaceId || command.notificationEvent === 'tau_expired') {
+        setAgiShellState((prev) => {
+          const bitllmHealth = prev.endpoints.find((ep) => ep.id === 'bitllm')?.status ?? 'OFFLINE';
+          return {
+            ...prev,
+            workspaceId: command.targetWorkspaceId ?? prev.workspaceId,
+            tau: nextTau,
+            operationalProfile: deriveOperationalProfile({
+              bitllmHealth,
+              p2pConnected: prev.p2pConnected,
+              tau: nextTau,
+              freezeGate: prev.freezeGate,
+              recoveryMode: prev.recoveryMode,
+            }),
+            reasonPtBr: resolveAgiShellTauSummaryPtBr(nextTau),
+          };
+        });
       }
 
       if (command.targetTab) {
@@ -628,6 +642,8 @@ export function DesktopApp({
   preregSummary,
   initialTauState,
   initialNodeMode,
+  initialP2pConnected,
+  initialRecoveryMode,
   notificationDeps,
 }: DesktopAppProps = {}) {
   const existingTrustRoots = useOptionalTrustRoots();
@@ -643,6 +659,8 @@ export function DesktopApp({
       preregSummary={preregSummary}
       initialTauState={initialTauState}
       initialNodeMode={initialNodeMode}
+      initialP2pConnected={initialP2pConnected}
+      initialRecoveryMode={initialRecoveryMode}
       notificationDeps={notificationDeps}
     />
   );

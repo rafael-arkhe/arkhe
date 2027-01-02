@@ -69,7 +69,8 @@ Observação: o valor honesto é **1.12 µs @ 100 MHz**, não os "960 ns" estima
 | **M6** | AR→R em pipeline, VALID ⟂ READY | ✅ concluído — leitura registrada de 1 ciclo, `rvalid` independente de `rready` |
 | **M7** | Documentar vazão de 8 canais | ✅ concluído — 1.12 µs @100 MHz (corrigido de 960 ns) |
 | **S9** | Isolar NV-Diamond em documento de P&D | ✅ concluído — `docs/NV_DIAMOND_RnD.md` |
-| **TEST** | Magnitude nos 4 quadrantes | ✅ verificado no modelo (pior erro 2.75e-4); ⏳ RTL aguardando simulador |
-| **TEST** | Protocolo AXI via VIP (cocotb) | ⏳ TB escrito (`test_axi_protocol`); ⏳ precisa de iverilog/verilator para rodar |
+| **TEST** | Magnitude nos 4 quadrantes | ✅ verificado no modelo (`cordic_ref.py`, pior erro 2.75e-4) e simulado em RTL (`cocotb`/`iverilog`) |
+| **TEST** | Protocolo AXI via VIP (cocotb) | ✅ simulado em RTL (`test_axi_protocol` + `test_axi_lite_split_aw_w_handshakes`) + lint (`verilator --lint-only -Wall`) |
 
-Dois itens permanecem como `⏳ aguardando simulador` e não são marcados como ✅: o modelo comprova a aritmética, mas o RTL em si não foi executado aqui. Essa é a única lacuna entre isto e "verificado pronto para silício".
+> **Trava epistêmica obrigatória:** `RTL_LINTED_OR_SIMULATED != SYNTHESIS_TIMING_CLEAN != POST_SILICON_VERIFIED != H4/H6`.
+> A aprovação do modelo de referência, do lint (`verilator --lint-only -Wall`) e da simulação funcional (`iverilog`/`cocotb`) atesta **exclusivamente** `RTL_LINTED_OR_SIMULATED` (`H2`), e **nunca** `SYNTHESIS_TIMING_CLEAN`, `POST_SILICON_VERIFIED` ou evidência `H4/H6`.

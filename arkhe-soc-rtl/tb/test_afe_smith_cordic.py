@@ -146,3 +146,125 @@ async def test_axi_protocol(dut):
 
     _, rresp = await _axi_read(dut, 0xFC)  # unmapped -> DECERR
     assert rresp == 0b11, f"expected DECERR on bad addr, got {rresp}"
+
+
+async def _wait_bresp(dut, max_cycles=16):
+    """Wait for s_axi_bvalid with bounded timeout and consume the B response."""
+    dut.s_axi_bready.value = 1
+    for _ in range(max_cycles):
+        await RisingEdge(dut.clk)
+        if int(dut.s_axi_bvalid.value):
+            resp = int(dut.s_axi_bresp.value)
+            await RisingEdge(dut.clk)
+            dut.s_axi_bready.value = 0
+            return resp
+    dut.s_axi_bready.value = 0
+    raise AssertionError(f"AXI4-Lite BVALID timeout after {max_cycles} cycles")
+
+
+async def _axi_write_aw_then_w(dut, addr, data, gap_cycles=2, wstrb=0xF, max_cycles=16):
+    """AXI4-Lite write where AW handshakes before W (separated by gap_cycles)."""
+    dut.s_axi_awaddr.value = addr
+    dut.s_axi_awvalid.value = 1
+    dut.s_axi_wvalid.value = 0
+    for _ in range(max_cycles):
+        await RisingEdge(dut.clk)
+        if int(dut.s_axi_awready.value):
+            break
+    else:
+        raise AssertionError("AXI4-Lite AWREADY timeout in AW-before-W write")
+    dut.s_axi_awvalid.value = 0
+
+    for _ in range(gap_cycles):
+        await RisingEdge(dut.clk)
+        assert not int(dut.s_axi_bvalid.value), "BVALID asserted before W handshake"
+
+    dut.s_axi_wdata.value = data
+    dut.s_axi_wstrb.value = wstrb
+    dut.s_axi_wvalid.value = 1
+    for _ in range(max_cycles):
+        await RisingEdge(dut.clk)
+        if int(dut.s_axi_wready.value):
+            break
+    else:
+        raise AssertionError("AXI4-Lite WREADY timeout in AW-before-W write")
+    dut.s_axi_wvalid.value = 0
+
+    return await _wait_bresp(dut, max_cycles=max_cycles)
+
+
+async def _axi_write_w_then_aw(dut, addr, data, gap_cycles=2, wstrb=0xF, max_cycles=16):
+    """AXI4-Lite write where W handshakes before AW (separated by gap_cycles)."""
+    dut.s_axi_wdata.value = data
+    dut.s_axi_wstrb.value = wstrb
+    dut.s_axi_wvalid.value = 1
+    dut.s_axi_awvalid.value = 0
+    for _ in range(max_cycles):
+        await RisingEdge(dut.clk)
+        if int(dut.s_axi_wready.value):
+            break
+    else:
+        raise AssertionError("AXI4-Lite WREADY timeout in W-before-AW write")
+    dut.s_axi_wvalid.value = 0
+
+    for _ in range(gap_cycles):
+        await RisingEdge(dut.clk)
+        assert not int(dut.s_axi_bvalid.value), "BVALID asserted before AW handshake"
+
+    dut.s_axi_awaddr.value = addr
+    dut.s_axi_awvalid.value = 1
+    for _ in range(max_cycles):
+        await RisingEdge(dut.clk)
+        if int(dut.s_axi_awready.value):
+            break
+    else:
+        raise AssertionError("AXI4-Lite AWREADY timeout in W-before-AW write")
+    dut.s_axi_awvalid.value = 0
+
+    return await _wait_bresp(dut, max_cycles=max_cycles)
+
+
+@cocotb.test()
+async def test_axi_lite_split_aw_w_handshakes(dut):
+    """Verify AXI4-Lite writes with AW before W, W before AW, and simultaneous AW+W."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    await _reset(dut)
+
+    # 1) Feed 8 channels so done_flag (STATUS bit 2) becomes 1.
+    for _ in range(8):
+        await _feed_channel(dut, int(0.5 * ONE_IN), 0)
+    status, rresp = await _axi_read(dut, ADDR_STATUS)
+    assert rresp == 0
+    assert status & 0x4, f"expected done bit set after 8 channels, got STATUS=0x{status:x}"
+
+    # 2) AW before W: write CTRL.bit0=1 to clear done_flag.
+    bresp = await _axi_write_aw_then_w(dut, ADDR_CTRL, 0x1, gap_cycles=2)
+    assert bresp == 0, f"AW-before-W CTRL write expected OKAY, got BRESP={bresp}"
+    status, rresp = await _axi_read(dut, ADDR_STATUS)
+    assert rresp == 0
+    assert not (status & 0x4), f"AW-before-W CTRL write failed to clear done bit (STATUS=0x{status:x})"
+
+    # 3) Feed 8 channels again so done_flag becomes 1.
+    for _ in range(8):
+        await _feed_channel(dut, 0, int(0.5 * ONE_IN))
+    status, rresp = await _axi_read(dut, ADDR_STATUS)
+    assert rresp == 0
+    assert status & 0x4, f"expected done bit set on second frame, got STATUS=0x{status:x}"
+
+    # 4) W before AW: write CTRL.bit0=1 to clear done_flag.
+    bresp = await _axi_write_w_then_aw(dut, ADDR_CTRL, 0x1, gap_cycles=3)
+    assert bresp == 0, f"W-before-AW CTRL write expected OKAY, got BRESP={bresp}"
+    status, rresp = await _axi_read(dut, ADDR_STATUS)
+    assert rresp == 0
+    assert not (status & 0x4), f"W-before-AW CTRL write failed to clear done bit (STATUS=0x{status:x})"
+
+    # 5) Split write to unmapped address must return DECERR (2'b11).
+    bresp = await _axi_write_aw_then_w(dut, 0xFC, 0x1, gap_cycles=1)
+    assert bresp == 0b11, f"AW-before-W unmapped write expected DECERR, got BRESP={bresp}"
+
+    bresp = await _axi_write_w_then_aw(dut, 0xFC, 0x1, gap_cycles=1)
+    assert bresp == 0b11, f"W-before-AW unmapped write expected DECERR, got BRESP={bresp}"
+
+    # 6) Simultaneous AW+W write still works cleanly.
+    bresp = await _axi_write(dut, ADDR_CTRL, 0x1)
+    assert bresp == 0, f"simultaneous AW+W CTRL write expected OKAY, got BRESP={bresp}"

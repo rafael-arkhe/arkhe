@@ -11,9 +11,23 @@ import {
   TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
   validateTrustRootManaged,
 } from './trust-root-validation-cache';
+import { VERIFIER_SHELL_TAB_TEST_IDS } from './verification/shared-ui';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
+
+/**
+ * Canonical `data-testid` contract for `TrustRootsView` navigation and profile controls.
+ */
+export const TRUST_ROOTS_VIEW_TEST_IDS = {
+  root: 'trust-roots-view',
+  tab: VERIFIER_SHELL_TAB_TEST_IDS['trust-roots'],
+  readonlyBanner: 'trust-root-readonly-banner',
+  duplicateButton: 'trust-root-duplicate-btn',
+  sessionBanner: 'trust-root-session-banner',
+  promoteButton: 'trust-root-promote-btn',
+  managerJson: 'trust-root-manager-json',
+} as const;
 
 export interface TrustRootsViewProps {
   verifyApi: VerifyApi | null;
@@ -98,7 +112,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
     .split(DIAG_SLOT_MARKER);
 
   return (
-    <div className="ovb-stack" data-testid="trust-roots-view">
+    <div className="ovb-stack" data-testid={TRUST_ROOTS_VIEW_TEST_IDS.root}>
       <TrustRootSelector verifyApi={verifyApi} collapsible={false} />
 
       <section className="ovb-card">
@@ -111,7 +125,10 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         </div>
 
         {activeProfile.readonly && (
-          <div className="ovb-readonly-banner" data-testid="trust-root-readonly-banner">
+          <div
+            className="ovb-readonly-banner"
+            data-testid={TRUST_ROOTS_VIEW_TEST_IDS.readonlyBanner}
+          >
             <div className="ovb-readonly-banner__info">
               <Info
                 size={16}
@@ -125,7 +142,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
               type="button"
               variant="secondary"
               size="sm"
-              data-testid="trust-root-duplicate-btn"
+              data-testid={TRUST_ROOTS_VIEW_TEST_IDS.duplicateButton}
               onClick={handleDuplicateAsCustom}
             >
               {catalog.trustRoots.view.duplicateButton}
@@ -134,7 +151,10 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         )}
 
         {isSession && (
-          <div className="ovb-readonly-banner" data-testid="trust-root-session-banner">
+          <div
+            className="ovb-readonly-banner"
+            data-testid={TRUST_ROOTS_VIEW_TEST_IDS.sessionBanner}
+          >
             <div className="ovb-readonly-banner__info">
               <Info
                 size={16}
@@ -148,7 +168,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
               type="button"
               variant="secondary"
               size="sm"
-              data-testid="trust-root-promote-btn"
+              data-testid={TRUST_ROOTS_VIEW_TEST_IDS.promoteButton}
               onClick={() => promoteSessionProfile(activeProfile.id)}
             >
               {catalog.trustRoots.view.savePermanentlyButton}
@@ -161,7 +181,7 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         </label>
         <Textarea
           id="trust-root-manager-json"
-          data-testid="trust-root-manager-json"
+          data-testid={TRUST_ROOTS_VIEW_TEST_IDS.managerJson}
           rows={6}
           readOnly={activeProfile.readonly}
           value={draftJson}
