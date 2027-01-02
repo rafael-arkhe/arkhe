@@ -17,10 +17,14 @@ import {
   createFailClosedEpistemicTopBarState,
   DEFAULT_WORKSPACE_ID,
   deriveOperationalProfile,
+  isOperationalProfile,
+  OPERATIONAL_PROFILES,
   PROBE_BITLLM_LOCAL_IPC_COMMAND,
   probeBitllmLocalSafe,
+  resolveOperationalProfile,
 } from './agi-shell-contract';
 import { CommandPalette as EpistemicCommandPalette } from './CommandPalette';
+import { canonicalizeRfc8785Jcs } from './usf-studio-model';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { getFocusableElements } from './verification/shared-ui';
 
@@ -493,6 +497,28 @@ describe('VerifierShell', () => {
     cleanupAll();
   });
 
+  it('consolida os 5 Perfis Operacionais com serialização JCS canônica idêntica e disciplina fail-closed na Top Bar', () => {
+    expect(canonicalizeRfc8785Jcs(OPERATIONAL_PROFILES)).toBe(
+      '["LOCAL_ONLINE","LOCAL_OFFLINE","DISTRIBUTED_CONNECTED","DEGRADED","RECOVERY"]',
+    );
+    for (const profile of OPERATIONAL_PROFILES) {
+      expect(isOperationalProfile(profile)).toBe(true);
+    }
+    expect(isOperationalProfile('UNKNOWN_PROFILE')).toBe(false);
+
+    expect(resolveOperationalProfile({ tau: 'VERIFIED' })).toBe('LOCAL_ONLINE');
+    expect(resolveOperationalProfile({ tau: 'VERIFIED', offline: true })).toBe('LOCAL_OFFLINE');
+    expect(resolveOperationalProfile({ tau: 'VERIFIED', p2pConnected: true })).toBe(
+      'DISTRIBUTED_CONNECTED',
+    );
+    expect(resolveOperationalProfile({ tau: 'HOLD' })).toBe('DEGRADED');
+    expect(resolveOperationalProfile({ tau: 'VERIFIED', quarantineActive: true })).toBe('RECOVERY');
+
+    const degradedState = createFailClosedEpistemicTopBarState();
+    expect(degradedState.operationalProfile).toBe('DEGRADED');
+    expect(degradedState.mutatingActionsLocked).toBe(true);
+  });
+
   it('valida as 5 transições determinísticas de deriveOperationalProfile, bloqueio de mutações em RECOVERY e sonda Tauri probe_bitllm_local', async () => {
     // 1. LOCAL_ONLINE: tau VERIFIED + BitLLM ONLINE + sem P2P + sem recoveryMode
     expect(
@@ -606,7 +632,10 @@ describe('VerifierShell', () => {
 
     const topBar = container.querySelector<HTMLElement>('[data-testid="epistemic-topbar"]');
     expect(topBar?.getAttribute('data-operational-profile')).toBe('RECOVERY');
-    expect(topBar?.textContent).toContain('Perfil: RECOVERY');
+    const profilePill = container.querySelector<HTMLElement>(
+      '[data-testid="epistemic-operational-profile"]',
+    );
+    expect(profilePill?.textContent).toContain('Perfil: RECOVERY');
 
     const trigger = container.querySelector<HTMLButtonElement>(
       '[data-testid="command-palette-trigger"]',

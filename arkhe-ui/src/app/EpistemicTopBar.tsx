@@ -64,6 +64,7 @@ export function EpistemicTopBar({
       <span
         className={operationalProfileBadgeClass(state.operationalProfile)}
         data-testid="epistemic-operational-profile"
+        data-operational-profile={state.operationalProfile}
       >
         {formatOperationalProfileBadge(state.operationalProfile)}
       </span>

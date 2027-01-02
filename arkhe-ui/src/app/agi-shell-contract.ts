@@ -1,15 +1,20 @@
 /**
- * Contratos TypeScript puros do Standalone App AGI (Camadas 1 & 6):
- * - Estado epistêmico persistente da Top Bar (`tau`, `Freeze Gate`, saúde local-first,
- *   selo `Simulação ≠ Autoridade ≠ AGI Demonstrada` e modo de nó Browser vs. Native Daemon);
+ * Contratos TypeScript puros e canônicos do Standalone App AGI (Camadas 1 & 6):
+ * - Estado epistêmico persistente da Top Bar (`tau`, `Freeze Gate`, `OperationalProfile`,
+ *   saúde local-first, selo `Simulação ≠ Autoridade ≠ AGI Demonstrada` e modo de nó
+ *   Browser vs. Native Daemon);
+ * - Os 5 Perfis Operacionais canônicos (`LOCAL_ONLINE`, `LOCAL_OFFLINE`,
+ *   `DISTRIBUTED_CONNECTED`, `DEGRADED`, `RECOVERY`) com paridade JCS entre
+ *   `arkhe-ui`, `arkhe-intra`, `arkhe-cli-tui` e `quadratic-agi`;
  * - Command Palette Global (`Cmd/Ctrl + K`) cobrindo sessões, `ActionGate`, `WormGraph`,
  *   `ModelRegistry`, comandos de contenção e navegação unificada `9 + 4`;
  * - Isolamento explícito Multi-Workspace;
- * - Ponte de notificações nativas OS (Desktop/Tauri) para quórum `L10`, expiração de `tau`
- *   e gatilhos de contenção.
+ * - Sonda fail-closed do BitLLM local (`probe_bitllm_local`, registrada em
+ *   `src-tauri/src/lib.rs:198,812`) e ponte de notificações nativas OS
+ *   (`tauri_plugin_notification::init()`, registrada em `src-tauri/src/lib.rs:908`).
  *
- * Princípio fail-closed: qualquer estado `tau !== 'VERIFIED'` bloqueia controles mutantes
- * e exige banner persistente na interface.
+ * Princípio fail-closed: qualquer estado `tau !== 'VERIFIED'` ou perfil `DEGRADED`/`RECOVERY`
+ * bloqueia controles mutantes e exige banner persistente na interface.
  */
 
 import { isLocalhostHostname } from '../surfaces/index';
@@ -48,6 +53,10 @@ export type AgiShellTauState = (typeof AGI_SHELL_FRESHNESS_STATES)[number];
 
 export type EpistemicTopBarTauStatus = AgiShellTauState;
 
+/**
+ * Os 5 Perfis Operacionais canônicos do Standalone App AGI (`SA-I10`),
+ * com serialização JSON/JCS idêntica em `arkhe`, `arkhe-chain`, `arkhe-os` e `quadratic-agi`.
+ */
 export const AGI_OPERATIONAL_PROFILES = Object.freeze([
   'LOCAL_ONLINE',
   'LOCAL_OFFLINE',
@@ -57,6 +66,83 @@ export const AGI_OPERATIONAL_PROFILES = Object.freeze([
 ] as const);
 
 export type AgiOperationalProfile = (typeof AGI_OPERATIONAL_PROFILES)[number];
+
+export const OPERATIONAL_PROFILES = AGI_OPERATIONAL_PROFILES;
+
+export type OperationalProfile = AgiOperationalProfile;
+
+export interface OperationalProfileDescriptor {
+  readonly id: OperationalProfile;
+  readonly labelPtBr: string;
+  readonly allowsMutations: boolean;
+  readonly summaryPtBr: string;
+}
+
+export const OPERATIONAL_PROFILE_DESCRIPTORS: Readonly<
+  Record<OperationalProfile, OperationalProfileDescriptor>
+> = Object.freeze({
+  LOCAL_ONLINE: Object.freeze({
+    id: 'LOCAL_ONLINE',
+    labelPtBr: 'Local Online',
+    allowsMutations: true,
+    summaryPtBr: 'BitLLM local (127.0.0.1:7778) + daemon/web local + acesso de rede controlado.',
+  }),
+  LOCAL_OFFLINE: Object.freeze({
+    id: 'LOCAL_OFFLINE',
+    labelPtBr: 'Local Offline',
+    allowsMutations: true,
+    summaryPtBr: 'Operação air-gapped / local-first; provas e recibos verificados localmente.',
+  }),
+  DISTRIBUTED_CONNECTED: Object.freeze({
+    id: 'DISTRIBUTED_CONNECTED',
+    labelPtBr: 'Distribuído Conectado',
+    allowsMutations: true,
+    summaryPtBr: 'Malha P2P P0–P8 ativa com Native Full Node / Daemon ou Browser Node.',
+  }),
+  DEGRADED: Object.freeze({
+    id: 'DEGRADED',
+    labelPtBr: 'Degradado (Fail-Closed)',
+    allowsMutations: false,
+    summaryPtBr:
+      'τ != VERIFIED ou limite operacional (ex.: SYMMETRIC_NAT_HOLE_PUNCH_LIMIT); mutações bloqueadas.',
+  }),
+  RECOVERY: Object.freeze({
+    id: 'RECOVERY',
+    labelPtBr: 'Recuperação / Quarentena',
+    allowsMutations: false,
+    summaryPtBr:
+      'Quarentena ativa (agi-containment-control), KillHook / Graduated Response e reconciliação de ledger.',
+  }),
+});
+
+export function isOperationalProfile(value: unknown): value is OperationalProfile {
+  return (
+    typeof value === 'string' &&
+    (OPERATIONAL_PROFILES as readonly string[]).includes(value)
+  );
+}
+
+export function resolveOperationalProfile(input: {
+  readonly tau: AgiShellTauState;
+  readonly quarantineActive?: boolean;
+  readonly p2pConnected?: boolean;
+  readonly offline?: boolean;
+  readonly degraded?: boolean;
+}): OperationalProfile {
+  if (input.quarantineActive) {
+    return 'RECOVERY';
+  }
+  if (input.tau !== 'VERIFIED' || input.degraded) {
+    return 'DEGRADED';
+  }
+  if (input.p2pConnected) {
+    return 'DISTRIBUTED_CONNECTED';
+  }
+  if (input.offline) {
+    return 'LOCAL_OFFLINE';
+  }
+  return 'LOCAL_ONLINE';
+}
 
 /**
  * Enum canônico único de saúde do runtime local BitLLM (`127.0.0.1:7778`),
@@ -1063,7 +1149,6 @@ export interface BitllmLocalProbeResult {
 export const BITLLM_LOCAL_HEALTH_URL = 'http://127.0.0.1:7778/health' as const;
 export const PROBE_BITLLM_LOCAL_IPC_COMMAND = 'probe_bitllm_local' as const;
 export const DEFAULT_WORKSPACE_ID = 'ws-local-default' as const;
-
 export const EPISTEMIC_WORKSPACES: readonly EpistemicWorkspacePreset[] = Object.freeze([
   {
     id: 'ws-local-default',
@@ -1277,7 +1362,8 @@ interface TauriInternalsLike {
 
 /**
  * Sonda fail-closed do BitLLM local via comando IPC Tauri `probe_bitllm_local`
- * (`src-tauri/src/lib.rs:198`), restrita exclusivamente a `http://127.0.0.1:7778/health`.
+ * (registrado em `src-tauri/src/lib.rs:198,812`), restrito exclusivamente a
+ * `http://127.0.0.1:7778/health` (zero exfiltração).
  * Fora do runtime Tauri (ou em qualquer erro), retorna `OFFLINE`.
  */
 export async function probeBitllmLocalSafe(): Promise<BitllmLocalProbeResult> {
@@ -1317,7 +1403,6 @@ export async function probeBitllmLocalSafe(): Promise<BitllmLocalProbeResult> {
     return fallback;
   }
 }
-
 export type CommandPaletteActionCategory =
   'navigation' | 'verification' | 'epistemic' | 'governance';
 
