@@ -18,8 +18,9 @@ import type {
   AgiWorkspaceId,
   AgiWorkspaceIsolatedState,
 } from './agi-shell-contract';
+import { CommandPalette } from './CommandPalette';
 import { DOCS_URLS } from './docs-links';
-import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
+import { EpistemicTopBar } from './EpistemicTopBar';
 import {
   type CommandPaletteAction,
   createFailClosedEpistemicTopBarState,
