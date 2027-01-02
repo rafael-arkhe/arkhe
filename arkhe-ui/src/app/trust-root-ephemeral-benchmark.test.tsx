@@ -275,10 +275,16 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       await Promise.resolve();
     });
 
-    // Switch to Legacy JSON tab to display inline TrustRootSelector
-    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
-    expect(legacyTab).not.toBeNull();
-    click(legacyTab as HTMLElement);
+    // Switch to Trust Roots tab to display TrustRootSelector
+    const trustRootsTab = container.querySelector<HTMLElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLElement);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
 
     const select = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
@@ -373,7 +379,11 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       await Promise.resolve();
     });
 
-    click(container.querySelector('[data-testid="nav-tab-legacy-json"]') as HTMLElement);
+    click(container.querySelector('[data-testid="nav-tab-trust-roots"]') as HTMLElement);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
     // Drain initial active profile validation
     await act(async () => {
       vi.advanceTimersByTime(TRUST_ROOT_VALIDATION_DEBOUNCE_MS + 600);
@@ -415,8 +425,8 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
     });
     expect(metrics.activeWorkers).toBe(1);
 
-    // Switch back to OVB tab (unmounting TrustRootSelector) while worker B is in-flight -> must immediately abort
-    click(container.querySelector('[data-testid="nav-tab-ovb"]') as HTMLElement);
+    // Unmount shell (unmounting TrustRootSelector inside mountOnFirstVisit TabPanel) while worker B is in-flight -> must immediately abort
+    cleanupAll();
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();

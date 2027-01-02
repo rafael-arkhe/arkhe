@@ -1327,6 +1327,14 @@ function OvbVerifierPanelView({
       const controller = new AbortController();
       activeAbortRef.current = controller;
 
+      const activeEl =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      if (activeEl && activeEl !== document.body && !modalRef.current?.contains(activeEl)) {
+        recoveryTriggerRef.current = activeEl;
+      }
+
       setTamperRunning(true);
       setOvbError(null);
       setRecoveryError(null);

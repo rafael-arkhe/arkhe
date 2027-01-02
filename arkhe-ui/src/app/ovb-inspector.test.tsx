@@ -218,26 +218,26 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
 
     // Clean bundle: all phases start collapsed
     const phase1Toggle = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-phase-1-toggle"]',
+      '[data-testid="ovb-phase-toggle-1"]',
     );
     expect(phase1Toggle?.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="ovb-phase-1-panel"]')).toBeNull();
 
-    // Clicking Phase 1 reveals its checks (id, label, status, detail)
+    // Clicking Phase 1 reveals its checks (id, localized label, status, detail)
     click(phase1Toggle as HTMLElement);
     expect(phase1Toggle?.getAttribute('aria-expanded')).toBe('true');
     const phase1Panel = container.querySelector('[data-testid="ovb-phase-1-panel"]');
     expect(phase1Panel?.textContent).toContain('1.1');
-    expect(phase1Panel?.textContent).toContain('Check 1.1');
+    expect(phase1Panel?.textContent).toContain('Tamanho do arquivo dentro dos limites');
     expect(phase1Panel?.textContent).toContain('Verified phase 1');
 
-    // Clicking Expand all opens all 10 phases including Phase 8 receipt inspector
-    const expandAllBtn = container.querySelector<HTMLElement>('[data-testid="btn-expand-all"]');
-    click(expandAllBtn as HTMLElement);
-    for (let i = 1; i <= 10; i++) {
-      const toggle = container.querySelector(`[data-testid="ovb-phase-${i}-toggle"]`);
-      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    }
+    // Clicking Phase 8 reveals all 12 receipts in the inline Phase 8 receipt inspector
+    const phase8Toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-phase-toggle-8"]',
+    );
+    expect(phase8Toggle?.getAttribute('aria-expanded')).toBe('false');
+    click(phase8Toggle as HTMLElement);
+    expect(phase8Toggle?.getAttribute('aria-expanded')).toBe('true');
 
     // All 12 receipts are rendered in Phase 8
     const receiptItems = container.querySelectorAll('[data-testid^="ovb-receipt-"]');
@@ -249,11 +249,11 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       'receipts/12.cbor',
     );
 
-    // Clicking Collapse all collapses every phase
-    const collapseAllBtn = container.querySelector<HTMLElement>('[data-testid="btn-collapse-all"]');
-    click(collapseAllBtn as HTMLElement);
+    // Clicking Phase 1 and Phase 8 toggles again collapses them
+    click(phase1Toggle as HTMLElement);
+    click(phase8Toggle as HTMLElement);
     for (let i = 1; i <= 10; i++) {
-      const toggle = container.querySelector(`[data-testid="ovb-phase-${i}-toggle"]`);
+      const toggle = container.querySelector(`[data-testid="ovb-phase-toggle-${i}"]`);
       expect(toggle?.getAttribute('aria-expanded')).toBe('false');
     }
   });
@@ -280,12 +280,12 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
     for (const num of [5, 8, 9, 10]) {
       expect(
         container
-          .querySelector(`[data-testid="ovb-phase-${num}-toggle"]`)
+          .querySelector(`[data-testid="ovb-phase-toggle-${num}"]`)
           ?.getAttribute('aria-expanded'),
       ).toBe('true');
     }
     expect(
-      container.querySelector('[data-testid="ovb-phase-1-toggle"]')?.getAttribute('aria-expanded'),
+      container.querySelector('[data-testid="ovb-phase-toggle-1"]')?.getAttribute('aria-expanded'),
     ).toBe('false');
 
     // Phase 5 shows failing check detail for receipts/04.cbor
@@ -335,18 +335,14 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       container.querySelector('[data-testid="ovb-meta-archive-bytes"]')?.textContent,
     ).toContain('24576 B');
 
-    // Full-digest reveal toggle & copy button for bundleId
+    // Untruncated full-digest display & copy button for bundleId
     const bundleIdValue = container.querySelector('[data-testid="ovb-meta-bundle-id"]');
-    expect(bundleIdValue?.textContent).not.toBe(FULL_BUNDLE_ID);
-    const revealBundleIdBtn = container.querySelector<HTMLElement>(
-      '[data-testid="btn-reveal-bundleId"]',
-    );
-    click(revealBundleIdBtn as HTMLElement);
     expect(bundleIdValue?.textContent).toBe(FULL_BUNDLE_ID);
 
     const copyBundleIdBtn = container.querySelector<HTMLElement>(
-      '[data-testid="btn-copy-bundleId"]',
+      '[data-testid="btn-copy-meta-bundleId"]',
     );
+    expect(copyBundleIdBtn).not.toBeNull();
     click(copyBundleIdBtn as HTMLElement);
     await waitForCondition(() => writeTextMock.mock.calls.length >= 2);
     expect(writeTextMock).toHaveBeenLastCalledWith(FULL_BUNDLE_ID);
