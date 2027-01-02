@@ -66,7 +66,9 @@ def test_policy_rejects_insecure_downgrades_fail_closed(
     assert not res.ok, f"Downgrade {field_path}={bad_value!r} deveria falhar fechado"
 
 
-def test_policy_rejects_unknown_top_level_key_and_duplicate_json_keys(tmp_path: pathlib.Path) -> None:
+def test_policy_rejects_unknown_top_level_key_and_duplicate_json_keys(
+    tmp_path: pathlib.Path,
+) -> None:
     data = _load_canonical_policy()
     data["unexpected_key"] = True
     res = agi_validators.validate_allowed_signers_pqc_transition_policy(data)
