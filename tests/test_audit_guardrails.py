@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import pickle
@@ -11,7 +12,9 @@ import sys
 import tempfile
 import unittest
 from collections import OrderedDict
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "tools" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -19,6 +22,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import audit_guardrails  # noqa: E402
 import ci_supply_chain_guard  # noqa: E402
+import guardrail_preflight  # noqa: E402
 
 
 class TestAuditGuardrailsLintCoverage(unittest.TestCase):
@@ -483,6 +487,78 @@ class TestAuditGuardrailsPrTemplateParity(unittest.TestCase):
 
         repo_root = Path(__file__).resolve().parents[1]
         self.assertEqual(audit_guardrails.validate_pr_template(repo_root), [])
+
+
+class TestGuardrailPreflightRuffFormat(unittest.TestCase):
+    """Testes consumidores fail-closed para o 9º check obrigatório `ruff-format` no preflight."""
+
+    def test_preflight_registers_ruff_format_as_ninth_mandatory_check(self) -> None:
+        expected_step = (
+            guardrail_preflight.RUFF_FORMAT_STEP_NAME,
+            guardrail_preflight.RUFF_FORMAT_STEP_CMD,
+        )
+        self.assertEqual(expected_step, ("ruff-format", ["ruff", "format", "--check", "."]))
+        self.assertEqual(len(guardrail_preflight.PREFLIGHT_STEPS), 9)
+        self.assertIn(expected_step, guardrail_preflight.PREFLIGHT_STEPS)
+
+    def test_preflight_propagates_nonzero_exit_when_ruff_format_fails(self) -> None:
+        def _fake_run(
+            cmd: list[str], cwd: Path | None = None, check: bool = False
+        ) -> subprocess.CompletedProcess[str]:
+            rc = 1 if cmd == guardrail_preflight.RUFF_FORMAT_STEP_CMD else 0
+            return subprocess.CompletedProcess(args=cmd, returncode=rc)
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with (
+            mock.patch.object(guardrail_preflight.subprocess, "run", side_effect=_fake_run),
+            redirect_stdout(stdout_buf),
+            redirect_stderr(stderr_buf),
+        ):
+            rc = guardrail_preflight.main()
+
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(rc, 1)
+        self.assertIn("ruff-format", stderr_buf.getvalue())
+
+    def test_preflight_fails_closed_when_ruff_binary_is_missing(self) -> None:
+        def _fake_run(
+            cmd: list[str], cwd: Path | None = None, check: bool = False
+        ) -> subprocess.CompletedProcess[str]:
+            if cmd == guardrail_preflight.RUFF_FORMAT_STEP_CMD:
+                raise FileNotFoundError("ruff not found")
+            return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with (
+            mock.patch.object(guardrail_preflight.subprocess, "run", side_effect=_fake_run),
+            redirect_stdout(stdout_buf),
+            redirect_stderr(stderr_buf),
+        ):
+            rc = guardrail_preflight.main()
+
+        self.assertNotEqual(rc, 0)
+        self.assertIn("ruff-format", stderr_buf.getvalue())
+
+    def test_preflight_succeeds_when_all_nine_checks_pass(self) -> None:
+        def _fake_run(
+            cmd: list[str], cwd: Path | None = None, check: bool = False
+        ) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with (
+            mock.patch.object(guardrail_preflight.subprocess, "run", side_effect=_fake_run),
+            redirect_stdout(stdout_buf),
+            redirect_stderr(stderr_buf),
+        ):
+            rc = guardrail_preflight.main()
+
+        self.assertEqual(rc, 0)
+        self.assertIn("9 check(s)", stdout_buf.getvalue())
+        self.assertEqual(stderr_buf.getvalue(), "")
 
 
 if __name__ == "__main__":
