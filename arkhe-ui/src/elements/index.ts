@@ -548,6 +548,7 @@ export class ArkheUsfAuthorityBannerElement extends BaseHTMLElement {
 }
 
 const AGI_REQUIRED_GATES: readonly ArkheAgiActionGateId[] = ['G0', 'G1', 'G2', 'G3', 'G4', 'G5'];
+const AGI_O06_REQUIRED_TOTAL = 48;
 const AGI_VALID_REGISTRY_OPS = new Set<ArkheAgiModelRegistryOp>(['pin', 'promote', 'resolve']);
 const AGI_VALID_EXPRESSIVITY = new Set<ArkheAgiExpressivityClass>(['TC0', 'NC1', 'Hybrid']);
 const AGI_VALID_CONTAINMENT_ACTIONS = new Set<ArkheAgiContainmentAction>([
@@ -651,7 +652,14 @@ function parseGatesPassed(raw: string | null | undefined): ArkheAgiActionGateId[
   const seen = new Set<ArkheAgiActionGateId>();
   for (const token of raw.split(',')) {
     const clean = token.trim().toUpperCase();
-    if (clean === 'G1' || clean === 'G2' || clean === 'G3' || clean === 'G4') {
+    if (
+      clean === 'G0' ||
+      clean === 'G1' ||
+      clean === 'G2' ||
+      clean === 'G3' ||
+      clean === 'G4' ||
+      clean === 'G5'
+    ) {
       seen.add(clean);
     }
   }
@@ -720,7 +728,7 @@ export function validateArkheAgiModalPreconditions(
         allowed: true,
         verdict: 'ALLOWED',
         errors: [],
-        summaryPtBr: `Pré-condições tau, G1-G4, SafetyPlane e LGPD validadas para ${actionScope}.`,
+        summaryPtBr: `Pré-condições tau, G0–G5, SafetyPlane e LGPD validadas para ${actionScope}.`,
       };
     }
 
@@ -780,7 +788,19 @@ export function validateArkheAgiModalPreconditions(
   const registryOp = (attrs['registry-op'] ?? '').trim() as ArkheAgiModelRegistryOp;
   const expressivity = (attrs.expressivity ?? '').trim() as ArkheAgiExpressivityClass;
   const evidenceDigest = (attrs['evidence-digest'] ?? '').trim();
+  const currentDigest = (attrs['current-digest'] ?? '').trim();
+  const candidateDigest = (attrs['candidate-digest'] ?? '').trim();
   const pendingGates = Number(attrs['pending-gates'] ?? '1');
+  const rawO06Passed = (attrs['o06-passed'] ?? '').trim();
+  const rawO06Total = (attrs['o06-total'] ?? '').trim();
+  const o06Passed = rawO06Passed !== '' ? Number(rawO06Passed) : Number.NaN;
+  const o06Total = rawO06Total !== '' ? Number(rawO06Total) : AGI_O06_REQUIRED_TOTAL;
+  const o06Valid =
+    Number.isInteger(o06Passed) &&
+    Number.isInteger(o06Total) &&
+    o06Total === AGI_O06_REQUIRED_TOTAL &&
+    o06Passed === AGI_O06_REQUIRED_TOTAL;
+  const confirmStep = (attrs['confirm-step'] ?? '1').trim();
 
   if (tau !== 'VERIFIED') {
     errors.push(`Disciplina tau bloqueada (${tau}): somente VERIFIED libera promoção.`);
@@ -804,9 +824,39 @@ export function validateArkheAgiModalPreconditions(
       'Digest de evidência SHA-256 inválido ou placeholder trivial proibido (formato sha256:<64 hex>).',
     );
   }
+  if (!isCanonicalNonPlaceholderSha256(currentDigest)) {
+    errors.push(
+      'Digest atual (current-digest) SHA-256 inválido ou placeholder proibido (formato sha256:<64 hex>).',
+    );
+  }
+  if (!isCanonicalNonPlaceholderSha256(candidateDigest)) {
+    errors.push(
+      'Digest candidato (candidate-digest) SHA-256 inválido ou placeholder proibido (formato sha256:<64 hex>).',
+    );
+  } else if (
+    registryOp === 'promote' &&
+    isCanonicalNonPlaceholderSha256(currentDigest) &&
+    currentDigest.toLowerCase() === candidateDigest.toLowerCase()
+  ) {
+    errors.push(
+      'Para promote, candidate-digest deve diferir de current-digest (diff de hash obrigatório).',
+    );
+  }
   if (!Number.isFinite(pendingGates) || pendingGates > 0) {
     errors.push(
       `Existem ${Number.isFinite(pendingGates) ? pendingGates : 'indeterminados'} gate(s) normativo(s) pendente(s) no ModelRegistry.`,
+    );
+  }
+  if (!o06Valid) {
+    const passedLabel = Number.isFinite(o06Passed) ? String(o06Passed) : 'ausente';
+    const totalLabel = Number.isFinite(o06Total) ? String(o06Total) : 'inválido';
+    errors.push(
+      `Checklist O-06 incompleto (${passedLabel}/${totalLabel}): promoção exige 48/48 (SA-I03).`,
+    );
+  }
+  if (confirmStep !== '2') {
+    errors.push(
+      'Confirmação em 2 etapas obrigatória (confirm-step="2" após revisão do diff de digest, SA-I01/SA-I03).',
     );
   }
 
@@ -815,7 +865,7 @@ export function validateArkheAgiModalPreconditions(
       allowed: true,
       verdict: 'ALLOWED',
       errors: [],
-      summaryPtBr: `Proposta ${registryOp} validada para ${modelId} (${expressivity}).`,
+      summaryPtBr: `Proposta ${registryOp} validada para ${modelId} (${expressivity}) com O-06 (48/48) e etapa 2 confirmada.`,
     };
   }
 
@@ -823,7 +873,9 @@ export function validateArkheAgiModalPreconditions(
     tau !== 'VERIFIED' ||
     freezeGate !== 'AUTHORIZED' ||
     !Number.isFinite(pendingGates) ||
-    pendingGates > 0;
+    pendingGates > 0 ||
+    !o06Valid ||
+    confirmStep !== '2';
   return {
     allowed: false,
     verdict: normativeBlock ? 'BLOCKED_FAIL_CLOSED' : 'VALIDATION_ERROR',
@@ -1749,8 +1801,37 @@ export class ArkheAgiFailClosedModalElement
     const slot = doc.createElement('slot');
     dialog.append(slot);
 
+    if (kind === 'agi-model-promotion') {
+      const promoMeta = doc.createElement('div');
+      promoMeta.setAttribute('data-testid', 'agi-modal-promotion-summary');
+      const stepLabel = (attrs['confirm-step'] ?? '1').trim() === '2' ? '2/2' : '1/2';
+      const o06Label = `${attrs['o06-passed'] ?? '0'}/${attrs['o06-total'] ?? String(AGI_O06_REQUIRED_TOTAL)}`;
+      promoMeta.textContent = `O-06: ${o06Label} · Etapa: ${stepLabel} · Atual: ${attrs['current-digest'] ?? 'ausente'} → Candidato: ${attrs['candidate-digest'] ?? 'ausente'}`;
+      dialog.append(promoMeta);
+    }
+
     const actions = doc.createElement('div');
     actions.className = 'actions';
+
+    if (kind === 'agi-model-promotion' && (attrs['confirm-step'] ?? '1').trim() !== '2') {
+      const stepBtn = doc.createElement('button');
+      stepBtn.type = 'button';
+      stepBtn.setAttribute('data-testid', 'agi-modal-confirm-step-btn');
+      stepBtn.textContent = 'Revisar Diff e Avançar para Etapa 2';
+      stepBtn.addEventListener('click', () => {
+        const step1Check = validateArkheAgiModalPreconditions('agi-model-promotion', {
+          ...this.readAttributes(),
+          'confirm-step': '2',
+        });
+        if (step1Check.allowed) {
+          this.setAttribute('confirm-step', '2');
+        } else {
+          this.lastValidation = step1Check;
+          this.render();
+        }
+      });
+      actions.append(stepBtn);
+    }
 
     const submitBtn = doc.createElement('button');
     submitBtn.type = 'button';
