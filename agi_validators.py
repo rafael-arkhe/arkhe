@@ -819,7 +819,9 @@ def validate_allowed_signers_pqc_transition_policy(
         errors.append("transition_window deve ser um objeto JSON.")
     else:
         if window.get("cutoff_at_utc") != ALLOWED_SIGNERS_CUTOFF_UTC:
-            errors.append(f"transition_window.cutoff_at_utc deve ser {ALLOWED_SIGNERS_CUTOFF_UTC!r}.")
+            errors.append(
+                f"transition_window.cutoff_at_utc deve ser {ALLOWED_SIGNERS_CUTOFF_UTC!r}."
+            )
         if window.get("cutoff_unix_secs") != ALLOWED_SIGNERS_CUTOFF_UNIX_SECS:
             errors.append(
                 f"transition_window.cutoff_unix_secs deve ser {ALLOWED_SIGNERS_CUTOFF_UNIX_SECS}."
@@ -939,4 +941,3 @@ def validate_allowed_signers_pqc_transition_file(
             errors=(f"Falha ao ler política allowed_signers PQC: {exc}",),
         )
     return validate_allowed_signers_pqc_transition_policy(data)
-
