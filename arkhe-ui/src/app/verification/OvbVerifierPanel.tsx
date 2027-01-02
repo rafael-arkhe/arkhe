@@ -456,6 +456,7 @@ function OvbVerifierPanelView({
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const recoveryFallbackFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
@@ -520,6 +521,7 @@ function OvbVerifierPanelView({
     open: recoveryError !== null,
     containerRef: modalRef,
     initialFocusRef: modalCloseBtnRef,
+    fallbackFocusRef: recoveryFallbackFocusRef,
     onClose: dismissRecoveryModal,
   });
 
@@ -1325,6 +1327,12 @@ function OvbVerifierPanelView({
       const controller = new AbortController();
       activeAbortRef.current = controller;
 
+      const activeEl =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      recoveryFallbackFocusRef.current = activeEl && activeEl !== document.body ? activeEl : null;
+
       setTamperRunning(true);
       setOvbError(null);
       setRecoveryError(null);
@@ -1362,6 +1370,7 @@ function OvbVerifierPanelView({
               ),
             );
             setTamperRunning(false);
+            recoveryFallbackFocusRef.current = null;
             announcePolite(mapped.summary);
             return;
           }
@@ -1394,6 +1403,7 @@ function OvbVerifierPanelView({
                 ),
               );
               setTamperRunning(false);
+              recoveryFallbackFocusRef.current = null;
               announcePolite(formatVerdictAnnouncement(report));
             });
         })
@@ -1410,6 +1420,7 @@ function OvbVerifierPanelView({
               ),
             );
             setTamperRunning(false);
+            recoveryFallbackFocusRef.current = null;
             announcePolite(mapped.summary);
             return;
           }
@@ -1428,6 +1439,7 @@ function OvbVerifierPanelView({
               receiptIndex,
             });
           } else {
+            recoveryFallbackFocusRef.current = null;
             setOvbError(mapped);
           }
           setTamperRunning(false);
