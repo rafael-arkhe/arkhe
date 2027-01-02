@@ -3,6 +3,7 @@ name: SafetyEpochLease PyO3 Wheels (Linux x86_64 & aarch64)
 on:
   pull_request:
     paths:
+      - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "safe-core-monorepo/crates/arkhe-safety-lease-core/**"
       - "safe-core-monorepo/crates/arkhe-safety-lease-py/**"
       - "lib/safety_epoch_lease.py"
