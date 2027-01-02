@@ -47,6 +47,7 @@ PREFLIGHT_STEPS: list[tuple[str, list[str]]] = [
     ("tee-verify-async", [sys.executable, "tools/scripts/check_tee_verify_async.py"]),
     ("pqc-transition-cbom", [sys.executable, "-O", "tools/scripts/check_pqc_transition_cbom.py"]),
     ("workspace-hygiene", [sys.executable, "tools/scripts/check_workspace_hygiene.py"]),
+    (RUFF_FORMAT_STEP_NAME, RUFF_FORMAT_STEP_CMD),
 ]
 
 
@@ -54,7 +55,15 @@ def main() -> int:
     failed: list[str] = []
     for name, cmd in PREFLIGHT_STEPS:
         print(f"[guardrail-preflight] running {name}...")
-        proc = subprocess.run(cmd, cwd=ROOT, check=False)
+        try:
+            proc = subprocess.run(cmd, cwd=ROOT, check=False)
+        except FileNotFoundError:
+            print(
+                f"FAIL: guardrail-preflight could not find executable {cmd[0]!r} for {name}.",
+                file=sys.stderr,
+            )
+            failed.append(name)
+            continue
         if proc.returncode != 0:
             failed.append(name)
 
