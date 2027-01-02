@@ -1451,4 +1451,91 @@ mod tests {
         );
         let _ = dup_server.await;
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn witness_socket_rejects_symlink_and_regular_file_at_socket_path() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new().expect("tempdir");
+        let uid = current_process_uid().expect("uid");
+        let token = Zeroizing::new("witness-secret-token-symlink-guard".to_string());
+
+        // 1. Arquivo regular pré-existente no caminho do socket deve ser rejeitado fail-closed
+        //    sem ser removido ou sobrescrito.
+        let regular_sock_path = dir.path().join("regular-file.sock");
+        std::fs::write(&regular_sock_path, b"sentinel-regular-file")
+            .expect("write regular sentinel");
+        let regular_res = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-regular-reject".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(31)),
+            auth_token: token.clone(),
+            socket_path: regular_sock_path.clone(),
+            state_path: dir.path().join("regular.state.json"),
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
+        })
+        .await;
+        assert!(
+            regular_res.is_err(),
+            "bind da testemunha deve rejeitar fail-closed arquivo regular pré-existente no socket_path"
+        );
+        let preserved_regular = std::fs::read(&regular_sock_path)
+            .expect("arquivo regular pré-existente não pode ser removido pelo bind");
+        assert_eq!(preserved_regular, b"sentinel-regular-file");
+
+        // 2. Symlink pré-existente no caminho do socket deve ser rejeitado fail-closed
+        //    sem remover o symlink nem o arquivo alvo.
+        let symlink_target = dir.path().join("symlink-target.txt");
+        std::fs::write(&symlink_target, b"sentinel-symlink-target").expect("write symlink target");
+        let symlink_sock_path = dir.path().join("symlink.sock");
+        symlink(&symlink_target, &symlink_sock_path).expect("create socket symlink");
+        let symlink_res = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-symlink-reject".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(32)),
+            auth_token: token.clone(),
+            socket_path: symlink_sock_path.clone(),
+            state_path: dir.path().join("symlink.state.json"),
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
+        })
+        .await;
+        assert!(
+            symlink_res.is_err(),
+            "bind da testemunha deve rejeitar fail-closed symlink pré-existente no socket_path"
+        );
+        let link_meta = std::fs::symlink_metadata(&symlink_sock_path)
+            .expect("symlink pré-existente não pode ser removido pelo bind");
+        assert!(link_meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read(&symlink_target).expect("alvo do symlink intacto"),
+            b"sentinel-symlink-target"
+        );
+
+        // 3. Diretório pai sendo symlink também deve ser rejeitado fail-closed.
+        let real_parent = dir.path().join("real-parent");
+        std::fs::create_dir(&real_parent).expect("create real parent");
+        let symlink_parent = dir.path().join("symlink-parent");
+        symlink(&real_parent, &symlink_parent).expect("create parent symlink");
+        let parent_res = spawn_witness_unix_server(WitnessServerConfig {
+            witness_id: "witness-parent-symlink-reject".to_string(),
+            signing_key: SigningKey::from_bytes(&non_trivial_seed(33)),
+            auth_token: token,
+            socket_path: symlink_parent.join("witness.sock"),
+            state_path: dir.path().join("parent.state.json"),
+            allowed_peer_uids: vec![uid],
+            socket_mode: 0o600,
+            max_concurrent_connections: DEFAULT_MAX_CONCURRENT_WITNESS_CONNECTIONS,
+            read_timeout: DEFAULT_WITNESS_READ_TIMEOUT,
+        })
+        .await;
+        assert!(
+            parent_res.is_err(),
+            "bind da testemunha deve rejeitar fail-closed diretório pai que seja symlink"
+        );
+    }
 }

@@ -907,3 +907,182 @@ mod proto_contract_roundtrip {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use arkhe_agi_lean_bridge::{
+        AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+        AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
+        AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+        AgiVerdictCode,
+    };
+    use tempfile::TempDir;
+
+    use super::{current_effective_uid, spawn_unix_server, AuthPolicy};
+    use crate::cognition::CognitiveStage;
+    use crate::containment::DeterministicContainment;
+    use crate::execution::{ExecutionStage, UnconfiguredArkheChainAdapter};
+    use crate::formal::{FormalGate, FormalTransitionValidator};
+    use crate::pipeline::OrchestrationPipeline;
+    use crate::provenance::EvidenceStage;
+
+    struct AlwaysOkValidator;
+
+    impl FormalTransitionValidator for AlwaysOkValidator {
+        fn validate_state(&self, _metrics: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_rsi_step_delta(
+            &self,
+            _rsi: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_coupled_alignment_trajectory(
+            &self,
+            _steps: &[AgiCoupledAlignmentStep],
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_meta_regret_trajectory(
+            &self,
+            _steps: &[AgiMetaRegretStep],
+            _regret_budget_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+    }
+
+    fn build_minimal_pipeline() -> Arc<OrchestrationPipeline> {
+        let evidence = EvidenceStage::fail_closed("teste unitário UDS anti-symlink");
+        let evidence_client = evidence.client();
+        let cognition = CognitiveStage::new("grpc-uds-anti-symlink");
+        let containment =
+            DeterministicContainment::new(Vec::new(), Vec::new(), Duration::from_secs(30))
+                .expect("containment");
+        let formal = FormalGate::new(Box::new(AlwaysOkValidator));
+        let execution =
+            ExecutionStage::fail_closed(evidence_client, Arc::new(UnconfiguredArkheChainAdapter));
+
+        Arc::new(OrchestrationPipeline::new(
+            cognition,
+            containment,
+            formal,
+            evidence,
+            execution,
+        ))
+    }
+
+    #[tokio::test]
+    async fn agi_daemon_unix_bind_rejects_symlink_and_regular_file() {
+        let tmp = TempDir::new().expect("tempdir");
+        let uid = current_effective_uid().expect("current uid");
+        let pipeline = build_minimal_pipeline();
+        let policy = AuthPolicy::require_bearer_token("segredo-anti-symlink-01")
+            .and_then(|p| p.with_allowed_unix_uids(vec![uid]))
+            .expect("valid unix policy");
+
+        // 1. Arquivo regular pré-existente no caminho do socket deve ser rejeitado fail-closed
+        //    sem ser removido ou sobrescrito.
+        let regular_sock_path = tmp.path().join("regular-dir").join("daemon.sock");
+        std::fs::create_dir_all(regular_sock_path.parent().unwrap()).expect("create regular dir");
+        std::fs::write(&regular_sock_path, b"sentinel-daemon-regular")
+            .expect("write regular sentinel");
+        let regular_res =
+            spawn_unix_server(&regular_sock_path, Arc::clone(&pipeline), policy.clone()).await;
+        assert!(
+            regular_res.is_err(),
+            "spawn_unix_server deve rejeitar fail-closed arquivo regular pré-existente no socket_path"
+        );
+        let preserved_regular = std::fs::read(&regular_sock_path)
+            .expect("arquivo regular pré-existente não pode ser removido por spawn_unix_server");
+        assert_eq!(preserved_regular, b"sentinel-daemon-regular");
+
+        // 2. Symlink pré-existente no caminho do socket deve ser rejeitado fail-closed
+        //    sem remover o symlink nem o alvo.
+        let symlink_dir = tmp.path().join("symlink-dir");
+        std::fs::create_dir_all(&symlink_dir).expect("create symlink dir");
+        let symlink_target = tmp.path().join("daemon-symlink-target.txt");
+        std::fs::write(&symlink_target, b"sentinel-daemon-target").expect("write symlink target");
+        let symlink_sock_path = symlink_dir.join("daemon.sock");
+        symlink(&symlink_target, &symlink_sock_path).expect("create socket symlink");
+        let symlink_res =
+            spawn_unix_server(&symlink_sock_path, Arc::clone(&pipeline), policy.clone()).await;
+        assert!(
+            symlink_res.is_err(),
+            "spawn_unix_server deve rejeitar fail-closed symlink pré-existente no socket_path"
+        );
+        let link_meta = std::fs::symlink_metadata(&symlink_sock_path)
+            .expect("symlink pré-existente não pode ser removido por spawn_unix_server");
+        assert!(link_meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read(&symlink_target).expect("alvo do symlink intacto"),
+            b"sentinel-daemon-target"
+        );
+
+        // 3. Diretório pai sendo symlink também deve ser rejeitado fail-closed.
+        let real_parent = tmp.path().join("real-parent");
+        std::fs::create_dir(&real_parent).expect("create real parent");
+        let symlink_parent = tmp.path().join("symlink-parent");
+        symlink(&real_parent, &symlink_parent).expect("create parent symlink");
+        let parent_res = spawn_unix_server(
+            symlink_parent.join("daemon.sock"),
+            Arc::clone(&pipeline),
+            policy,
+        )
+        .await;
+        assert!(
+            parent_res.is_err(),
+            "spawn_unix_server deve rejeitar fail-closed diretório pai que seja symlink"
+        );
+    }
+}
