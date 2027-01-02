@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { copyToClipboardResult } from './browser-io';
 import {
   assertLocalLoopbackUrl,
   buildCitationEvidencePayload,
@@ -36,6 +37,7 @@ import {
   probeLocalCognitiveRuntimeHealth,
   reduceCognitiveStreamState,
 } from './cognitive-stream';
+import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface CognitiveComposerMessage {
   readonly id: string;
@@ -57,6 +59,7 @@ export interface CognitiveComposerViewProps {
 export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps = {}) {
   const activeFetch = fetchImpl ?? globalThis.fetch;
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const evidenceDialogRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const turnCounterRef = useRef(0);
 
@@ -89,16 +92,15 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
     };
   }, []);
 
-  useEffect(() => {
-    if (!activeEvidence) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setActiveEvidence(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeEvidence]);
+  const closeEvidenceInspector = useCallback(() => {
+    setActiveEvidence(null);
+  }, []);
+
+  useModalFocusTrap({
+    open: Boolean(activeEvidence),
+    containerRef: evidenceDialogRef,
+    onClose: closeEvidenceInspector,
+  });
 
   const dispatchAllowed = canDispatchCognitivePrompt(selectedRuntime, runtimeHealth);
 
@@ -151,14 +153,12 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
   }, []);
 
   const handleCopyEvidence = useCallback(async (text: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setCopyStatus('Recibo RFC 8785 JCS copiado para a área de transferência.');
-      } else {
-        setCopyStatus('Área de transferência indisponível neste ambiente.');
-      }
-    } catch {
+    const result = await copyToClipboardResult(text);
+    if (result.ok) {
+      setCopyStatus('Recibo RFC 8785 JCS copiado para a área de transferência.');
+    } else if (result.reason === 'unavailable') {
+      setCopyStatus('Área de transferência indisponível neste ambiente.');
+    } else {
       setCopyStatus('Não foi possível copiar o recibo RFC 8785 JCS.');
     }
   }, []);
@@ -696,6 +696,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
       {/* Modal agi-evidence-inspector */}
       {activeEvidence ? (
         <div
+          ref={evidenceDialogRef}
           id="agi-evidence-inspector"
           role="dialog"
           aria-modal="true"

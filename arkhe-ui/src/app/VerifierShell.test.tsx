@@ -39,6 +39,31 @@ const SAMPLE_TABS: readonly VerifierShellTab<'ovb' | 'legacy'>[] = [
   { id: 'legacy', label: 'JSON legado', testId: 'nav-tab-legacy' },
 ];
 
+function CommandPaletteHarness() {
+  const [open, setOpen] = useState(false);
+  const actions = buildDefaultCommandPaletteActions();
+  return (
+    <div>
+      <button type="button" data-testid="palette-outside-before">
+        Fora antes
+      </button>
+      <button type="button" data-testid="palette-open-trigger" onClick={() => setOpen(true)}>
+        Abrir Command Palette
+      </button>
+      <EpistemicCommandPalette
+        open={open}
+        actions={actions}
+        workspaceId={DEFAULT_WORKSPACE_ID}
+        onClose={() => setOpen(false)}
+        onSelectAction={vi.fn()}
+      />
+      <button type="button" data-testid="palette-outside-after">
+        Fora depois
+      </button>
+    </div>
+  );
+}
+
 describe('VerifierShell', () => {
   it('renderiza o skip link apontando para <main id="ovb-main" tabIndex={-1}> e alterna abas', () => {
     const onTabChange = vi.fn();
@@ -275,32 +300,6 @@ describe('VerifierShell', () => {
   });
 
   it('retém Tab/Shift+Tab, fecha com Escape no botão Fechar e restaura foco em CommandPalette', () => {
-    const actions = buildDefaultCommandPaletteActions();
-
-    function CommandPaletteHarness() {
-      const [open, setOpen] = useState(false);
-      return (
-        <div>
-          <button type="button" data-testid="palette-outside-before">
-            Fora antes
-          </button>
-          <button type="button" data-testid="palette-open-trigger" onClick={() => setOpen(true)}>
-            Abrir Command Palette
-          </button>
-          <EpistemicCommandPalette
-            open={open}
-            actions={actions}
-            workspaceId={DEFAULT_WORKSPACE_ID}
-            onClose={() => setOpen(false)}
-            onSelectAction={vi.fn()}
-          />
-          <button type="button" data-testid="palette-outside-after">
-            Fora depois
-          </button>
-        </div>
-      );
-    }
-
     const { container } = render(<CommandPaletteHarness />);
     const trigger = container.querySelector<HTMLButtonElement>(
       '[data-testid="palette-open-trigger"]',
