@@ -345,7 +345,8 @@ export function evaluateWorkspaceLocalStorageAccess(params: {
       allowed: false,
       code: 'FAIL_CLOSED_INVALID_ORIGIN',
       partitionKey: null,
-      reasonPtBr: 'Acesso a localStorage bloqueado: origem ativa inválida ou fora de loopback local.',
+      reasonPtBr:
+        'Acesso a localStorage bloqueado: origem ativa inválida ou fora de loopback local.',
     };
   }
 
