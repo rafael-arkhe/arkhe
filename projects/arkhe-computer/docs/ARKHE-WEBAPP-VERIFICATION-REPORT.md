@@ -8,7 +8,7 @@ Critério aplicado: `Specified & Implemented & Integrated & Tested & Observable`
 
 | Portão / Comando Real | Escopo Verificado | Resultado Esperado |
 | :--- | :--- | :--- |
-| `npm test` | Testes unitários, integração API, contratos de capacidade, guarda `URL.createObjectURL`, paridade Rust `178/178` e guarda de relatórios `AC01–AC20` | `PASS` (0 falhas) |
+| `npm test` | Testes unitários, integração API, contratos de capacidade, guarda `URL.createObjectURL`, paridade Rust `180/180` e guarda de relatórios `AC01–AC20` | `PASS` (0 falhas) |
 | `npm run slop:gate` | `check-css-tokens.mjs --slop-gate --strict --target .` (tokens `@arkhe/tokens`, contraste, zero `em_dashes`, zero `aria_prohibited_attr`) | `PASS` (`tell_score=0`, `hard_gates_failed=[]`) |
 | `npm run check:types` | Verificação estrita TypeScript (`tsc --noEmit`) cobrindo `lib/contracts.d.ts`, `src/**` e `e2e/**` | `PASS` (0 erros) |
 | `npm run build` | Compilação de produção Vite 6 (`dist/`) sem segredos embutidos | `PASS` |
@@ -40,7 +40,7 @@ Critério aplicado: `Specified & Implemented & Integrated & Tested & Observable`
 | **AC17** | Responsividade sem overflow horizontal (`scrollWidth <= innerWidth`) em `360px`, `390px`, `768px`, `1280px` e `1920px` | `npm run test:e2e` | `e2e/smoke.spec.ts` + `e2e/functional-truth.spec.ts` | `VERIFIED_IN_SCOPE` |
 | **AC18** | Acessibilidade WCAG 2.2 AA (`axe-core` com 0 violações nas 13 rotas, contraste `>= 4.5:1` em light e dark, navegação por teclado e guarda ARIA 1.2) | `npm test` + `npm run test:e2e` + `npm run check:lhci` | `tests/arkhe-computer.integration.test.mjs` (guarda ARIA) + `e2e/smoke.spec.ts` + `lighthouserc.json` | `VERIFIED_IN_SCOPE` |
 | **AC19** | Portão anti-slop (`slop:gate --strict`), verificação de tipos, build de produção e determinismo Playwright (`test:e2e:lint`) | `npm run slop:gate` + `npm run check:types` + `npm run build` + `npm run test:e2e:lint` | `arkhe-ui/scripts/check-css-tokens.mjs` + `tests/playwright-determinism.test.mjs` | `VERIFIED_IN_SCOPE` |
-| **AC20** | Paridade semântica Rust para TypeScript (`178/178` testes Rust em `arkhe-verify-wasm` `150` + `arkhe-ui/src-tauri` `28`) e prontidão de preview com `smoke:post-deploy` | `npm test` + `npm run smoke:post-deploy` | `docs/RUST-TEST-INVENTORY.json` + `tests/arkhe-verify.unit.test.mjs` + `scripts/post-deploy-smoke.mjs` | `VERIFIED_IN_SCOPE` |
+| **AC20** | Paridade semântica Rust para TypeScript (`180/180` testes Rust em `arkhe-verify-wasm` `150` + `arkhe-ui/src-tauri` `30`) e prontidão de preview com `smoke:post-deploy` | `npm test` + `npm run smoke:post-deploy` | `docs/RUST-TEST-INVENTORY.json` + `tests/arkhe-verify.unit.test.mjs` + `scripts/post-deploy-smoke.mjs` | `VERIFIED_IN_SCOPE` |
 
 ## 3. Fronteiras Explicitamente Não Promovidas (Transparência Epistêmica)
 
