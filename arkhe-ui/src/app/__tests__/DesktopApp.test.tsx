@@ -1071,10 +1071,11 @@ describe('Standalone App AGI — Camadas 1 & 6 (Command Palette, Top Bar Epistê
       'agievm',
     );
 
-    // Banner fail-closed persistente
+    // Banner fail-closed persistente (estado passivo HOLD -> role="status" para não colidir com role="alert" de <main>)
     const banner = container.querySelector<HTMLElement>('[data-testid="agi-fail-closed-banner"]');
     expect(banner).not.toBeNull();
-    expect(banner?.getAttribute('role')).toBe('alert');
+    expect(banner?.getAttribute('role')).toBe('status');
+    expect(banner?.getAttribute('aria-live')).toBe('polite');
     expect(banner?.textContent).toContain('Modo Fail-Closed Ativo');
 
     // WCAG 2.2 AA em estado fail-closed
@@ -1229,7 +1230,11 @@ describe('Standalone App AGI — Camadas 1 & 6 (Command Palette, Top Bar Epistê
     expect(
       container.querySelector('[data-testid="agi-epistemic-tau-pill"]')?.textContent,
     ).toContain('EXPIRED');
-    expect(container.querySelector('[data-testid="agi-fail-closed-banner"]')).not.toBeNull();
+    const expiredBanner = container.querySelector<HTMLElement>(
+      '[data-testid="agi-fail-closed-banner"]',
+    );
+    expect(expiredBanner).not.toBeNull();
+    expect(expiredBanner?.getAttribute('role')).toBe('alert');
     expect(
       container.querySelector('[data-testid="agi-notifications-indicator"]')?.textContent,
     ).toContain('Alertas: 2');

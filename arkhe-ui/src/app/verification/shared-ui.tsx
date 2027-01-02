@@ -26,7 +26,12 @@ export const VERIFIER_SHELL_TAB_TEST_IDS = {
 export const VERIFIER_A11Y_TEST_IDS = {
   trustRootTrigger: 'trust-root-topbar-trigger',
   ovbErrorBanner: 'ovb-error-banner',
+  legacyFailureCard: 'legacy-failure-card',
   legacyFailureDetailsPrefix: 'legacy-failure',
+  ovbBatchWorkspace: 'ovb-batch-workspace',
+  ovbAuditConsole: 'ovb-audit-console',
+  ovbTamperButton: 'btn-tamper-ovb',
+  ovbRestoreButton: 'btn-restore-ovb',
   ovbCheckDetailSuffix: '-detail',
 } as const;
 

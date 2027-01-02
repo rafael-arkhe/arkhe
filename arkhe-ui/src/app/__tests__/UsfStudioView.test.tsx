@@ -10,6 +10,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, render } from '../../../test/render';
 import * as browserIo from '../browser-io';
+import { getFocusableElements } from '../verification/shared-ui';
 import { CognitiveComposerView } from '../CognitiveComposerView';
 import {
   assertLocalLoopbackUrl,
@@ -5197,6 +5198,172 @@ describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DP
     // 6. Escape fecha #agi-evidence-inspector e restaura foco ao botão de citação acionador
     act(() => {
       document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('#agi-evidence-inspector')).toBeNull();
+    expect(document.activeElement).toBe(citationBtn);
+  }, 15_000);
+
+  it('retém foco (Tab/Shift+Tab), fecha com Escape no botão Fechar, restaura foco e usa copyToClipboardResult no modal #agi-evidence-inspector', async () => {
+    const sampleDigest = `sha256:${sha256Hex('desktop-citation-focus-trap-01')}`;
+    const mockFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const encoder = new TextEncoder();
+      const chunks = [
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'output_delta', delta: 'Evidência pronta para inspeção.' })}\n\n`,
+        `data: ${JSON.stringify({ runtime: 'bitllm-local-7778', type: 'citation', jcs_sha256: sampleDigest, source_uri: 'arkhe://desktop/focus-trap-01', signature_status: 'VERIFIED', label: 'Recibo Focus Trap' })}\n\n`,
+        'data: [DONE]\n\n',
+      ];
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      });
+    }) as typeof fetch;
+
+    const copySpy = vi
+      .spyOn(browserIo, 'copyToClipboardResult')
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({
+        ok: false,
+        reason: 'unavailable',
+        error: new Error('unavailable'),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        reason: 'error',
+        error: new Error('write failed'),
+      });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <CognitiveComposerView fetchImpl={mockFetch} />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const bitllmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="runtime-option-bitllm-local-7778"]',
+    );
+    await act(async () => {
+      bitllmBtn?.click();
+      await Promise.resolve();
+    });
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('#desktop-composer-prompt');
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    await act(async () => {
+      nativeSetter?.call(textarea, 'Abrir evidência com focus trap.');
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const form = container.querySelector('form');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const citationBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-citation-badge"]',
+    );
+    expect(citationBtn).not.toBeNull();
+
+    act(() => {
+      citationBtn?.focus();
+    });
+    expect(document.activeElement).toBe(citationBtn);
+
+    await act(async () => {
+      citationBtn?.click();
+    });
+
+    const inspector = container.querySelector<HTMLElement>('#agi-evidence-inspector');
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-evidence-close-btn"]',
+    );
+    expect(inspector).not.toBeNull();
+    expect(closeBtn).not.toBeNull();
+    expect(inspector?.getAttribute('aria-modal')).toBe('true');
+
+    const focusables = getFocusableElements(inspector as HTMLElement);
+    expect(focusables.length).toBe(2);
+    const first = focusables[0];
+    const last = focusables[1];
+    expect(first).toBe(closeBtn);
+    expect(document.activeElement).toBe(first);
+
+    // Shift+Tab no primeiro elemento cicla para o último
+    act(() => {
+      first?.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(last);
+
+    // Tab no último elemento cicla para o primeiro
+    act(() => {
+      last?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(first);
+
+    // Cópia delega para copyToClipboardResult (sucesso, indisponível e erro)
+    await act(async () => {
+      last?.click();
+      await Promise.resolve();
+    });
+    expect(copySpy).toHaveBeenCalledTimes(1);
+    expect(inspector?.textContent).toContain(
+      'Recibo RFC 8785 JCS copiado para a área de transferência.',
+    );
+
+    await act(async () => {
+      last?.click();
+      await Promise.resolve();
+    });
+    expect(copySpy).toHaveBeenCalledTimes(2);
+    expect(inspector?.textContent).toContain('Área de transferência indisponível neste ambiente.');
+
+    await act(async () => {
+      last?.click();
+      await Promise.resolve();
+    });
+    expect(copySpy).toHaveBeenCalledTimes(3);
+    expect(inspector?.textContent).toContain('Não foi possível copiar o recibo RFC 8785 JCS.');
+
+    // Escape no botão Fechar fecha o modal e restaura o foco ao disparador
+    act(() => {
+      closeBtn?.focus();
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
       );
     });

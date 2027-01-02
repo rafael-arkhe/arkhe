@@ -59,6 +59,7 @@ export interface CognitiveComposerViewProps {
 export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps = {}) {
   const activeFetch = fetchImpl ?? globalThis.fetch;
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const evidenceDialogRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const turnCounterRef = useRef(0);
 
@@ -79,7 +80,6 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
     null,
   );
   const [copyStatus, setCopyStatus] = useState('');
-  const evidenceInspectorRef = useRef<HTMLDivElement | null>(null);
 
   // Aba/gaveta WormGraph (NEG) + Timeline Causal JCS (RFC 8785)
   const [causalTab, setCausalTab] = useState<'wormgraph' | 'timeline'>('wormgraph');
@@ -99,7 +99,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
 
   useModalFocusTrap({
     open: activeEvidence !== null,
-    containerRef: evidenceInspectorRef,
+    containerRef: evidenceDialogRef,
     onClose: closeEvidenceInspector,
   });
 
@@ -157,13 +157,11 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
     const result = await copyToClipboardResult(text);
     if (result.ok) {
       setCopyStatus('Recibo RFC 8785 JCS copiado para a área de transferência.');
-      return;
-    }
-    if (result.reason === 'unavailable') {
+    } else if (result.reason === 'unavailable') {
       setCopyStatus('Área de transferência indisponível neste ambiente.');
-      return;
+    } else {
+      setCopyStatus('Não foi possível copiar o recibo RFC 8785 JCS.');
     }
-    setCopyStatus('Não foi possível copiar o recibo RFC 8785 JCS.');
   }, []);
 
   const handleSubmit = useCallback(
@@ -699,7 +697,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
       {/* Modal agi-evidence-inspector */}
       {activeEvidence ? (
         <div
-          ref={evidenceInspectorRef}
+          ref={evidenceDialogRef}
           id="agi-evidence-inspector"
           role="dialog"
           aria-modal="true"
