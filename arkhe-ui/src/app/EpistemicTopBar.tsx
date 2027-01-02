@@ -8,7 +8,8 @@ import {
   filterCommandPaletteActions,
   formatBitLlmStatusBadge,
   formatFreezeGateBadge,
-} from './epistemic-topbar';
+  formatOperationalProfileBadge,
+} from './agi-shell-contract';
 import styles from './VerifierShell.module.css';
 import { useModalFocusTrap } from './verification/shared-ui';
 
@@ -59,12 +60,24 @@ export function EpistemicTopBar({
       aria-label="Barra epistêmica fail-closed"
       data-testid="epistemic-topbar"
       data-epistemic-tau={state.tau}
+      data-operational-profile={state.operationalProfile}
       data-freeze-gate={state.freezeGate}
       data-bitllm-status={state.bitLlmStatus}
     >
       <span className={tauBadgeClass(state.tau)} data-testid="epistemic-tau-pill">
         <span className={styles.epistemicDot} aria-hidden="true" />
         {`τ: ${state.tau}`}
+      </span>
+      <span
+        className={`${styles.epistemicBadge} ${
+          state.operationalProfile === 'DEGRADED' || state.operationalProfile === 'RECOVERY'
+            ? styles.epistemicBadgeWarning
+            : styles.epistemicBadgeVerified
+        }`}
+        data-testid="epistemic-operational-profile"
+        data-operational-profile={state.operationalProfile}
+      >
+        {formatOperationalProfileBadge(state.operationalProfile)}
       </span>
       <span
         className={`${styles.epistemicBadge} ${

@@ -31,6 +31,7 @@ import {
   type AgiWorkspaceIsolatedState,
   evaluateCommandExecution,
   filterAgiCommands,
+  formatOperationalProfileBadge,
   isAgiShellFailClosed,
   resolveAgiFailClosedBannerRole,
 } from './agi-shell-contract';
@@ -82,6 +83,7 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
       aria-label="Barra epistêmica persistente AGI"
       data-testid="agi-epistemic-topbar"
       data-tau-state={state.tau}
+      data-operational-profile={state.operationalProfile}
       data-fail-closed={failClosed ? 'true' : 'false'}
       data-node-mode={state.nodeMode}
       data-workspace-id={state.workspaceId}
@@ -99,6 +101,18 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
               <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
             )}
             <span className="agi-mono-tabular">τ: {state.tau}</span>
+          </span>
+
+          <span
+            className={`agi-topbar__pill ${
+              state.operationalProfile === 'DEGRADED' || state.operationalProfile === 'RECOVERY'
+                ? 'agi-topbar__pill--warning'
+                : 'agi-topbar__pill--verified'
+            } agi-mono-tabular`}
+            data-testid="agi-operational-profile-pill"
+            data-operational-profile={state.operationalProfile}
+          >
+            {formatOperationalProfileBadge(state.operationalProfile)}
           </span>
 
           <span

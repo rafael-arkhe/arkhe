@@ -8,7 +8,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { type CommandPaletteAction, filterCommandPaletteActions } from './epistemic-top-bar';
+import {
+  type EpistemicNavCommandAction as CommandPaletteAction,
+  filterEpistemicNavCommandActions as filterCommandPaletteActions,
+} from './agi-shell-contract';
 import styles from './VerifierShell.module.css';
 import { useModalFocusTrap } from './verification/shared-ui';
 

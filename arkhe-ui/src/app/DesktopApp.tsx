@@ -13,14 +13,15 @@ import {
   type AgiShellTauState,
   type AgiWorkspaceId,
   type AgiWorkspaceStateMap,
+  type BitllmHealthStatus,
   buildAgiCommandCatalog,
   buildAgiNativeNotificationPayload,
   createInitialAgiShellState,
   createIsolatedWorkspaceStateMap,
   dispatchAgiNativeNotification,
+  probeBitllmLocalSafe,
   resolveAgiShellTauSummaryPtBr,
 } from './agi-shell-contract';
-import { type BitllmHealthStatus, probeBitllmLocalSafe } from './epistemic-top-bar';
 import { PreregSummaryCard, type PreregSummaryCardProps } from './PreregSummaryCard';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';

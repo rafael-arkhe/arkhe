@@ -11,20 +11,18 @@ import {
   useState,
 } from 'react';
 import { AgiCommandPalette, AgiEpistemicTopBar } from './AgiCommandPalette';
-import type {
-  AgiCommandItem,
-  AgiNodeMode,
-  AgiShellEpistemicState,
-  AgiWorkspaceId,
-  AgiWorkspaceIsolatedState,
-} from './agi-shell-contract';
-import { DOCS_URLS } from './docs-links';
-import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
 import {
+  type AgiCommandItem,
+  type AgiNodeMode,
+  type AgiShellEpistemicState,
+  type AgiWorkspaceId,
+  type AgiWorkspaceIsolatedState,
   type CommandPaletteAction,
   createFailClosedEpistemicTopBarState,
   type EpistemicTopBarState,
-} from './epistemic-topbar';
+} from './agi-shell-contract';
+import { DOCS_URLS } from './docs-links';
+import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {
