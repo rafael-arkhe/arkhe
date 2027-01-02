@@ -331,6 +331,36 @@ class TestAssuranceCaseGraph(unittest.TestCase):
             self.assertEqual(proc_cat_dup.returncode, 1)
             self.assertIn("duplicada", proc_cat_dup.stderr)
 
+    def test_rejects_trailing_newline_in_invariant_id_for_graph_and_catalog(self) -> None:
+        """Fail-closed: INVARIANT_ID_RE com \\Z + fullmatch deve rejeitar '\\n' final."""
+        graph = _emit_canonical_graph()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Grafo com invariant_id contendo '\n' final deve ser rejeitado com rc=1.
+            nl_graph = copy.deepcopy(graph)
+            assert isinstance(nl_graph["nodes"], list)
+            nl_graph["nodes"][0]["invariant_id"] = f"{nl_graph['nodes'][0]['invariant_id']}\n"
+            nl_graph_file = tmp_path / "trailing_nl_graph.json"
+            nl_graph_file.write_text(json.dumps(nl_graph, indent=2), encoding="utf-8")
+            proc_graph = _run_checker(graph_path=nl_graph_file)
+            self.assertEqual(proc_graph.returncode, 1, proc_graph.stdout + proc_graph.stderr)
+            self.assertIn("invariant_id", proc_graph.stderr)
+
+            # 2. Catálogo com id contendo '\n' final deve ser rejeitado com rc=1.
+            nl_catalog = {
+                "schema_version": 1,
+                "invariants": [
+                    {"id": "INV-ARKHE-01\n"},
+                    *[{"id": f"INV-ARKHE-{i:02d}"} for i in range(2, 19)],
+                ],
+            }
+            nl_catalog_file = tmp_path / "trailing_nl_catalog.json"
+            nl_catalog_file.write_text(json.dumps(nl_catalog, indent=2), encoding="utf-8")
+            proc_cat = _run_checker(catalog_path=nl_catalog_file)
+            self.assertEqual(proc_cat.returncode, 1, proc_cat.stdout + proc_cat.stderr)
+            self.assertIn("ID de invariante inválido", proc_cat.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

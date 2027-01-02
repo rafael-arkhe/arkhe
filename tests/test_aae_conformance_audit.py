@@ -116,6 +116,37 @@ class VerifySpecLockF01Tests(unittest.TestCase):
             self.assertIn("FAIL_CLOSED", str(manifest_ctx.exception))
             self.assertIn("rogue_manifest_key", str(manifest_ctx.exception))
 
+    def test_verify_spec_lock_rejects_trailing_newline_in_digests(self) -> None:
+        """Fail-closed: HEX64_RE com \\Z + fullmatch deve rejeitar digests com '\\n' final."""
+        versioned_lock = arkhe_spec_lock.load_strict_json(
+            (REPO_ROOT / "docs/humanoid/spec.lock.json").read_text(encoding="utf-8")
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            for field, manifest_key in (
+                ("document_sha256", "document_sha256"),
+                ("aae_section_sha256", "aae_section_sha256"),
+            ):
+                lock_payload = dict(versioned_lock)
+                lock_payload[field] = f"{versioned_lock[field]}\n"
+                lock_file = tmp_dir / f"trailing-nl-{field}.lock.json"
+                lock_file.write_text(json.dumps(lock_payload), encoding="utf-8")
+
+                manifest_payload = {
+                    "document_sha256": lock_payload["document_sha256"],
+                    "sections": {"AAE-1..AAE-6": {"sha256": lock_payload["aae_section_sha256"]}},
+                }
+                manifest_file = tmp_dir / f"trailing-nl-{manifest_key}.manifest.json"
+                manifest_file.write_text(json.dumps(manifest_payload), encoding="utf-8")
+
+                with self.assertRaises(RuntimeError) as ctx:
+                    arkhe_spec_lock.verify_spec_lock(
+                        lock_path=lock_file,
+                        manifest_path=manifest_file,
+                    )
+                self.assertIn("FAIL_CLOSED", str(ctx.exception))
+                self.assertIn("malformado", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
