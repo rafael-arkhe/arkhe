@@ -2515,6 +2515,7 @@ def main(argv: list[str] | None = None) -> int:
             repository_name=args.repository_name or repo_root.name,
         )
     )
+    all_findings.extend(audit_regex_dollar_match_repo(repo_root))
 
     report = {
         "repository": args.repository_name or repo_root.name,
