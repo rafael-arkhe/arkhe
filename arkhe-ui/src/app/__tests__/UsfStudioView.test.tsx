@@ -29,9 +29,9 @@ import {
   deriveContainmentControlTau,
   deriveEvidencePqcHybridStatus,
   deriveEvidenceProvenanceStatus,
+  type EvidenceItem,
   evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
-  type EvidenceItem,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   mapUsfAgiTauToCanonical,
@@ -5127,21 +5127,81 @@ describe('CognitiveComposerView — CognitiveStreamEventV1, loopback estrito, DP
       'wg-neg-desktop-01',
     );
 
-    // 4. Clique no selo de citação abre agi-evidence-inspector
+    // 4. Clique no selo de citação abre agi-evidence-inspector com focus trap e cópia via copyToClipboardResult
     const citationBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="composer-citation-badge"]',
     );
     expect(citationBtn).not.toBeNull();
     await act(async () => {
+      citationBtn?.focus();
       citationBtn?.click();
     });
-    const inspector = container.querySelector('#agi-evidence-inspector');
+    const inspector = container.querySelector<HTMLElement>('#agi-evidence-inspector');
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-evidence-close-btn"]',
+    );
+    const copyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-evidence-copy-btn"]',
+    );
     expect(inspector).not.toBeNull();
+    expect(closeBtn).not.toBeNull();
+    expect(copyBtn).not.toBeNull();
     expect(inspector?.textContent).toContain(sampleDigest);
+    expect(document.activeElement).toBe(closeBtn);
 
-    // 5. WCAG 2.2 AA (axe-core zero violações)
+    // Tab e Shift+Tab permanecem presos dentro de #agi-evidence-inspector
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(copyBtn);
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Cópia usa copyToClipboardResult (sucesso e erro controlado)
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledTimes(1);
+    expect(inspector?.textContent).toContain(
+      'Recibo RFC 8785 JCS copiado para a área de transferência.',
+    );
+
+    writeTextMock.mockRejectedValueOnce(new Error('clipboard blocked'));
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(inspector?.textContent).toContain('Não foi possível copiar o recibo RFC 8785 JCS.');
+
+    // 5. WCAG 2.2 AA (axe-core zero violações) com modal aberto
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
+
+    // 6. Escape fecha #agi-evidence-inspector e restaura foco ao botão de citação acionador
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('#agi-evidence-inspector')).toBeNull();
+    expect(document.activeElement).toBe(citationBtn);
   }, 15_000);
 });
 

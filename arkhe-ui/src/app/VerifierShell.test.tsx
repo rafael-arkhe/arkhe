@@ -265,10 +265,123 @@ describe('VerifierShell', () => {
     });
     expect(options[1]?.getAttribute('aria-selected')).toBe('true');
 
+    // Tab mantém o foco preso dentro do diálogo (combobox <-> botão Fechar)
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    expect(document.activeElement).toBe(combobox);
+
     act(() => {
-      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(combobox);
+
+    // Move foco para o botão Fechar e garante que Escape ainda fecha via useModalFocusTrap
+    act(() => {
+      closeBtn?.focus();
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    cleanupAll();
+  });
+
+  it('mantém focus trap (Tab/Shift+Tab) e fecha por Escape com foco no botão Fechar no CommandPalette do VerifierShell', () => {
+    const { container } = render(
+      <LocaleProvider>
+        <ThemeProvider>
+          <VerifierShell
+            tabs={SAMPLE_TABS}
+            activeTab="ovb"
+            onTabChange={vi.fn()}
+            navAriaLabel="Navegação principal"
+          >
+            <h1>Verificador Web</h1>
+          </VerifierShell>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+    act(() => {
+      trigger?.focus();
+    });
+    click(trigger as HTMLElement);
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="command-palette-dialog"]');
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-close"]',
+    );
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-testid="command-palette-input"]',
+    );
+    const optionButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-testid^="command-palette-item-"]'),
+    );
+    const lastOption = optionButtons[optionButtons.length - 1];
+
+    expect(dialog).not.toBeNull();
+    expect(closeBtn).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(lastOption).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    // Shift+Tab no primeiro elemento focável (botão Fechar) envolve para o último item interno
+    act(() => {
+      closeBtn?.focus();
+    });
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(lastOption);
+
+    // Tab no último item interno envolve de volta ao primeiro focável sem escapar do diálogo
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    expect(dialog?.contains(document.activeElement)).toBe(true);
+
+    // Escape com foco no botão Fechar fecha o diálogo e restaura o foco ao acionador
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="command-palette-dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
 
     cleanupAll();
   });

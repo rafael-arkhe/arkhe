@@ -1,5 +1,6 @@
 import { Lock, Search, ShieldAlert, X } from 'lucide-react';
 import {
+  type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -25,22 +26,6 @@ import {
 import styles from './VerifierShell.module.css';
 import { useModalFocusTrap } from './verification/shared-ui';
 
-export interface CommandPaletteItemRenderMeta {
-  readonly index: number;
-  readonly isSelected: boolean;
-  readonly optionId: string;
-  readonly onMouseEnter: () => void;
-  readonly onSelect: () => void;
-}
-
-export interface CommandPaletteDialogTestIds {
-  readonly backdrop?: string;
-  readonly dialog?: string;
-  readonly close?: string;
-  readonly input?: string;
-  readonly list?: string;
-}
-
 export interface CommandPaletteDialogProps<T extends { readonly id: string }> {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -52,30 +37,33 @@ export interface CommandPaletteDialogProps<T extends { readonly id: string }> {
   readonly onQueryChange: (query: string) => void;
   readonly items: readonly T[];
   readonly onSelectItem: (item: T) => void;
-  readonly getOptionId?: (item: T, index: number) => string;
-  readonly renderItem: (item: T, meta: CommandPaletteItemRenderMeta) => ReactNode;
+  readonly renderItem: (
+    item: T,
+    meta: {
+      readonly index: number;
+      readonly isSelected: boolean;
+      readonly optionId: string;
+      readonly onMouseEnter: () => void;
+      readonly onSelect: () => void;
+    },
+  ) => ReactNode;
   readonly inputAriaLabel: string;
   readonly inputPlaceholder: string;
   readonly inputType?: 'text' | 'search';
-  readonly combobox?: boolean;
+  readonly inputTestId?: string;
   readonly listboxAriaLabel?: string;
   readonly inputAdornment?: ReactNode;
   readonly beforeList?: ReactNode;
   readonly emptyState: ReactNode;
   readonly footer?: ReactNode;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
-  readonly selectInputOnOpen?: boolean;
   readonly variant?: 'shell' | 'agi';
-  readonly testIds?: CommandPaletteDialogTestIds;
 }
 
 /**
  * Diálogo canônico de Command Palette baseado em `useModalFocusTrap`.
- *
- * Centraliza captura e restauração determinística de foco, ciclo fechado de
- * `Tab`/`Shift+Tab`, fechamento por `Escape` a partir de qualquer elemento
- * interno (incluindo o botão Fechar) e navegação de lista por
- * `ArrowDown`/`ArrowUp`/`Home`/`End`/`Enter`.
+ * Centraliza captura/restauração de foco, ciclo de `Tab`/`Shift+Tab`,
+ * fechamento por `Escape` em qualquer elemento interno e navegação de lista.
  */
 export function CommandPaletteDialog<T extends { readonly id: string }>({
   open,
@@ -88,21 +76,18 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
   onQueryChange,
   items,
   onSelectItem,
-  getOptionId,
   renderItem,
   inputAriaLabel,
   inputPlaceholder,
   inputType = 'search',
-  combobox = true,
+  inputTestId,
   listboxAriaLabel,
   inputAdornment,
   beforeList,
   emptyState,
   footer,
   fallbackFocusRef,
-  selectInputOnOpen = false,
   variant = 'shell',
-  testIds,
 }: CommandPaletteDialogProps<T>) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -126,29 +111,18 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
   useEffect(() => {
     if (!open) return;
     setActiveIndex(0);
-    if (selectInputOnOpen) {
-      inputRef.current?.select();
-    }
-  }, [open, selectInputOnOpen]);
+    inputRef.current?.select();
+  }, [open]);
 
   useEffect(() => {
-    setActiveIndex((current) => {
-      if (items.length === 0) return 0;
-      return current >= items.length ? 0 : current;
-    });
+    setActiveIndex((current) => (items.length === 0 || current >= items.length ? 0 : current));
   }, [items.length]);
 
+  const isAgi = variant === 'agi';
   const clampedIndex = items.length > 0 ? Math.min(activeIndex, items.length - 1) : -1;
-
-  const resolveOptionId = useCallback(
-    (item: T, index: number) =>
-      getOptionId ? getOptionId(item, index) : `${baseId}-option-${item.id}`,
-    [baseId, getOptionId],
-  );
-
   const activeItem = clampedIndex >= 0 ? items[clampedIndex] : undefined;
   const activeOptionId =
-    combobox && activeItem !== undefined ? resolveOptionId(activeItem, clampedIndex) : undefined;
+    !isAgi && activeItem !== undefined ? `${baseId}-option-${activeItem.id}` : undefined;
 
   const handleInputKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
@@ -176,7 +150,33 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
 
   if (!open) return null;
 
-  const isAgi = variant === 'agi';
+  const inputProps = {
+    ref: inputRef,
+    type: inputType,
+    placeholder: inputPlaceholder,
+    value: query,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      onQueryChange(event.target.value);
+      setActiveIndex(0);
+    },
+    onKeyDown: handleInputKeyDown,
+    className: isAgi ? 'agi-palette__input' : styles.paletteInput,
+    'data-testid': inputTestId ?? (isAgi ? 'agi-command-palette-input' : 'command-palette-input'),
+  };
+  const listContent =
+    items.length === 0
+      ? emptyState
+      : items.map((item, index) =>
+          renderItem(item, {
+            index,
+            isSelected: index === clampedIndex,
+            optionId: `${baseId}-option-${item.id}`,
+            onMouseEnter: () => setActiveIndex(index),
+            onSelect: () => onSelectItem(item),
+          }),
+        );
+  const listClass = isAgi ? 'agi-palette__list' : styles.paletteList;
+  const listTestId = isAgi ? 'agi-command-palette-list' : 'command-palette-listbox';
 
   const content = (
     <>
@@ -196,7 +196,7 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
           type="button"
           className={isAgi ? 'agi-palette__close' : styles.paletteClose}
           aria-label={closeAriaLabel}
-          data-testid={testIds?.close ?? 'command-palette-close'}
+          data-testid={isAgi ? 'agi-command-palette-close' : 'command-palette-close'}
           onClick={onClose}
         >
           <X size={isAgi ? 18 : 16} strokeWidth={1.75} aria-hidden="true" />
@@ -215,86 +215,38 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
           aria-hidden="true"
           className={isAgi ? 'agi-palette__icon' : styles.paletteSearchIcon}
         />
-        {combobox ? (
+        {!isAgi ? (
           <input
-            ref={inputRef}
+            {...inputProps}
             id={inputId}
-            type={inputType}
+            aria-label={inputAriaLabel}
             role="combobox"
             aria-expanded="true"
             aria-controls={listboxId}
             aria-activedescendant={activeOptionId}
             aria-autocomplete="list"
-            aria-label={isAgi ? undefined : inputAriaLabel}
-            placeholder={inputPlaceholder}
-            value={query}
-            onChange={(event) => {
-              onQueryChange(event.target.value);
-              setActiveIndex(0);
-            }}
-            onKeyDown={handleInputKeyDown}
-            className={isAgi ? 'agi-palette__input' : styles.paletteInput}
-            data-testid={testIds?.input ?? 'command-palette-input'}
           />
         ) : (
-          <input
-            ref={inputRef}
-            id={inputId}
-            type={inputType}
-            aria-label={isAgi ? undefined : inputAriaLabel}
-            placeholder={inputPlaceholder}
-            value={query}
-            onChange={(event) => {
-              onQueryChange(event.target.value);
-              setActiveIndex(0);
-            }}
-            onKeyDown={handleInputKeyDown}
-            className={isAgi ? 'agi-palette__input' : styles.paletteInput}
-            data-testid={testIds?.input ?? 'command-palette-input'}
-          />
+          <input {...inputProps} id={inputId} />
         )}
         {inputAdornment}
       </div>
 
       {beforeList}
 
-      {combobox ? (
+      {!isAgi ? (
         <div
           id={listboxId}
           role="listbox"
           aria-label={listboxAriaLabel}
-          className={isAgi ? 'agi-palette__list' : styles.paletteList}
-          data-testid={testIds?.list ?? 'command-palette-listbox'}
+          className={listClass}
+          data-testid={listTestId}
         >
-          {items.length === 0
-            ? emptyState
-            : items.map((item, index) =>
-                renderItem(item, {
-                  index,
-                  isSelected: index === clampedIndex,
-                  optionId: resolveOptionId(item, index),
-                  onMouseEnter: () => setActiveIndex(index),
-                  onSelect: () => onSelectItem(item),
-                }),
-              )}
+          {listContent}
         </div>
       ) : (
-        <div
-          id={listboxId}
-          className={isAgi ? 'agi-palette__list' : styles.paletteList}
-          data-testid={testIds?.list ?? 'command-palette-listbox'}
-        >
-          {items.length === 0
-            ? emptyState
-            : items.map((item, index) =>
-                renderItem(item, {
-                  index,
-                  isSelected: index === clampedIndex,
-                  optionId: resolveOptionId(item, index),
-                  onMouseEnter: () => setActiveIndex(index),
-                  onSelect: () => onSelectItem(item),
-                }),
-              )}
+        <div id={listboxId} className={listClass} data-testid={listTestId}>
+          {listContent}
         </div>
       )}
 
@@ -311,12 +263,12 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         id={dialogId}
-        data-testid={testIds?.backdrop ?? 'agi-command-palette-backdrop'}
+        data-testid="agi-command-palette-backdrop"
       >
         <div
           ref={dialogRef}
           className="ovb-recovery-modal agi-palette"
-          data-testid={testIds?.dialog ?? 'agi-command-palette'}
+          data-testid="agi-command-palette"
         >
           {content}
         </div>
@@ -325,10 +277,7 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
   }
 
   return (
-    <div
-      className={styles.paletteBackdrop}
-      data-testid={testIds?.backdrop ?? 'command-palette-backdrop'}
-    >
+    <div className={styles.paletteBackdrop} data-testid="command-palette-backdrop">
       <button
         type="button"
         tabIndex={-1}
@@ -344,7 +293,7 @@ export function CommandPaletteDialog<T extends { readonly id: string }>({
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         className={styles.paletteDialog}
-        data-testid={testIds?.dialog ?? 'command-palette-dialog'}
+        data-testid="command-palette-dialog"
       >
         {content}
       </div>
@@ -375,18 +324,15 @@ export interface TopBarCommandPaletteProps {
 
 export type CommandPaletteProps = EpistemicCommandPaletteProps | TopBarCommandPaletteProps;
 
-function categoryLabelPtBr(category: TopBarCommandPaletteAction['category']): string {
-  switch (category) {
-    case 'navigation':
-      return 'Navegação';
-    case 'verification':
-      return 'Verificação';
-    case 'epistemic':
-      return 'Epistêmico';
-    case 'governance':
-      return 'Governança';
-  }
-}
+const CATEGORY_LABELS_PT_BR: Record<TopBarCommandPaletteAction['category'], string> = {
+  navigation: 'Navegação',
+  verification: 'Verificação',
+  epistemic: 'Epistêmico',
+  governance: 'Governança',
+};
+
+const optionClass = (selected: boolean) =>
+  selected ? `${styles.paletteOption} ${styles.paletteOptionActive}` : styles.paletteOption;
 
 function TopBarCommandPalette({
   id,
@@ -442,7 +388,6 @@ function TopBarCommandPalette({
       inputPlaceholder="Filtrar abas, verificação ou controles…"
       listboxAriaLabel="Comandos disponíveis"
       fallbackFocusRef={returnFocusRef}
-      selectInputOnOpen
       beforeList={
         blockedNotice && (
           <div
@@ -472,11 +417,7 @@ function TopBarCommandPalette({
             aria-disabled={!executable || undefined}
             data-testid={`command-palette-item-${action.id}`}
             data-locked={!executable ? 'true' : undefined}
-            className={
-              isSelected
-                ? `${styles.paletteOption} ${styles.paletteOptionActive}`
-                : styles.paletteOption
-            }
+            className={optionClass(isSelected)}
             onMouseEnter={onMouseEnter}
             onClick={onSelect}
           >
@@ -487,7 +428,9 @@ function TopBarCommandPalette({
               )}
             </span>
             <span className={styles.paletteOptionMeta}>
-              <span className={styles.paletteCategory}>{categoryLabelPtBr(action.category)}</span>
+              <span className={styles.paletteCategory}>
+                {CATEGORY_LABELS_PT_BR[action.category]}
+              </span>
               {!executable && (
                 <span className={styles.paletteLockedTag}>
                   <Lock size={11} strokeWidth={1.75} aria-hidden="true" />
@@ -515,8 +458,6 @@ function EpistemicLayerCommandPalette({
   fallbackFocusRef,
 }: EpistemicCommandPaletteProps) {
   const [query, setQuery] = useState(initialQuery);
-  const optionIdPrefix = useId();
-
   const filtered = useMemo(() => filterEpistemicLayerActions(actions, query), [actions, query]);
 
   useEffect(() => {
@@ -549,14 +490,13 @@ function EpistemicLayerCommandPalette({
       onQueryChange={setQuery}
       items={filtered}
       onSelectItem={handleSelect}
-      getOptionId={(_item, index) => `${optionIdPrefix}-opt-${index}`}
       inputAriaLabel="Filtrar ações epistêmicas L0–L10"
       inputPlaceholder="Ir para visão L0–L10, trocar workspace ou abrir portão fail-closed…"
       inputType="text"
+      inputTestId="command-palette-combobox"
       listboxAriaLabel="Ações epistêmicas disponíveis"
       fallbackFocusRef={fallbackFocusRef}
       inputAdornment={<kbd className={`${styles.paletteKbd} ${styles.tabularNums}`}>Esc</kbd>}
-      testIds={{ input: 'command-palette-combobox' }}
       emptyState={
         <div className={styles.paletteEmpty}>
           Nenhuma ação encontrada para &ldquo;{query}&rdquo;.
@@ -583,11 +523,7 @@ function EpistemicLayerCommandPalette({
           data-testid={`command-palette-option-${action.id}`}
           data-layer={action.layer}
           data-requires-authority={String(action.requiresAuthority)}
-          className={
-            isSelected
-              ? `${styles.paletteOption} ${styles.paletteOptionActive}`
-              : styles.paletteOption
-          }
+          className={optionClass(isSelected)}
           onMouseEnter={onMouseEnter}
           onMouseDown={(event) => {
             event.preventDefault();

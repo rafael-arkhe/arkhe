@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { copyToClipboardResult } from './browser-io';
 import {
   assertLocalLoopbackUrl,
   buildCitationEvidencePayload,
@@ -36,6 +37,7 @@ import {
   probeLocalCognitiveRuntimeHealth,
   reduceCognitiveStreamState,
 } from './cognitive-stream';
+import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface CognitiveComposerMessage {
   readonly id: string;
@@ -77,6 +79,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
     null,
   );
   const [copyStatus, setCopyStatus] = useState('');
+  const evidenceInspectorRef = useRef<HTMLDivElement | null>(null);
 
   // Aba/gaveta WormGraph (NEG) + Timeline Causal JCS (RFC 8785)
   const [causalTab, setCausalTab] = useState<'wormgraph' | 'timeline'>('wormgraph');
@@ -89,16 +92,16 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
     };
   }, []);
 
-  useEffect(() => {
-    if (!activeEvidence) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setActiveEvidence(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeEvidence]);
+  const closeEvidenceInspector = useCallback(() => {
+    setActiveEvidence(null);
+    setCopyStatus('');
+  }, []);
+
+  useModalFocusTrap({
+    open: activeEvidence !== null,
+    containerRef: evidenceInspectorRef,
+    onClose: closeEvidenceInspector,
+  });
 
   const dispatchAllowed = canDispatchCognitivePrompt(selectedRuntime, runtimeHealth);
 
@@ -151,16 +154,16 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
   }, []);
 
   const handleCopyEvidence = useCallback(async (text: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setCopyStatus('Recibo RFC 8785 JCS copiado para a área de transferência.');
-      } else {
-        setCopyStatus('Área de transferência indisponível neste ambiente.');
-      }
-    } catch {
-      setCopyStatus('Não foi possível copiar o recibo RFC 8785 JCS.');
+    const result = await copyToClipboardResult(text);
+    if (result.ok) {
+      setCopyStatus('Recibo RFC 8785 JCS copiado para a área de transferência.');
+      return;
     }
+    if (result.reason === 'unavailable') {
+      setCopyStatus('Área de transferência indisponível neste ambiente.');
+      return;
+    }
+    setCopyStatus('Não foi possível copiar o recibo RFC 8785 JCS.');
   }, []);
 
   const handleSubmit = useCallback(
@@ -696,6 +699,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
       {/* Modal agi-evidence-inspector */}
       {activeEvidence ? (
         <div
+          ref={evidenceInspectorRef}
           id="agi-evidence-inspector"
           role="dialog"
           aria-modal="true"
@@ -725,7 +729,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
               variant="secondary"
               aria-label="Fechar inspetor de evidência"
               data-testid="composer-evidence-close-btn"
-              onClick={() => setActiveEvidence(null)}
+              onClick={closeEvidenceInspector}
             >
               <X size={14} aria-hidden="true" />
               Fechar
@@ -751,6 +755,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
             <Button
               type="button"
               variant="secondary"
+              data-testid="composer-evidence-copy-btn"
               onClick={() => void handleCopyEvidence(activeEvidence.canonical_json)}
             >
               Copiar recibo JCS
