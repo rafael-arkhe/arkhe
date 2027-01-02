@@ -32,6 +32,7 @@ import {
   evaluateCommandExecution,
   filterAgiCommands,
   isAgiShellFailClosed,
+  resolveAgiFailClosedBannerRole,
 } from './agi-shell-contract';
 import { useModalFocusTrap } from './verification/shared-ui';
 
@@ -69,6 +70,7 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
 }: AgiEpistemicTopBarProps) {
   const workspaceSelectId = useId();
   const failClosed = isAgiShellFailClosed(state.tau);
+  const failClosedBannerRole = resolveAgiFailClosedBannerRole(state.tau);
   const activeWorkspace =
     AGI_WORKSPACES.find((ws) => ws.id === state.workspaceId) ?? AGI_WORKSPACES[0];
   const activeNodeDescriptor = AGI_NODE_MODES[state.nodeMode];
@@ -219,8 +221,13 @@ export const AgiEpistemicTopBar = memo(function AgiEpistemicTopBar({
         </span>
       </div>
 
-      {failClosed && (
-        <div className="agi-fail-closed-banner" role="alert" data-testid="agi-fail-closed-banner">
+      {failClosedBannerRole !== null && (
+        <div
+          className="agi-fail-closed-banner"
+          role={failClosedBannerRole}
+          aria-live={failClosedBannerRole === 'status' ? 'polite' : undefined}
+          data-testid="agi-fail-closed-banner"
+        >
           <div className="agi-fail-closed-banner__content">
             <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
             <div>
