@@ -34,7 +34,7 @@ SPEC_DOCUMENT_PATH = "docs/humanoid/architecture-spec-v1.md"
 ATTESTATION_SCHEMA_VERSION = "humanoid-conformance-attestation/v1"
 ATTESTATION_TYPE = "signed_component_conformance_envelope"
 SIGNING_DOMAIN_PREFIX = b"ARKHE:HUMANOID:CONFORMANCE:ATTESTATION:v1\0"
-HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX40_RE = re.compile(r"\A[0-9a-f]{40}\Z", re.ASCII)
 
 
 def utc_now_iso() -> str:
@@ -44,7 +44,7 @@ def utc_now_iso() -> str:
 def resolve_git_head_sha(repo_root: Path = REPO_ROOT) -> str:
     for env_key in ("ARKHE_COMMIT_SHA", "GITHUB_SHA"):
         candidate = os.environ.get(env_key, "").strip().lower()
-        if HEX40_RE.match(candidate):
+        if HEX40_RE.fullmatch(candidate):
             return candidate
     proc = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -54,7 +54,7 @@ def resolve_git_head_sha(repo_root: Path = REPO_ROOT) -> str:
         text=True,
     )
     sha = proc.stdout.strip().lower()
-    if not HEX40_RE.match(sha):
+    if not HEX40_RE.fullmatch(sha):
         raise RuntimeError(f"git rev-parse HEAD retornou SHA inválido: {sha!r}")
     return sha
 

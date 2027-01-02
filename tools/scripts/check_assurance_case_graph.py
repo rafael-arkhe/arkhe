@@ -28,7 +28,7 @@ from strict_json_f01 import dumps_strict_json, parse_strict_json  # noqa: E402
 
 SCHEMA_VERSION = "assurance-case-graph-v1"
 ALLOWED_GRAPH_TOP_KEYS: frozenset[str] = frozenset({"schema_version", "nodes"})
-INVARIANT_ID_RE = re.compile(r"\AINV-ARKHE-\d{2}\Z")
+INVARIANT_ID_RE = re.compile(r"\AINV-ARKHE-\d{2}\Z", re.ASCII)
 FORBIDDEN_PLACEHOLDER_RE = re.compile(r"\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b", re.IGNORECASE)
 ALLOWED_LEAN_PREFIXES: tuple[str, ...] = ("lean-llm-agi/", "lean-ethereum/")
 

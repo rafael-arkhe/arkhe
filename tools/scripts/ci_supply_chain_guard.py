@@ -31,8 +31,8 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SHA40_RE = re.compile(r"\A[0-9a-f]{40}\Z", re.ASCII)
+SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
 CONTAINER_DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 
 RULE_UNPINNED_CONTAINER_IMAGE = "unpinned-container-image"
@@ -127,7 +127,7 @@ LANG_I06_SKIP_PREFIXES: tuple[str, ...] = (
     "packaging/skills/claims-ledger-workspace/",
 )
 PYTHON_PINNED_REQ_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+$")
-PYTHON_SHA256_HASH_RE = re.compile(r"^--hash=sha256:[0-9a-f]{64}$")
+PYTHON_SHA256_HASH_RE = re.compile(r"\A--hash=sha256:[0-9a-f]{64}\Z", re.ASCII)
 GO_MOD_REQUIRE_RE = re.compile(r"^\s*require(?:\s+\(|\s+\S+\s+v\S+)")
 
 AI_SUPPLY_CHAIN_VIOLATION_CODES: tuple[str, ...] = (
@@ -745,7 +745,7 @@ class AiArtifactPin:
     def validate(self, rel_path: str) -> list[Finding]:
         """Valida o contrato `AiArtifactPin` em modo fail-closed (Ring 0–6 v7)."""
         findings: list[Finding] = []
-        if not isinstance(self.hf_commit_sha, str) or not SHA40_RE.match(self.hf_commit_sha):
+        if not isinstance(self.hf_commit_sha, str) or not SHA40_RE.fullmatch(self.hf_commit_sha):
             findings.append(
                 Finding(
                     file=rel_path,
@@ -757,7 +757,9 @@ class AiArtifactPin:
                     ),
                 )
             )
-        if not isinstance(self.expected_sha256, str) or not SHA256_RE.match(self.expected_sha256):
+        if not isinstance(self.expected_sha256, str) or not SHA256_RE.fullmatch(
+            self.expected_sha256
+        ):
             findings.append(
                 Finding(
                     file=rel_path,
@@ -925,7 +927,7 @@ def audit_ai_manifest(repo_root: Path, manifest_path: Path) -> list[Finding]:
         hf_match = HF_REF_URL_RE.search(source_url)
         if hf_match:
             url_hf_ref = hf_match.group(1)
-            if not SHA40_RE.match(url_hf_ref):
+            if not SHA40_RE.fullmatch(url_hf_ref):
                 findings.append(
                     Finding(
                         file=rel_path,
@@ -966,9 +968,9 @@ def audit_ai_manifest(repo_root: Path, manifest_path: Path) -> list[Finding]:
 
     if (
         url_hf_ref is not None
-        and SHA40_RE.match(url_hf_ref)
+        and SHA40_RE.fullmatch(url_hf_ref)
         and isinstance(pin.hf_commit_sha, str)
-        and SHA40_RE.match(pin.hf_commit_sha)
+        and SHA40_RE.fullmatch(pin.hf_commit_sha)
         and url_hf_ref != pin.hf_commit_sha
     ):
         findings.append(
@@ -1123,7 +1125,7 @@ def audit_ai_lines(rel_path: str, lines: list[str]) -> list[Finding]:
 
         for hf_match in HF_REF_URL_RE.finditer(code_part):
             ref = hf_match.group(1)
-            if not SHA40_RE.match(ref):
+            if not SHA40_RE.fullmatch(ref):
                 findings.append(
                     Finding(
                         file=rel_path,
@@ -1394,7 +1396,7 @@ def audit_workflow(repo_root: Path, wf_path: Path) -> tuple[int, int, list[Findi
                     )
                 else:
                     action, version = ref.rsplit("@", 1)
-                    if SHA40_RE.match(version):
+                    if SHA40_RE.fullmatch(version):
                         pinned_uses += 1
                         expected_input = HUB_WORKFLOW_REF_INPUTS.get(action)
                         if expected_input is not None:
@@ -1677,7 +1679,7 @@ def _audit_python_requirements_file(repo_root: Path, req_path: Path) -> list[Fin
             )
             continue
         hash_tokens = tokens[first_hash_idx:]
-        invalid_hashes = [tok for tok in hash_tokens if not PYTHON_SHA256_HASH_RE.match(tok)]
+        invalid_hashes = [tok for tok in hash_tokens if not PYTHON_SHA256_HASH_RE.fullmatch(tok)]
         if invalid_hashes:
             findings.append(
                 Finding(

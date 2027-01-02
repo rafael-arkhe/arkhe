@@ -22,7 +22,7 @@ DISPLAY_ARM_RE = re.compile(
 )
 WASM_CODE_CONST_RE = re.compile(r"^\s*pub\s+const\s+CODE_([A-Z0-9_]+)\s*:\s*u8\s*=\s*(\d+)\s*;\s*$")
 WASM_VERDICT_LABEL_ARM_RE = re.compile(r'^\s*CODE_([A-Z0-9_]+)\s*=>\s*"([^"]+)"\s*,?\s*$')
-HEX_64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+HEX_64_RE = re.compile(r"\A[0-9a-fA-F]{64}\Z", re.ASCII)
 ACAL_DIGEST_PREFIXES = ("sha256:", "blake3:", "0x")
 ACAL_RUNTIME_HTTP_ALLOWED_TAU = frozenset({"DERIVADO", "REPORTADO", "HIPÓTESE"})
 ACAL_RUNTIME_HTTP_REJECTED_TAU = frozenset({"CONFIRMADO", "NÃO ENCONTRADO"})
@@ -269,7 +269,7 @@ def is_valid_attestation_digest_str(raw: str | None) -> bool:
         if trimmed.startswith(prefix):
             hex_part = trimmed[len(prefix) :]
             break
-    if not HEX_64_RE.match(hex_part):
+    if not HEX_64_RE.fullmatch(hex_part):
         return False
     return any(ch != "0" for ch in hex_part)
 

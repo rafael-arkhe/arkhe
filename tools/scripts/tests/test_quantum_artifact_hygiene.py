@@ -423,6 +423,37 @@ class TestPqcTransitionCbomVerifier(unittest.TestCase):
                 {v["code"] for v in json.loads(r5.stdout)["violations"]},
             )
 
+    def test_rejects_trailing_newline_in_entry_id_and_iso_dates(self) -> None:
+        """Fail-closed: ENTRY_ID_RE e ISO_DATE_RE com \\Z + fullmatch devem rejeitar '\\n' final."""
+        base = self._load_canonical_cbom()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+
+            # 1. entry.id com '\n' final deve ser rejeitado como MALFORMED_METADATA
+            bad_id = copy.deepcopy(base)
+            bad_id["entries"][0]["id"] = f"{bad_id['entries'][0]['id']}\n"
+            p_id = tmp_dir / "trailing_nl_id.json"
+            p_id.write_text(json.dumps(bad_id), encoding="utf-8")
+            r_id = self._run_verifier("--cbom", str(p_id), "--no-verify-local-paths", "--json")
+            self.assertEqual(r_id.returncode, 1, r_id.stdout + r_id.stderr)
+            report_id = json.loads(r_id.stdout)
+            self.assertIn("MALFORMED_METADATA", {v["code"] for v in report_id["violations"]})
+
+            # 2. last_updated e cutoff_date com '\n' final devem falhar na regex ISO_DATE_RE
+            bad_date = copy.deepcopy(base)
+            bad_date["last_updated"] = f"{bad_date['last_updated']}\n"
+            p_date = tmp_dir / "trailing_nl_date.json"
+            p_date.write_text(json.dumps(bad_date), encoding="utf-8")
+            r_date = self._run_verifier("--cbom", str(p_date), "--no-verify-local-paths", "--json")
+            self.assertEqual(r_date.returncode, 1, r_date.stdout + r_date.stderr)
+            report_date = json.loads(r_date.stdout)
+            date_violations = [
+                v for v in report_date["violations"] if v["code"] == "INVALID_DATE_FORMAT"
+            ]
+            self.assertTrue(date_violations, report_date["violations"])
+            self.assertIn("Data ISO inválida", date_violations[0]["message"])
+
     def test_rejects_entry_id_with_trailing_newline(self) -> None:
         """Fail-closed F0.1/V-01: `validate_cbom()` deve rejeitar `entries[0]['id']` com `\\n` final."""
         payload = self._load_canonical_cbom()

@@ -150,6 +150,7 @@ class VerifySpecLockF01Tests(unittest.TestCase):
                 )
             self.assertIn("FAIL_CLOSED", str(doc_ctx.exception))
             self.assertIn("document_sha256", str(doc_ctx.exception))
+            self.assertIn("malformado", str(doc_ctx.exception))
 
             # 2. `aae_section_sha256` com `\n` final idêntico no lock e no manifesto deve falhar fechado.
             aae_nl_lock = tmp_dir / "aae-nl-spec.lock.json"
@@ -174,6 +175,7 @@ class VerifySpecLockF01Tests(unittest.TestCase):
                 )
             self.assertIn("FAIL_CLOSED", str(aae_ctx.exception))
             self.assertIn("aae_section_sha256", str(aae_ctx.exception))
+            self.assertIn("malformado", str(aae_ctx.exception))
 
             # 3. `_load_expected_digests` também deve rejeitar `\n` final vindo apenas do manifesto.
             with self.assertRaises(RuntimeError) as exp_doc_ctx:

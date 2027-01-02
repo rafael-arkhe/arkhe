@@ -82,7 +82,7 @@ GLOSSARY_SELF_FILES = HUB_GLOSSARY_SELF_FILES | {
 }
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+SHA256_HEX_RE = re.compile(r"\A[0-9a-fA-F]{64}\Z", re.ASCII)
 SOURCE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]+$")
 WILDCARD_CHARS = set("*?[")
 
@@ -375,7 +375,7 @@ EN_STOPWORDS = {
 }
 
 PT_DIACRITIC_RE = re.compile(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]")
-SHA256_MANIFEST_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+)$")
+SHA256_MANIFEST_LINE_RE = re.compile(r"\A([0-9a-fA-F]{64})\s+\*?(.+)\Z", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -1041,7 +1041,7 @@ def _discover_sealed_files(
                 line = raw_line.strip()
                 if not line or line.startswith("#"):
                     continue
-                match = SHA256_MANIFEST_LINE_RE.match(line)
+                match = SHA256_MANIFEST_LINE_RE.fullmatch(line)
                 if not match:
                     continue
                 digest, rel_entry = match.group(1), match.group(2).strip()
@@ -1069,7 +1069,7 @@ def _discover_sealed_files(
                     not isinstance(rel_entry, str)
                     or not rel_entry.strip()
                     or not isinstance(digest, str)
-                    or not SHA256_HEX_RE.match(digest.strip())
+                    or not SHA256_HEX_RE.fullmatch(digest.strip())
                 ):
                     continue
                 _register_candidate(parent_str, rel_entry.strip(), digest.strip())
@@ -1701,7 +1701,7 @@ def _load_sealed_manifests(
                     continue
                 rel_target = str(art.get("path", "")).strip()
                 digest = str(art.get("sha256", "")).strip().lower()
-                if not rel_target or not SHA256_HEX_RE.match(digest):
+                if not rel_target or not SHA256_HEX_RE.fullmatch(digest):
                     findings.append(
                         Finding(
                             rule="sealed-manifest",
@@ -1722,7 +1722,7 @@ def _load_sealed_manifests(
                 if not stripped or stripped.startswith("#"):
                     continue
                 parts = stripped.split(None, 1)
-                if len(parts) != 2 or not SHA256_HEX_RE.match(parts[0]):
+                if len(parts) != 2 or not SHA256_HEX_RE.fullmatch(parts[0]):
                     findings.append(
                         Finding(
                             rule="sealed-manifest",

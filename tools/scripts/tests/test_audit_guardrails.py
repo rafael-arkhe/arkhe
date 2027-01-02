@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import sys
 import tempfile
@@ -1107,6 +1108,149 @@ class TestAuditGuardrailsArchitectureGuardPinDrift(unittest.TestCase):
         self.assertEqual(
             audit.validate_architecture_guard_pin_drift(repo_root, ".github/workflows"),
             [],
+        )
+
+
+class TestValidatorRegexFullmatchGuardrail(unittest.TestCase):
+    """Guarda estático AST proibindo `*_RE.match(...)` com âncora `$` em validadores de digest/ID."""
+
+    DIGEST_ID_NAME_TOKENS: frozenset[str] = frozenset(
+        {
+            "HEX",
+            "HEX40",
+            "HEX64",
+            "SHA",
+            "SHA40",
+            "SHA256",
+            "HASH",
+            "DIGEST",
+            "ID",
+            "DATE",
+        }
+    )
+
+    @classmethod
+    def _is_digest_or_id_regex_name(cls, var_name: str) -> bool:
+        upper = var_name.upper()
+        if not upper.endswith("_RE"):
+            return False
+        tokens = set(upper.split("_"))
+        return bool(tokens & cls.DIGEST_ID_NAME_TOKENS)
+
+    @staticmethod
+    def _pattern_ends_with_unescaped_dollar(pattern: str) -> bool:
+        if not pattern.endswith("$") or pattern.endswith(r"\Z"):
+            return False
+        backslashes = 0
+        idx = len(pattern) - 2
+        while idx >= 0 and pattern[idx] == "\\":
+            backslashes += 1
+            idx -= 1
+        return backslashes % 2 == 0
+
+    @classmethod
+    def _find_dollar_anchored_match_in_validators(
+        cls,
+        repo_root: Path,
+    ) -> list[tuple[str, int, str, str]]:
+        findings: list[tuple[str, int, str, str]] = []
+        for rel_dir in ("scripts", "tools/scripts"):
+            base_dir = repo_root / rel_dir
+            if not base_dir.is_dir():
+                continue
+            for py_path in sorted(base_dir.rglob("*.py")):
+                if "tests" in py_path.parts:
+                    continue
+                tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+                regex_patterns: dict[str, str] = {}
+                for node in ast.walk(tree):
+                    value_node: ast.AST | None = None
+                    target_names: list[str] = []
+                    if isinstance(node, ast.Assign):
+                        value_node = node.value
+                        target_names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                        value_node = node.value
+                        target_names = [node.target.id]
+                    if (
+                        isinstance(value_node, ast.Call)
+                        and isinstance(value_node.func, ast.Attribute)
+                        and value_node.func.attr == "compile"
+                        and value_node.args
+                        and isinstance(value_node.args[0], ast.Constant)
+                        and isinstance(value_node.args[0].value, str)
+                    ):
+                        pattern = value_node.args[0].value
+                        for name in target_names:
+                            if cls._is_digest_or_id_regex_name(name):
+                                regex_patterns[name] = pattern
+
+                rel_str = py_path.relative_to(repo_root).as_posix()
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "match"
+                        and isinstance(node.func.value, ast.Name)
+                    ):
+                        var_name = node.func.value.id
+                        pattern = regex_patterns.get(var_name)
+                        if pattern is not None and cls._pattern_ends_with_unescaped_dollar(pattern):
+                            findings.append((rel_str, node.lineno, var_name, pattern))
+        return sorted(findings)
+
+    def test_ast_guard_detects_dollar_anchored_match_and_allows_fullmatch_with_backslash_z(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "scripts" / "bad_validator.py",
+                "\n".join(
+                    [
+                        "import re",
+                        'HEX64_RE = re.compile(r"^[0-9a-f]{64}$")',
+                        'ENTRY_ID_RE = re.compile(r"^CBOM-[0-9]{3}$")',
+                        "def check(a: str, b: str) -> bool:",
+                        "    return bool(HEX64_RE.match(a) and ENTRY_ID_RE.match(b))",
+                        "",
+                    ]
+                ),
+            )
+            _write(
+                root / "tools" / "scripts" / "good_validator.py",
+                "\n".join(
+                    [
+                        "import re",
+                        'SHA256_RE = re.compile(r"\\A[0-9a-f]{64}\\Z", re.ASCII)',
+                        'INVARIANT_ID_RE = re.compile(r"\\AINV-ARKHE-\\d{2}\\Z", re.ASCII)',
+                        "def check(a: str, b: str) -> bool:",
+                        "    return bool(SHA256_RE.fullmatch(a) and INVARIANT_ID_RE.fullmatch(b))",
+                        "",
+                    ]
+                ),
+            )
+
+            findings = self._find_dollar_anchored_match_in_validators(root)
+            self.assertEqual(len(findings), 2)
+            self.assertEqual([f[0] for f in findings], ["scripts/bad_validator.py"] * 2)
+            self.assertEqual([f[2] for f in findings], ["ENTRY_ID_RE", "HEX64_RE"])
+
+    def test_real_repo_validators_forbid_dollar_anchored_match_on_digest_and_id_regexes(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        findings = self._find_dollar_anchored_match_in_validators(repo_root)
+        formatted = "\n".join(
+            f"  - {rel}:{line}: {name}.match(...) com padrão ancorado em '$' ({pattern!r}); "
+            r"migre para '\A...\Z' + '.fullmatch()'"
+            for rel, line, name, pattern in findings
+        )
+        self.assertEqual(
+            findings,
+            [],
+            "Detectado uso proibido de `*_RE.match(...)` com âncora `$` em validadores de "
+            f"digest/ID (aceita '\\n' final silenciosamente):\n{formatted}",
         )
 
 
