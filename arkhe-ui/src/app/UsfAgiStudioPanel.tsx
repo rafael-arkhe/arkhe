@@ -36,6 +36,7 @@ import {
   estimateComposerTokens,
   evaluateEvidenceSignaturesFailClosed,
   evaluateUsfAgiSnapshot,
+  type EvidenceItem,
   exportUsfAgiSnapshotRfc8785Jcs,
   filterAgiCollection,
   filterWormGraphNodes,
@@ -53,7 +54,6 @@ import {
   type UsfAgiContainmentScope,
   type UsfAgiContainmentTarget,
   type UsfAgiCryptoStatus,
-  type UsfAgiEvidenceInspectorTarget,
   type UsfAgiExpressivityClass,
   type UsfAgiFreshnessStatus,
   type UsfAgiFunnelStageId,
@@ -316,7 +316,7 @@ export function UsfAgiStudioPanel({
   } | null>(null);
 
   // Modal 3: agi-evidence-inspector
-  const [evidenceTarget, setEvidenceTarget] = useState<UsfAgiEvidenceInspectorTarget | null>(null);
+  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceItem | null>(null);
   const [evidenceCopyBusy, setEvidenceCopyBusy] = useState(false);
   const [auditStatusFilter, setAuditStatusFilter] = useState<AuditChecklistVerdict | 'ALL'>('ALL');
 
@@ -761,7 +761,7 @@ export function UsfAgiStudioPanel({
   }, [announce, jcsExport]);
 
   const handleOpenEvidenceInspector = useCallback(
-    (target: UsfAgiEvidenceInspectorTarget) => {
+    (target: EvidenceItem) => {
       setEvidenceTarget(target);
       clearEvidenceCopyFeedback();
       setActiveModal('agi-evidence-inspector');
