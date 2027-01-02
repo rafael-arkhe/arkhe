@@ -125,7 +125,10 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         </div>
 
         {activeProfile.readonly && (
-          <div className="ovb-readonly-banner" data-testid={TRUST_ROOTS_VIEW_TEST_IDS.readonlyBanner}>
+          <div
+            className="ovb-readonly-banner"
+            data-testid={TRUST_ROOTS_VIEW_TEST_IDS.readonlyBanner}
+          >
             <div className="ovb-readonly-banner__info">
               <Info
                 size={16}
@@ -148,7 +151,10 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         )}
 
         {isSession && (
-          <div className="ovb-readonly-banner" data-testid={TRUST_ROOTS_VIEW_TEST_IDS.sessionBanner}>
+          <div
+            className="ovb-readonly-banner"
+            data-testid={TRUST_ROOTS_VIEW_TEST_IDS.sessionBanner}
+          >
             <div className="ovb-readonly-banner__info">
               <Info
                 size={16}

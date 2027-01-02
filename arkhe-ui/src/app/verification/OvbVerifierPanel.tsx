@@ -1331,8 +1331,7 @@ function OvbVerifierPanelView({
         typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
-      recoveryFallbackFocusRef.current =
-        activeEl && activeEl !== document.body ? activeEl : null;
+      recoveryFallbackFocusRef.current = activeEl && activeEl !== document.body ? activeEl : null;
 
       setTamperRunning(true);
       setOvbError(null);
