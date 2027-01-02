@@ -18,6 +18,8 @@ pub mod safety;
 /// Reexportação do parser JSON estrito canônico AACA-F0.1 (`arkhe-strict-json`).
 pub use arkhe_strict_json as strict_json;
 pub mod typed_value;
+#[cfg(unix)]
+pub mod uds_hardened;
 pub mod unicode_norm;
 
 pub use canonical_receipt::{
@@ -51,6 +53,8 @@ pub use strict_json::{
     from_slice_strict, parse_json_value_no_duplicate_keys, StrictJsonError, DEFAULT_MAX_JSON_DEPTH,
 };
 pub use typed_value::TypedValue;
+#[cfg(unix)]
+pub use uds_hardened::{bind_hardened_unix_listener, HardenedUnixBindError};
 pub use unicode_norm::{
     fold_confusable, has_adversarial_unicode_obfuscation, is_invisible_or_filler_char,
     normalize_adversarial_text, strip_combining_marks,
