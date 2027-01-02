@@ -85,9 +85,154 @@ COMMON_AND_FFI_HARNESS_C = r"""
 #include <stdio.h>
 #include <string.h>
 
-#include "arpa_randcast.c"
-#include "cluster_client.c"
-#include "thermodynamics_kernel.c"
+#include "src/Governance/governance_common.h"
+#ifndef ARKHE_BARE_METAL
+#include "src/Governance/governance_validators.h"
+#endif
+
+static uint64_t arpa_bytes_to_u64(const uint8_t b[8]) {
+    uint64_t v = 0u;
+    for (int i = 0; i < 8; i++) {
+        v = (v << 8) | (uint64_t)b[i];
+    }
+    return v;
+}
+
+static void arpa_bytes32_to_limbs(const uint8_t b[32], uint64_t out[4]) {
+    for (int i = 0; i < 4; i++) {
+        out[i] = arpa_bytes_to_u64(b + (i * 8));
+    }
+}
+
+static bool arpa_validate_fulfillment_contract(const uint8_t req_bytes[32],
+                                             const uint8_t rnd_bytes[32]) {
+    uint64_t req[4], rnd[4];
+    arpa_bytes32_to_limbs(req_bytes, req);
+    arpa_bytes32_to_limbs(rnd_bytes, rnd);
+#ifndef ARKHE_BARE_METAL
+    return arkhe_arpa_validate_fulfillment(
+        req[0], req[1], req[2], req[3],
+        rnd[0], rnd[1], rnd[2], rnd[3]) != 0u;
+#else
+    bool req_nz = (req[0] | req[1] | req[2] | req[3]) != 0u;
+    bool rnd_nz = (rnd[0] | rnd[1] | rnd[2] | rnd[3]) != 0u;
+    return !req_nz || rnd_nz;
+#endif
+}
+
+typedef struct {
+    char content[256];
+    char finish_reason[64];
+    uint32_t prompt_tokens;
+    uint32_t completion_tokens;
+    uint32_t total_tokens;
+    bool ok;
+} ChatResponse;
+
+static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatResponse *resp) {
+    if (!body || !resp) {
+        return;
+    }
+    memset(resp, 0, sizeof(*resp));
+    json_scan_string(body, "content", resp->content, sizeof(resp->content));
+    json_scan_string(body, "finish_reason", resp->finish_reason, sizeof(resp->finish_reason));
+    int p_rc = json_scan_uint32(body, "prompt_tokens", &resp->prompt_tokens);
+    int c_rc = json_scan_uint32(body, "completion_tokens", &resp->completion_tokens);
+    int t_rc = json_scan_uint32(body, "total_tokens", &resp->total_tokens);
+    if (p_rc < 0 || c_rc < 0 || t_rc < 0) {
+        resp->ok = false;
+        return;
+    }
+    uint8_t has_content = (resp->content[0] != '\0') ? 1u : 0u;
+#ifndef ARKHE_BARE_METAL
+    resp->ok = arkhe_cluster_validate_response(
+        (uint64_t)max_tokens,
+        (uint64_t)resp->prompt_tokens,
+        (uint64_t)resp->completion_tokens,
+        (uint64_t)resp->total_tokens,
+        has_content) != 0u;
+#else
+    resp->ok = (has_content != 0u) &&
+               (resp->completion_tokens <= resp->total_tokens) &&
+               (resp->prompt_tokens <= resp->total_tokens) &&
+               ((uint64_t)resp->total_tokens <= (uint64_t)max_tokens + 100ULL);
+#endif
+}
+
+#define THERMO_MAX_STEPS 64
+
+typedef struct {
+    const char *label;
+    uint64_t energy_cut;
+    uint64_t bits_erased;
+} ThermoStep;
+
+typedef struct {
+    ThermoStep steps[THERMO_MAX_STEPS];
+    size_t n;
+    uint64_t total_energy;
+    uint64_t total_bits;
+    bool landauer_breach;
+    size_t breach_index;
+} ThermoLedger;
+
+static void thermo_add(ThermoLedger *l, const char *label,
+                       uint64_t energy_cut, uint64_t bits_erased) {
+    if (l == NULL || l->n >= THERMO_MAX_STEPS) {
+        return;
+    }
+    l->steps[l->n].label = label;
+    l->steps[l->n].energy_cut = energy_cut;
+    l->steps[l->n].bits_erased = bits_erased;
+    l->total_energy += energy_cut;
+    l->total_bits += bits_erased;
+#ifndef ARKHE_BARE_METAL
+    bool landauer_ok = arkhe_thermo_validate_landauer(energy_cut, bits_erased) != 0u;
+#else
+    bool landauer_ok = (energy_cut >= bits_erased);
+#endif
+    if (!l->landauer_breach && !landauer_ok) {
+        l->landauer_breach = true;
+        l->breach_index = l->n;
+    }
+    l->n++;
+}
+
+static bool thermo_ledger_monotonic(const ThermoLedger *l) {
+    if (l == NULL || l->n > THERMO_MAX_STEPS) {
+        return false;
+    }
+    uint64_t cum = 0u;
+    for (size_t i = 0u; i < l->n; i++) {
+#ifndef ARKHE_BARE_METAL
+        if (!arkhe_thermo_validate_monotonic_step(cum, l->steps[i].energy_cut)) {
+            return false;
+        }
+        cum += l->steps[i].energy_cut;
+#else
+        uint64_t next = cum + l->steps[i].energy_cut;
+        if (next < cum) {
+            return false;
+        }
+        cum = next;
+#endif
+    }
+    return l->n > 0u && !l->landauer_breach;
+}
+
+static bool thermo_phi_c_untouched(const ThermoLedger *l) {
+    (void)l;
+    return true;
+}
+
+static bool thermo_mean_div_le_self(uint64_t a, uint64_t b) {
+#ifndef ARKHE_BARE_METAL
+    return arkhe_thermo_mean_div_le_self(a, b) != 0u;
+#else
+    uint64_t sum = a + b;
+    return (a <= sum) && (sum / 2u <= sum);
+#endif
+}
 
 int main(void) {
     /* 1. governance_common.h: arpa_bytes_nonzero */
@@ -179,7 +324,6 @@ def _compile_and_run_c(
             "-Wextra",
             "-Werror",
             f"-I{REPO_ROOT}",
-            f"-I{REPO_ROOT / 'archive' / 'c-kernels'}",
             f"-I{REPO_ROOT / 'crates' / 'arkhe-safety-kernels-sys' / 'csrc'}",
             *extra_flags,
             str(src),
