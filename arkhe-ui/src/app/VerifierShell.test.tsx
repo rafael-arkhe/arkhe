@@ -296,8 +296,41 @@ describe('VerifierShell', () => {
     });
     expect(options[1]?.getAttribute('aria-selected')).toBe('true');
 
+    // Tab mantém o foco preso dentro do diálogo (combobox <-> botão Fechar)
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="command-palette-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    expect(document.activeElement).toBe(combobox);
+
     act(() => {
-      combobox?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(closeBtn);
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(combobox);
+
+    // Move foco para o botão Fechar e garante que Escape ainda fecha via useModalFocusTrap
+    act(() => {
+      closeBtn?.focus();
+    });
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
     });
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -372,7 +405,7 @@ describe('VerifierShell', () => {
     cleanupAll();
   });
 
-  it('retém Tab/Shift+Tab, fecha com Escape no botão Fechar e restaura foco na CommandPalette de EpistemicTopBar', () => {
+  it('mantém focus trap (Tab/Shift+Tab), fecha por Escape no botão Fechar e restaura foco no CommandPalette do VerifierShell', () => {
     const { container } = render(
       <LocaleProvider>
         <ThemeProvider>
@@ -429,6 +462,7 @@ describe('VerifierShell', () => {
       );
     });
     expect(document.activeElement).toBe(first);
+    expect(dialog?.contains(document.activeElement)).toBe(true);
 
     // Shift+Tab no primeiro elemento focável cicla para o último
     act(() => {

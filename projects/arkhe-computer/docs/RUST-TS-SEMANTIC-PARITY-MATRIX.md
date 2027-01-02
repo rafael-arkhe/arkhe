@@ -1,20 +1,20 @@
 # Matriz de Paridade Semântica Rust -> TypeScript (`RUST-TS-SEMANTIC-PARITY-MATRIX`)
 
-Esta matriz formaliza a contabilização integral (`178/178`) dos testes Rust nos escopos `safe-core-monorepo/crates/arkhe-verify-wasm` (`150` testes) e `arkhe-ui/src-tauri` (`28` testes) em relação ao webapp `projects/arkhe-computer`, vinculada ao inventário executável [`RUST-TEST-INVENTORY.json`](./RUST-TEST-INVENTORY.json) e ao teste diferencial consumer-failing [`../tests/arkhe-verify.unit.test.mjs`](../tests/arkhe-verify.unit.test.mjs).
+Esta matriz formaliza a contabilização integral (`180/180`) dos testes Rust nos escopos `safe-core-monorepo/crates/arkhe-verify-wasm` (`150` testes) e `arkhe-ui/src-tauri` (`30` testes) em relação ao webapp `projects/arkhe-computer`, vinculada ao inventário executável [`RUST-TEST-INVENTORY.json`](./RUST-TEST-INVENTORY.json) e ao teste diferencial consumer-failing [`../tests/arkhe-verify.unit.test.mjs`](../tests/arkhe-verify.unit.test.mjs).
 
 ## 1. Resumo Quantitativo e Métrica de Paridade
 
 | Métrica | Valor |
 | :--- | :--- |
 | Testes em `safe-core-monorepo/crates/arkhe-verify-wasm` | **150** |
-| Testes em `arkhe-ui/src-tauri` | **28** |
-| Total de testes Rust auditados | **178** |
-| Total contabilizado em `RUST-TEST-INVENTORY.json` | **178** |
+| Testes em `arkhe-ui/src-tauri` | **30** |
+| Total de testes Rust auditados | **180** |
+| Total contabilizado em `RUST-TEST-INVENTORY.json` | **180** |
 | `arkhe-webapp-rust-ts-parity-pct` | **100%** |
 | `PORTED_WITH_EQUIVALENT_ASSERTIONS` (+ `COVERED_BY_SHARED_CONFORMANCE_TEST`) | **2** (`hash.rs` BLAKE3) |
 | `COVERED_BY_SHARED_CONFORMANCE_TEST` | **9** (`hash.rs` SHA-256 + propriedades de digest) |
 | `NOT_PORTED_WITH_JUSTIFICATION` | **45** (`c2pa.rs`, `mmr.rs`, `pqc.rs`, `ovb.rs`, `quorum.rs`, `signature.rs`) |
-| `RUST_SPECIFIC_TEST_RETAINED` | **122** (demais módulos `arkhe-verify-wasm` + 28 de `arkhe-ui/src-tauri`) |
+| `RUST_SPECIFIC_TEST_RETAINED` | **124** (demais módulos `arkhe-verify-wasm` + 30 de `arkhe-ui/src-tauri`) |
 
 ---
 
@@ -38,9 +38,9 @@ Todos os **11 testes** de `safe-core-monorepo/crates/arkhe-verify-wasm/src/hash.
 
 ---
 
-## 3. Contabilização por Módulo dos Demais Testes Rust (167/167)
+## 3. Contabilização por Módulo dos Demais Testes Rust (169/169)
 
-Os demais **167 testes** (`139` em `arkhe-verify-wasm` e `28` em `arkhe-ui/src-tauri`) permanecem executados em Rust/WASM/Tauri (`cargo test`) e possuem disposição explícita no inventário `RUST-TEST-INVENTORY.json`, com estado de capacidade honesto (`UNAVAILABLE` ou `LOCAL_BUILD`) no portal serverless `arkhe.computer`.
+Os demais **169 testes** (`139` em `arkhe-verify-wasm` e `30` em `arkhe-ui/src-tauri`) permanecem executados em Rust/WASM/Tauri (`cargo test`) e possuem disposição explícita no inventário `RUST-TEST-INVENTORY.json`, com estado de capacidade honesto (`UNAVAILABLE` ou `LOCAL_BUILD`) no portal serverless `arkhe.computer`.
 
 | Crate | Arquivo / Módulo | Qtd. `#[test]` | Disposição | Estado no Portal Serverless | Justificativa |
 | :--- | :--- | :---: | :--- | :--- | :--- |
@@ -65,10 +65,10 @@ Os demais **167 testes** (`139` em `arkhe-verify-wasm` e `28` em `arkhe-ui/src-t
 | `arkhe-verify-wasm` | `tests/federated_conformance.rs` | 1 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Conformidade federada ML-DSA-65 + MMR v2 + OVB em `safe-core-monorepo`. |
 | `arkhe-verify-wasm` | `tests/toolchain_repro_digest.rs` | 2 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Digest reprodutível do toolchain formal Lean 4 em Rust/WASM. |
 | `arkhe-ui-tauri` | `arkhe-ui/src-tauri/src/lib.rs` | 11 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Leitura streaming de disco local, aprovação de handles e rejeição fail-closed de modelos pickle no desktop Tauri. |
-| `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/ipc.rs` | 10 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Despacho IPC nativo entre frontend desktop e backend Rust Tauri. |
+| `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/ipc.rs` | 12 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Despacho IPC nativo entre frontend desktop e backend Rust Tauri. |
 | `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/packaging_config.rs` | 5 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Validação de empacotamento Windows/Linux/Android e capabilities Tauri. |
 | `arkhe-ui-tauri` | `arkhe-ui/src-tauri/tests/updater_relays.rs` | 2 | `RUST_SPECIFIC_TEST_RETAINED` | `LOCAL_BUILD` | Resolução de relays do atualizador nativo desktop Tauri. |
-| **Total** | **25 arquivos Rust** | **178** | **100% contabilizados** | **11 `AVAILABLE`, 5 `UNAVAILABLE`, 162 `LOCAL_BUILD`** | **Cobertura integral verificada automaticamente por `tests/arkhe-verify.unit.test.mjs`** |
+| **Total** | **25 arquivos Rust** | **180** | **100% contabilizados** | **11 `AVAILABLE`, 5 `UNAVAILABLE`, 164 `LOCAL_BUILD`** | **Cobertura integral verificada automaticamente por `tests/arkhe-verify.unit.test.mjs`** |
 
 ---
 

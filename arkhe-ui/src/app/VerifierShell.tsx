@@ -23,8 +23,9 @@ import {
   type EpistemicTopBarState,
   probeBitllmLocalSafe,
 } from './agi-shell-contract';
+import { CommandPalette } from './CommandPalette';
 import { DOCS_URLS } from './docs-links';
-import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
+import { EpistemicTopBar } from './EpistemicTopBar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {

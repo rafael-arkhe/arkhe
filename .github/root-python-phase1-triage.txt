@@ -54,7 +54,6 @@ tests/test_substrate_291.py
 tests/test_substrate_292_timelock.py
 tests/test_substrate_293_global_orbital_ops.py
 tests/test_substrate_294_human_arkhe_coevolution.py
-tests/test_substrate_332.py
 tests/test_substrate_337_time_weaver.py
 tests/test_substrate_337_weyl_portals.py
 tests/test_substrate_342_orkut_labs_dev.py

@@ -12,6 +12,7 @@
 // qdiv_pipe: divisor Q8.24 pipelineado (resto-restaurador)
 // Latencia: STAGES ciclos entre valid_in e valid_out.
 // ------------------------------------------------------------
+/* verilator lint_off DECLFILENAME */
 module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
     input  wire             clk,
     input  wire             rst_n,
@@ -29,63 +30,74 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
   reg [32:0] b_pipe [0:STAGES];
   reg        n_pipe [0:STAGES];
   reg        s_pipe [0:STAGES];
-  reg        v_pipe [0:STAGES];
-  reg        valid_o;  // valid registrado (saida estavel, sem corrida)
+  reg        v_pipe [0:STAGES-1];
+  reg        valid_o;  // valid registrado alinhado no mesmo ciclo que quot
 
-  integer i;
-  integer j;
+  reg [32:0] r_next [0:STAGES-1];
+  reg [31:0] q_next [0:STAGES-1];
   reg [32:0] rv;
   reg [31:0] qv;
-  reg [31:0] A, B;
-  reg        v_last;  // valid do ultimo estagio capturado pre-NBA
+  integer ci;
+  integer cj;
+  integer si;
 
+  wire [31:0] abs_num = (num[31]) ? (~num + 32'd1) : num[31:0];
+  wire [31:0] abs_den = (den[31]) ? (~den + 32'd1) : den[31:0];
+
+  // Logica combinacional dos estagios do divisor (atribuicoes bloqueantes puras)
+  always @* begin
+    for (ci = 0; ci < STAGES; ci = ci + 1) begin
+      rv = r_pipe[ci];
+      qv = q_pipe[ci];
+      for (cj = 0; cj < ITERS; cj = cj + 1) begin
+        rv = rv << 1;
+        if (rv >= b_pipe[ci]) begin
+          rv = rv - b_pipe[ci];
+          qv[23 - ci * ITERS - cj] = 1'b1;
+        end
+      end
+      r_next[ci] = rv;
+      q_next[ci] = qv;
+    end
+  end
+
+  // Registradores de pipeline puros (somente atribuicoes nao-bloqueantes <=)
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      for (i = 0; i <= STAGES; i = i + 1) begin
-        r_pipe[i] <= 33'd0;
-        q_pipe[i] <= 32'd0;
-        b_pipe[i] <= 33'd0;
-        n_pipe[i] <= 1'b0;
-        s_pipe[i] <= 1'b0;
-        v_pipe[i] <= 1'b0;
+      for (si = 0; si <= STAGES; si = si + 1) begin
+        r_pipe[si] <= 33'd0;
+        q_pipe[si] <= 32'd0;
+        b_pipe[si] <= 33'd0;
+        n_pipe[si] <= 1'b0;
+        s_pipe[si] <= 1'b0;
+      end
+      for (si = 0; si < STAGES; si = si + 1) begin
+        v_pipe[si] <= 1'b0;
       end
       valid_o <= 1'b0;
     end else begin
-      v_last = v_pipe[STAGES];  // leitura pre-NBA (deterministica)
-      for (i = 0; i < STAGES; i = i + 1) begin
-        v_pipe[i + 1] <= v_pipe[i];
-        n_pipe[i + 1] <= n_pipe[i];
-        s_pipe[i + 1] <= s_pipe[i];
+      for (si = 0; si < STAGES; si = si + 1) begin
+        r_pipe[si + 1] <= r_next[si];
+        q_pipe[si + 1] <= q_next[si];
+        b_pipe[si + 1] <= b_pipe[si];
+        n_pipe[si + 1] <= n_pipe[si];
+        s_pipe[si + 1] <= s_pipe[si];
       end
-      for (i = 0; i < STAGES; i = i + 1) begin
-        rv = r_pipe[i];
-        qv = q_pipe[i];
-        for (j = 0; j < ITERS; j = j + 1) begin
-          rv = rv << 1;
-          if (rv >= b_pipe[i]) begin
-            rv = rv - b_pipe[i];
-            qv[23 - i * ITERS - j] = 1'b1;
-          end
-        end
-        r_pipe[i + 1] <= rv;
-        q_pipe[i + 1] <= qv;
-        b_pipe[i + 1] <= b_pipe[i];
+      for (si = 0; si < STAGES - 1; si = si + 1) begin
+        v_pipe[si + 1] <= v_pipe[si];
       end
+      // valid_o atualiza no mesmo ciclo que q_pipe[STAGES], s_pipe[STAGES] e n_pipe[STAGES]
+      valid_o <= v_pipe[STAGES - 1];
       if (valid_in) begin
-        A = (num[31]) ? (~num + 32'd1) : num[31:0];
-        B = (den[31]) ? (~den + 32'd1) : den[31:0];
-        b_pipe[0] <= {1'b0, B};
-        r_pipe[0] <= {1'b0, A};
+        b_pipe[0] <= {1'b0, abs_den};
+        r_pipe[0] <= {1'b0, abs_num};
         q_pipe[0] <= 32'd0;
         n_pipe[0] <= num[31] ^ den[31];
-        s_pipe[0] <= (den == 32'sd0) || (A >= B);
+        s_pipe[0] <= (den == 32'sd0) || (abs_num >= abs_den);
         v_pipe[0] <= 1'b1;
       end else begin
         v_pipe[0] <= 1'b0;
       end
-      // Valid registrado no mesmo bloco que o pipeline: usa v_last,
-      // valor de v_pipe[STAGES] lido antes de qualquer NBA (sem corrida).
-      valid_o <= v_last;
     end
   end
 
@@ -95,6 +107,7 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
   assign valid_out = valid_o;
 
 endmodule
+/* verilator lint_on DECLFILENAME */
 
 // ------------------------------------------------------------
 // ctc_detector_enhanced_v2_6: topo com divisores pipelineados
@@ -134,7 +147,6 @@ module ctc_detector_enhanced_v2_6 (
   localparam signed [31:0] HALF_Q = 32'sh00800000;
   localparam signed [31:0] HORIZON_ABORT_Q = 32'sh00b33333;
   localparam signed [31:0] RETRO_ON_Q = 32'sh00028f5c;
-  localparam signed [31:0] SATURATE_Q = 32'sh01000000;
 
   // LUT de sigmoide (mesmos valores de sigmoid_lut_pkg.vhd)
   reg [31:0] lut_mem [0:255];
@@ -453,6 +465,7 @@ module ctc_detector_enhanced_v2_6 (
   wire signed [31:0] den_tau  = $signed({24'd0, mode_n}) + 32'sd1;
 
   wire        div_valid;
+  wire        div_tau_valid;
   wire signed [31:0] pctc;
   wire signed [31:0] tau_q;
 
@@ -465,7 +478,7 @@ module ctc_detector_enhanced_v2_6 (
   qdiv_pipe #(.STAGES(12), .ITERS(2)) div_tau (
       .clk(clk), .rst_n(rst_n), .valid_in(valid_in),
       .num(num_tau), .den(den_tau),
-      .valid_out(), .quot(tau_q)
+      .valid_out(div_tau_valid), .quot(tau_q)
   );
 
   // Linhas de atraso: DIV_STAGES+1 registros (casam com a latencia do divisor)
@@ -508,6 +521,7 @@ module ctc_detector_enhanced_v2_6 (
       eff_eff        <= 32'sd0;
       torsion        <= 32'sd0;
       horizon        <= 32'sd0;
+      valid_out      <= 1'b0;
     end else begin
       retro_capacity <= cap_d[12];
       retro_eff      <= eta_d[12];
@@ -515,7 +529,7 @@ module ctc_detector_enhanced_v2_6 (
       eff_eff        <= eff;
       torsion        <= tau_q;
       horizon        <= horizon_i;
-      valid_out      <= v_d[12];
+      valid_out      <= v_d[12] & div_valid & div_tau_valid;
     end
   end
 

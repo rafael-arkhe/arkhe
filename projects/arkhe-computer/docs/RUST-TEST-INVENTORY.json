@@ -13,24 +13,24 @@
     {
       "crate": "arkhe-ui-tauri",
       "path": "arkhe-ui/src-tauri",
-      "expectedCount": 28
+      "expectedCount": 30
     }
   ],
   "metrics": {
-    "totalRustTests": 178,
+    "totalRustTests": 180,
     "arkheVerifyWasmCount": 150,
-    "arkheUiTauriCount": 28,
-    "accountedCount": 178,
+    "arkheUiTauriCount": 30,
+    "accountedCount": 180,
     "arkhe-webapp-rust-ts-parity-pct": 100,
     "byDisposition": {
       "COVERED_BY_SHARED_CONFORMANCE_TEST": 9,
       "NOT_PORTED_WITH_JUSTIFICATION": 45,
       "PORTED_WITH_EQUIVALENT_ASSERTIONS": 2,
-      "RUST_SPECIFIC_TEST_RETAINED": 122
+      "RUST_SPECIFIC_TEST_RETAINED": 124
     },
     "byPortalCapabilityState": {
       "AVAILABLE": 11,
-      "LOCAL_BUILD": 162,
+      "LOCAL_BUILD": 164,
       "UNAVAILABLE": 5
     }
   },
@@ -2530,6 +2530,34 @@
       "tsTarget": null,
       "testTarget": null,
       "justification": "Resolução de relays do atualizador nativo Tauri aplica-se exclusivamente ao aplicativo desktop (LOCAL_BUILD)."
+    },
+    {
+      "id": "TAURI-029",
+      "crate": "arkhe-ui-tauri",
+      "file": "arkhe-ui/src-tauri/tests/ipc.rs",
+      "module": "ipc.rs",
+      "testName": "despacho_probe_bitllm_local_restrito_a_loopback_127_0_0_1_7778",
+      "line": 712,
+      "disposition": "RUST_SPECIFIC_TEST_RETAINED",
+      "secondaryDispositions": [],
+      "portalCapabilityState": "LOCAL_BUILD",
+      "tsTarget": null,
+      "testTarget": null,
+      "justification": "Despacho IPC do comando probe_bitllm_local restrito a loopback 127.0.0.1:7778 é específico do shell desktop Tauri (LOCAL_BUILD)."
+    },
+    {
+      "id": "TAURI-030",
+      "crate": "arkhe-ui-tauri",
+      "file": "arkhe-ui/src-tauri/tests/ipc.rs",
+      "module": "ipc.rs",
+      "testName": "probe_bitllm_loopback_addr_rejeita_host_externo_e_classifica_http_local",
+      "line": 733,
+      "disposition": "RUST_SPECIFIC_TEST_RETAINED",
+      "secondaryDispositions": [],
+      "portalCapabilityState": "LOCAL_BUILD",
+      "tsTarget": null,
+      "testTarget": null,
+      "justification": "Validação fail-closed de probe_bitllm_loopback_addr (rejeição de host externo e classificação HTTP local) é específica do shell desktop Tauri (LOCAL_BUILD)."
     }
   ]
 }
