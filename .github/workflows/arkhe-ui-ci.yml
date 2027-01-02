@@ -31,6 +31,7 @@ jobs:
       contents: read
     outputs:
       affected: ${{ steps.detect.outputs.affected }}
+      tauri-affected: ${{ steps.detect-tauri.outputs.affected }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +50,18 @@ jobs:
             .github/workflows/arkhe-ui-ci.yml
             .github/actions/cargo-affected-changes/**
             .github/actions/setup-rust-ci/**
+      - name: Detectar alterações em arkhe-ui/src-tauri e inventário Rust
+        id: detect-tauri
+        uses: ./.github/actions/cargo-affected-changes
+        with:
+          manifests: |
+            arkhe-ui/src-tauri/Cargo.toml
+          extra-paths: |
+            arkhe-ui/src-tauri/**
+            arkhe-ui/scripts/check-rust-test-inventory.mjs
+            arkhe-ui/scripts/check-rust-test-inventory.test.mjs
+            projects/arkhe-computer/docs/RUST-TEST-INVENTORY.json
+            .github/workflows/arkhe-ui-ci.yml
 
   toolchain:
     name: Carregar manifesto de toolchain
@@ -350,6 +363,8 @@ jobs:
           node --check scripts/release-manifest-contract.mjs
           node --check scripts/package-installers.mjs
           node --test scripts/package-installers.test.mjs
+          node --check scripts/check-rust-test-inventory.mjs
+          node --test scripts/check-rust-test-inventory.test.mjs
 
       - name: Validar e extrair bundle WASM via SHA-256 em @arkhe/verify-wasm (sem Cargo)
         env:
@@ -638,6 +653,34 @@ jobs:
       - name: Executar testes Rust do casco Tauri
         run: cargo test --no-fail-fast
 
+  tauri-inventory-parity:
+    name: Paridade de inventário Rust (arkhe-ui/src-tauri)
+    needs: [changes, toolchain]
+    if: needs.changes.outputs.affected == 'true' && needs.changes.outputs.tauri-affected == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: arkhe-ui
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node (fixado pelo manifesto, sem Rust)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.node-version }}
+
+      - name: Validar paridade biunívoca de arkhe-ui/src-tauri com RUST-TEST-INVENTORY.json
+        run: |
+          node --check scripts/check-rust-test-inventory.mjs
+          node --test scripts/check-rust-test-inventory.test.mjs
+          npm run check:rust-inventory
+
   arkhe-ui-ci-gate:
     name: arkhe-ui CI Gate
     needs:
@@ -652,6 +695,7 @@ jobs:
       - prepare-wasm-prebuilt-release
       - publish-wasm-prebuilt
       - tauri-tests
+      - tauri-inventory-parity
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -659,6 +703,7 @@ jobs:
       contents: read
     env:
       AFFECTED: ${{ needs.changes.outputs.affected }}
+      TAURI_AFFECTED: ${{ needs.changes.outputs.tauri-affected }}
       RES_CHANGES: ${{ needs.changes.result }}
       RES_TOOLCHAIN: ${{ needs.toolchain.result }}
       RES_USF_STUDIO_GATE: ${{ needs.usf-studio-gate.result }}
@@ -670,6 +715,7 @@ jobs:
       RES_PREPARE_PREBUILT: ${{ needs.prepare-wasm-prebuilt-release.result }}
       RES_PUBLISH_PREBUILT: ${{ needs.publish-wasm-prebuilt.result }}
       RES_TAURI: ${{ needs.tauri-tests.result }}
+      RES_TAURI_INVENTORY: ${{ needs.tauri-inventory-parity.result }}
     steps:
       - name: Avaliar portão final do arkhe-ui CI
         run: |
@@ -695,6 +741,11 @@ jobs:
             done
           fi
 
+          if [[ "$AFFECTED" == "true" && "$TAURI_AFFECTED" == "true" && "$RES_TAURI_INVENTORY" != "success" ]]; then
+            echo "::error::Job obrigatório 'tauri-inventory-parity' deve ter sucesso quando arkhe-ui/src-tauri é afetado (result=${RES_TAURI_INVENTORY})."
+            failed=1
+          fi
+
           for pair in \
             "toolchain:${RES_TOOLCHAIN}" \
             "usf-studio-gate:${RES_USF_STUDIO_GATE}" \
@@ -705,7 +756,8 @@ jobs:
             "chromatic:${RES_CHROMATIC}" \
             "prepare-wasm-prebuilt-release:${RES_PREPARE_PREBUILT}" \
             "publish-wasm-prebuilt:${RES_PUBLISH_PREBUILT}" \
-            "tauri-tests:${RES_TAURI}"; do
+            "tauri-tests:${RES_TAURI}" \
+            "tauri-inventory-parity:${RES_TAURI_INVENTORY}"; do
             name="${pair%%:*}"
             result="${pair#*:}"
             if [[ "$result" != "success" && "$result" != "skipped" ]]; then
