@@ -5,6 +5,7 @@ on:
     paths:
       - "safe-core-monorepo/crates/arkhe-safety-lease-core/**"
       - "safe-core-monorepo/crates/arkhe-safety-lease-py/**"
+      - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "lib/safety_epoch_lease.py"
       - "tests/test_safety_epoch_lease.py"
       - ".github/workflows/safety-lease-pyo3.yml"
