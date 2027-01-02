@@ -1167,7 +1167,7 @@ describe('Custom Elements AGI fail-closed (@arkhe/ui/elements)', () => {
       dispatchModal.setAttribute('budget-remaining', '50');
       dispatchModal.setAttribute('pii-detected', 'false');
       dispatchModal.setAttribute('safety-veto', 'false');
-      dispatchModal.setAttribute('gates-passed', 'G1,G2,G3,G4');
+      dispatchModal.setAttribute('gates-passed', 'G0,G1,G2,G3,G4,G5');
 
       const submitBtnAllowed = must(
         must(dispatchModal.shadowRoot).querySelector<HTMLButtonElement>(
@@ -1218,6 +1218,17 @@ describe('Custom Elements AGI fail-closed (@arkhe/ui/elements)', () => {
       promoModal.setAttribute('registry-op', 'promote');
       promoModal.setAttribute('expressivity', 'Hybrid');
       promoModal.setAttribute('evidence-digest', PLACEHOLDER_SHA256);
+      promoModal.setAttribute(
+        'current-digest',
+        'sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0',
+      );
+      promoModal.setAttribute(
+        'candidate-digest',
+        'sha256:f0e1d2c3b4a5968778695a4b3c2d1e0ffedcba9876543210fedcba9876543210',
+      );
+      promoModal.setAttribute('o06-passed', '48');
+      promoModal.setAttribute('o06-total', '48');
+      promoModal.setAttribute('confirm-step', '2');
       promoModal.setAttribute('pending-gates', '0');
       host.appendChild(promoModal);
 

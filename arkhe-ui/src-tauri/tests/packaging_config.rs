@@ -202,6 +202,26 @@ fn capabilities_separam_permissoes_comuns_e_exclusivas_de_desktop() {
     );
 
     let desktop_cap = read_json("capabilities/desktop.json");
+    assert_eq!(
+        desktop_cap["local"].as_bool(),
+        Some(true),
+        "capabilities/desktop.json deve exigir local=true para restringir IPC à origem local (SA-I13)"
+    );
+    assert!(
+        desktop_cap.get("remote").is_none(),
+        "capabilities/desktop.json não deve liberar URLs remote para IPC desktop (SA-I13)"
+    );
+    let desktop_windows: Vec<&str> = desktop_cap["windows"]
+        .as_array()
+        .expect("capabilities/desktop.json windows deve ser lista")
+        .iter()
+        .map(|v| v.as_str().expect("window deve ser string"))
+        .collect();
+    assert_eq!(
+        desktop_windows,
+        vec!["main"],
+        "capabilities/desktop.json deve restringir IPC exclusivamente à janela main (sem wildcards)"
+    );
     let desktop_platforms: Vec<&str> = desktop_cap["platforms"]
         .as_array()
         .expect("capabilities/desktop.json platforms deve ser lista")

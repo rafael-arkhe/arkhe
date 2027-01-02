@@ -187,6 +187,24 @@ describe('Paridade de CSP estrito entre vite.config.app.ts, index.html, desktop.
     }
     assertStrictTrustedTypesPolicy(desktopCsp, 'desktop.html');
   });
+
+  it('endurece src-tauri/capabilities/desktop.json com local=true, sem remote e janela restrita a main (SA-I13)', () => {
+    const desktopCapPath = join(UI_ROOT, 'src-tauri', 'capabilities', 'desktop.json');
+    const desktopCap = JSON.parse(readFileSync(desktopCapPath, 'utf8')) as {
+      local?: unknown;
+      remote?: unknown;
+      windows?: unknown;
+      permissions?: unknown;
+    };
+
+    expect(desktopCap.local).toBe(true);
+    expect(desktopCap.remote).toBeUndefined();
+    expect(desktopCap.windows).toEqual(['main']);
+    expect(Array.isArray(desktopCap.permissions)).toBe(true);
+    const perms = desktopCap.permissions as string[];
+    expect(perms.some((p) => p.includes('*'))).toBe(false);
+    expect(perms.some((p) => p.startsWith('http:') || p.startsWith('shell:'))).toBe(false);
+  });
 });
 
 describe('Higiene DOM (sem innerHTML) e SRI obrigatório nos templates da Catedral', () => {
