@@ -12,6 +12,7 @@
 // qdiv_pipe: divisor Q8.24 pipelineado (resto-restaurador)
 // Latencia: STAGES ciclos entre valid_in e valid_out.
 // ------------------------------------------------------------
+/* verilator lint_off DECLFILENAME */
 module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
     input  wire             clk,
     input  wire             rst_n,
@@ -21,6 +22,7 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
     output wire             valid_out,
     output wire signed [31:0] quot
 );
+/* verilator lint_on DECLFILENAME */
 
   localparam signed [31:0] SATURATE_Q = 32'sh01000000;  // 1.0 em Q8.24
 
@@ -30,14 +32,36 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
   reg        n_pipe [0:STAGES];
   reg        s_pipe [0:STAGES];
   reg        v_pipe [0:STAGES];
-  reg        valid_o;  // valid registrado (saida estavel, sem corrida)
 
-  integer i;
-  integer j;
+  // Combinational input magnitude decode (no blocking assignments in sequential block)
+  wire [31:0] A_comb = (num[31]) ? (~num + 32'd1) : num[31:0];
+  wire [31:0] B_comb = (den[31]) ? (~den + 32'd1) : den[31:0];
+
+  // Combinational restoring-division stage next-state logic
+  reg [32:0] r_next [0:STAGES-1];
+  reg [31:0] q_next [0:STAGES-1];
   reg [32:0] rv;
   reg [31:0] qv;
-  reg [31:0] A, B;
-  reg        v_last;  // valid do ultimo estagio capturado pre-NBA
+  integer ci;
+  integer cj;
+
+  always @* begin
+    for (ci = 0; ci < STAGES; ci = ci + 1) begin
+      rv = r_pipe[ci];
+      qv = q_pipe[ci];
+      for (cj = 0; cj < ITERS; cj = cj + 1) begin
+        rv = rv << 1;
+        if (rv >= b_pipe[ci]) begin
+          rv = rv - b_pipe[ci];
+          qv[23 - ci * ITERS - cj] = 1'b1;
+        end
+      end
+      r_next[ci] = rv;
+      q_next[ci] = qv;
+    end
+  end
+
+  integer i;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -49,50 +73,32 @@ module qdiv_pipe #(parameter STAGES = 12, parameter ITERS = 2) (
         s_pipe[i] <= 1'b0;
         v_pipe[i] <= 1'b0;
       end
-      valid_o <= 1'b0;
     end else begin
-      v_last = v_pipe[STAGES];  // leitura pre-NBA (deterministica)
       for (i = 0; i < STAGES; i = i + 1) begin
         v_pipe[i + 1] <= v_pipe[i];
         n_pipe[i + 1] <= n_pipe[i];
         s_pipe[i + 1] <= s_pipe[i];
-      end
-      for (i = 0; i < STAGES; i = i + 1) begin
-        rv = r_pipe[i];
-        qv = q_pipe[i];
-        for (j = 0; j < ITERS; j = j + 1) begin
-          rv = rv << 1;
-          if (rv >= b_pipe[i]) begin
-            rv = rv - b_pipe[i];
-            qv[23 - i * ITERS - j] = 1'b1;
-          end
-        end
-        r_pipe[i + 1] <= rv;
-        q_pipe[i + 1] <= qv;
+        r_pipe[i + 1] <= r_next[i];
+        q_pipe[i + 1] <= q_next[i];
         b_pipe[i + 1] <= b_pipe[i];
       end
       if (valid_in) begin
-        A = (num[31]) ? (~num + 32'd1) : num[31:0];
-        B = (den[31]) ? (~den + 32'd1) : den[31:0];
-        b_pipe[0] <= {1'b0, B};
-        r_pipe[0] <= {1'b0, A};
+        b_pipe[0] <= {1'b0, B_comb};
+        r_pipe[0] <= {1'b0, A_comb};
         q_pipe[0] <= 32'd0;
         n_pipe[0] <= num[31] ^ den[31];
-        s_pipe[0] <= (den == 32'sd0) || (A >= B);
+        s_pipe[0] <= (den == 32'sd0) || (A_comb >= B_comb);
         v_pipe[0] <= 1'b1;
       end else begin
         v_pipe[0] <= 1'b0;
       end
-      // Valid registrado no mesmo bloco que o pipeline: usa v_last,
-      // valor de v_pipe[STAGES] lido antes de qualquer NBA (sem corrida).
-      valid_o <= v_last;
     end
   end
 
+  // Saida combinacional sobre o ultimo estagio (alinhada ao valid_out = v_pipe[STAGES])
   wire signed [31:0] quot_i = s_pipe[STAGES] ? SATURATE_Q : $signed(q_pipe[STAGES]);
   assign quot      = n_pipe[STAGES] ? (-quot_i) : quot_i;
-
-  assign valid_out = valid_o;
+  assign valid_out = v_pipe[STAGES];
 
 endmodule
 
@@ -134,7 +140,6 @@ module ctc_detector_enhanced_v2_6 (
   localparam signed [31:0] HALF_Q = 32'sh00800000;
   localparam signed [31:0] HORIZON_ABORT_Q = 32'sh00b33333;
   localparam signed [31:0] RETRO_ON_Q = 32'sh00028f5c;
-  localparam signed [31:0] SATURATE_Q = 32'sh01000000;
 
   // LUT de sigmoide (mesmos valores de sigmoid_lut_pkg.vhd)
   reg [31:0] lut_mem [0:255];
@@ -453,8 +458,10 @@ module ctc_detector_enhanced_v2_6 (
   wire signed [31:0] den_tau  = $signed({24'd0, mode_n}) + 32'sd1;
 
   wire        div_valid;
+  wire        div_tau_valid;
   wire signed [31:0] pctc;
   wire signed [31:0] tau_q;
+  wire        _unused_div_tau_valid = &{1'b0, div_tau_valid};
 
   qdiv_pipe #(.STAGES(12), .ITERS(2)) div_pctc (
       .clk(clk), .rst_n(rst_n), .valid_in(valid_in),
@@ -465,19 +472,17 @@ module ctc_detector_enhanced_v2_6 (
   qdiv_pipe #(.STAGES(12), .ITERS(2)) div_tau (
       .clk(clk), .rst_n(rst_n), .valid_in(valid_in),
       .num(num_tau), .den(den_tau),
-      .valid_out(), .quot(tau_q)
+      .valid_out(div_tau_valid), .quot(tau_q)
   );
 
   // Linhas de atraso: DIV_STAGES+1 registros (casam com a latencia do divisor)
   reg signed [31:0] cap_d [0:12];
   reg signed [31:0] eta_d [0:12];
   reg signed [31:0] sgh_d [0:12];
-  reg [12:0] v_d;
   integer di;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      v_d <= 0;
       for (di = 0; di <= 12; di = di + 1) begin
         cap_d[di] <= 32'sd0;
         eta_d[di] <= 32'sd0;
@@ -487,7 +492,6 @@ module ctc_detector_enhanced_v2_6 (
       cap_d[0] <= cap;
       eta_d[0] <= eta_retro;
       sgh_d[0] <= sig_arg_h;
-      v_d <= {v_d[11:0], valid_in};
       for (di = 0; di < 12; di = di + 1) begin
         cap_d[di + 1] <= cap_d[di];
         eta_d[di + 1] <= eta_d[di];
@@ -508,6 +512,7 @@ module ctc_detector_enhanced_v2_6 (
       eff_eff        <= 32'sd0;
       torsion        <= 32'sd0;
       horizon        <= 32'sd0;
+      valid_out      <= 1'b0;
     end else begin
       retro_capacity <= cap_d[12];
       retro_eff      <= eta_d[12];
@@ -515,7 +520,7 @@ module ctc_detector_enhanced_v2_6 (
       eff_eff        <= eff;
       torsion        <= tau_q;
       horizon        <= horizon_i;
-      valid_out      <= v_d[12];
+      valid_out      <= div_valid;
     end
   end
 

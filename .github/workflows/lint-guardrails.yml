@@ -143,3 +143,28 @@ jobs:
         run: |
           python3 tools/scripts/check_pqc_transition_cbom.py
           python3 -O tools/scripts/check_pqc_transition_cbom.py --json >/dev/null
+
+  rtl-verilator-lint:
+    name: RTL Verilator lint (-Wall) & CORDIC golden model
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+
+      - name: Install Verilator
+        run: sudo apt-get update && sudo apt-get install -y verilator
+
+      - name: Run Verilator static lint (-Wall) on RTL modules
+        run: |
+          set -euo pipefail
+          verilator --lint-only -Wall --top-module afe_smith_cordic arkhe-soc-rtl/rtl/afe_smith_cordic.sv
+          verilator --lint-only -Wall --top-module ctc_detector_enhanced_v2_6 arkhe-monorepo/ctc_detector_enhanced_v2_6.v
+
+      - name: Run CORDIC fixed-point reference model self-check
+        run: python3 arkhe-soc-rtl/model/cordic_ref.py
