@@ -1535,3 +1535,60 @@ def test_reusable_release_publish_changelog_guard_behavior(tmp_path: Path) -> No
     res_symlink = _run_changelog_guard("v1.2.3", changelog_path="CHANGELOG-link.md")
     assert res_symlink.returncode == 1
     assert "FAIL_CLOSED:" in res_symlink.stdout
+
+
+def test_safety_lease_pyo3_covers_all_local_cargo_path_dependencies() -> None:
+    import yaml
+
+    mod = _load_validator_module()
+    repo_root = Path(__file__).resolve().parents[1]
+    wf_rel = ".github/workflows/safety-lease-pyo3.yml"
+    wf_path = repo_root / wf_rel
+
+    cargo_graph = mod.load_cargo_graph(repo_root)
+    core_crate = "safe-core-monorepo/crates/arkhe-safety-lease-core"
+    py_crate = "safe-core-monorepo/crates/arkhe-safety-lease-py"
+    pqc_crate = "safe-core-monorepo/crates/arkhe-pqc-core"
+
+    assert core_crate in cargo_graph.transitive_deps
+    assert py_crate in cargo_graph.transitive_deps
+    assert pqc_crate in cargo_graph.transitive_deps[core_crate]
+    assert pqc_crate in cargo_graph.transitive_deps[py_crate]
+
+    workflow = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    on_block = workflow.get("on") if "on" in workflow else workflow.get(True)
+    assert isinstance(on_block, dict)
+    pr_paths = on_block["pull_request"]["paths"]
+    assert isinstance(pr_paths, list)
+
+    for crate_dir in (core_crate, py_crate):
+        for dep_dir in sorted(cargo_graph.transitive_deps[crate_dir]):
+            assert mod._crate_dir_covered(dep_dir, pr_paths), (
+                f"Dependência local Cargo '{dep_dir}/**' (exigida por '{crate_dir}') "
+                f"ausente em pull_request.paths de {wf_rel}."
+            )
+
+    findings = mod.validate_workflow_file(repo_root, wf_path, cargo_graph=cargo_graph)
+    missing_dep_findings = [f for f in findings if f.rule == "missing-cargo-path-dependency"]
+    assert not missing_dep_findings, [f.message for f in missing_dep_findings]
+    assert not findings, [f.fingerprint() for f in findings]
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(repo_root),
+            "--skip-actionlint",
+            "--baseline",
+            ".github/workflow-lint-baseline.json",
+            "--fail-on-stale-baseline",
+            "true",
+            "--strict-files",
+            wf_rel,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
