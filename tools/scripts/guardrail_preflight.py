@@ -16,6 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+RUFF_FORMAT_STEP_NAME = "ruff-format"
+RUFF_FORMAT_STEP_CMD: list[str] = ["ruff", "format", "--check", "."]
+
 PREFLIGHT_STEPS: list[tuple[str, list[str]]] = [
     (
         "guardrail-audit",
