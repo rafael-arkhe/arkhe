@@ -31,6 +31,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from strict_json_f01 import StrictJsonError, parse_strict_json  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTER_PATH = REPO_ROOT / "ARKHE-RISK-REGISTER-v1.1.md"
 DEFAULT_JSON_REGISTER_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
@@ -38,6 +44,7 @@ DEFAULT_JSON_REGISTER_PATH = REPO_ROOT / "governance" / "risk-register.v1.json"
 MIN_PROBABILITY = 0.01
 MAX_PROBABILITY = 0.99
 MIN_CRITERION_LENGTH = 10
+MIN_CRITERION_UNIQUE_ALNUM = 4
 BRIER_CELL_TOLERANCE = 1e-4
 DEFAULT_WARN_WITHIN_DAYS = 7
 
@@ -74,12 +81,25 @@ PLACEHOLDER_CRITERIA: frozenset[str] = frozenset(
         "na",
         "tbd",
         "todo",
+        "fixme",
+        "wip",
+        "placeholder",
         "a definir",
         "pendente",
         "nenhum",
         "nenhuma",
         "sem criterio",
     }
+)
+PLACEHOLDER_PREFIX_RE = re.compile(
+    r"^(?:todo|tbd|fixme|wip|n/a|placeholder|a definir|pendente|sem criterio)"
+    r"(?:\b|[\s:\-–—/(\[]|$)",
+    re.IGNORECASE,
+)
+PLACEHOLDER_MARKER_RE = re.compile(
+    r"(?:(?<![a-z0-9])(?:tbd|fixme|wip|n/a|placeholder|a definir)(?![a-z0-9])"
+    r"|(?<![a-z0-9])todo\s*[:\-–—\]])",
+    re.IGNORECASE,
 )
 
 
@@ -172,7 +192,15 @@ def _normalize_key(text: str) -> str:
 
 def is_placeholder_resolution_criterion(text: str) -> bool:
     """Retorna True se o critério de resolução for vazio, placeholder ou repetição trivial."""
-    return _normalize_key(text) in PLACEHOLDER_CRITERIA
+    norm = _normalize_key(text)
+    if norm in PLACEHOLDER_CRITERIA:
+        return True
+    alnum_chars = [ch for ch in norm if ch.isalnum()]
+    if len(set(alnum_chars)) < MIN_CRITERION_UNIQUE_ALNUM:
+        return True
+    if PLACEHOLDER_PREFIX_RE.match(norm):
+        return True
+    return bool(PLACEHOLDER_MARKER_RE.search(norm))
 
 
 def _split_markdown_row(line: str) -> list[str]:
@@ -616,11 +644,16 @@ def validate_markdown(
             errors=errors,
         )
 
-    assert id_col is not None
-    assert risk_col is not None
-    assert prob_col is not None
-    assert criterion_col is not None
-    assert state_col is not None
+    if (
+        id_col is None
+        or risk_col is None
+        or prob_col is None
+        or criterion_col is None
+        or state_col is None
+    ):
+        raise RuntimeError(
+            "Invariante interna violada: colunas obrigatórias ausentes após verificação fail-closed."
+        )
 
     if not rows:
         errors.append(f"FAIL_CLOSED: linha {header_line}: tabela de riscos sem nenhuma linha R*.")
@@ -830,8 +863,8 @@ def validate_file(
         )
     else:
         try:
-            payload = json.loads(effective_json_source.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            payload = parse_strict_json(effective_json_source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, StrictJsonError) as exc:
             parity_errors.append(
                 f"FAIL_CLOSED: erro ao carregar fonte JSON {effective_json_source}: {exc}"
             )

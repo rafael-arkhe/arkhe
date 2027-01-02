@@ -1238,9 +1238,9 @@ def test_validate_file_enforces_strict_json_f01_on_risk_register(tmp_path: Path)
         json_source=nfc_path,
     )
     assert not nfc_report.ok
-    assert any(
-        err.startswith("FAIL_CLOSED:") and "NFC" in err for err in nfc_report.errors
-    ), nfc_report.errors
+    assert any(err.startswith("FAIL_CLOSED:") and "NFC" in err for err in nfc_report.errors), (
+        nfc_report.errors
+    )
 
     # 3) Constante JSON não padronizada (NaN / Infinity)
     nan_json = base_json.replace(
@@ -1256,16 +1256,18 @@ def test_validate_file_enforces_strict_json_f01_on_risk_register(tmp_path: Path)
         json_source=nan_path,
     )
     assert not nan_report.ok
-    assert any(
-        err.startswith("FAIL_CLOSED:") and "NaN" in err for err in nan_report.errors
-    ), nan_report.errors
+    assert any(err.startswith("FAIL_CLOSED:") and "NaN" in err for err in nan_report.errors), (
+        nan_report.errors
+    )
 
 
 def test_validator_has_no_runtime_asserts_and_runs_under_python_dash_o(tmp_path: Path) -> None:
     """Garante ausência de `assert` em runtime e execução fail-closed sob `python3 -O`."""
     tree = ast.parse(VALIDATOR_SCRIPT.read_text(encoding="utf-8"), filename=str(VALIDATOR_SCRIPT))
     assert_lines = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Assert)]
-    assert assert_lines == [], f"assert de runtime proibido em check_risk_register_calibration.py: linhas {assert_lines}"
+    assert assert_lines == [], (
+        f"assert de runtime proibido em check_risk_register_calibration.py: linhas {assert_lines}"
+    )
 
     ok_proc = subprocess.run(
         [
@@ -1311,4 +1313,3 @@ def test_validator_has_no_runtime_asserts_and_runs_under_python_dash_o(tmp_path:
     fail_payload = json.loads(fail_proc.stdout)
     assert fail_payload["ok"] is False
     assert any("critério objetivo de resolução" in err for err in fail_payload["errors"])
-
