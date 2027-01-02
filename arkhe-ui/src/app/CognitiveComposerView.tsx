@@ -94,10 +94,11 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
 
   const closeEvidenceInspector = useCallback(() => {
     setActiveEvidence(null);
+    setCopyStatus('');
   }, []);
 
   useModalFocusTrap({
-    open: Boolean(activeEvidence),
+    open: activeEvidence !== null,
     containerRef: evidenceDialogRef,
     onClose: closeEvidenceInspector,
   });
@@ -726,7 +727,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
               variant="secondary"
               aria-label="Fechar inspetor de evidência"
               data-testid="composer-evidence-close-btn"
-              onClick={() => setActiveEvidence(null)}
+              onClick={closeEvidenceInspector}
             >
               <X size={14} aria-hidden="true" />
               Fechar
@@ -752,6 +753,7 @@ export function CognitiveComposerView({ fetchImpl }: CognitiveComposerViewProps 
             <Button
               type="button"
               variant="secondary"
+              data-testid="composer-evidence-copy-btn"
               onClick={() => void handleCopyEvidence(activeEvidence.canonical_json)}
             >
               Copiar recibo JCS

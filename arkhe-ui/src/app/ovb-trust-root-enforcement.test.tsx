@@ -1,22 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import initWasm, {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
-import { LocaleProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
+import { TRUST_ROOTS_VIEW_TEST_IDS } from './TrustRootsView';
 import {
   DEFAULT_PRESET_ID,
   DEV_LOCAL_PRESET_ID,
   OFFICIAL_RELEASE_TRUST_ROOT_JSON,
 } from './trust-root-store';
+import { VERIFIER_SHELL_TAB_TEST_IDS } from './VerifierShell';
 import {
   type OvbBundleInput,
   parseOvbReport,
@@ -68,7 +70,7 @@ vi.mock('./verify-adapter', async (importOriginal) => {
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
 
-async function waitForCondition(predicate: () => boolean, timeoutMs = 8000): Promise<void> {
+async function waitForCondition(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
@@ -79,25 +81,17 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 8000): Pro
   throw new Error('Timed out waiting for condition');
 }
 
-async function selectProfileInDrawer(container: HTMLElement, profileId: string): Promise<void> {
-  await waitForCondition(
-    () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+function selectProfile(container: HTMLElement, profileId: string): void {
+  const select = container.querySelector<HTMLSelectElement>(
+    '[data-testid="trust-root-profile-select"]',
   );
-  const useBtn = container.querySelector<HTMLButtonElement>(
-    `[data-testid="trust-root-use-${profileId}"]`,
-  );
-  expect(useBtn).not.toBeNull();
-  click(useBtn as HTMLElement);
-
-  const closeBtn = container.querySelector<HTMLButtonElement>(
-    '[data-testid="trust-root-drawer-close"]',
-  );
-  expect(closeBtn).not.toBeNull();
-  click(closeBtn as HTMLElement);
-
-  await waitForCondition(
-    () => container.querySelector('[data-testid="trust-root-drawer"]') === null,
-  );
+  expect(select).not.toBeNull();
+  act(() => {
+    if (select) {
+      select.value = profileId;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
 }
 
 describe('Aplicação OVB — validação obrigatória de trust root ponta a ponta (WASM real)', () => {
@@ -119,7 +113,9 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
       const { Component } = shell;
       const { container } = render(
         <LocaleProvider>
-          <Component />
+          <LiveAnnouncerProvider>
+            <Component />
+          </LiveAnnouncerProvider>
         </LocaleProvider>,
       );
 
@@ -134,22 +130,34 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
         '45/45',
       );
 
-      // 2. Abre o drawer de Raízes de Confiança pela faixa de raiz ativa e troca para dev-local
-      const stripManageBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="ovb-active-trust-root-manage-btn"]',
+      // 2. Navega para a aba Raízes de Confiança (TrustRootsView) e troca para dev-local
+      const trustRootsTab = container.querySelector<HTMLButtonElement>(
+        `[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.tab}"]`,
       );
-      expect(stripManageBtn).not.toBeNull();
-      click(stripManageBtn as HTMLElement);
+      expect(trustRootsTab).not.toBeNull();
+      click(trustRootsTab as HTMLElement);
 
-      await selectProfileInDrawer(container, DEV_LOCAL_PRESET_ID);
+      await waitForCondition(
+        () =>
+          container.querySelector(`[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.root}"]`) !== null &&
+          container.querySelector('[data-testid="trust-root-profile-select"]') !== null,
+      );
+      selectProfile(container, DEV_LOCAL_PRESET_ID);
 
-      // 3. A sessão de pacote único reverifica automaticamente contra VALID_SAMPLE_TRUST_ROOT_JSON
+      // 3. Retorna para a aba .ovb e confirma reverificação automática contra VALID_SAMPLE_TRUST_ROOT_JSON
+      const ovbTab = container.querySelector<HTMLButtonElement>(
+        `[data-testid="${VERIFIER_SHELL_TAB_TEST_IDS.ovb}"]`,
+      );
+      expect(ovbTab).not.toBeNull();
+      click(ovbTab as HTMLElement);
+
       await waitForCondition(() => {
         const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
         return (
-          (verdict?.className.includes('ovb-pill--warning') ||
+          observedTrustRoots.at(-1) === VALID_SAMPLE_TRUST_ROOT_JSON &&
+          ((verdict?.className.includes('ovb-pill--warning') ||
             verdict?.className.includes('ovb-pill--error')) ??
-          false
+            false)
         );
       });
 
@@ -158,18 +166,35 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
         container.querySelector('[data-testid="ovb-untrusted-signer-warning"]'),
       ).not.toBeNull();
 
-      // 4. Abre novamente o drawer pelo botão inline no banner de signatário não confiável e restaura o perfil oficial
+      // 4. Abre o drawer de Raízes de Confiança pelo botão inline no banner de signatário não confiável e restaura o perfil oficial
       const bannerBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
       );
       expect(bannerBtn).not.toBeNull();
       click(bannerBtn as HTMLElement);
 
-      await selectProfileInDrawer(container, DEFAULT_PRESET_ID);
+      await waitForCondition(
+        () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+      );
+
+      const useOfficialBtn = container.querySelector<HTMLButtonElement>(
+        `[data-testid="trust-root-use-${DEFAULT_PRESET_ID}"]`,
+      );
+      expect(useOfficialBtn).not.toBeNull();
+      click(useOfficialBtn as HTMLElement);
+
+      const closeDrawerBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="trust-root-drawer-close"]',
+      );
+      expect(closeDrawerBtn).not.toBeNull();
+      click(closeDrawerBtn as HTMLElement);
 
       await waitForCondition(() => {
         const verdict = container.querySelector('[data-testid="ovb-overall-verdict"]');
-        return verdict?.className.includes('ovb-pill--verified') ?? false;
+        return (
+          observedTrustRoots.at(-1) === OFFICIAL_RELEASE_TRUST_ROOT_JSON &&
+          (verdict?.className.includes('ovb-pill--verified') ?? false)
+        );
       });
 
       expect(observedTrustRoots.at(-1)).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);

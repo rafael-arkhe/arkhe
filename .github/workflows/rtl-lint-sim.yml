@@ -1,0 +1,75 @@
+name: RTL Lint and Simulation
+
+on:
+  pull_request:
+    paths:
+      - "arkhe-soc-rtl/**"
+      - "arkhe-monorepo/ctc_detector_enhanced_v2_6.v"
+      - "arkhe-monorepo/tb_ctc_detector_enhanced_v2_6.v"
+      - ".github/workflows/rtl-lint-sim.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "arkhe-soc-rtl/**"
+      - "arkhe-monorepo/ctc_detector_enhanced_v2_6.v"
+      - "arkhe-monorepo/tb_ctc_detector_enhanced_v2_6.v"
+      - ".github/workflows/rtl-lint-sim.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: rtl-lint-sim-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  rtl-lint-sim:
+    name: RTL Lint (Verilator) and Functional Simulation (Icarus/cocotb)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Verilator, Icarus Verilog, and cocotb
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq verilator iverilog
+          python3 -m pip install --no-cache-dir "cocotb==2.1.0" "pytest==8.3.5"
+
+      - name: Verilator lint (-Wall) on afe_smith_cordic.sv and ctc_detector_enhanced_v2_6.v
+        run: |
+          set -euo pipefail
+          verilator --lint-only -Wall arkhe-soc-rtl/rtl/afe_smith_cordic.sv
+          verilator --lint-only -Wall arkhe-monorepo/ctc_detector_enhanced_v2_6.v
+
+      - name: CORDIC golden reference model self-check
+        run: |
+          set -euo pipefail
+          python3 arkhe-soc-rtl/model/cordic_ref.py
+
+      - name: Simulate afe_smith_cordic.sv with cocotb (including split AW/W handshakes)
+        working-directory: arkhe-soc-rtl/tb
+        run: |
+          set -euo pipefail
+          make
+
+      - name: Simulate ctc_detector_enhanced_v2_6.v self-checking testbench (iverilog/vvp)
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -Wall -o /tmp/tb_ctc_detector.vvp \
+            arkhe-monorepo/ctc_detector_enhanced_v2_6.v \
+            arkhe-monorepo/tb_ctc_detector_enhanced_v2_6.v
+          vvp /tmp/tb_ctc_detector.vvp

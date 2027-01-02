@@ -25,6 +25,10 @@ A configuração principal vive em `arkhe-ui/src-tauri/tauri.conf.json`:
   - Os plugins exclusivos de desktop (`tauri-plugin-hashtree-updater` e `tauri-plugin-process`) ficam isolados sob `[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]` no `Cargo.toml`, protegidos por `#[cfg(...)]` em `src/lib.rs` e declarados em `capabilities/desktop.json` (`platforms: ["linux", "macOS", "windows"]`).
   - O manifesto de testes ComCtl32 v6 em `build.rs` é compilado exclusivamente quando `CARGO_CFG_TARGET_OS == "windows"`.
   - A seção `plugins.hashtree-updater` permanece preservada integralmente para desktop conforme validado por `tests/updater_relays.rs`.
+- **Isolamento Multi-Origem por Workspace (`SA-I13` / `*.localhost`) e Ressalva de Resolver OS/CLI (Linux/Docker)**:
+  - Cada workspace (`ws-local-studio` → `studio.localhost`, `ws-audit-sandbox` → `audit.localhost`, `ws-gov-l10` → `gov-l10.localhost`) opera sob origem `*.localhost` própria (RFC 6761 + W3C Secure Contexts), impedindo compartilhamento de `localStorage` / `IndexedDB` e bloqueando proxies same-origin de superfícies terceiras (vetor `OpenHands#16492`).
+  - Em `capabilities/desktop.json`, `"local": true` (sem bloco `"remote"`) e `"windows": ["main"]` garantem que o IPC Tauri rejeite qualquer origem remota, iframe ou proxy same-origin não autorizado, em paridade com `connect-src 'self'` e `frame-ancestors 'none'` em `tauri.conf.json`.
+  - **Comportamento do resolver OS/CLI em Linux/Docker**: navegadores (Chromium/WebView2/WebKit) resolvem `*.localhost` nativamente para loopback (`127.0.0.1` / `::1`) sem configuração externa. Porém, ferramentas CLI/OS em Linux e contêineres Docker (`curl`, Node.js, Rust, Python) dependem do resolver do sistema operacional (`systemd-resolved` com `nss-myhostname` ou entradas explícitas em `/etc/hosts`). Em ambientes Docker mínimos sem `systemd-resolved`, adicione entradas `127.0.0.1 studio.localhost audit.localhost gov-l10.localhost` em `/etc/hosts` (ou `--add-host`) para chamadas CLI/daemon diretas.
 
 ## Pré-requisitos Locais
 

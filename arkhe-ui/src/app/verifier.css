@@ -5844,7 +5844,7 @@
   color: var(--text-primary);
 }
 
-.agi-topbar__endpoint--local_ok {
+.agi-topbar__endpoint--online {
   border-color: var(--status-verified-fg);
 }
 

@@ -38,6 +38,7 @@ vi.mock('./verification/OvbVerifierPanel', () => ({
 
 import { App } from './App';
 import { TrustRootProvider } from './TrustRootProvider';
+import { TRUST_ROOTS_VIEW_TEST_IDS } from './TrustRootsView';
 
 function createAbortError(): Error {
   const err = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.');
@@ -238,6 +239,8 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
   });
 
   it('drops total spawns from 60 to 9 and peak concurrent workers from 20 to <=2 across 5 profile review cycles (8 profiles) and a 20-keystroke burst', async () => {
+    // Pre-warm lazy TrustRootsView chunk before enabling fake timers
+    await import('./TrustRootsView');
     vi.useFakeTimers();
 
     // 1) Baseline (before): 5 cycles * 8 profiles + 20 rapid keystrokes = 60 spawns, peak concurrency 20
@@ -275,14 +278,14 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       await Promise.resolve();
     });
 
-    // Switch to Trust Roots tab to display TrustRootSelector
+    // Switch to Trust Roots tab to display TrustRootSelector inside TrustRootsView
     const trustRootsTab = container.querySelector<HTMLElement>(
-      '[data-testid="nav-tab-trust-roots"]',
+      `[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.tab}"]`,
     );
     expect(trustRootsTab).not.toBeNull();
     click(trustRootsTab as HTMLElement);
     await act(async () => {
-      await vi.dynamicImportSettled();
+      await Promise.resolve();
       await Promise.resolve();
     });
 
@@ -358,6 +361,7 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
   });
 
   it('regression: aborting an in-flight editor validation immediately terminates the ephemeral worker with zero orphans', async () => {
+    await import('./TrustRootsView');
     vi.useFakeTimers();
 
     const { api, metrics } = createTrackedEphemeralVerifyApi(500);
@@ -379,9 +383,11 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       await Promise.resolve();
     });
 
-    click(container.querySelector('[data-testid="nav-tab-trust-roots"]') as HTMLElement);
+    click(
+      container.querySelector(`[data-testid="${TRUST_ROOTS_VIEW_TEST_IDS.tab}"]`) as HTMLElement,
+    );
     await act(async () => {
-      await vi.dynamicImportSettled();
+      await Promise.resolve();
       await Promise.resolve();
     });
     // Drain initial active profile validation
@@ -425,7 +431,7 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
     });
     expect(metrics.activeWorkers).toBe(1);
 
-    // Unmount shell (unmounting TrustRootSelector inside mountOnFirstVisit TabPanel) while worker B is in-flight -> must immediately abort
+    // Unmount TrustRootsView/TrustRootSelector while worker B is in-flight -> must immediately abort
     cleanupAll();
     await act(async () => {
       await Promise.resolve();
