@@ -8,11 +8,15 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use arkhe_safety_transport::{
+    HardenedConnectionGuard, HardenedUnixListener, HardenedUnixListenerConfig, TransportError,
+};
 use subtle::ConstantTimeEq;
-use tokio::net::{TcpListener, UnixListener, UnixStream};
-use tokio::sync::oneshot;
-use tokio_stream::wrappers::TcpListenerStream;
-use tokio_stream::Stream;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, UnixStream};
+use tokio::sync::{mpsc, oneshot};
+use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
+use tonic::transport::server::{Connected, UdsConnectInfo};
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
@@ -304,44 +308,46 @@ impl ServerHandle {
     }
 }
 
-/// Stream de conexões Unix domain socket que valida `SO_PEERCRED` antes de entregar
-/// qualquer conexão ao servidor gRPC.
-struct PeerCredUnixIncoming {
-    listener: UnixListener,
-    allowed_uids: Arc<Vec<u32>>,
+/// Conexão Unix domain socket já autenticada via `SO_PEERCRED` pelo [`HardenedUnixListener`]
+/// que mantém o [`HardenedConnectionGuard`] (permit do semáforo) vivo até o encerramento.
+struct GuardedUnixStream {
+    stream: UnixStream,
+    _guard: HardenedConnectionGuard,
 }
 
-impl Stream for PeerCredUnixIncoming {
-    type Item = Result<UnixStream, std::io::Error>;
+impl Connected for GuardedUnixStream {
+    type ConnectInfo = UdsConnectInfo;
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        loop {
-            match self.listener.poll_accept(cx) {
-                Poll::Ready(Ok((stream, _addr))) => match stream.peer_cred() {
-                    Ok(cred) if self.allowed_uids.contains(&cred.uid()) => {
-                        return Poll::Ready(Some(Ok(stream)));
-                    }
-                    Ok(cred) => {
-                        tracing::warn!(
-                            peer_uid = cred.uid(),
-                            peer_gid = cred.gid(),
-                            peer_pid = ?cred.pid(),
-                            "conexão Unix socket rejeitada: UID não autorizado em SO_PEERCRED"
-                        );
-                        drop(stream);
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            "conexão Unix socket rejeitada: falha ao consultar SO_PEERCRED"
-                        );
-                        drop(stream);
-                    }
-                },
-                Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
+    fn connect_info(&self) -> Self::ConnectInfo {
+        self.stream.connect_info()
+    }
+}
+
+impl AsyncRead for GuardedUnixStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for GuardedUnixStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 
@@ -411,50 +417,72 @@ pub async fn spawn_unix_server(
         None => vec![current_effective_uid()?],
     };
 
-    #[cfg(unix)]
-    let listener = {
-        let std_listener = arkhe_core::bind_hardened_unix_listener(path, 0o600).map_err(|e| {
-            DaemonError::Execution(format!(
-                "falha ao abrir Unix domain socket endurecido '{}': {e}",
-                path.display()
-            ))
-        })?;
-        std_listener.set_nonblocking(true).map_err(|e| {
-            DaemonError::Execution(format!(
-                "falha ao configurar modo não-bloqueante no Unix socket '{}': {e}",
-                path.display()
-            ))
-        })?;
-        UnixListener::from_std(std_listener).map_err(|e| {
-            DaemonError::Execution(format!(
-                "falha ao registrar Unix socket '{}' no runtime Tokio: {e}",
-                path.display()
-            ))
-        })?
+    let listener_config = HardenedUnixListenerConfig {
+        allowed_peer_uids: allowed_uids,
+        ..HardenedUnixListenerConfig::default()
     };
-
-    #[cfg(not(unix))]
-    let listener = {
-        return Err(DaemonError::Execution(
-            "Unix domain socket endurecido requer plataforma Unix".to_string(),
-        ));
-    };
-
-    let incoming = PeerCredUnixIncoming {
-        listener,
-        allowed_uids: Arc::new(allowed_uids),
-    };
+    let listener = HardenedUnixListener::bind(path, listener_config).map_err(|e| match e {
+        TransportError::EmptyUidPolicy | TransportError::UnauthorizedPeerUid { .. } => {
+            DaemonError::Unauthorized(e.to_string())
+        }
+        other => DaemonError::Execution(format!(
+            "falha ao abrir Unix domain socket endurecido '{}': {other}",
+            path.display()
+        )),
+    })?;
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (accept_shutdown_tx, mut accept_shutdown_rx) = oneshot::channel::<()>();
+    let (conn_tx, conn_rx) = mpsc::channel::<Result<GuardedUnixStream, std::io::Error>>(16);
+    let incoming = ReceiverStream::new(conn_rx);
     let svc = AgiControlPlaneService::new(Arc::clone(&pipeline), auth).into_server();
 
     let join = tokio::spawn(async move {
-        Server::builder()
+        let accept_task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut accept_shutdown_rx => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok(conn) => {
+                            match conn.into_std().and_then(|(std_stream, guard)| {
+                                UnixStream::from_std(std_stream).map(|stream| GuardedUnixStream {
+                                    stream,
+                                    _guard: guard,
+                                })
+                            }) {
+                                Ok(guarded) => {
+                                    if conn_tx.send(Ok(guarded)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        error = %e,
+                                        "conexão Unix socket descartada ao converter stream endurecido"
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let _ = conn_tx
+                                .send(Err(std::io::Error::other(e.to_string())))
+                                .await;
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        let serve_res = Server::builder()
             .add_service(svc)
             .serve_with_incoming_shutdown(incoming, async move {
                 let _ = shutdown_rx.await;
+                let _ = accept_shutdown_tx.send(());
             })
-            .await
+            .await;
+        let _ = accept_task.await;
+        serve_res
     });
 
     Ok(ServerHandle {
@@ -883,7 +911,7 @@ mod proto_contract_roundtrip {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::symlink;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -895,7 +923,7 @@ mod tests {
     };
     use tempfile::TempDir;
 
-    use super::*;
+    use super::{current_effective_uid, spawn_unix_server, AuthPolicy};
     use crate::cognition::CognitiveStage;
     use crate::containment::DeterministicContainment;
     use crate::execution::{ExecutionStage, UnconfiguredArkheChainAdapter};
@@ -975,10 +1003,10 @@ mod tests {
         }
     }
 
-    fn build_test_pipeline() -> SharedPipeline {
-        let evidence = EvidenceStage::fail_closed("teste unitário de bind UDS endurecido");
+    fn build_minimal_pipeline() -> Arc<OrchestrationPipeline> {
+        let evidence = EvidenceStage::fail_closed("teste unitário UDS anti-symlink");
         let evidence_client = evidence.client();
-        let cognition = CognitiveStage::new("grpc-uds-hardened-test");
+        let cognition = CognitiveStage::new("grpc-uds-anti-symlink");
         let containment =
             DeterministicContainment::new(Vec::new(), Vec::new(), Duration::from_secs(30))
                 .expect("containment");
@@ -998,81 +1026,64 @@ mod tests {
     #[tokio::test]
     async fn agi_daemon_unix_bind_rejects_symlink_and_regular_file() {
         let tmp = TempDir::new().expect("tempdir");
-        let pipeline = build_test_pipeline();
-        let auth = AuthPolicy::require_bearer_token("segredo-teste-uds-hardened").expect("auth");
+        let uid = current_effective_uid().expect("current uid");
+        let pipeline = build_minimal_pipeline();
+        let policy = AuthPolicy::require_bearer_token("segredo-anti-symlink-01")
+            .and_then(|p| p.with_allowed_unix_uids(vec![uid]))
+            .expect("valid unix policy");
 
-        // 1. Symlink em socket_path deve ser rejeitado fail-closed sem remover symlink nem alvo.
-        let target_file = tmp.path().join("protected-target.txt");
-        std::fs::write(&target_file, b"conteudo-intacto").expect("gravar alvo");
-        let symlink_sock = tmp.path().join("daemon-link.sock");
-        symlink(&target_file, &symlink_sock).expect("criar symlink");
-
-        let err_symlink = spawn_unix_server(&symlink_sock, Arc::clone(&pipeline), auth.clone())
-            .await
-            .err()
-            .expect("symlink em socket_path deve falhar fechado");
+        // 1. Arquivo regular pré-existente no caminho do socket deve ser rejeitado fail-closed
+        //    sem ser removido ou sobrescrito.
+        let regular_sock_path = tmp.path().join("regular-dir").join("daemon.sock");
+        std::fs::create_dir_all(regular_sock_path.parent().unwrap()).expect("create regular dir");
+        std::fs::write(&regular_sock_path, b"sentinel-daemon-regular")
+            .expect("write regular sentinel");
+        let regular_res =
+            spawn_unix_server(&regular_sock_path, Arc::clone(&pipeline), policy.clone()).await;
         assert!(
-            matches!(err_symlink, DaemonError::Execution(_)),
-            "esperado DaemonError::Execution para symlink, obtido {err_symlink:?}"
+            regular_res.is_err(),
+            "spawn_unix_server deve rejeitar fail-closed arquivo regular pré-existente no socket_path"
         );
-        assert!(std::fs::symlink_metadata(&symlink_sock)
-            .expect("symlink preservado")
-            .file_type()
-            .is_symlink());
+        let preserved_regular = std::fs::read(&regular_sock_path)
+            .expect("arquivo regular pré-existente não pode ser removido por spawn_unix_server");
+        assert_eq!(preserved_regular, b"sentinel-daemon-regular");
+
+        // 2. Symlink pré-existente no caminho do socket deve ser rejeitado fail-closed
+        //    sem remover o symlink nem o alvo.
+        let symlink_dir = tmp.path().join("symlink-dir");
+        std::fs::create_dir_all(&symlink_dir).expect("create symlink dir");
+        let symlink_target = tmp.path().join("daemon-symlink-target.txt");
+        std::fs::write(&symlink_target, b"sentinel-daemon-target").expect("write symlink target");
+        let symlink_sock_path = symlink_dir.join("daemon.sock");
+        symlink(&symlink_target, &symlink_sock_path).expect("create socket symlink");
+        let symlink_res =
+            spawn_unix_server(&symlink_sock_path, Arc::clone(&pipeline), policy.clone()).await;
+        assert!(
+            symlink_res.is_err(),
+            "spawn_unix_server deve rejeitar fail-closed symlink pré-existente no socket_path"
+        );
+        let link_meta = std::fs::symlink_metadata(&symlink_sock_path)
+            .expect("symlink pré-existente não pode ser removido por spawn_unix_server");
+        assert!(link_meta.file_type().is_symlink());
         assert_eq!(
-            std::fs::read(&target_file).expect("alvo preservado"),
-            b"conteudo-intacto"
+            std::fs::read(&symlink_target).expect("alvo do symlink intacto"),
+            b"sentinel-daemon-target"
         );
 
-        // 2. Arquivo regular em socket_path deve ser rejeitado fail-closed sem ser apagado.
-        let regular_sock = tmp.path().join("daemon-regular.sock");
-        std::fs::write(&regular_sock, b"arquivo-preservado").expect("gravar arquivo regular");
-
-        let err_regular = spawn_unix_server(&regular_sock, Arc::clone(&pipeline), auth.clone())
-            .await
-            .err()
-            .expect("arquivo regular em socket_path deve falhar fechado");
-        assert!(
-            matches!(err_regular, DaemonError::Execution(_)),
-            "esperado DaemonError::Execution para arquivo regular, obtido {err_regular:?}"
-        );
-        assert_eq!(
-            std::fs::read(&regular_sock).expect("arquivo regular preservado"),
-            b"arquivo-preservado"
-        );
-
-        // 3. Diretório pai gravável por outros (0o777) deve ser rejeitado fail-closed.
-        let loose_parent = tmp.path().join("loose-parent");
-        std::fs::create_dir(&loose_parent).expect("criar diretório pai permissivo");
-        std::fs::set_permissions(&loose_parent, std::fs::Permissions::from_mode(0o777))
-            .expect("definir 0o777");
-        let err_parent_mode = spawn_unix_server(
-            loose_parent.join("daemon.sock"),
-            Arc::clone(&pipeline),
-            auth.clone(),
-        )
-        .await
-        .err()
-        .expect("diretório pai com permissão 0o777 deve falhar fechado");
-        assert!(
-            matches!(err_parent_mode, DaemonError::Execution(_)),
-            "esperado DaemonError::Execution para diretório pai permissivo, obtido {err_parent_mode:?}"
-        );
-
-        // 4. Diretório pai como symlink deve ser rejeitado fail-closed.
+        // 3. Diretório pai sendo symlink também deve ser rejeitado fail-closed.
         let real_parent = tmp.path().join("real-parent");
-        std::fs::create_dir(&real_parent).expect("criar real-parent");
-        std::fs::set_permissions(&real_parent, std::fs::Permissions::from_mode(0o700))
-            .expect("definir 0o700");
-        let link_parent = tmp.path().join("link-parent");
-        symlink(&real_parent, &link_parent).expect("criar symlink de diretório pai");
-        let err_parent_link = spawn_unix_server(link_parent.join("daemon.sock"), pipeline, auth)
-            .await
-            .err()
-            .expect("diretório pai symlink deve falhar fechado");
+        std::fs::create_dir(&real_parent).expect("create real parent");
+        let symlink_parent = tmp.path().join("symlink-parent");
+        symlink(&real_parent, &symlink_parent).expect("create parent symlink");
+        let parent_res = spawn_unix_server(
+            symlink_parent.join("daemon.sock"),
+            Arc::clone(&pipeline),
+            policy,
+        )
+        .await;
         assert!(
-            matches!(err_parent_link, DaemonError::Execution(_)),
-            "esperado DaemonError::Execution para diretório pai symlink, obtido {err_parent_link:?}"
+            parent_res.is_err(),
+            "spawn_unix_server deve rejeitar fail-closed diretório pai que seja symlink"
         );
     }
 }

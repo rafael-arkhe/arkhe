@@ -798,7 +798,7 @@ export interface UsfAgiSnapshotEvaluation {
   readonly snapshot: UsfAgiSnapshotV2 | null;
 }
 
-export interface UsfAgiEvidenceInspectorTarget {
+export interface EvidenceItem {
   readonly kind:
     | 'RECEIPT'
     | 'INV_ARKHE'
@@ -818,8 +818,6 @@ export interface UsfAgiEvidenceInspectorTarget {
   readonly attestation?: UsfAgiEvidenceAttestation;
   readonly signatures?: AuditEvidenceSignaturesV1;
 }
-
-export type EvidenceItem = UsfAgiEvidenceInspectorTarget;
 
 export interface UsfAgiDispatchActionInput {
   readonly actionScope: string;
@@ -2989,7 +2987,7 @@ export function validateAgiModelPromotion(
  * Gera representação canônica RFC 8785 JCS e SHA-256 de uma evidência selecionada
  * para inspeção e cópia 1-clique no modal `agi-evidence-inspector`.
  */
-export function buildAgiEvidenceJcsPayload(target: UsfAgiEvidenceInspectorTarget): {
+export function buildAgiEvidenceJcsPayload(target: EvidenceItem): {
   readonly canonicalJson: string;
   readonly sha256Hex: string;
 } {
