@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { type CommandPaletteAction, filterCommandPaletteActions } from './epistemic-top-bar';
 import styles from './VerifierShell.module.css';
+import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface CommandPaletteProps {
   readonly open: boolean;
@@ -39,8 +40,8 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [query, setQuery] = useState(initialQuery);
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const titleId = useId();
   const listboxId = useId();
@@ -48,21 +49,17 @@ export function CommandPalette({
 
   const filtered = useMemo(() => filterCommandPaletteActions(actions, query), [actions, query]);
 
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    onClose,
+  });
+
   useEffect(() => {
     if (!open) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery(initialQuery);
     setActiveIndex(0);
-    const frame = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      if (previousFocusRef.current?.isConnected) {
-        previousFocusRef.current.focus();
-      }
-    };
   }, [initialQuery, open]);
 
   const handleSelect = useCallback(
@@ -75,12 +72,6 @@ export function CommandPalette({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
       if (filtered.length === 0) return;
 
       if (event.key === 'ArrowDown') {
@@ -103,7 +94,7 @@ export function CommandPalette({
         }
       }
     },
-    [activeIndex, filtered, handleSelect, onClose],
+    [activeIndex, filtered, handleSelect],
   );
 
   if (!open) return null;
@@ -121,6 +112,7 @@ export function CommandPalette({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

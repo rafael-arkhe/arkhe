@@ -10,6 +10,7 @@ import {
   formatFreezeGateBadge,
 } from './epistemic-topbar';
 import styles from './VerifierShell.module.css';
+import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface EpistemicTopBarProps {
   readonly state: EpistemicTopBarState;
@@ -136,8 +137,8 @@ export function CommandPalette({
   epistemicState,
   returnFocusRef,
 }: CommandPaletteProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null);
 
@@ -146,24 +147,20 @@ export function CommandPalette({
     [actions, query],
   );
 
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    fallbackFocusRef: returnFocusRef,
+    onClose,
+  });
+
   useEffect(() => {
     if (!open) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActiveIndex(0);
     setBlockedNotice(null);
-    inputRef.current?.focus();
     inputRef.current?.select();
-
-    return () => {
-      const target = returnFocusRef?.current?.isConnected
-        ? returnFocusRef.current
-        : previousFocusRef.current?.isConnected
-          ? previousFocusRef.current
-          : null;
-      target?.focus();
-    };
-  }, [open, returnFocusRef]);
+  }, [open]);
 
   useEffect(() => {
     setActiveIndex((current) => {
@@ -193,11 +190,6 @@ export function CommandPalette({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-      return;
-    }
     if (filteredActions.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -227,6 +219,7 @@ export function CommandPalette({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         id={id}
         role="dialog"
         aria-modal="true"
