@@ -83,7 +83,11 @@ describe('TopNav and DesktopApp navigation accessibility', () => {
     expect(main?.getAttribute('tabindex')).toBe('-1');
     expect(ggufTab).not.toBeNull();
     expect(ggufTab?.textContent?.trim()).toBe(PT_BR.app.workflows.gguf.navLabel);
-    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).toBeNull();
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    expect(trustRootsTab).not.toBeNull();
+    expect(trustRootsTab?.textContent?.trim()).toBe(PT_BR.app.workflows.trustRoots.navLabel);
 
     // First focusable element is the skip link
     const focusables = container.querySelectorAll<HTMLElement>(

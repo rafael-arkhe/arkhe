@@ -141,7 +141,9 @@ function createJsonFile(name: string, content: string): File {
 }
 
 function dropFilesOnInput(container: HTMLElement, files: File[]): void {
-  const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+  const input = container.querySelector<HTMLInputElement>(
+    '[data-slot="file-dropzone-root"] input[type="file"]',
+  );
   if (!input) {
     throw new Error('Expected FileDropZone file input');
   }

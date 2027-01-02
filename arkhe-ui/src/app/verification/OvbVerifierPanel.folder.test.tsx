@@ -191,7 +191,7 @@ describe('OvbVerifierPanel folder intake and directory selection', () => {
     expect(api.verifyOvbBundle).toHaveBeenCalledTimes(2);
 
     const historyText =
-      container.querySelector('[data-testid="ovb-session-history"]')?.textContent ?? '';
+      container.querySelector('[data-testid="ovb-history-table"]')?.textContent ?? '';
     expect(historyText).toContain('audits/q1/alpha.ovb');
     expect(historyText).toContain('audits/q2/beta.ovb');
 
@@ -231,7 +231,7 @@ describe('OvbVerifierPanel folder intake and directory selection', () => {
 
     expect(api.verifyOvbBundle).toHaveBeenCalledTimes(2);
     const historyText =
-      container.querySelector('[data-testid="ovb-session-history"]')?.textContent ?? '';
+      container.querySelector('[data-testid="ovb-history-table"]')?.textContent ?? '';
     expect(historyText).toContain('audits/q1/one.ovb');
     expect(historyText).toContain('audits/two.ovb');
 

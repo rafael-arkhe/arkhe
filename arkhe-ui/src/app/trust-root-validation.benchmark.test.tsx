@@ -244,6 +244,7 @@ describe('Trust root validation benchmark and regression guard (20-keystroke bur
     expect(baselineMetrics.wasmInits).toBe(60);
 
     // 2. Optimized real App + TrustRootSelector + createEphemeralVerifyApi flow
+    await import('./TrustRootsView');
     InstrumentedMockWorker.reset();
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -286,13 +287,13 @@ describe('Trust root validation benchmark and regression guard (20-keystroke bur
     InstrumentedMockWorker.reset();
     const optimizedStart = process.hrtime.bigint();
 
-    // Switch to Legacy JSON tab where inline TrustRootSelector is always expanded
-    const legacyTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-tab-legacy-json"]',
+    // Switch to Trust Roots tab where TrustRootSelector is always expanded
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
     );
-    expect(legacyTab).not.toBeNull();
-    click(legacyTab as HTMLElement);
-    await flushMicrotasks(8);
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLElement);
+    await flushMicrotasks(12);
 
     const profileSelect = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',

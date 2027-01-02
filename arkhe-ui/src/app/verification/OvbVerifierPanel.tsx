@@ -456,6 +456,7 @@ function OvbVerifierPanelView({
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const recoveryInvokerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (demoLoadedRef.current || userAddedBundleRef.current || entriesRef.current.length > 0) {
@@ -520,6 +521,7 @@ function OvbVerifierPanelView({
     open: recoveryError !== null,
     containerRef: modalRef,
     initialFocusRef: modalCloseBtnRef,
+    fallbackFocusRef: recoveryInvokerRef,
     onClose: dismissRecoveryModal,
   });
 
@@ -1324,6 +1326,12 @@ function OvbVerifierPanelView({
       activeAbortRef.current?.abort();
       const controller = new AbortController();
       activeAbortRef.current = controller;
+
+      const activeEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (activeEl && activeEl !== document.body) {
+        recoveryInvokerRef.current = activeEl;
+      }
 
       setTamperRunning(true);
       setOvbError(null);

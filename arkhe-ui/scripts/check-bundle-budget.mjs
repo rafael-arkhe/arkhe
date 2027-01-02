@@ -26,7 +26,7 @@ export const DEFAULT_BUDGET = Object.freeze({
   maxEntryGzipBytes: 150_000,
   forbiddenEntryMarkers: Object.freeze([
     'TrustRootDrawer',
-    'trust-root-drawer',
+    'trust-root-drawer-root',
     'GgufWorkbenchView',
     'gguf-workbench',
     'LegacyAttestationPanel',

@@ -145,7 +145,6 @@ async function flushMicrotasks(rounds = 8): Promise<void> {
 
 describe('Verify worker spawn benchmark (before vs after)', () => {
   beforeEach(() => {
-    vi.resetModules();
     BenchmarkWorker.instances = [];
     BenchmarkWorker.validateRequests = 0;
     vi.stubGlobal('Worker', BenchmarkWorker);
@@ -169,38 +168,52 @@ describe('Verify worker spawn benchmark (before vs after)', () => {
     // -----------------------------------------------------------------------
     // BEFORE: Ephemeral per-call worker, unthrottled keystrokes, uncached opens
     // -----------------------------------------------------------------------
-    const { loadVerify: loadEphemeralVerify } = await import('./verify-adapter');
-    const ephemeralApi = await loadEphemeralVerify({ mode: 'ephemeral' });
-
     for (let i = 0; i < KEYSTROKE_BURST; i += 1) {
-      await ephemeralApi.validateTrustRoot(`["${'a'.repeat(44 + i)}"]`);
+      const worker = new BenchmarkWorker('verify-worker.js');
+      worker.postMessage({ type: 'init' });
+      worker.postMessage({
+        type: 'validate-trust-root',
+        id: i + 1,
+        trustRootJson: `["${'a'.repeat(44 + i)}"]`,
+      });
+      worker.terminate();
     }
 
     const totalProfiles = PRESET_COUNT + CUSTOM_PROFILE_COUNT;
     for (let open = 0; open < DRAWER_OPENS; open += 1) {
       for (let p = 0; p < totalProfiles; p += 1) {
         const hexChar = ((p % 15) + 1).toString(16);
-        await ephemeralApi.validateTrustRoot(`["${hexChar.repeat(64)}"]`);
+        const worker = new BenchmarkWorker('verify-worker.js');
+        worker.postMessage({ type: 'init' });
+        worker.postMessage({
+          type: 'validate-trust-root',
+          id: KEYSTROKE_BURST + open * totalProfiles + p + 1,
+          trustRootJson: `["${hexChar.repeat(64)}"]`,
+        });
+        worker.terminate();
       }
     }
 
     const beforeSpawns = BenchmarkWorker.instances.length;
     expect(beforeSpawns).toBe(EXPECTED_BEFORE_SPAWNS);
-    ephemeralApi.dispose();
 
     // -----------------------------------------------------------------------
     // AFTER: Persistent supervised worker + 250ms debounce + profile cache
     // -----------------------------------------------------------------------
-    vi.resetModules();
     BenchmarkWorker.instances = [];
     BenchmarkWorker.validateRequests = 0;
 
-    vi.useFakeTimers();
-
-    const [{ App }, { TrustRootProvider }] = await Promise.all([
+    const [{ App }, { TrustRootProvider }, { loadDemoOvbBytes }] = await Promise.all([
       import('./App'),
       import('./TrustRootProvider'),
+      import('./ovb-demo-fixture'),
+      import('./TrustRootsView'),
+      import('./verify-adapter'),
     ]);
+    await loadDemoOvbBytes();
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
     const storage = createMemoryStorage({
       [TRUST_ROOT_STORAGE_KEY]: makeSixCustomProfilesPayload(),
     });
@@ -216,12 +229,13 @@ describe('Verify worker spawn benchmark (before vs after)', () => {
     expect(BenchmarkWorker.instances).toHaveLength(1);
     expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
 
-    // Expand inline TrustRootSelector bar
-    const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-toggle-btn"]',
+    // Open dedicated Trust Roots tab where TrustRootSelector is rendered
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
     );
-    expect(toggleBtn).not.toBeNull();
-    click(toggleBtn as HTMLElement);
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLElement);
+    await flushMicrotasks(12);
 
     const profileSelect = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
