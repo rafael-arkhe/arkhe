@@ -15,6 +15,7 @@ import {
   buildAgiNativeNotificationPayload,
   createInitialAgiShellState,
   createIsolatedWorkspaceStateMap,
+  deriveOperationalProfile,
   dispatchAgiNativeNotification,
   resolveAgiShellTauSummaryPtBr,
 } from './agi-shell-contract';
@@ -181,12 +182,22 @@ function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
         command.notificationEvent === 'tau_expired' ? 'EXPIRED' : agiShellState.tau;
 
       if (command.targetWorkspaceId || command.notificationEvent === 'tau_expired') {
-        setAgiShellState((prev) => ({
-          ...prev,
-          workspaceId: command.targetWorkspaceId ?? prev.workspaceId,
-          tau: nextTau,
-          reasonPtBr: resolveAgiShellTauSummaryPtBr(nextTau),
-        }));
+        setAgiShellState((prev) => {
+          const bitllmHealth = prev.endpoints.find((ep) => ep.id === 'bitllm')?.status ?? 'OFFLINE';
+          return {
+            ...prev,
+            workspaceId: command.targetWorkspaceId ?? prev.workspaceId,
+            tau: nextTau,
+            operationalProfile: deriveOperationalProfile({
+              bitllmHealth,
+              p2pConnected: prev.p2pConnected,
+              tau: nextTau,
+              freezeGate: prev.freezeGate,
+              recoveryMode: prev.recoveryMode,
+            }),
+            reasonPtBr: resolveAgiShellTauSummaryPtBr(nextTau),
+          };
+        });
       }
 
       if (command.targetTab && command.targetTab !== 'updates') {

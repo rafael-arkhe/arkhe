@@ -8,17 +8,20 @@ import {
   useRef,
   useState,
 } from 'react';
-import { type CommandPaletteAction, filterCommandPaletteActions } from './epistemic-top-bar';
+import {
+  type EpistemicCommandPaletteAction,
+  filterEpistemicCommandPaletteActions,
+} from './agi-shell-contract';
 import styles from './VerifierShell.module.css';
 import { useModalFocusTrap } from './verification/shared-ui';
 
 export interface CommandPaletteProps {
   readonly open: boolean;
-  readonly actions: readonly CommandPaletteAction[];
+  readonly actions: readonly EpistemicCommandPaletteAction[];
   readonly workspaceId: string;
   readonly initialQuery?: string;
   readonly onClose: () => void;
-  readonly onSelectAction: (action: CommandPaletteAction) => void;
+  readonly onSelectAction: (action: EpistemicCommandPaletteAction) => void;
 }
 
 /**
@@ -47,7 +50,10 @@ export function CommandPalette({
   const listboxId = useId();
   const optionIdPrefix = useId();
 
-  const filtered = useMemo(() => filterCommandPaletteActions(actions, query), [actions, query]);
+  const filtered = useMemo(
+    () => filterEpistemicCommandPaletteActions(actions, query),
+    [actions, query],
+  );
 
   useModalFocusTrap({
     open,
@@ -63,7 +69,7 @@ export function CommandPalette({
   }, [initialQuery, open]);
 
   const handleSelect = useCallback(
-    (action: CommandPaletteAction) => {
+    (action: EpistemicCommandPaletteAction) => {
       onSelectAction(action);
       onClose();
     },

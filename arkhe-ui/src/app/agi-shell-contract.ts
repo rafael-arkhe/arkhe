@@ -1075,7 +1075,6 @@ export async function probeBitllmLocalSafe(): Promise<BitllmLocalProbeResult> {
 export type CommandPaletteActionCategory =
   'navigation' | 'verification' | 'epistemic' | 'governance';
 
-export const DEFAULT_BITLLM_RUNTIME_STATUS: BitLlmRuntimeStatus = DEFAULT_BITLLM_HEALTH_STATUS;
 export const DEFAULT_FREEZE_GATE_STATUS: EpistemicFreezeGateStatus = 'NOT_AUTHORIZED';
 export const DEFAULT_AUTHORITY_NOTICE = 'Sem autoridade de segurança';
 
@@ -1116,7 +1115,7 @@ export function createFailClosedEpistemicTopBarState(
 ): EpistemicTopBarState {
   const tau = overrides.tau ?? 'HOLD';
   const freezeGate = overrides.freezeGate ?? DEFAULT_FREEZE_GATE_STATUS;
-  const bitLlmStatus = overrides.bitLlmStatus ?? DEFAULT_BITLLM_RUNTIME_STATUS;
+  const bitLlmStatus = overrides.bitLlmStatus ?? DEFAULT_BITLLM_HEALTH_STATUS;
   const p2pConnected = overrides.p2pConnected ?? false;
   const recoveryMode = overrides.recoveryMode ?? false;
   const operationalProfile = deriveOperationalProfile({

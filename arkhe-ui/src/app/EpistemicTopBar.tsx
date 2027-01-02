@@ -1,6 +1,7 @@
 import { Lock, Search, ShieldAlert, Terminal, X } from 'lucide-react';
 import { type KeyboardEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  type AgiOperationalProfile,
   type CommandPaletteAction,
   canExecuteCommandPaletteAction,
   type EpistemicTopBarState,
@@ -8,7 +9,8 @@ import {
   filterCommandPaletteActions,
   formatBitLlmStatusBadge,
   formatFreezeGateBadge,
-} from './epistemic-topbar';
+  formatOperationalProfileBadge,
+} from './agi-shell-contract';
 import styles from './VerifierShell.module.css';
 import { useModalFocusTrap } from './verification/shared-ui';
 
@@ -23,6 +25,16 @@ export interface EpistemicTopBarProps {
 function tauBadgeClass(tau: EpistemicTopBarTauStatus): string {
   if (tau === 'VERIFIED') return `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`;
   if (tau === 'HOLD') return `${styles.epistemicBadge} ${styles.epistemicBadgeWarning}`;
+  return `${styles.epistemicBadge} ${styles.epistemicBadgeError}`;
+}
+
+function operationalProfileBadgeClass(profile: AgiOperationalProfile): string {
+  if (profile === 'LOCAL_ONLINE' || profile === 'DISTRIBUTED_CONNECTED') {
+    return `${styles.epistemicBadge} ${styles.epistemicBadgeVerified}`;
+  }
+  if (profile === 'LOCAL_OFFLINE') {
+    return `${styles.epistemicBadge} ${styles.epistemicBadgeWarning}`;
+  }
   return `${styles.epistemicBadge} ${styles.epistemicBadgeError}`;
 }
 
@@ -42,9 +54,9 @@ function categoryLabelPtBr(category: CommandPaletteAction['category']): string {
 /**
  * Top Bar Epistêmica persistente renderizada no `statusSlot` do `TopNav`.
  *
- * Mantém disciplina fail-closed explícita (`τ`, `Freeze Gate`, `BitLLM: UNPROBED_OFFLINE`
- * e aviso de ausência de autoridade de segurança) e oferece gatilho acessível para
- * a Paleta de Comandos (`Cmd/Ctrl+K`).
+ * Mantém disciplina fail-closed explícita (`τ`, perfil operacional derivado,
+ * `Freeze Gate`, `BitLLM: ONLINE | OFFLINE | DEGRADED` e aviso de ausência de
+ * autoridade de segurança) e oferece gatilho acessível para a Paleta de Comandos (`Cmd/Ctrl+K`).
  */
 export function EpistemicTopBar({
   state,
@@ -61,10 +73,17 @@ export function EpistemicTopBar({
       data-epistemic-tau={state.tau}
       data-freeze-gate={state.freezeGate}
       data-bitllm-status={state.bitLlmStatus}
+      data-operational-profile={state.operationalProfile}
     >
       <span className={tauBadgeClass(state.tau)} data-testid="epistemic-tau-pill">
         <span className={styles.epistemicDot} aria-hidden="true" />
         {`τ: ${state.tau}`}
+      </span>
+      <span
+        className={operationalProfileBadgeClass(state.operationalProfile)}
+        data-testid="epistemic-operational-profile"
+      >
+        {formatOperationalProfileBadge(state.operationalProfile)}
       </span>
       <span
         className={`${styles.epistemicBadge} ${
@@ -78,7 +97,7 @@ export function EpistemicTopBar({
       </span>
       <span
         className={`${styles.epistemicBadge} ${
-          state.bitLlmStatus === 'REACHABLE_LOCAL'
+          state.bitLlmStatus === 'ONLINE'
             ? styles.epistemicBadgeVerified
             : styles.epistemicBadgeWarning
         }`}

@@ -11,20 +11,20 @@ import {
   useState,
 } from 'react';
 import { AgiCommandPalette, AgiEpistemicTopBar } from './AgiCommandPalette';
-import type {
-  AgiCommandItem,
-  AgiNodeMode,
-  AgiShellEpistemicState,
-  AgiWorkspaceId,
-  AgiWorkspaceIsolatedState,
-} from './agi-shell-contract';
-import { DOCS_URLS } from './docs-links';
-import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
 import {
+  type AgiCommandItem,
+  type AgiNodeMode,
+  type AgiShellEpistemicState,
+  type AgiWorkspaceId,
+  type AgiWorkspaceIsolatedState,
+  type BitllmHealthStatus,
   type CommandPaletteAction,
   createFailClosedEpistemicTopBarState,
   type EpistemicTopBarState,
-} from './epistemic-topbar';
+  probeBitllmLocalSafe,
+} from './agi-shell-contract';
+import { DOCS_URLS } from './docs-links';
+import { CommandPalette, EpistemicTopBar } from './EpistemicTopBar';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import {
@@ -121,9 +121,30 @@ export function VerifierShell<T extends string = string>({
   const [agiPaletteOpen, setAgiPaletteOpen] = useState(false);
   const agiPaletteTriggerRef = useRef<HTMLButtonElement | null>(null);
 
+  const [probedBitllmStatus, setProbedBitllmStatus] = useState<BitllmHealthStatus>('OFFLINE');
+
+  useEffect(() => {
+    if (agiShell || epistemicState) {
+      return;
+    }
+    let active = true;
+    void probeBitllmLocalSafe().then((probe) => {
+      if (!active) return;
+      setProbedBitllmStatus(probe.status);
+    });
+    return () => {
+      active = false;
+    };
+  }, [agiShell, epistemicState]);
+
   const resolvedEpistemicState = useMemo(
-    () => epistemicState ?? createFailClosedEpistemicTopBarState({ activeSurface: idPrefix }),
-    [epistemicState, idPrefix],
+    () =>
+      epistemicState ??
+      createFailClosedEpistemicTopBarState({
+        activeSurface: idPrefix,
+        bitLlmStatus: probedBitllmStatus,
+      }),
+    [epistemicState, idPrefix, probedBitllmStatus],
   );
 
   const openCommandPalette = useCallback((initialQuery = '') => {
