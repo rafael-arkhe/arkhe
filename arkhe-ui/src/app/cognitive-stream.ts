@@ -4,11 +4,13 @@
  *
  * Disciplina epistêmica:
  * - Default fail-closed: exige seleção explícita do runtime + health check local.
- * - Loopback estrito (RFC 6761 / SA-I13): aceita apenas `127.0.0.1`, `localhost`, `::1` ou subdomínios `*.localhost` nas portas locais autorizadas (`7778` ou `11434`).
+ * - Loopback estrito (RFC 6761 + SA-I13): aceita apenas `127.0.0.1`, `::1`, `localhost`
+ *   ou subdomínios válidos `*.localhost` nas portas locais autorizadas (`7778` ou `11434`),
+ *   rejeitando rotas de proxy de superfícies terceiras na mesma origem.
  * - Qualquer quadro SSE fora do contrato é rejeitado em modo fail-closed.
  */
 
-import { isLocalhostHostname } from '../surfaces/index';
+import { isAllowedLoopbackHost, isForbiddenCanvasProxyPath } from './agi-shell-contract';
 
 export const COGNITIVE_STREAM_SCHEMA_VERSION = 'arkhe.cognitive_stream.v1' as const;
 
@@ -164,8 +166,9 @@ export function isValidJcsSha256(value: unknown): value is string {
 
 /**
  * Valida em modo fail-closed se uma URL aponta exclusivamente para loopback local
- * RFC 6761 (`127.0.0.1`, `localhost`, `::1` ou subdomínios `*.localhost` por workspace)
- * nas portas locais autorizadas (`7778` ou `11434`).
+ * (`127.0.0.1`, `::1`, `localhost` ou subdomínios válidos `*.localhost` — RFC 6761)
+ * nas portas locais autorizadas (`7778` ou `11434`), bloqueando proxies de terceiros
+ * na mesma origem (`SA-I13`).
  */
 export function isLocalLoopbackUrl(rawUrl: string): boolean {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
@@ -177,7 +180,8 @@ export function isLocalLoopbackUrl(rawUrl: string): boolean {
   }
   if (parsed.protocol !== 'http:') return false;
   if (parsed.username || parsed.password) return false;
-  if (!isLocalhostHostname(parsed.hostname)) return false;
+  if (!isAllowedLoopbackHost(parsed.hostname)) return false;
+  if (isForbiddenCanvasProxyPath(parsed.pathname)) return false;
   if (parsed.port !== '7778' && parsed.port !== '11434') return false;
   return true;
 }
@@ -185,7 +189,7 @@ export function isLocalLoopbackUrl(rawUrl: string): boolean {
 export function assertLocalLoopbackUrl(rawUrl: string): string {
   if (!isLocalLoopbackUrl(rawUrl)) {
     throw new Error(
-      `Endpoint bloqueado em modo fail-closed: apenas loopback local autorizado (127.0.0.1:7778 ou 127.0.0.1:11434). Recebido: ${String(rawUrl)}`,
+      `Endpoint bloqueado em modo fail-closed: apenas loopback local autorizado (127.0.0.1 / ::1 / localhost / *.localhost nas portas 7778 ou 11434, sem proxy terceiro na mesma origem). Recebido: ${String(rawUrl)}`,
     );
   }
   return rawUrl;

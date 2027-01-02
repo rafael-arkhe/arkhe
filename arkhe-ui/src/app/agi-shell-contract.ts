@@ -67,7 +67,9 @@ export const AGI_OPERATIONAL_PROFILES = Object.freeze([
 
 export type AgiOperationalProfile = (typeof AGI_OPERATIONAL_PROFILES)[number];
 
-export const OPERATIONAL_PROFILES = AGI_OPERATIONAL_PROFILES;
+export const OPERATIONAL_PROFILES = Object.freeze([
+  ...AGI_OPERATIONAL_PROFILES,
+]) as typeof AGI_OPERATIONAL_PROFILES;
 
 export type OperationalProfile = AgiOperationalProfile;
 
@@ -116,10 +118,7 @@ export const OPERATIONAL_PROFILE_DESCRIPTORS: Readonly<
 });
 
 export function isOperationalProfile(value: unknown): value is OperationalProfile {
-  return (
-    typeof value === 'string' &&
-    (OPERATIONAL_PROFILES as readonly string[]).includes(value)
-  );
+  return typeof value === 'string' && (OPERATIONAL_PROFILES as readonly string[]).includes(value);
 }
 
 export function resolveOperationalProfile(input: {
@@ -275,6 +274,9 @@ export type AgiWorkspaceId = 'ws-local-studio' | 'ws-audit-sandbox' | 'ws-gov-l1
 export const SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR =
   'RFC 6761 / SA-I13: browsers resolvem *.localhost nativamente em loopback com Secure Context; ferramentas CLI/OS em Linux/Docker (curl, Node, Rust, Python) dependem do resolver do sistema operacional (systemd-resolved ou /etc/hosts).' as const;
 
+export const AGI_LOCALHOST_RESOLVER_NOTE_PT_BR =
+  'RFC 6761 / SA-I13: browsers resolvem *.localhost nativamente em loopback com Secure Context; ferramentas CLI/OS em Linux/Docker (curl, Node, Rust, Python) dependem do resolver do sistema operacional (systemd-resolved ou /etc/hosts).' as const;
+
 export const FORBIDDEN_SAME_ORIGIN_PROXY_PREFIXES: readonly string[] = Object.freeze([
   '/vscode',
   '/code-server',
@@ -283,12 +285,75 @@ export const FORBIDDEN_SAME_ORIGIN_PROXY_PREFIXES: readonly string[] = Object.fr
   '/_proxy',
 ]);
 
+export const FORBIDDEN_SAME_ORIGIN_THIRD_PARTY_PROXY_PREFIXES = Object.freeze([
+  '/vscode',
+  '/code-server',
+  '/ide-proxy',
+  '/jupyter',
+  '/rstudio',
+  '/ide',
+  '/third-party',
+  '/proxy',
+  '/_proxy',
+] as const);
+
+const LOOPBACK_DIRECT_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const RFC1123_DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const MAX_DNS_HOSTNAME_LENGTH = 253;
+
+/**
+ * Predicado canônico fail-closed para hosts de loopback (RFC 6761 + W3C Secure Contexts).
+ * Aceita `127.0.0.1`, `::1`, `[::1]`, `localhost` e subdomínios válidos `*.localhost`
+ * (ex.: `bitllm.localhost`, `node1.p2p.localhost`, `studio.localhost`).
+ * Rejeita spoofing (`localhost.evil.com`, `localhost.attacker.tld`), trailing dot
+ * (`*.localhost.`), rótulos inválidos e IPs externos (`192.168.1.1`, `0.0.0.0`).
+ */
+export function isAllowedLoopbackHost(host: string): boolean {
+  if (typeof host !== 'string' || host.length === 0 || host !== host.trim()) {
+    return false;
+  }
+  const normalized = host.toLowerCase();
+  if (LOOPBACK_DIRECT_HOSTS.has(normalized)) {
+    return true;
+  }
+  if (!normalized.endsWith('.localhost') || normalized.length > MAX_DNS_HOSTNAME_LENGTH) {
+    return false;
+  }
+  const subdomainPrefix = normalized.slice(0, -'.localhost'.length);
+  if (subdomainPrefix.length === 0) {
+    return false;
+  }
+  return subdomainPrefix.split('.').every((label) => RFC1123_DNS_LABEL_RE.test(label));
+}
+
+/**
+ * Detecta rotas/proxies de superfícies terceiras (ex.: `/vscode`, `/code-server`, `/proxy`)
+ * montadas na mesma origem do Canvas (`SA-I13` / `OpenHands#16492`).
+ */
+export function isForbiddenCanvasProxyPath(pathname: string): boolean {
+  if (typeof pathname !== 'string' || pathname.trim().length === 0) {
+    return false;
+  }
+  let decoded = pathname.trim();
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    return true;
+  }
+  const normalized = `/${decoded.replace(/^\/+/, '').replace(/\/+/g, '/').toLowerCase()}`;
+  return FORBIDDEN_SAME_ORIGIN_THIRD_PARTY_PROXY_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
+}
+
 export interface AgiWorkspaceProfile {
   readonly id: AgiWorkspaceId;
   readonly labelPtBr: string;
   readonly scopeTag: string;
   /** Subdomínio *.localhost dedicado ao workspace (RFC 6761 + W3C Secure Contexts / SA-I13). */
   readonly originHost: `${string}.localhost`;
+  /** Nota operacional sobre resolução *.localhost em browsers vs. CLI/OS em Linux/Docker. */
+  readonly resolverNotePtBr: string;
   /** Chave lógica de partição de armazenamento por workspace (jamais compartilhada com proxies terceiros). */
   readonly storagePartitionKey: string;
   /** Proíbe estritamente proxy de superfícies terceiras (ex.: IDE/code-server) na mesma origem do Canvas (OpenHands#16492). */
@@ -303,6 +368,7 @@ export const AGI_WORKSPACES: readonly AgiWorkspaceProfile[] = Object.freeze([
     labelPtBr: 'Workspace Local · studio.localhost (127.0.0.1:7778)',
     scopeTag: 'local-first',
     originHost: 'studio.localhost',
+    resolverNotePtBr: AGI_LOCALHOST_RESOLVER_NOTE_PT_BR,
     storagePartitionKey: 'arkhe:ws:ws-local-studio',
     forbidsSameOriginThirdPartyProxy: true,
     isolationBoundaryPtBr:
@@ -314,6 +380,7 @@ export const AGI_WORKSPACES: readonly AgiWorkspaceProfile[] = Object.freeze([
     labelPtBr: 'Workspace Auditoria · audit.localhost (Sandbox OVB)',
     scopeTag: 'audit-isolated',
     originHost: 'audit.localhost',
+    resolverNotePtBr: AGI_LOCALHOST_RESOLVER_NOTE_PT_BR,
     storagePartitionKey: 'arkhe:ws:ws-audit-sandbox',
     forbidsSameOriginThirdPartyProxy: true,
     isolationBoundaryPtBr:
@@ -325,6 +392,7 @@ export const AGI_WORKSPACES: readonly AgiWorkspaceProfile[] = Object.freeze([
     labelPtBr: 'Workspace Governança · gov-l10.localhost (Quórum L10)',
     scopeTag: 'governance-l10',
     originHost: 'gov-l10.localhost',
+    resolverNotePtBr: AGI_LOCALHOST_RESOLVER_NOTE_PT_BR,
     storagePartitionKey: 'arkhe:ws:ws-gov-l10',
     forbidsSameOriginThirdPartyProxy: true,
     isolationBoundaryPtBr:
@@ -332,6 +400,116 @@ export const AGI_WORKSPACES: readonly AgiWorkspaceProfile[] = Object.freeze([
     defaultUsfView: 'agi-governance',
   }),
 ]);
+
+export interface WorkspaceOriginAssertionInput {
+  readonly workspaces?: readonly { readonly id: string; readonly originHost: string }[];
+  readonly canvasOrigin?: string;
+  readonly mountedProxyPaths?: readonly string[];
+  readonly thirdPartyOrigins?: readonly string[];
+}
+
+export interface IsolatedWorkspaceOriginReport {
+  readonly isolated: true;
+  readonly workspaceOrigins: Readonly<Record<string, string>>;
+  readonly resolverNotePtBr: string;
+}
+
+/**
+ * Valida em modo fail-closed o isolamento multi-origem `*.localhost` entre workspaces
+ * e bloqueia qualquer montagem de proxy de superfície terceira na mesma origem do Canvas
+ * (`SA-I13` / `OpenHands#16492`).
+ */
+export function assertIsolatedWorkspaceOrigin(
+  input: WorkspaceOriginAssertionInput = {},
+): IsolatedWorkspaceOriginReport {
+  const workspaces = input.workspaces ?? AGI_WORKSPACES;
+  if (workspaces.length === 0) {
+    throw new Error(
+      'Violação fail-closed SA-I13: lista de workspaces vazia para verificação de isolamento *.localhost.',
+    );
+  }
+
+  const seenOriginToWorkspace = new Map<string, string>();
+  const workspaceOrigins: Record<string, string> = {};
+
+  for (const ws of workspaces) {
+    if (typeof ws.originHost !== 'string' || !isAllowedLoopbackHost(ws.originHost)) {
+      throw new Error(
+        `Violação fail-closed SA-I13: workspace "${ws.id}" possui originHost inválido ("${String(ws.originHost)}"). Exigido subdomínio *.localhost (RFC 6761).`,
+      );
+    }
+    const normalizedHost = ws.originHost.toLowerCase();
+    if (!normalizedHost.endsWith('.localhost')) {
+      throw new Error(
+        `Violação fail-closed SA-I13: workspace "${ws.id}" deve usar subdomínio dedicado *.localhost (recebido: "${normalizedHost}").`,
+      );
+    }
+    const existingWorkspaceId = seenOriginToWorkspace.get(normalizedHost);
+    if (existingWorkspaceId !== undefined) {
+      throw new Error(
+        `Violação fail-closed SA-I13: workspaces "${existingWorkspaceId}" e "${ws.id}" não podem compartilhar a mesma origem "${normalizedHost}".`,
+      );
+    }
+    seenOriginToWorkspace.set(normalizedHost, ws.id);
+    workspaceOrigins[ws.id] = normalizedHost;
+  }
+
+  if (input.mountedProxyPaths) {
+    for (const rawPath of input.mountedProxyPaths) {
+      const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+      if (!trimmed) continue;
+      if (isForbiddenCanvasProxyPath(trimmed) || trimmed.startsWith('/')) {
+        throw new Error(
+          `Violação fail-closed SA-I13 (OpenHands#16492): proxy de superfície terceira "${trimmed}" proibido na mesma origem do Canvas.`,
+        );
+      }
+    }
+  }
+
+  if (input.canvasOrigin !== undefined) {
+    let parsedCanvas: URL;
+    try {
+      parsedCanvas = new URL(input.canvasOrigin);
+    } catch {
+      throw new Error(
+        `Violação fail-closed SA-I13: canvasOrigin malformado ("${String(input.canvasOrigin)}").`,
+      );
+    }
+    if (!isAllowedLoopbackHost(parsedCanvas.hostname)) {
+      throw new Error(
+        `Violação fail-closed SA-I13: canvasOrigin deve usar loopback/subdomínio *.localhost (recebido: "${parsedCanvas.hostname}").`,
+      );
+    }
+    if (isForbiddenCanvasProxyPath(parsedCanvas.pathname)) {
+      throw new Error(
+        `Violação fail-closed SA-I13 (OpenHands#16492): rota de proxy terceiro "${parsedCanvas.pathname}" proibida na origem do Canvas.`,
+      );
+    }
+    if (input.thirdPartyOrigins) {
+      for (const rawThirdParty of input.thirdPartyOrigins) {
+        let parsedThirdParty: URL;
+        try {
+          parsedThirdParty = new URL(rawThirdParty);
+        } catch {
+          throw new Error(
+            `Violação fail-closed SA-I13: thirdPartyOrigin malformado ("${String(rawThirdParty)}").`,
+          );
+        }
+        if (parsedThirdParty.origin.toLowerCase() === parsedCanvas.origin.toLowerCase()) {
+          throw new Error(
+            `Violação fail-closed SA-I13 (OpenHands#16492): superfície terceira não pode compartilhar a mesma origem do Canvas ("${parsedCanvas.origin}").`,
+          );
+        }
+      }
+    }
+  }
+
+  return Object.freeze({
+    isolated: true,
+    workspaceOrigins: Object.freeze(workspaceOrigins),
+    resolverNotePtBr: AGI_LOCALHOST_RESOLVER_NOTE_PT_BR,
+  });
+}
 
 const WORKSPACE_SUBDOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost$/;
 

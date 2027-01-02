@@ -3,6 +3,7 @@ import './styles/globals.css';
 export {
   AGI_AUTHORITY_BOUNDARY_SEAL,
   AGI_COMMAND_CATEGORY_LABELS_PT_BR,
+  AGI_LOCALHOST_RESOLVER_NOTE_PT_BR,
   AGI_NODE_MODES,
   AGI_OPERATIONAL_PROFILES,
   AGI_SHELL_FRESHNESS_STATES,
@@ -32,6 +33,7 @@ export {
   type AgiWorkspaceOriginIsolationDecision,
   type AgiWorkspaceProfile,
   type AgiWorkspaceStateMap,
+  assertIsolatedWorkspaceOrigin,
   BITLLM_HEALTH_STATUSES,
   BITLLM_LOCAL_HEALTH_URL,
   type BitLlmRuntimeStatus,
@@ -66,13 +68,17 @@ export {
   evaluateWorkspaceLocalStorageAccess,
   evaluateWorkspaceOriginIsolation,
   FORBIDDEN_SAME_ORIGIN_PROXY_PREFIXES,
+  FORBIDDEN_SAME_ORIGIN_THIRD_PARTY_PROXY_PREFIXES,
   filterAgiCommands,
   filterCommandPaletteActions,
   filterEpistemicCommandPaletteActions,
   formatBitLlmStatusBadge,
   formatFreezeGateBadge,
   formatOperationalProfileBadge,
+  type IsolatedWorkspaceOriginReport,
   isAgiShellFailClosed,
+  isAllowedLoopbackHost,
+  isForbiddenCanvasProxyPath,
   isForbiddenSameOriginProxyPath,
   isOperationalProfile,
   isOperationalProfileMutatingBlocked,
@@ -87,6 +93,7 @@ export {
   resolveOperationalProfile,
   resolveWorkspaceByOrigin,
   SA_I13_OS_CLI_RESOLVER_CAVEAT_PT_BR,
+  type WorkspaceOriginAssertionInput,
 } from './app/agi-shell-contract';
 export { CommandPalette, type CommandPaletteProps } from './app/CommandPalette';
 export {
