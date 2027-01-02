@@ -3,6 +3,7 @@ import './styles/globals.css';
 export {
   AGI_AUTHORITY_BOUNDARY_SEAL,
   AGI_COMMAND_CATEGORY_LABELS_PT_BR,
+  AGI_LOCALHOST_RESOLVER_NOTE_PT_BR,
   AGI_NODE_MODES,
   AGI_SHELL_FRESHNESS_STATES,
   AGI_WORKSPACES,
@@ -26,6 +27,7 @@ export {
   type AgiWorkspaceIsolatedState,
   type AgiWorkspaceProfile,
   type AgiWorkspaceStateMap,
+  assertIsolatedWorkspaceOrigin,
   buildAgiCommandCatalog,
   buildAgiNativeNotificationPayload,
   createInitialAgiShellState,
@@ -33,9 +35,14 @@ export {
   DEFAULT_AGI_LOCAL_ENDPOINTS,
   dispatchAgiNativeNotification,
   evaluateCommandExecution,
+  FORBIDDEN_SAME_ORIGIN_THIRD_PARTY_PROXY_PREFIXES,
   filterAgiCommands,
+  type IsolatedWorkspaceOriginReport,
   isAgiShellFailClosed,
+  isAllowedLoopbackHost,
+  isForbiddenCanvasProxyPath,
   resolveAgiShellTauSummaryPtBr,
+  type WorkspaceOriginAssertionInput,
 } from './app/agi-shell-contract';
 export { CommandPalette, type CommandPaletteProps } from './app/CommandPalette';
 export {
