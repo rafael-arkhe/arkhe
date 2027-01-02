@@ -20,7 +20,7 @@ DEFAULT_USF_P7_CONTRACT_PATH = REPO_ROOT / "governance/usf-p7-contract.v1.json"
 EXPECTED_SCHEMA_VERSION = "humanoid-spec-lock/v1"
 EXPECTED_CANONICAL_REPO = "rafael-arkhe/arkhe-chain"
 EXPECTED_CANONICAL_DOC = "docs/humanoid/architecture-spec-v1.md"
-HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
 ALLOWED_MANIFEST_KEYS: frozenset[str] = frozenset(
     {
         "schema_version",
@@ -141,11 +141,11 @@ def _load_expected_digests(
         expected_doc_sha = ref_lock.get("document_sha256")
         expected_aae_sha = ref_lock.get("aae_section_sha256")
 
-    if not isinstance(expected_doc_sha, str) or not HEX64_RE.fullmatch(expected_doc_sha):
+    if not isinstance(expected_doc_sha, str) or HEX64_RE.fullmatch(expected_doc_sha) is None:
         raise RuntimeError(
             f"FAIL_CLOSED: document_sha256 esperado malformado: {expected_doc_sha!r}"
         )
-    if not isinstance(expected_aae_sha, str) or not HEX64_RE.fullmatch(expected_aae_sha):
+    if not isinstance(expected_aae_sha, str) or HEX64_RE.fullmatch(expected_aae_sha) is None:
         raise RuntimeError(
             f"FAIL_CLOSED: aae_section_sha256 esperado malformado: {expected_aae_sha!r}"
         )
@@ -180,9 +180,9 @@ def verify_spec_lock(
 
     doc_sha = lock.get("document_sha256")
     aae_sha = lock.get("aae_section_sha256")
-    if not isinstance(doc_sha, str) or not HEX64_RE.fullmatch(doc_sha):
+    if not isinstance(doc_sha, str) or HEX64_RE.fullmatch(doc_sha) is None:
         raise RuntimeError(f"FAIL_CLOSED: document_sha256 malformado: {doc_sha!r}")
-    if not isinstance(aae_sha, str) or not HEX64_RE.fullmatch(aae_sha):
+    if not isinstance(aae_sha, str) or HEX64_RE.fullmatch(aae_sha) is None:
         raise RuntimeError(f"FAIL_CLOSED: aae_section_sha256 malformado: {aae_sha!r}")
 
     expected_doc_sha, expected_aae_sha = _load_expected_digests(
