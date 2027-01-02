@@ -14,13 +14,16 @@ use arkhe_evidence_client::{
     decode_32, EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness,
     WitnessCosignature,
 };
+use arkhe_safety_transport::{
+    HardenedUnixConnection, HardenedUnixListener, HardenedUnixListenerConfig, TransportError,
+};
 use async_trait::async_trait;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{oneshot, Mutex, Semaphore};
+use tokio::net::UnixStream;
+use tokio::sync::{oneshot, Mutex};
 use zeroize::Zeroizing;
 
 use crate::witness::RemoteWitness;
@@ -424,16 +427,6 @@ pub async fn spawn_witness_unix_server_with_limits(
     config: WitnessServerConfig,
     limits: WitnessServerLimits,
 ) -> Result<WitnessServerHandle, EvidenceClientError> {
-    if limits.max_concurrent_connections == 0 {
-        return Err(EvidenceClientError::Rejected(
-            "max_concurrent_connections da testemunha deve ser maior que zero".to_string(),
-        ));
-    }
-    if limits.read_timeout.is_zero() {
-        return Err(EvidenceClientError::Rejected(
-            "read_timeout da testemunha deve ser maior que zero".to_string(),
-        ));
-    }
     if config.witness_id.trim().is_empty() {
         return Err(EvidenceClientError::Rejected(
             "witness_id não pode ser vazio".to_string(),
@@ -444,58 +437,30 @@ pub async fn spawn_witness_unix_server_with_limits(
             "token de autenticação da testemunha não pode ser vazio".to_string(),
         ));
     }
-    if config.allowed_peer_uids.is_empty() {
-        return Err(EvidenceClientError::Rejected(
-            "lista de UIDs autorizados (SO_PEERCRED) não pode ser vazia".to_string(),
-        ));
-    }
 
-    // Rejeita modos de socket que permitam acesso a "outros" (world-readable/writable).
-    if (config.socket_mode & 0o007) != 0 {
-        return Err(EvidenceClientError::Rejected(format!(
-            "modo do socket da testemunha {:04o} permite acesso a outros usuários",
-            config.socket_mode
-        )));
-    }
+    let listener_config = HardenedUnixListenerConfig {
+        socket_mode: config.socket_mode,
+        allowed_peer_uids: config.allowed_peer_uids,
+        max_concurrent_connections: limits.max_concurrent_connections,
+        read_timeout: limits.read_timeout,
+        write_timeout: limits.read_timeout,
+    };
+    listener_config
+        .validate()
+        .map_err(|e| EvidenceClientError::Rejected(e.to_string()))?;
 
     let initial_state = load_witness_state(&config.state_path)?;
 
-    if config.socket_path.exists() {
-        let _ = std::fs::remove_file(&config.socket_path);
-    }
-    if let Some(parent) = config.socket_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                EvidenceClientError::Io(format!(
-                    "falha ao criar diretório do socket da testemunha '{}': {e}",
-                    parent.display()
-                ))
-            })?;
-        }
-    }
-
-    let listener = UnixListener::bind(&config.socket_path).map_err(|e| {
-        EvidenceClientError::Io(format!(
-            "falha ao abrir Unix socket da testemunha '{}': {e}",
-            config.socket_path.display()
-        ))
-    })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(
-            &config.socket_path,
-            std::fs::Permissions::from_mode(config.socket_mode),
-        )
-        .map_err(|e| {
-            EvidenceClientError::Io(format!(
-                "falha ao aplicar permissões {:04o} ao socket '{}': {e}",
-                config.socket_mode,
+    let listener =
+        HardenedUnixListener::bind(&config.socket_path, listener_config).map_err(|e| match e {
+            TransportError::SocketPermissions { .. }
+            | TransportError::EmptyUidPolicy
+            | TransportError::InvalidLimits(_) => EvidenceClientError::Rejected(e.to_string()),
+            other => EvidenceClientError::Io(format!(
+                "falha ao abrir Unix socket endurecido da testemunha '{}': {other}",
                 config.socket_path.display()
-            ))
+            )),
         })?;
-    }
 
     let runtime = Arc::new(WitnessRuntime {
         witness_id: config.witness_id,
@@ -505,34 +470,24 @@ pub async fn spawn_witness_unix_server_with_limits(
         state: Mutex::new(initial_state),
     });
     let descriptor = runtime.descriptor();
-    let allowed_uids = Arc::new(config.allowed_peer_uids);
     let socket_path = config.socket_path;
-    let connection_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_connections));
-    let read_timeout = limits.read_timeout;
 
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
     let task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = &mut shutdown_rx => break,
-                accepted = listener.accept() => {
-                    let Ok((stream, _)) = accepted else {
-                        continue;
-                    };
-                    let Ok(permit) = Arc::clone(&connection_semaphore).try_acquire_owned() else {
-                        drop(stream);
-                        continue;
-                    };
+        let _ = listener
+            .serve_with_shutdown(
+                async move {
+                    let _ = shutdown_rx.await;
+                },
+                move |conn| {
                     let runtime = Arc::clone(&runtime);
-                    let allowed_uids = Arc::clone(&allowed_uids);
-                    tokio::spawn(async move {
-                        let _permit = permit;
-                        handle_witness_connection(stream, runtime, allowed_uids, read_timeout).await;
-                    });
-                }
-            }
-        }
+                    async move {
+                        handle_witness_connection(conn, runtime).await;
+                    }
+                },
+            )
+            .await;
     });
 
     Ok(WitnessServerHandle {
@@ -543,39 +498,10 @@ pub async fn spawn_witness_unix_server_with_limits(
     })
 }
 
-async fn handle_witness_connection(
-    mut stream: UnixStream,
-    runtime: Arc<WitnessRuntime>,
-    allowed_uids: Arc<Vec<u32>>,
-    read_timeout: Duration,
-) {
-    #[cfg(unix)]
-    {
-        let cred = match stream.peer_cred() {
-            Ok(c) => c,
-            Err(_) => {
-                let resp = WitnessRpcResponse::Error {
-                    kind: WitnessErrorKind::Rejected,
-                    message: "falha ao verificar credenciais SO_PEERCRED do cliente".to_string(),
-                };
-                let _ =
-                    tokio::time::timeout(read_timeout, write_witness_response(&mut stream, &resp))
-                        .await;
-                return;
-            }
-        };
-        if !allowed_uids.contains(&cred.uid()) {
-            let resp = WitnessRpcResponse::Error {
-                kind: WitnessErrorKind::Rejected,
-                message: format!("UID {} não autorizado via SO_PEERCRED", cred.uid()),
-            };
-            let _ = tokio::time::timeout(read_timeout, write_witness_response(&mut stream, &resp))
-                .await;
-            return;
-        }
-    }
-
-    let (reader_half, mut writer_half) = stream.split();
+async fn handle_witness_connection(conn: HardenedUnixConnection, runtime: Arc<WitnessRuntime>) {
+    let (reader_half, mut writer_half, guard) = conn.into_split();
+    let read_timeout = guard.read_timeout();
+    let write_timeout = guard.write_timeout();
     let mut reader = BufReader::new(reader_half);
     let line = match tokio::time::timeout(
         read_timeout,
@@ -591,7 +517,7 @@ async fn handle_witness_connection(
                 message: format!("requisição da testemunha rejeitada: {e}"),
             };
             let _ = tokio::time::timeout(
-                read_timeout,
+                write_timeout,
                 write_witness_response(&mut writer_half, &resp),
             )
             .await;
@@ -609,7 +535,7 @@ async fn handle_witness_connection(
     };
 
     let _ = tokio::time::timeout(
-        read_timeout,
+        write_timeout,
         write_witness_response(&mut writer_half, &resp),
     )
     .await;
@@ -855,6 +781,7 @@ mod tests {
     use arkhe_evidence_client::TeePlatform;
     use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
     use tempfile::TempDir;
+    use tokio::net::UnixListener;
 
     fn non_trivial_seed(tag: u8) -> [u8; 32] {
         let mut out = [0u8; 32];
@@ -1027,7 +954,14 @@ mod tests {
             None,
         )
         .await;
-        assert!(matches!(err, Err(EvidenceClientError::Rejected(_))));
+        // HardenedUnixListener encerra fail-closed conexões com UID não autorizado no accept().
+        assert!(
+            matches!(
+                err,
+                Err(EvidenceClientError::Unavailable(_) | EvidenceClientError::Rejected(_))
+            ),
+            "UID não autorizado deve ser rejeitado fail-closed"
+        );
 
         handle.shutdown().await;
     }

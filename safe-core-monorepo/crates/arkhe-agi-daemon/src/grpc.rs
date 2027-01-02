@@ -8,11 +8,15 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use arkhe_safety_transport::{
+    HardenedConnectionGuard, HardenedUnixListener, HardenedUnixListenerConfig, TransportError,
+};
 use subtle::ConstantTimeEq;
-use tokio::net::{TcpListener, UnixListener, UnixStream};
-use tokio::sync::oneshot;
-use tokio_stream::wrappers::TcpListenerStream;
-use tokio_stream::Stream;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, UnixStream};
+use tokio::sync::{mpsc, oneshot};
+use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
+use tonic::transport::server::{Connected, UdsConnectInfo};
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
@@ -304,44 +308,46 @@ impl ServerHandle {
     }
 }
 
-/// Stream de conexões Unix domain socket que valida `SO_PEERCRED` antes de entregar
-/// qualquer conexão ao servidor gRPC.
-struct PeerCredUnixIncoming {
-    listener: UnixListener,
-    allowed_uids: Arc<Vec<u32>>,
+/// Conexão Unix domain socket já autenticada via `SO_PEERCRED` pelo [`HardenedUnixListener`]
+/// que mantém o [`HardenedConnectionGuard`] (permit do semáforo) vivo até o encerramento.
+struct GuardedUnixStream {
+    stream: UnixStream,
+    _guard: HardenedConnectionGuard,
 }
 
-impl Stream for PeerCredUnixIncoming {
-    type Item = Result<UnixStream, std::io::Error>;
+impl Connected for GuardedUnixStream {
+    type ConnectInfo = UdsConnectInfo;
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        loop {
-            match self.listener.poll_accept(cx) {
-                Poll::Ready(Ok((stream, _addr))) => match stream.peer_cred() {
-                    Ok(cred) if self.allowed_uids.contains(&cred.uid()) => {
-                        return Poll::Ready(Some(Ok(stream)));
-                    }
-                    Ok(cred) => {
-                        tracing::warn!(
-                            peer_uid = cred.uid(),
-                            peer_gid = cred.gid(),
-                            peer_pid = ?cred.pid(),
-                            "conexão Unix socket rejeitada: UID não autorizado em SO_PEERCRED"
-                        );
-                        drop(stream);
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            "conexão Unix socket rejeitada: falha ao consultar SO_PEERCRED"
-                        );
-                        drop(stream);
-                    }
-                },
-                Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
+    fn connect_info(&self) -> Self::ConnectInfo {
+        self.stream.connect_info()
+    }
+}
+
+impl AsyncRead for GuardedUnixStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for GuardedUnixStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 
@@ -411,77 +417,72 @@ pub async fn spawn_unix_server(
         None => vec![current_effective_uid()?],
     };
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-                let mut builder = std::fs::DirBuilder::new();
-                builder.recursive(true).mode(0o700);
-                builder.create(parent).map_err(|e| {
-                    DaemonError::Execution(format!(
-                        "falha ao criar diretório privado do Unix socket '{}': {e}",
-                        parent.display()
-                    ))
-                })?;
-                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(
-                    |e| {
-                        DaemonError::Execution(format!(
-                            "falha ao aplicar permissão 0o700 no diretório '{}': {e}",
-                            parent.display()
-                        ))
-                    },
-                )?;
-            }
-            #[cfg(not(unix))]
-            {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    DaemonError::Execution(format!(
-                        "falha ao criar diretório do Unix socket '{}': {e}",
-                        parent.display()
-                    ))
-                })?;
-            }
+    let listener_config = HardenedUnixListenerConfig {
+        allowed_peer_uids: allowed_uids,
+        ..HardenedUnixListenerConfig::default()
+    };
+    let listener = HardenedUnixListener::bind(path, listener_config).map_err(|e| match e {
+        TransportError::EmptyUidPolicy | TransportError::UnauthorizedPeerUid { .. } => {
+            DaemonError::Unauthorized(e.to_string())
         }
-    }
-
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-
-    let listener = UnixListener::bind(path).map_err(|e| {
-        DaemonError::Execution(format!(
-            "falha ao abrir Unix domain socket '{}': {e}",
+        other => DaemonError::Execution(format!(
+            "falha ao abrir Unix domain socket endurecido '{}': {other}",
             path.display()
-        ))
+        )),
     })?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
-            DaemonError::Execution(format!(
-                "falha ao aplicar permissão 0o600 no Unix socket '{}': {e}",
-                path.display()
-            ))
-        })?;
-    }
-
-    let incoming = PeerCredUnixIncoming {
-        listener,
-        allowed_uids: Arc::new(allowed_uids),
-    };
-
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (accept_shutdown_tx, mut accept_shutdown_rx) = oneshot::channel::<()>();
+    let (conn_tx, conn_rx) = mpsc::channel::<Result<GuardedUnixStream, std::io::Error>>(16);
+    let incoming = ReceiverStream::new(conn_rx);
     let svc = AgiControlPlaneService::new(Arc::clone(&pipeline), auth).into_server();
 
     let join = tokio::spawn(async move {
-        Server::builder()
+        let accept_task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut accept_shutdown_rx => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok(conn) => {
+                            match conn.into_std().and_then(|(std_stream, guard)| {
+                                UnixStream::from_std(std_stream).map(|stream| GuardedUnixStream {
+                                    stream,
+                                    _guard: guard,
+                                })
+                            }) {
+                                Ok(guarded) => {
+                                    if conn_tx.send(Ok(guarded)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        error = %e,
+                                        "conexão Unix socket descartada ao converter stream endurecido"
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            let _ = conn_tx
+                                .send(Err(std::io::Error::other(e.to_string())))
+                                .await;
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        let serve_res = Server::builder()
             .add_service(svc)
             .serve_with_incoming_shutdown(incoming, async move {
                 let _ = shutdown_rx.await;
+                let _ = accept_shutdown_tx.send(());
             })
-            .await
+            .await;
+        let _ = accept_task.await;
+        serve_res
     });
 
     Ok(ServerHandle {
